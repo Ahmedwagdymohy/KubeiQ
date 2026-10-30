@@ -49,7 +49,7 @@ export function KindSidebar({
 
   return (
     <nav className="hidden w-60 shrink-0 flex-col overflow-y-auto border-r border-border md:flex">
-      <div className="sticky top-0 border-b border-border bg-bg p-3">
+      <div className="sticky top-0 z-10 border-b border-border bg-bg p-3">
         <input
           type="search"
           value={filter}
