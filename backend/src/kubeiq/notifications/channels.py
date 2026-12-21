@@ -2,13 +2,18 @@
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import smtplib
+import socket
 import ssl
+import urllib.error
 import urllib.request
 from email.message import EmailMessage
 from typing import Any
+from urllib.parse import urlsplit
 
+from kubeiq.core.config import get_settings
 from kubeiq.notifications.models import Alert
 
 TIMEOUT = 10
@@ -18,9 +23,46 @@ class SendError(RuntimeError):
     pass
 
 
-def _post(url: str, payload: dict[str, Any], headers: dict[str, str] | None = None) -> None:
-    if not url.startswith(("https://", "http://")):
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A webhook that redirects could be pointed at an internal address after the check."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def check_address(url: str) -> None:
+    """Refuse addresses a notification has no business reaching.
+
+    Link-local (cloud metadata), loopback and unspecified addresses are always refused.
+    Private networks are refused unless ``KUBEIQ_ALLOW_PRIVATE_WEBHOOKS`` is on, for teams
+    whose chat or webhook receiver is inside their own network.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("https", "http") or not parts.hostname:
         raise SendError("The address must start with https://")
+    try:
+        infos = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise SendError(f"Could not find {parts.hostname}") from exc
+    allow_private = get_settings().allow_private_webhooks
+    for info in infos:
+        address = ipaddress.ip_address(info[4][0])
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        never = address.is_link_local or address.is_loopback or address.is_unspecified
+        never = never or address.is_multicast or address.is_reserved
+        if never or (address.is_private and not allow_private):
+            raise SendError(
+                f"{parts.hostname} is an internal address. Notifications go to public services; "
+                "set KUBEIQ_ALLOW_PRIVATE_WEBHOOKS=true to allow your own network"
+            )
+
+
+def _post(url: str, payload: dict[str, Any], headers: dict[str, str] | None = None) -> None:
+    check_address(url)
     body = json.dumps(payload).encode()
     request = urllib.request.Request(  # noqa: S310 - the scheme is checked above
         url,
@@ -29,12 +71,14 @@ def _post(url: str, payload: dict[str, Any], headers: dict[str, str] | None = No
         headers={"Content-Type": "application/json", **(headers or {})},
     )
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310
+        with _opener.open(request, timeout=TIMEOUT) as response:
             if response.status >= 300:
                 raise SendError(f"The service answered {response.status}")
     except SendError:
         raise
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            raise SendError("The address redirects elsewhere. Use the final address") from exc
         raise SendError(f"The service answered {exc.code}") from exc
     except Exception as exc:
         raise SendError(f"Could not reach the service: {type(exc).__name__}") from exc

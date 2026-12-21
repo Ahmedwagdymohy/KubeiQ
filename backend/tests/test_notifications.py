@@ -302,3 +302,66 @@ def test_the_plan_limit_is_said_once(client: TestClient, monkeypatch: pytest.Mon
         asyncio.run(engine.evaluate(registry, now + timedelta(days=day)))  # type: ignore[arg-type]
     assert [a.key for a in sent] == ["plan.limit:projects"]
     assert "waitlist" in sent[0].text
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://127.0.0.1:8000/api/v1/settings",
+        "http://localhost/hook",
+        "http://[::1]/hook",
+        "http://10.0.0.8/hook",
+        "http://192.168.1.10/hook",
+        "http://0.0.0.0/hook",
+        "ftp://example.com/hook",
+    ],
+)
+def test_webhooks_cannot_reach_internal_addresses(url: str) -> None:
+    with pytest.raises(channels.SendError):
+        channels.check_address(url)
+
+
+def test_private_networks_can_be_allowed_but_metadata_never(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from kubeiq.core import config
+
+    monkeypatch.setenv("KUBEIQ_ALLOW_PRIVATE_WEBHOOKS", "true")
+    config.get_settings.cache_clear()
+    try:
+        channels.check_address("http://10.0.0.8/hook")
+        with pytest.raises(channels.SendError):
+            channels.check_address("http://169.254.169.254/latest/meta-data/")
+        with pytest.raises(channels.SendError):
+            channels.check_address("http://127.0.0.1/hook")
+    finally:
+        config.get_settings.cache_clear()
+
+
+def test_webhooks_do_not_follow_redirects() -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    hits: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            hits.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "/internal")
+            self.end_headers()
+
+        def log_message(self, *args: Any) -> None: ...
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        request = channels.urllib.request.Request(  # past the address check, to test the opener
+            f"http://127.0.0.1:{server.server_port}/hook", data=b"{}", method="POST"
+        )
+        with pytest.raises(channels.urllib.error.HTTPError) as caught:
+            channels._opener.open(request, timeout=5)
+        assert caught.value.code == 302 and hits == ["/hook"]
+    finally:
+        server.shutdown()

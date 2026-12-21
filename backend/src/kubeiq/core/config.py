@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     usage_sample_seconds: int = 60
     # How often the alert engine checks clusters for notifications. 0 turns it off.
     alert_seconds: int = 60
+    # Notification webhooks may point into private networks (10.x, 192.168.x, ...). Off by
+    # default; loopback and cloud metadata addresses are refused either way.
+    allow_private_webhooks: bool = False
 
     kubeconfig: str | None = None
     # Set to host.docker.internal when running in Docker against kind/minikube/k3d clusters.
