@@ -16,7 +16,7 @@ from kubeiq.collectors.models import (
     make_ref,
 )
 from kubeiq.core.k8s import REQUEST_TIMEOUT
-from kubeiq.security.redaction import redact_env_value
+from kubeiq.security.redaction import redact, redact_env_value
 
 # Waiting reasons that are normal while a pod starts, unless they last too long.
 _TRANSIENT_WAITING = {"ContainerCreating", "PodInitializing"}
@@ -53,13 +53,13 @@ def to_snapshot(pod: Any, now: datetime) -> PodSnapshot:
         owner=f"{owner.kind}/{owner.name}" if owner else None,
         labels=meta.labels or {},
         conditions=[
-            Condition(type=c.type, status=c.status, reason=c.reason, message=c.message)
+            Condition(type=c.type, status=c.status, reason=c.reason, message=_text(c.message))
             for c in status.conditions or []
         ],
         containers=containers,
         volumes=[_volume(v) for v in spec.volumes or []],
         reason=status.reason,
-        message=status.message,
+        message=_text(status.message),
         created_at=meta.creation_timestamp,
     )
     snapshot.unhealthy = is_unhealthy(snapshot, now)
@@ -112,14 +112,14 @@ def _container(spec: Any, status: Any, init: bool) -> ContainerSnapshot:
         snap.state, snap.reason, snap.message = (
             "waiting",
             state.waiting.reason,
-            state.waiting.message,
+            _text(state.waiting.message),
         )
     elif state and state.terminated:
         t = state.terminated
         snap.state, snap.reason, snap.message, snap.exit_code = (
             "terminated",
             t.reason,
-            t.message,
+            _text(t.message),
             t.exit_code,
         )
     elif state and state.running:
@@ -130,6 +130,11 @@ def _container(spec: Any, status: Any, init: bool) -> ContainerSnapshot:
         snap.last_reason, snap.last_exit_code = last.reason, last.exit_code
         snap.last_finished_at = last.finished_at
     return snap
+
+
+def _text(message: str | None) -> str | None:
+    """Status messages are written by the app (termination messages) or quote it: redact."""
+    return redact(message) if message else message
 
 
 def _env_var(env: Any) -> EnvVar:

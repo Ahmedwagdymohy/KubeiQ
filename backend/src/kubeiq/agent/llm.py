@@ -11,7 +11,7 @@ from typing import Any, Protocol
 from loguru import logger
 
 from kubeiq.core.config import Settings
-from kubeiq.security.redaction import redact
+from kubeiq.security.redaction import redact, redact_messages
 
 
 @dataclass
@@ -68,7 +68,8 @@ class LiteLLMClient:
         s = self._settings
         kwargs: dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            # The one place every prompt passes: redact again, whatever built the message.
+            "messages": redact_messages(messages),
             "timeout": s.llm_timeout,
             "num_retries": s.llm_max_retries,
             "temperature": s.llm_temperature,
