@@ -8,7 +8,7 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "next": "16.4.2",
+    "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
@@ -18,9 +18,15 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.2",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
     "typescript": "^5"
   },
-  "packageManager": "pnpm@10.34.3"
+  "packageManager": "pnpm@10.34.3",
+  "pnpm": {
+    "overrides": {
+      "semver@>=7.0.0 <7.8.6": "^7.8.6",
+      "semver@>=6.0.0 <6.3.2": "^6.3.2"
+    }
+  }
 }
