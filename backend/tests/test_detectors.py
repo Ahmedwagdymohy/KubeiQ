@@ -17,7 +17,7 @@ from kubeiq.collectors.models import (
 )
 from kubeiq.detectors.correlate import correlate
 from kubeiq.detectors.helpers import workload_of
-from kubeiq.detectors.models import Certainty
+from kubeiq.detectors.models import Certainty, Finding
 from kubeiq.detectors.patterns import match_logs
 from kubeiq.detectors.registry import run_detectors
 
@@ -280,7 +280,71 @@ def test_init_container_crashloop() -> None:
     )
     root = only_incident(bundle(pods=[p], logs=[logs])).root
     assert root.summary.startswith("Init container 'wait-for-db' keeps crashing")
-    assert root.cause == "A hostname the app needs cannot be resolved (DNS)"
+    assert root.cause == (
+        "Init container 'wait-for-db' cannot resolve postgres: no Service named postgres in shop"
+    )
+    assert root.certainty == Certainty.HIGH
+    assert root.commands[0] == "kubectl get services -n shop"  # no port in the log: no create
+
+
+def test_unresolved_host_with_a_port_offers_the_service_and_an_outside_name_does_not() -> None:
+    crashing = container(state="waiting", reason="CrashLoopBackOff", restart_count=3)
+    p = pod(containers=[crashing])
+
+    def root_for(line: str, services: list[ServiceSnapshot] | None = None) -> Finding:
+        logs = LogExcerpt(
+            ref=f"{p.ref}/app", pod=p.ref, container="app", previous=True, lines=[line]
+        )
+        return only_incident(bundle(pods=[p], logs=[logs], services=services or [])).root
+
+    missing = root_for("dial tcp: lookup redis:6379: no such host redis")
+    assert missing.cause == "Container 'app' cannot resolve redis: no Service named redis in shop"
+    assert missing.commands[0] == "kubectl create service clusterip redis --tcp=6379:6379 -n shop"
+
+    outside = root_for("getaddrinfo ENOTFOUND api.stripe.com")
+    assert outside.cause == "Hostname api.stripe.com cannot be resolved (DNS)"
+    assert outside.certainty == Certainty.MEDIUM
+
+    exists = ServiceSnapshot(
+        ref="Service/shop/redis", name="redis", namespace="shop", type="ClusterIP"
+    )
+    there = root_for("could not resolve host: redis", [exists])
+    assert there.cause == "Hostname redis cannot be resolved (DNS)"  # the Service exists: DNS
+
+
+def test_an_unknown_crash_quotes_the_line_the_app_died_on() -> None:
+    crashing = container(
+        name="worker",
+        state="waiting",
+        reason="CrashLoopBackOff",
+        restart_count=4,
+        last_exit_code=2,
+        mounts=["config:/etc/worker"],
+    )
+    p = pod(containers=[crashing], volumes=["config: configMap/worker-config"])
+    logs = LogExcerpt(
+        ref=f"{p.ref}/worker",
+        pod=p.ref,
+        container="worker",
+        previous=True,
+        lines=[
+            "queue-worker v2.3.0",
+            "2026-10-30T12:00:01Z ERROR panic: config validation failed: queue.concurrency "
+            "must be between 1 and 64 (got 0)",
+            "goroutine 1 [running]:",
+        ],
+    )
+    incident = only_incident(bundle(pods=[p], logs=[logs]))
+    root = incident.root
+    assert (
+        root.cause == "config validation failed: queue.concurrency must be between 1 and 64 (got 0)"
+    )
+    assert root.certainty == Certainty.MEDIUM and incident.needs_ai  # a model still digs deeper
+    assert root.commands[:2] == [
+        "kubectl edit configmap worker-config -n shop",
+        "kubectl rollout restart deployment/payment -n shop",
+    ]
+    assert root.evidence[-1].endswith("/worker@previous#L2")
 
 
 def test_unrecognized_failure_goes_to_catch_all() -> None:
@@ -292,10 +356,37 @@ def test_unrecognized_failure_goes_to_catch_all() -> None:
         containers=[container(state="terminated", reason="Error", exit_code=3)],
     )
     incident = only_incident(bundle(pods=[p]))
-    assert incident.root.detector == "unexplained"
-    assert "exit code 3" in incident.root.summary
+    assert incident.root.detector == "job_failed"
+    assert "exited with code 3" in incident.root.summary
     assert incident.workload == "Job/shop/db-migrate"
-    assert incident.needs_ai
+    assert incident.needs_ai and incident.root.cause is None  # no log: nothing to quote
+
+
+def test_a_failed_job_quotes_its_error_and_offers_a_rerun() -> None:
+    p = pod(
+        name="db-migrate-x",
+        owner="Job/db-migrate",
+        labels={},
+        phase="Failed",
+        containers=[container(name="migrate", state="terminated", reason="Error", exit_code=3)],
+    )
+    logs = LogExcerpt(
+        ref=f"{p.ref}/migrate",
+        pod=p.ref,
+        container="migrate",
+        previous=False,
+        lines=[
+            "applying migration 0042_add_invoice_index",
+            "migration 0042 aborted: lock timeout acquiring table 'invoices' (held by pid 4711)",
+        ],
+    )
+    root = only_incident(bundle(pods=[p], logs=[logs])).root
+    assert root.type == "JobFailed"
+    assert root.cause == (
+        "migration 0042 aborted: lock timeout acquiring table 'invoices' (held by pid 4711)"
+    )
+    assert root.commands[0].startswith("kubectl get job db-migrate -n shop -o json | jq 'del(")
+    assert root.commands[0].endswith("| kubectl replace --force -f -")
 
 
 def test_catch_all_beats_rollout_symptom_as_root() -> None:
@@ -346,3 +437,78 @@ def test_unhealthy_pod_never_reported_healthy(state: dict[str, Any]) -> None:
     containers = [container(**c) for c in state.pop("containers", [{}])]
     p = pod(name="weird-pod", owner=None, labels={}, containers=containers, **state)
     assert correlate(run_detectors(bundle(pods=[p]))), f"unhealthy pod dropped: {state}"
+
+
+def _probed(ready: bool) -> PodSnapshot:
+    probe = Probe(kind="http-get", port=8080, path="/", summary="http-get :8080/")
+    return pod(
+        unhealthy=not ready,
+        containers=[container(ready=ready, state="running", ports=[8080], readiness_probe=probe)],
+    )
+
+
+def test_a_probe_that_failed_while_starting_is_not_a_problem_once_ready() -> None:
+    """After a fix the old probe events are still there: a ready container is healthy."""
+    p = _probed(ready=True)
+    old = event(p.ref, "Unhealthy", "Readiness probe failed: connection refused")
+    assert run_detectors(bundle(pods=[p], events=[old])) == []
+
+    flapping = old.model_copy(update={"count": 12, "last_seen": datetime.now(UTC)})
+    [finding] = run_detectors(bundle(pods=[p], events=[flapping]))
+    assert finding.type == "ReadinessProbeFailed"
+
+    failing = _probed(ready=False)
+    [still] = [f for f in run_detectors(bundle(pods=[failing], events=[old.model_copy()]))]
+    assert still.type == "ReadinessProbeFailed"
+
+
+def test_an_init_container_that_finished_does_not_keep_its_pod_unhealthy() -> None:
+    from kubernetes.client import (
+        V1Container,
+        V1ContainerState,
+        V1ContainerStateRunning,
+        V1ContainerStateTerminated,
+        V1ContainerStatus,
+        V1ObjectMeta,
+        V1Pod,
+        V1PodSpec,
+        V1PodStatus,
+    )
+
+    from kubeiq.collectors.pods import is_unhealthy, to_snapshot
+
+    now = datetime.now(UTC)
+    failed_run = V1ContainerStateTerminated(exit_code=1, reason="Error", finished_at=now)
+    done = V1ContainerStateTerminated(exit_code=0, reason="Completed", finished_at=now)
+    api_pod = V1Pod(
+        metadata=V1ObjectMeta(name="orders-1", namespace="shop", creation_timestamp=now),
+        spec=V1PodSpec(
+            init_containers=[V1Container(name="wait-for-db", image="busybox")],
+            containers=[V1Container(name="api", image="busybox")],
+        ),
+        status=V1PodStatus(
+            phase="Running",
+            init_container_statuses=[
+                V1ContainerStatus(
+                    name="wait-for-db",
+                    image="busybox",
+                    image_id="",
+                    ready=True,
+                    restart_count=6,
+                    state=V1ContainerState(terminated=done),
+                    last_state=V1ContainerState(terminated=failed_run),
+                )
+            ],
+            container_statuses=[
+                V1ContainerStatus(
+                    name="api",
+                    image="busybox",
+                    image_id="",
+                    ready=True,
+                    restart_count=0,
+                    state=V1ContainerState(running=V1ContainerStateRunning(started_at=now)),
+                )
+            ],
+        ),
+    )
+    assert not is_unhealthy(to_snapshot(api_pod, now), now)

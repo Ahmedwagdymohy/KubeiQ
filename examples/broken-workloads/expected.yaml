@@ -1,0 +1,91 @@
+# What KubeiQ must find in these workloads with no AI model, and the fix it must offer.
+# backend/tests/e2e/test_examples.py checks every line of this file on a kind cluster.
+#
+# after_fix:
+#   healthy  the suggested commands are run as shown and the workload must recover
+#   runs     the commands must run without an error; the example cannot recover (see note)
+# values: what the test puts in place of a placeholder KubeiQ cannot know.
+# then:   for a command a person finishes by hand (kubectl edit), what the test does instead.
+namespace: kubeiq-demo
+scenarios:
+  - file: crashloop-missing-env.yaml
+    workload: Deployment/kubeiq-demo/payment
+    type: CrashLoopBackOff
+    root_cause: '^Environment variable DATABASE_URL is missing$'
+    command: '^kubectl set env deployment/payment DATABASE_URL=<database-url> -c app -n kubeiq-demo$'
+    values: {'<database-url>': 'postgres://demo:demo@db:5432/shop'}
+    after_fix: healthy
+
+  - file: image-pull-bad-tag.yaml
+    workload: Deployment/kubeiq-demo/frontend
+    type: ImagePullBackOff
+    root_cause: '^Image nginx:1\.99\.99-does-not-exist not found in the registry'
+    # The tag comes from a running image of the same repository (checkout runs nginx).
+    command: '^kubectl set image deployment/frontend web=nginx:1\.27-alpine -n kubeiq-demo$'
+    after_fix: healthy
+
+  - file: oom-killed.yaml
+    workload: Deployment/kubeiq-demo/report-worker
+    type: OOMKilled
+    root_cause: '^Memory limit 64Mi is too low'
+    command: '^kubectl set resources deployment/report-worker -c worker --limits=memory=256Mi -n kubeiq-demo$'
+    after_fix: healthy
+
+  - file: selector-mismatch.yaml
+    workload: Deployment/kubeiq-demo/checkout
+    type: SelectorMismatch
+    root_cause: '^Service selector app=checkut matches no pods \(pods use app=checkout\)$'
+    command: '^kubectl patch service checkout -n kubeiq-demo -p '
+    after_fix: healthy
+
+  - file: pending-insufficient-cpu.yaml
+    workload: Deployment/kubeiq-demo/analytics
+    type: FailedScheduling
+    root_cause: '^Pod requests 64 cpu; no node has that free$'
+    # The request is sized to what the node has free, so the number differs per machine.
+    command: '^kubectl set resources deployment/analytics -c engine --requests=cpu=\S+ -n kubeiq-demo$'
+    after_fix: healthy
+
+  - file: readiness-probe-failure.yaml
+    workload: Deployment/kubeiq-demo/inventory
+    type: ReadinessProbeFailed
+    root_cause: '^Readiness probe uses port 8081; container listens on 80$'
+    command: '^kubectl patch deployment/inventory -n kubeiq-demo --type json -p '
+    after_fix: healthy
+
+  - file: missing-secret-key.yaml
+    workload: Deployment/kubeiq-demo/billing
+    type: CreateContainerConfigError
+    root_cause: "^Secret billing-db is missing key 'password'$"
+    command: '^kubectl patch secret billing-db -n kubeiq-demo --type merge -p '
+    values: {'<password>': 'demo-password'}
+    after_fix: healthy
+
+  - file: init-container-crash.yaml
+    workload: Deployment/kubeiq-demo/orders
+    type: CrashLoopBackOff
+    root_cause: "^Init container 'wait-for-db' cannot resolve postgres-orders: no Service named postgres-orders in kubeiq-demo$"
+    command: '^kubectl create service clusterip postgres-orders --tcp=5432:5432 -n kubeiq-demo$'
+    after_fix: healthy
+
+  - file: crashloop-unknown-error.yaml
+    workload: Deployment/kubeiq-demo/queue-worker
+    type: CrashLoopBackOff
+    # Rules quote the line the app died on and point at the ConfigMap it mounts. Finding the
+    # exact key (queue.concurrency: 0) is what a model adds.
+    root_cause: '^config validation failed: queue\.concurrency must be between 1 and 64 \(got 0\)$'
+    command: '^kubectl edit configmap queue-worker-config -n kubeiq-demo$'
+    then:
+      - >-
+        kubectl get configmap queue-worker-config -n kubeiq-demo -o json
+        | sed 's/concurrency: 0/concurrency: 4/'
+        | kubectl apply -f -
+    after_fix: healthy
+
+  - file: failed-job.yaml
+    workload: Job/kubeiq-demo/db-migrate
+    type: JobFailed
+    root_cause: "^migration 0042 aborted: lock timeout acquiring table 'invoices' \\(held by pid 4711\\)$"
+    command: '^kubectl get job db-migrate -n kubeiq-demo -o json \| jq .* \| kubectl replace --force -f -$'
+    # The example always exits 3, so the re-run fails again: the command must work, the Job cannot.
+    after_fix: runs

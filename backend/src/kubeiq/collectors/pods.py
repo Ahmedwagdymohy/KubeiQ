@@ -77,6 +77,8 @@ def is_unhealthy(pod: PodSnapshot, now: datetime) -> bool:
     if any(c.type == "PodScheduled" and c.reason == "Unschedulable" for c in pod.conditions):
         return True
     for c in pod.containers:
+        if c.init and c.state == "terminated" and c.exit_code == 0:
+            continue  # it finished its work; earlier failed tries no longer matter
         if c.state == "waiting" and (c.reason not in _TRANSIENT_WAITING or age > STUCK_AFTER):
             return True
         if c.state == "terminated" and not c.init and (c.exit_code or 0) != 0:

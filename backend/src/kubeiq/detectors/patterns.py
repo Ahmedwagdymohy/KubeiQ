@@ -73,6 +73,19 @@ PATTERNS: list[LogPattern] = [
         Certainty.MEDIUM,
     ),
     LogPattern(
+        "dns_host",
+        re.compile(
+            r"(?i)(?:could not resolve host|couldn't resolve host|no such host|ENOTFOUND|"
+            r"name or service not known|temporary failure in name resolution|"
+            r"can't resolve|bad address)"
+            r"[:\s'\"]+(?!name\b|or\b|service\b|in\b)([a-z0-9][a-z0-9.-]*[a-z0-9])"
+        ),
+        "Hostname {0} cannot be resolved (DNS)",
+        "Verify the name {0} in the app config, that its Service exists, and that CoreDNS is "
+        "healthy",
+        Certainty.MEDIUM,
+    ),
+    LogPattern(
         "dns",
         re.compile(
             r"(?i)(no such host|could not resolve host|name or service not known|"

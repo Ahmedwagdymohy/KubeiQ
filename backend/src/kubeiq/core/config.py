@@ -20,6 +20,9 @@ class Settings(BaseSettings):
 
     # SQLite by default (zero setup). Postgres: postgresql+asyncpg://user:pass@host/kubeiq
     database_url: str = "sqlite+aiosqlite:///./kubeiq.db"
+    # Off: every query opens its own connection. Only for tests, where several event loops
+    # share one engine (Postgres connections belong to the loop that opened them).
+    database_pool: bool = True
     max_concurrent_investigations: int = 4
 
     # Where KubeiQ keeps local state such as the generated encryption key (/data in Docker).
