@@ -196,7 +196,7 @@ export function Sidebar({
           />
         )}
         <a
-          href={`${GITHUB_URL}#readme`}
+          href={`${GITHUB_URL}/tree/main/docs/user`}
           className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium text-muted transition-colors hover:bg-frame-hover hover:text-fg lg:h-8"
         >
           <span className="text-subtle">

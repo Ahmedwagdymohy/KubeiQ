@@ -21,6 +21,7 @@
   <a href="#products">Products</a> ·
   <a href="#how-it-works">How It Works</a> ·
   <a href="#configuration">Configuration</a> ·
+  <a href="docs/user/README.md">Docs</a> ·
   <a href="docs/ROADMAP.md">Roadmap</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -53,7 +54,34 @@ $ kubectl rollout status deployment/payment -n kubeiq-demo --timeout=120s
 
 > [!NOTE]
 > KubeiQ is in active development. The core is usable today; see the [roadmap](docs/ROADMAP.md)
-> for what is next.
+> for what is next and the [user guide](docs/user/README.md) for how to run it.
+
+## New in 0.4.0
+
+- **Watch.** KubeiQ scans every cluster in a project on a schedule (every 5 minutes by default,
+  rules only) and keeps what it finds as incidents: when each started, when it was resolved and
+  whether it came back. The alert for a failing workload carries the root cause, the fix command
+  and since when, and a resolved message follows. A model is opt-in and bounded by a daily token
+  budget. See [Watch and Alerts](docs/user/watch-and-alerts.md).
+- **Evidence.** Every root cause has a Show Evidence fold with the exact log line, event or
+  field behind it, each linking to the object in Cluster Manager. AI results list what the model
+  looked at.
+- **Detector Pack 2.** Storage, quotas and LimitRanges, missing ServiceAccounts, admission
+  webhooks, Pod Security, RBAC Forbidden in app logs, Job deadlines, CronJobs, autoscalers,
+  Ingress backends, cert-manager certificates, evictions and CoreDNS are now diagnosed without a
+  model. See [what Cluster Doctor finds](docs/user/reference-detectors.md).
+- **A release gate.** [`examples/broken-workloads`](examples/broken-workloads/README.md) holds 18
+  broken workloads. An end-to-end test on a kind cluster checks that each one gets the right
+  root cause and a working fix command with no model.
+- **One health verdict.** The status bar, Overview, Cluster Map and alerts count failing and
+  degraded workloads the same way, from the detectors Cluster Doctor uses.
+- **Hardening.** Uploaded kubeconfigs cannot run programs, masking of secrets before any model
+  call is wider and applied at the single place a model is called, chat and scans stay inside
+  the namespaces a user may read, webhooks cannot reach internal addresses, refused cluster
+  changes are recorded, and alert state survives restarts. See [`SECURITY.md`](SECURITY.md).
+
+Coming from 0.3.0? Read
+[Upgrading from 0.3.0](docs/user/backup-and-upgrade.md#upgrading-from-030).
 
 ## Quick Start
 
@@ -72,13 +100,16 @@ pulls the images and starts everything with Docker Compose. When it finishes:
    `~/kubeiq/backend/.env`). The first sign-in walks you through creating a project and adding
    its clusters. The free plan includes 3 users, 1 project and 3 clusters.
 2. Open **Cluster Doctor**, pick a cluster and a namespace, and run an investigation.
-3. Optional: open **Settings** to add an AI model, upload more kubeconfigs and invite your team.
+3. Optional: open **Settings** to add an AI model, connect more clusters, set up alerts and
+   invite your team.
+
+The full walk-through is in [Install](docs/user/install.md).
 
 | Task | Command |
 |------|---------|
 | Use another port | `export KUBEIQ_PORT=3001` before running the installer |
 | Serve over HTTPS | `export KUBEIQ_DOMAIN=kubeiq.example.com` (DNS pointing at the server, ports 80 and 443 open) |
-| Install a release | `export KUBEIQ_REF=v0.3.0` |
+| Install a release | `export KUBEIQ_REF=v0.4.0` |
 | Update | Run the installer again |
 | Logs | `cd ~/kubeiq && docker compose logs -f` |
 | Stop | `cd ~/kubeiq && docker compose down` |
@@ -104,8 +135,11 @@ read):
 ```bash
 cd ~/kubeiq
 docker compose exec -T postgres pg_dump -U kubeiq kubeiq | gzip > kubeiq-$(date +%F).sql.gz
-cp .env backend/.env /path/to/backups/
+cp .env /path/to/backups/compose.env
+cp backend/.env /path/to/backups/backend.env
 ```
+
+More in [Backup and Upgrade](docs/user/backup-and-upgrade.md).
 
 ### Connect Your Clusters
 
@@ -127,21 +161,29 @@ KubeiQ reads the clusters in your kubeconfig (`~/.kube`). For anything else, ope
 
   Add `--changes` to allow the changes Cluster Manager offers; run it with `--remove` to revoke.
 - **GKE, with KubeiQ on a Google Cloud VM.** Add your project IDs under Google Cloud. KubeiQ uses
-  the VM's service account, so no key is stored and tokens expire within the hour. Grant that
-  service account `roles/container.clusterViewer` on the project, and read-only access in each
-  cluster with `connect.sh --google-identity <service-account-email>`. **Check Access** shows
-  each cluster's state and the exact commands for anything missing.
+  the VM's service account, so no key is stored and every request carries a short-lived token.
+  Grant that service account `roles/container.clusterViewer` on the project, and read-only access
+  in each cluster with `connect.sh --google-identity <service-account-email>`. **Check Access**
+  shows each cluster's state and the exact commands for anything missing.
+
+Every method, the read-only role and what is refused in an uploaded kubeconfig are described in
+[Connect Clusters](docs/user/connect-clusters.md).
 
 ### Try It on Broken Workloads
 
-[`examples/broken-workloads`](examples/broken-workloads) holds ten intentionally broken workloads
-(missing env vars, a bad image tag, OOM kills, a wrong readiness port, a Service selector typo and
-more). Apply them to a test cluster and let Cluster Doctor find every one:
+[`examples/broken-workloads`](examples/broken-workloads) holds 18 intentionally broken workloads
+(missing env vars, a bad image tag, OOM kills, a wrong readiness port, a Service selector typo, a
+missing StorageClass, an exceeded quota, an unreachable admission webhook and more). Apply them
+to a test cluster and let Cluster Doctor find every one:
 
 ```bash
 kind create cluster --name kubeiq-dev
 kubectl apply -f examples/broken-workloads/
 ```
+
+The same workloads are the release gate: a test applies them to a kind cluster and checks every
+root cause and fix command with no model. See
+[the gate](examples/broken-workloads/README.md#the-gate).
 
 ## Products
 
@@ -169,8 +211,21 @@ broken resource and **Investigate** opens Cluster Doctor on it. Built on the res
 
 Browse every resource kind your cluster serves, custom resources included. Read YAML, events and
 live pod logs (including the run before the last crash). Admins can turn on changes such as scale,
-restart, cordon and delete: limited to project editors, confirmed in the UI and recorded in the
-activity log.
+restart, drain, delete, editing YAML with a diff and a terminal in a container: limited to project
+editors, confirmed in the UI and recorded in the activity log. See
+[Cluster Changes](docs/user/cluster-changes.md).
+
+### Watch and Alerts
+
+Scheduled scans keep incidents with their root cause and history, and send them to Slack,
+Microsoft Teams, Discord, Telegram, email or a signed webhook, with a cooldown, quiet hours and
+rules per cluster. See [Watch and Alerts](docs/user/watch-and-alerts.md).
+
+### Insights and the Assistant
+
+Timeline shows what happened in a cluster in one feed, and Pod Distribution how evenly pods
+spread across nodes. With a model configured, the assistant answers questions about the cluster
+in scope with read-only tools, inside the namespaces you may read.
 
 ## What It Detects
 
@@ -183,12 +238,18 @@ Known failures are recognized by deterministic detectors before any model is inv
 | Config | Missing ConfigMaps, Secrets and keys |
 | Scheduling | `Pending` pods, requests no node can fit |
 | Health | Failing readiness and liveness probes |
-| Rollouts | Stuck rollouts, failed Jobs |
-| Network | Service selectors that match no pods, DNS failures |
-| Nodes | `NotReady` nodes |
+| Rollouts | Stuck rollouts, failed Jobs, Jobs stopped at their deadline, CronJobs that do not start |
+| Network | Service selectors that match no pods, DNS failures, CoreDNS down, an Ingress to a missing Service |
+| Nodes | `NotReady` nodes, node pressure, evicted pods |
+| Storage | Pending volume claims, a missing StorageClass, volumes that cannot be mounted |
+| Admission | ResourceQuota and LimitRange rejections, a missing ServiceAccount, admission webhook failures and denials, Pod Security violations |
+| Access | RBAC Forbidden in app logs, with the Role and RoleBinding that grant it |
+| Autoscaling | An HPA with a missing target, without metrics, or at its maximum |
+| Certificates | cert-manager certificates that expired or are about to |
 
 Anything the detectors cannot explain goes to the AI agent, so an unhealthy pod is never reported
-as fine.
+as fine. The full list, with the fix each one offers, is in
+[What Cluster Doctor Finds Without a Model](docs/user/reference-detectors.md).
 
 ## How It Works
 
@@ -218,14 +279,15 @@ More in [docs/architecture.md](docs/architecture.md) and the
 
 ## Configuration
 
-Most settings live in the app under **Settings**: the AI provider, model and key, kubeconfig
-uploads, the cluster changes switch, users, projects and the activity log. Saved values override
-environment variables, and secrets are encrypted at rest.
+Most settings live in the app under **Settings**: the AI provider, model, key and daily token
+budget, clusters, Watch and notifications, the cluster changes switch, users, projects and the
+activity log. Saved values override environment variables, and secrets are encrypted at rest.
 
 ### AI Models
 
 KubeiQ talks to models through [LiteLLM](https://github.com/BerriAI/litellm), so any provider it
-supports works. Without a model, KubeiQ still finds known failures and gives you the fix.
+supports works. Without a model, KubeiQ still finds known failures and gives you the fix. What is
+sent to a model and what is masked is described in [AI Model](docs/user/ai-model.md).
 
 | Provider | Example model |
 |----------|---------------|
@@ -251,6 +313,9 @@ Set in `~/kubeiq/backend/.env` (see [`backend/.env.example`](backend/.env.exampl
 | `KUBEIQ_KUBECONFIG` | Path to a kubeconfig. Defaults to `~/.kube/config` |
 | `KUBEIQ_DATABASE_URL` | Postgres URL. Docker uses its own Postgres; SQLite is used outside Docker when empty |
 | `KUBEIQ_SECRET_KEY` | Encrypts saved AI keys and kubeconfigs. Generated by the installer; keep it stable |
+| `KUBEIQ_LLM_DAILY_TOKENS` | Model tokens KubeiQ may use per day (UTC). `0` means no cap |
+| `KUBEIQ_APP_URL` | KubeiQ's own address, so alerts link back to it |
+| `KUBEIQ_ALLOW_PRIVATE_WEBHOOKS` | `true` lets notification webhooks reach addresses inside your network |
 
 API clients can authenticate with `Authorization: Bearer <master-key>`, on the same address as the
 app (for example `http://localhost:3000/api/v1/clusters`).
@@ -262,6 +327,8 @@ app (for example `http://localhost:3000/api/v1/clusters`).
   changes.
 - **Secret values are never read.** Secrets are fetched as metadata only.
 - **Redaction before any model call.** Logs and evidence are masked before they leave KubeiQ.
+- **Kubeconfigs cannot run programs.** Uploaded files that log in through `exec` or an
+  `auth-provider`, or that point to files on disk, are refused.
 - **Changes are opt-in.** An admin switch, project editors only, a confirmation in the UI and an
   audit record for every attempt.
 - **Invite only.** Admins allow people by email under **Settings › Users**, with a role (Admin,
@@ -273,7 +340,7 @@ app (for example `http://localhost:3000/api/v1/clusters`).
 
 Found a vulnerability? Please report it privately through
 [GitHub security advisories](https://github.com/Ahmedwagdymohy/KubeiQ/security/advisories/new)
-rather than a public issue.
+rather than a public issue. [`SECURITY.md`](SECURITY.md) has the policy and the security model.
 
 ## Development
 
@@ -297,8 +364,8 @@ make check
 | [`frontend/`](frontend) | The self-hosted app (Next.js, Tailwind, React Query) |
 | [`website/`](website) | The marketing site |
 | [`deploy/`](deploy) | Installer and RBAC |
-| [`examples/`](examples) | Broken workloads for testing diagnoses |
-| [`docs/`](docs) | Architecture, roadmap, ADRs, design system |
+| [`examples/`](examples) | Broken workloads for testing diagnoses, and the release gate |
+| [`docs/`](docs) | The [user guide](docs/user/README.md), architecture, roadmap, ADRs, design system |
 | [`ee/`](ee) | Commercial features (separate license) |
 
 ## Roadmap
@@ -308,11 +375,13 @@ Highlights from [docs/ROADMAP.md](docs/ROADMAP.md):
 - [x] Cluster Doctor, Cluster Map and Cluster Manager
 - [x] Users, projects, master key sign-in and an activity log
 - [x] Opt-in, audited cluster changes
-- [ ] Exec, port-forward, YAML edit with a diff, and Helm in Cluster Manager
+- [x] A terminal, files and YAML edit with a diff in Cluster Manager
+- [ ] Port-forward and Helm releases in Cluster Manager
 - [ ] Helm chart and an in-cluster agent for private clusters
 - [x] Sign in with Google
 - [ ] SSO (OIDC, LDAP), custom roles and audit export
-- [ ] Scheduled scans, alerts and PDF reports
+- [x] Scheduled scans (Watch) and alerts
+- [ ] PDF reports
 
 ## Contributing
 

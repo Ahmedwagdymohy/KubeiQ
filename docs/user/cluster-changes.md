@@ -1,0 +1,120 @@
+# Cluster Changes
+
+KubeiQ is read-only by default. Cluster Manager can also scale, restart, edit and delete
+resources, but only after an admin turns that on, only for admins and project editors, with a
+confirmation in the app and a record of every attempt.
+
+Cluster Doctor, Cluster Map, Watch and the assistant never change a cluster, with or without
+this switch. Fix commands are shown for you to copy and run yourself.
+
+## What Has to Be True
+
+A change goes through only when all of these hold:
+
+| Check | Where it is set |
+|-------|-----------------|
+| Cluster changes are on | **Settings › Cluster Changes** |
+| The user is an admin, or an editor of a project that covers that cluster and namespace | **Settings › Projects** |
+| The user confirmed it in the app | Asked on every change |
+| On a production cluster, the user typed the cluster's name | The `production` label on the cluster |
+| The credentials KubeiQ uses in the cluster allow it | The changes role, below |
+
+Viewers can never make a change.
+
+## Turn Changes On
+
+1. Open **Settings › Cluster Changes** (admins only).
+2. Switch **Changes are off (read-only)** on. It now reads **Changes are on**.
+3. Give KubeiQ's service account the permission in each cluster where changes should work. The
+   page shows the command:
+
+   ```bash
+   kubectl apply -f https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/rbac/kubeiq-changes.yaml
+   ```
+
+   For a new cluster, add `--changes` to the connect command instead. See
+   [Connect Clusters](connect-clusters.md).
+
+Turning the switch on or off is itself recorded in **Activity**.
+
+The switch is one setting for the whole install. To allow changes on some clusters only, apply
+the changes role only there: without it the cluster refuses the change.
+
+## The Changes Role
+
+[`deploy/rbac/kubeiq-changes.yaml`](../../deploy/rbac/kubeiq-changes.yaml) is a second
+ClusterRole, `kubeiq-changes`, bound to the same `kubeiq` ServiceAccount. It grants:
+
+- create, update, patch and delete on Deployments, StatefulSets, DaemonSets, ReplicaSets, Pods,
+  Services, ConfigMaps, PersistentVolumeClaims, ServiceAccounts, Ingresses, NetworkPolicies,
+  HorizontalPodAutoscalers, Jobs and CronJobs
+- patch on the scale of Deployments, StatefulSets and ReplicaSets
+- patch on nodes (cordon and uncordon)
+- create on pod evictions (drain)
+- create and get on `pods/exec` (the terminal and files)
+
+It does not grant access to Secrets. To take the permission away again:
+
+```bash
+kubectl delete clusterrolebinding kubeiq-changes
+kubectl delete clusterrole kubeiq-changes
+```
+
+## What Can Be Changed
+
+| Action | On |
+|--------|----|
+| Scale | Deployments, StatefulSets, ReplicaSets |
+| Restart | Deployments, StatefulSets, DaemonSets |
+| Delete | Any object the role allows |
+| Cordon, uncordon, drain | Nodes. Drain cordons the node and evicts its pods through the eviction API, which respects disruption budgets. DaemonSet and static pods are skipped |
+| Run now | CronJobs |
+| Suspend, resume | CronJobs and Jobs |
+| Edit YAML, create from YAML | KubeiQ shows a diff of what the API server would store (a dry run) before you apply |
+| Terminal, files | A shell in a container, browsing its files and downloading one |
+
+## Confirmation
+
+Every change asks first. Deleting an object asks you to type its name; an admin can relax that
+under **Settings › General** with **Type the name to delete**, except on production clusters,
+where it is always on.
+
+## Production Clusters
+
+Label a cluster `production` under **Settings › Clusters › Edit › General › Labels**. Every
+change on it then asks for the cluster's name to be typed, and the API refuses the change
+without it: `<name> is a production cluster. Type its name to confirm this change`.
+
+## The Terminal and Files
+
+Both use `pods/exec` in the cluster, so they follow the same rules as any other change: the
+switch on, an admin or editor, and the changes role.
+
+- **Terminal** opens a shell in a container: `bash`, else `ash`, else `sh`. For an image with no
+  shell, KubeiQ shows the `kubectl debug` command to use instead.
+- **Files** lists a container's files and downloads one, up to 10 MB.
+- Every terminal session, file listing and download is recorded in **Activity** with the user,
+  cluster, namespace and pod.
+
+Port-forward is not part of KubeiQ.
+
+## The Activity Log
+
+**Settings › Activity** lists every attempt, newest first: who, what, which cluster and
+namespace, and the result. Attempts that were refused are recorded too and marked **Refused**
+with the reason. Filter by action (**Cluster changes**, **Terminals**, **Sign-ins**,
+**Settings**, **Users**, **Projects**), user, cluster and text, and open an entry for its
+details.
+
+Viewing and searching the log is in the free core. Export and retention settings are planned
+Enterprise features.
+
+## What Can Go Wrong
+
+| Message | Cause and fix |
+|---------|---------------|
+| `Cluster changes are turned off. An admin can turn them on in Settings` | The switch is off |
+| `Your projects do not allow you to change ... here` | The user is a viewer, or no project of theirs covers that cluster and namespace as editor |
+| `Access denied. The user or service account lacks permission` | KubeiQ may make the change, but its credentials in the cluster may not. Apply the changes role |
+| `... is a production cluster. Type its name to confirm this change` | Type the cluster's name as shown in KubeiQ |
+| A change was applied and then reverted | Something in the cluster owns that field, for example an autoscaler setting replicas. After an edit KubeiQ checks for this and says which fields were set back |

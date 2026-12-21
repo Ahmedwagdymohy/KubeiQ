@@ -5,20 +5,23 @@
 KubeiQ is **one platform with one install**; products are modules inside it.
 
 ```
- kubeiq.io (website/)                       Self-hosted KubeiQ (one install)
+ kubeiq.pages.dev (website/)                Self-hosted KubeiQ (one install)
  ┌──────────────────────┐                   ┌──────────────────────────────────────────────┐
- │ Landing · Products   │  Get Started      │  App (frontend/)  Home · Products menu       │
- │ Pricing · Install ───┼──────────────────▶│     /doctor   (future products: /<name>)     │
+ │ Landing · Products   │  Get Started      │  App (frontend/)  Overview · sidebar         │
+ │ Pricing · Install ───┼──────────────────▶│     /doctor · /map · /manager · insights     │
  └──────────────────────┘  one command      │  Platform (backend/)                         │
                                             │     clusters · collectors · LLM · redaction  │
-                                            │     auth · licensing · persistence           │
-                                            │  Product modules: doctor (detectors, agent)  │
+                                            │     detectors · agent · health · watch       │
+                                            │     notifications · auth · persistence       │
+                                            │  Product modules: map · manager · insights   │
                                             └──────────────────────────────────────────────┘
 ```
 
 - **Platform code** is shared by every product. **Products** add routes, UI and logic on top and
   never import each other.
-- Agent, CLI and MCP server are extra ways to reach the same backend, not separate products.
+- Cluster Doctor's engine (collectors, detectors, the agent) is platform code: Watch, the health
+  verdict and the Cluster Map reuse it.
+- The planned in-cluster agent is another way to reach a cluster, not a separate product.
 
 ## Overview
 
@@ -105,6 +108,7 @@ Collectors talk to Kubernetes but make no decisions. Detectors make decisions bu
 | Services | Services + endpoints | selector, how many pods actually match |
 | Nodes | nodes | pressure conditions, taints, free capacity |
 | Logs | **only unhealthy containers** | last ~200 lines of current *and previous* run, error lines first |
+| Extras | volume claims and StorageClasses, Jobs, CronJobs, autoscalers, Ingresses, admission webhook configurations, cert-manager Certificates | phase, conditions, targets, backends, expiry dates (from the Certificate's status, never the Secret) |
 
 - If one collector fails (e.g. no permission to read nodes), the others still run. The gap is recorded and lowers confidence.
 - Each collector reports progress ("Pods: 148 checked, 3 unhealthy") — this is what the live UI shows.
@@ -112,6 +116,7 @@ Collectors talk to Kubernetes but make no decisions. Detectors make decisions bu
 
 ### 2. Redact — protect secrets
 Passwords, tokens, API keys and connection strings are masked **before** evidence moves on. Nothing downstream — including the AI — ever sees them.
+Every message is masked once more in `LiteLLMClient.complete`, the single place a model is called, whatever built it.
 
 ### 3. Detectors — recognize known failures
 Each detector is a small rule: *look at the evidence bundle, return findings*. No network calls, so each one is easy to test with sample data.
@@ -125,6 +130,15 @@ Each detector is a small rule: *look at the evidence bundle, return findings*. N
 | Probes | readiness/liveness failing | which probe, how often |
 | Rollout | deployment stuck | links to the new pods that are failing |
 | Selector | service has no endpoints | finds pods with *almost* matching labels (likely typo) |
+| Storage | claim never binds, volume cannot be mounted | missing StorageClass, no default class, missing ConfigMap/Secret/claim |
+| Admission | pods the API server refuses (no pod exists) | the controller's `FailedCreate` event: quota, LimitRange, missing ServiceAccount, webhook, Pod Security |
+| RBAC | app answered with Forbidden | the log line: which ServiceAccount, verb and resource |
+| Jobs | Job failed or hit its deadline, CronJob not starting | the Job's log line or failure reason, the CronJob's events |
+| Autoscaler | HPA cannot scale | missing target, no metrics, at its maximum |
+| Ingress, certificates | route to a missing Service, cert-manager certificate expiring | Services in the namespace, the Certificate's status |
+| Evictions, cluster DNS | pods evicted by a node, CoreDNS not ready | the eviction message, the CoreDNS Deployment |
+
+What each one offers as a fix is listed in [user/reference-detectors.md](user/reference-detectors.md).
 
 A finding looks like: *"Pod payment-7f9 is CrashLoopBackOff (12 restarts). Likely cause: DATABASE_URL missing. Evidence: BackOff event, log line 41."*
 
@@ -132,6 +146,10 @@ A finding looks like: *"Pod payment-7f9 is CrashLoopBackOff (12 restarts). Likel
 explained into a finding with unknown cause. Unknown causes go to the AI agent (or are reported
 as unexplained without an LLM). An unhealthy pod is never dropped, so KubeiQ never reports
 "healthy" while something is broken. A guard test enforces this.
+
+**The gate:** `examples/broken-workloads` holds 18 broken workloads and `expected.yaml`, the root
+cause and fix command each must get with no model. `backend/tests/e2e/test_examples.py` applies
+them to a kind cluster, checks every diagnosis, runs the fixes and waits for recovery. CI runs it.
 
 ### 4. Correlate — one problem, not twenty alerts
 - **Group:** 5 crashing replicas of one Deployment → 1 incident.
@@ -142,6 +160,24 @@ as unexplained without an LLM). An unhealthy pod is never dropped, so KubeiQ nev
 - **Unclear cause** (unknown error in logs, several competing signals): the AI gets *only that incident* plus read-only tools (`get_logs`, `get_events`, `describe_node`, ...) to investigate further.
 
 This keeps AI cost low and answers focused, even on clusters with thousands of pods.
+
+## Health, Watch and alerts
+
+The same collect, detect and correlate steps run outside an investigation:
+
+- **Health** (`health/`): one verdict per workload, *failing* (a critical incident) or *degraded*
+  (a warning), kept apart from the connection state (Connected, Unreachable, No access). The
+  status bar, Overview, Cluster Map and alerts all read it, so the counts agree.
+- **Watch** (`watch/`): a loop scans every cluster in a project on a schedule (5 minutes by
+  default) with rules only, and keeps the result as incidents (`watch_incidents`): first seen,
+  last seen, resolved, and how often the same problem came back within 7 days. A model looks at a
+  new unexplained incident only when an admin opts in, and within the daily token budget
+  (`agent/budget.py`, checked and recorded in `LiteLLMClient.complete`).
+- **Alerts** (`notifications/`): once a minute the engine takes Watch's open incidents (the
+  "workload keeps failing" rule, with root cause and fix command) plus one look per cluster for
+  its connection, NotReady nodes and chosen warning events. It sends an alert when it starts,
+  again after the cooldown, and when it is resolved. Its state is persisted (`alert_states`), so
+  a restart neither repeats nor loses alerts.
 
 ## Confidence
 
@@ -154,7 +190,14 @@ one input, never the only one.
 - Read-only Kubernetes permissions; Secret values never fetched.
 - Redaction of tokens, passwords, keys, connection strings before LLM calls.
 - LLM provider is user-controlled (can be fully local via Ollama).
-- Mutating actions (future) require approval and are audited.
+- Cluster changes exist only in Cluster Manager and are off by default: an admin switch, admins
+  and project editors only, a confirmation in the UI, and an audit record for every attempt,
+  refused ones included (ADR 0009).
+- Uploaded kubeconfigs cannot run programs: `exec`, `auth-provider` and file references are
+  refused on upload and removed before a stored file is used.
+- Notification webhooks cannot reach loopback, link-local or (unless allowed) private addresses.
+
+The user-facing summary is in [`SECURITY.md`](../SECURITY.md).
 
 ## Scaling path
 

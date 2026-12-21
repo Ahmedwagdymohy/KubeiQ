@@ -4,6 +4,25 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+### Upgrading from 0.3.0
+
+Nothing has to be done before the upgrade; database migrations run when the API starts. After
+it, check these (details in `docs/user/backup-and-upgrade.md`):
+
+- **Uploaded kubeconfigs can no longer run programs.** A kubeconfig that logs in through `exec`
+  or an `auth-provider`, or that points to files, is refused on upload, and those fields are
+  removed from stored files when they are used. A cluster saved that way in 0.3.0 loses its
+  login: connect it again with the connect command.
+- **Watch is on.** KubeiQ scans every cluster in a project every 5 minutes, with rules only. It
+  calls no model unless you turn that on. `KUBEIQ_WATCH=false` turns it off.
+- **Notifications are new**; nothing is sent until you add a channel. Channels cannot reach
+  private network addresses unless `KUBEIQ_ALLOW_PRIVATE_WEBHOOKS=true`.
+- **Re-apply the read-only role** (`deploy/rbac/kubeiq-readonly.yaml`, or run the connect
+  command again) to give KubeiQ the read rules added since 0.3.0. Old connections keep working
+  without it; the features that need the new rules stay empty. Where cluster changes are on,
+  re-apply `deploy/rbac/kubeiq-changes.yaml` as well.
+- Set a **daily token budget** if you use a paid model (Settings, AI Model).
+
 ### Added
 
 - **Watch.** KubeiQ scans every cluster on a schedule (every 5 minutes; Settings, Notifications)
