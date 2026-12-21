@@ -138,7 +138,7 @@ async def add_kubeconfig(
     body: KubeconfigIn, session: SessionDep, admin: AdminUser
 ) -> KubeconfigOut:
     try:
-        kubeconfigs.inspect(body.content)
+        kubeconfigs.inspect(body.content, strict=True)
     except kubeconfigs.InvalidKubeconfigError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     try:
