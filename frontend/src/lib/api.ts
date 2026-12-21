@@ -56,6 +56,18 @@ export type Severity = "critical" | "warning" | "info";
 
 export type AgentStep = { tool: string; arguments: Record<string, unknown>; ok: boolean };
 
+/** One piece of proof under a root cause: a log line, an event, a status or a field. */
+export type EvidenceItem = {
+  kind: "log" | "event" | "status" | "spec";
+  ref: string; // the object to open, e.g. "Pod/shop/web-abc"
+  title: string;
+  text: string;
+  container: string | null;
+  line: number | null;
+  previous: boolean;
+  count: number | null;
+};
+
 export type Diagnosis = {
   incident_id: string;
   title: string;
@@ -70,6 +82,7 @@ export type Diagnosis = {
   confidence: number;
   confidence_reasons: string[];
   evidence: string[];
+  proof?: EvidenceItem[]; // missing on reports saved before it existed
   affected: string[];
   related: string[];
   source: "rules" | "ai";
@@ -211,6 +224,8 @@ export type AISettings = {
   api_key_hint: string | null;
   max_incidents: number;
   max_steps: number;
+  daily_tokens: number; // model tokens per day (UTC); 0 = no cap
+  tokens_today: number;
   active_source: "settings" | "environment" | "none";
   active_model: string | null;
 };
@@ -225,7 +240,30 @@ export type AISettingsInput = {
   api_key?: string;
   max_incidents: number;
   max_steps: number;
+  daily_tokens: number;
 };
+
+/** A problem Watch found and follows: open while scans keep seeing it, then resolved. */
+export type WatchIncident = {
+  id: string;
+  cluster_id: string;
+  namespace: string | null;
+  workload: string; // "Deployment/shop/payment"
+  type: string;
+  severity: Severity;
+  title: string;
+  root_cause: string;
+  command: string | null;
+  source: "rules" | "ai";
+  status: "open" | "resolved";
+  first_seen: string;
+  last_seen: string;
+  resolved_at: string | null;
+  recurrence: number; // times in the last 7 days, this one included
+};
+
+export type WatchSettings = { enabled: boolean; interval_minutes: number; use_model: boolean };
+export type WatchStatus = WatchSettings & { last_scan: string | null; model_available: boolean };
 
 export type TestResult = { ok: boolean; model: string | null; message: string; latency_ms: number | null };
 
@@ -633,6 +671,10 @@ export const api = {
   /** Admins: every connected cluster, also those not in a project yet. */
   allClusters: () => request<Cluster[]>("/api/v1/clusters?all=true"),
   plan: () => request<Plan>("/api/v1/plan"),
+  /** Open incidents and the ones resolved in the last `hours`, within the caller's access. */
+  incidents: (hours = 24) => request<WatchIncident[]>(`/api/v1/incidents?hours=${hours}`),
+  watch: () => request<WatchStatus>("/api/v1/watch"),
+  saveWatch: (body: WatchSettings) => request<WatchStatus>("/api/v1/watch", json("PUT", body)),
   clusterSummary: (clusterId: string) =>
     request<ClusterSummary>(`/api/v1/clusters/${encodeCluster(clusterId)}/summary`),
   usage: (clusterId: string, hours = 24) =>

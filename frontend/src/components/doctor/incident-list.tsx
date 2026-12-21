@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { Evidence } from "@/components/doctor/evidence";
 import { managerHref, mapHref, parseRef } from "@/components/doctor/resource-links";
 import { ChevronIcon, SparkleIcon } from "@/components/icons";
 import { Dot, hasPlaceholder, RichText, Terminal } from "@/components/ui";
@@ -160,6 +161,8 @@ function IncidentRow({
               <RichText text={diagnosis.explanation} />
             </p>
           </Block>
+
+          <Evidence diagnosis={diagnosis} clusterId={clusterId} />
 
           {diagnosis.prevention && (
             <Block title="Prevent It Next Time">

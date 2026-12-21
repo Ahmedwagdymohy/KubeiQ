@@ -51,10 +51,11 @@ export function managerHref(cluster: string, ref: string): string | null {
   return `/manager?${q.toString()}`;
 }
 
-/** Cluster Map link for the namespace the object lives in (the whole cluster for nodes). */
+/** Cluster Map link that opens the object's namespace with the object selected. */
 export function mapHref(cluster: string, ref: string): string {
   const { namespace } = parseRef(ref);
   const q = new URLSearchParams({ cluster });
   if (namespace) q.set("namespace", namespace);
+  q.set("select", ref);
   return `/map?${q.toString()}`;
 }

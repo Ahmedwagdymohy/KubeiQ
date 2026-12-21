@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { headline, tone } from "@/components/doctor/history-list";
-import { RefreshIcon } from "@/components/icons";
+import { CheckIcon, RefreshIcon } from "@/components/icons";
 import { ClusterCards, SIZES, type CardSize, type CardSort } from "@/components/overview/cluster-cards";
 import { type ClusterHealth, useFleet } from "@/components/overview/use-fleet";
 import { primaryButton, secondaryButton } from "@/components/settings/fields";
@@ -15,6 +15,7 @@ import { useClusterName } from "@/hooks/use-cluster-name";
 import { useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
 import { api } from "@/lib/api";
+import { exactTime } from "@/lib/time";
 import { brokenObject, investigateHref, managerHref, type Workload, type WorkloadStatus } from "@/lib/fleet";
 
 const STATUS: Record<WorkloadStatus, { label: string; bar: string; text: string }> = {
@@ -120,7 +121,10 @@ export function Overview() {
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <NeedsAttention problems={problems} checked={checked} unchecked={unchecked} onRetry={fleet.refetch} />
-        <RecentInvestigations />
+        <div className="flex min-w-0 flex-col gap-4">
+          <ResolvedRecently />
+          <RecentInvestigations />
+        </div>
       </div>
     </div>
   );
@@ -639,6 +643,11 @@ function NeedsAttention({
 }) {
   const [all, setAll] = useState(false);
   const nameOf = useClusterName();
+  // What Watch knows about each problem: since when, and whether it keeps coming back.
+  const incidents = useIncidents();
+  const history = new Map(
+    (incidents.data ?? []).filter((i) => i.status === "open").map((i) => [`${i.cluster_id}|${i.workload}`, i]),
+  );
   const several = new Set(problems.map((p) => p.cluster)).size > 1;
   const shown = all ? problems : problems.slice(0, ATTENTION_ROWS);
   return (
@@ -694,6 +703,7 @@ function NeedsAttention({
           const broken = brokenObject(w);
           // The workload runs; something it depends on is what is broken.
           const indirect = Boolean(w.broken) && (broken.kind !== w.kind || broken.name !== w.name);
+          const incident = history.get(`${cluster}|${w.ref}`);
           return (
             <li
               key={`${cluster}|${w.ref}|${w.broken ?? ""}`}
@@ -713,6 +723,14 @@ function NeedsAttention({
                   {w.reason || w.problem || "Not ready"}
                   {indirect && ` · affects ${w.kind} ${w.name}`}
                 </span>
+                {incident && (
+                  <span className="text-[13px] text-subtle">
+                    Since <time dateTime={incident.first_seen} title={exactTime(incident.first_seen)}>{sinceText(incident.first_seen)}</time>
+                    {incident.recurrence > 1 && (
+                      <span className="text-warning"> · {timesText(incident.recurrence)}</span>
+                    )}
+                  </span>
+                )}
               </div>
               <Link
                 href={managerHref(cluster, broken)}
@@ -723,6 +741,74 @@ function NeedsAttention({
               <Link href={investigateHref(cluster, w)} className={`${secondaryButton} shrink-0`}>
                 Investigate
               </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>
+  );
+}
+
+/** Open incidents and those resolved in the last day; shared by the panels on this page. */
+function useIncidents() {
+  return useQuery({ queryKey: ["incidents", 24], queryFn: () => api.incidents(24), refetchInterval: 60_000 });
+}
+
+/** "09:14" today, "19 Dec 09:14" before that. */
+function sinceText(value: string) {
+  const at = new Date(value);
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (at.toDateString() === new Date().toDateString()) return time;
+  return `${at.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
+}
+
+function timesText(count: number) {
+  const word = ["", "", "second", "third", "fourth", "fifth"][count] ?? `${count}th`;
+  return `${word} time in 7 days`;
+}
+
+function lasted(from: string, to: string) {
+  const minutes = Math.max(1, Math.round((new Date(to).getTime() - new Date(from).getTime()) / 60_000));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} h ${minutes % 60} min` : `${Math.floor(hours / 24)} days`;
+}
+
+/** What Watch saw end in the last day: the proof that a fix worked, and what to keep an eye on. */
+function ResolvedRecently() {
+  const incidents = useIncidents();
+  const nameOf = useClusterName();
+  const resolved = (incidents.data ?? [])
+    .filter((i) => i.status === "resolved" && i.resolved_at)
+    .sort((a, b) => (b.resolved_at ?? "").localeCompare(a.resolved_at ?? ""))
+    .slice(0, 5);
+  if (resolved.length === 0) return null; // nothing to say; the panel would only add noise
+  return (
+    <Panel title="Resolved Recently" meta="last 24 hours">
+      <ul className="flex flex-col border-t border-border">
+        {resolved.map((i) => {
+          const [kind, , name] = i.workload.split("/");
+          return (
+            <li key={i.id} className="flex min-h-[60px] items-start gap-3 border-t border-border/70 px-4 py-2.5 first:border-t-0">
+              <span className="pt-1 text-accent">
+                <CheckIcon width={14} height={14} aria-label="Resolved" />
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                  <span className="truncate font-medium">{name ?? i.workload}</span>
+                  <span className="truncate font-mono text-xs text-subtle">
+                    {kind}
+                    {i.namespace ? `/${i.namespace}` : ""}
+                  </span>
+                </span>
+                <span className="line-clamp-2 text-sm text-muted" title={i.root_cause}>
+                  {i.root_cause}
+                </span>
+                <span className="text-[13px] text-subtle">
+                  {nameOf(i.cluster_id)} · lasted {lasted(i.first_seen, i.resolved_at ?? i.last_seen)} · resolved{" "}
+                  <TimeAgo value={i.resolved_at} />
+                </span>
+              </div>
             </li>
           );
         })}

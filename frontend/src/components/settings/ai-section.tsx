@@ -72,6 +72,7 @@ function AIForm({ saved, providers }: { saved: AISettings; providers: Provider[]
     api_version: saved.api_version ?? "",
     max_incidents: saved.max_incidents,
     max_steps: saved.max_steps,
+    daily_tokens: saved.daily_tokens ?? 0,
   });
   // undefined: keep the saved key; "": remove it; text: replace it.
   const [key, setKey] = useState<string | undefined>(undefined);
@@ -209,6 +210,19 @@ function AIForm({ saved, providers }: { saved: AISettings; providers: Provider[]
               max={20}
               value={form.max_steps}
               onChange={(e) => set("max_steps", Number(e.target.value))}
+            />
+          </Field>
+          <Field
+            label="Daily token budget"
+            hint={`${(saved.tokens_today ?? 0).toLocaleString()} used today (UTC). 0 means no limit. When it is reached, KubeiQ diagnoses without a model until tomorrow`}
+          >
+            <input
+              className={input}
+              type="number"
+              min={0}
+              step={10000}
+              value={form.daily_tokens}
+              onChange={(e) => set("daily_tokens", Math.max(0, Number(e.target.value)))}
             />
           </Field>
         </div>

@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { useConfirm } from "@/components/dialog";
 import { Choice, control, dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Section, Switch, textAction } from "@/components/settings/fields";
+import { WatchCard } from "@/components/settings/watch-card";
 import { useToast } from "@/components/toast";
 import { api, type AlertRules, type Channel, type ChannelType } from "@/lib/api";
 
@@ -73,6 +74,7 @@ export function NotificationsSection() {
       description="Alerts in Slack, Teams, Discord, Telegram, email or your own webhook when a cluster needs attention. Each alert is sent once, again after the cooldown if it is still on, and when it is resolved"
     >
       <div className="flex flex-col gap-8">
+        <WatchCard />
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-medium">Channels</h2>
