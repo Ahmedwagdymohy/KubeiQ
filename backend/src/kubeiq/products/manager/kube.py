@@ -15,9 +15,13 @@ TABLE = "application/json;as=Table;v=v1;g=meta.k8s.io,application/json"
 METADATA_ONLY = "application/json;as=PartialObjectMetadata;v=v1;g=meta.k8s.io,application/json"
 METADATA_LIST = "application/json;as=PartialObjectMetadataList;v=v1;g=meta.k8s.io,application/json"
 
-_GROUP = re.compile(r"^[a-z0-9.-]*$")
+# Every value becomes one path segment, so none may be ".", ".." or hold a separator: the HTTP
+# client collapses dot segments, which would move a request out of its namespace.
+_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+_GROUP = re.compile(rf"^(?:{_LABEL}(?:\.{_LABEL})*)?$")
 _VERSION = re.compile(r"^v[0-9]+[a-z0-9]*$")
-_RESOURCE = re.compile(r"^[a-z0-9.-]+$")
+_RESOURCE = re.compile(rf"^{_LABEL}$")
+_NAMESPACE = re.compile(rf"^{_LABEL}$")
 _NAME = re.compile(r"^[A-Za-z0-9._:@-]+$")
 
 
@@ -26,7 +30,7 @@ class InvalidPathError(ValueError):
 
 
 def _check(pattern: re.Pattern[str], value: str, what: str) -> str:
-    if not pattern.fullmatch(value):
+    if not pattern.fullmatch(value) or not value.strip(".") and value or len(value) > 253:
         raise InvalidPathError(f"Invalid {what}: {value!r}")
     return value
 
@@ -39,7 +43,7 @@ def resource_path(
     _check(_RESOURCE, resource, "resource")
     path = f"/api/{version}" if not group else f"/apis/{group}/{version}"
     if namespace:
-        path += f"/namespaces/{quote(_check(_NAME, namespace, 'namespace'))}"
+        path += f"/namespaces/{quote(_check(_NAMESPACE, namespace, 'namespace'))}"
     path += f"/{resource}"
     if name:
         path += f"/{quote(_check(_NAME, name, 'name'))}"

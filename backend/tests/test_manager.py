@@ -72,6 +72,48 @@ def test_paths_are_validated() -> None:
         resource_path("", "v1", "pods", "shop", "../x")
 
 
+@pytest.mark.parametrize("segment", [".", "..", "...", "%2e%2e", "a/b", "", "x" * 254])
+def test_dot_segments_never_reach_the_cluster(segment: str) -> None:
+    """The HTTP client collapses "..", so one would leave the namespace a user is limited to."""
+    if segment:  # an empty resource is invalid; an empty namespace or name means "none"
+        for args in [("", "v1", "pods", segment), ("", "v1", "pods", "shop", segment)]:
+            with pytest.raises(InvalidPathError):
+                resource_path(*args)
+    with pytest.raises(InvalidPathError):
+        resource_path("", "v1", segment, "shop")
+    with pytest.raises(InvalidPathError):
+        resource_path(segment or "..", "v1", "pods", "shop")
+
+
+def test_a_limited_user_cannot_list_or_delete_outside_the_namespace(client: TestClient) -> None:
+    client.post("/api/v1/settings/kubeconfigs", json={"name": "staging", "content": KUBECONFIG})
+    scope = {"cluster_id": "upload:staging/staging"}
+    listed = client.get(
+        "/api/v1/manager/list",
+        params={**scope, "version": "v1", "resource": "..", "namespace": "shop"},
+    )
+    assert listed.status_code == 422
+    one = client.get(
+        "/api/v1/manager/object",
+        params={**scope, "version": "v1", "resource": "pods", "namespace": "shop", "name": ".."},
+    )
+    assert one.status_code == 422
+    client.put("/api/v1/settings/changes", json={"enabled": True})
+    deleted = client.post(
+        "/api/v1/manager/actions",
+        json={
+            **scope,
+            "action": "delete",
+            "version": "v1",
+            "resource": "..",
+            "namespace": "shop",
+            "name": "..",
+        },
+    )
+    assert deleted.status_code == 422
+    assert "Invalid" in deleted.json()["detail"]
+
+
 def test_actions_only_apply_to_fitting_kinds() -> None:
     base = {"cluster_id": "c", "version": "v1", "name": "x", "namespace": "shop"}
     with pytest.raises(actions.UnsupportedActionError):

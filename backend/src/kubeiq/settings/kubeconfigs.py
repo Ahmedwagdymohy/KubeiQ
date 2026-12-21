@@ -15,9 +15,7 @@ class InvalidKubeconfigError(ValueError):
     pass
 
 
-def inspect(
-    content: str, *, strict: bool = False
-) -> tuple[dict[str, Any], list[str], list[str]]:
+def inspect(content: str, *, strict: bool = False) -> tuple[dict[str, Any], list[str], list[str]]:
     """Return (config, context names, warnings). Raises InvalidKubeconfigError.
 
     ``strict`` is for files arriving from outside (upload, connect): login plugins and file
