@@ -1,8 +1,8 @@
 """Database access for investigations."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -111,11 +111,43 @@ async def mark_failed(session: AsyncSession, investigation: Investigation, error
     await session.commit()
 
 
+RESUME_WITHIN = timedelta(minutes=15)
+
+
+async def requeue_interrupted(session: AsyncSession) -> list[Investigation]:
+    """Investigations a restart cut short start again, so a deploy does not lose what someone
+    just asked for. Only recent ones: an old one is no longer waited for, and a scan that
+    takes the server down must not do so forever. The caller starts the returned ones."""
+    recent = datetime.now(UTC) - RESUME_WITHIN
+    rows = list(
+        (
+            await session.scalars(
+                select(Investigation).where(
+                    Investigation.status.in_(
+                        [InvestigationStatus.QUEUED, InvestigationStatus.RUNNING]
+                    ),
+                    Investigation.created_at >= recent,
+                )
+            )
+        ).all()
+    )
+    for row in rows:
+        await session.execute(
+            delete(InvestigationEvent).where(InvestigationEvent.investigation_id == row.id)
+        )
+        row.status, row.started_at = InvestigationStatus.QUEUED, None
+    await session.commit()
+    return rows
+
+
 async def fail_interrupted(session: AsyncSession) -> int:
-    """Investigations left running by a previous process can never finish; mark them failed."""
+    """Older investigations left running by a previous process; mark them failed."""
     result = await session.execute(
         update(Investigation)
-        .where(Investigation.status.in_([InvestigationStatus.QUEUED, InvestigationStatus.RUNNING]))
+        .where(
+            Investigation.status.in_([InvestigationStatus.QUEUED, InvestigationStatus.RUNNING]),
+            Investigation.created_at < datetime.now(UTC) - RESUME_WITHIN,
+        )
         .values(
             status=InvestigationStatus.FAILED,
             finished_at=datetime.now(UTC),

@@ -6,6 +6,29 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ### Added
 
+- **Watch.** KubeiQ scans every cluster on a schedule (every 5 minutes; Settings, Notifications)
+  and keeps a history of what broke, why, since when and how often it came back. Overview shows
+  how long each workload has been failing and what was resolved in the last day. Alerts for
+  failing workloads are built from these incidents, so the message carries the root cause and
+  the fix command. Watch runs without a model; using the model for unexplained incidents is an
+  opt-in. `KUBEIQ_WATCH=false` turns the loop off.
+- **Detector Pack 2.** With no model, Cluster Doctor now also explains pods that are never
+  created (ResourceQuota, LimitRange, a missing ServiceAccount, an admission webhook that is
+  down or says no, Pod Security), volume claims that stay Pending and volumes that fail to
+  mount, RBAC "forbidden" errors in a crashing app (with the Role and RoleBinding to create),
+  Ingresses that route to a missing Service, autoscalers with a missing target, no metrics or
+  stuck at their maximum, evictions, DNS failures, Jobs past their deadline, CronJobs that
+  cannot start and cert-manager certificates that are not ready or about to expire.
+- **Show Evidence.** Every root cause lists the exact events, log lines and object fields it
+  rests on, each linked to the object in Cluster Manager.
+- **The gate covers 18 broken workloads** (`examples/broken-workloads`): each must get the right
+  root cause and a fix command that works, with no model, on a kind cluster. The results are
+  published as the Scorecard on the website.
+- **Daily token budget** for the model (Settings, AI Model, or `KUBEIQ_LLM_DAILY_TOKENS`). When
+  it is reached KubeiQ keeps diagnosing without the model until the next day. Each investigation
+  records the tokens it used.
+- Investigations that were running when the server restarted start again instead of failing.
+
 - **One health verdict everywhere.** The status bar, Overview, the Cluster Map and alerts count
   failing and degraded workloads the same way, from the detectors Cluster Doctor uses. The
   status bar shows the connection and the workload health as two separate facts; a reachable

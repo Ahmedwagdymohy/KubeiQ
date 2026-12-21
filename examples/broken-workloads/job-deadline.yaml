@@ -1,0 +1,16 @@
+# The Job is stopped before it finishes: the work takes 45 seconds and the deadline is 20.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nightly-export
+  namespace: kubeiq-demo
+spec:
+  activeDeadlineSeconds: 20
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: export
+          image: busybox:1.36
+          command: ["sh", "-c", "echo exporting orders; sleep 45; echo export finished"]

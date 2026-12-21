@@ -3,17 +3,10 @@
 from collections.abc import Callable
 from typing import Any
 
-from kubernetes.client import (
-    ApiClient,
-    AppsV1Api,
-    AutoscalingV1Api,
-    BatchV1Api,
-    CoreV1Api,
-    NetworkingV1Api,
-)
+from kubernetes.client import ApiClient
 
+from kubeiq.collectors import listing
 from kubeiq.collectors.models import Gap, Scope
-from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.products.map.models import Resource
 
 # ConfigMaps every namespace gets; they only add noise to the map.
@@ -142,63 +135,24 @@ def hpa(h: Any) -> Resource:
 
 def collect(api: ApiClient, scope: Scope) -> tuple[list[Resource], list[str], list[Gap]]:
     """Returns (resources, configmap names, gaps). A failing kind becomes a gap."""
-    apps, batch, core = AppsV1Api(api), BatchV1Api(api), CoreV1Api(api)
-    networking, autoscaling = NetworkingV1Api(api), AutoscalingV1Api(api)
-    kw: dict[str, Any] = {"_request_timeout": REQUEST_TIMEOUT}
-    resources: list[Resource] = []
-    configmaps: list[str] = []
-    gaps: list[Gap] = []
-
-    def fetch(name: str, namespaced: Any, all_namespaces: Any) -> list[Any]:
-        try:
-            result = namespaced(scope.namespace, **kw) if scope.namespace else all_namespaces(**kw)
-        except Exception as exc:  # RBAC or API not served; the map still renders
-            gaps.append(Gap(collector=name, error=str(exc).splitlines()[0][:200]))
-            return []
-        return list(result.items)
-
-    kinds: list[tuple[str, Any, Any, Callable[[Any], Resource | None]]] = [
-        (
-            "replicasets",
-            apps.list_namespaced_replica_set,
-            apps.list_replica_set_for_all_namespaces,
-            replica_set,
-        ),
-        ("jobs", batch.list_namespaced_job, batch.list_job_for_all_namespaces, job),
-        (
-            "cronjobs",
-            batch.list_namespaced_cron_job,
-            batch.list_cron_job_for_all_namespaces,
-            cron_job,
-        ),
-        (
-            "persistentvolumeclaims",
-            core.list_namespaced_persistent_volume_claim,
-            core.list_persistent_volume_claim_for_all_namespaces,
-            pvc,
-        ),
-        (
-            "ingresses",
-            networking.list_namespaced_ingress,
-            networking.list_ingress_for_all_namespaces,
-            ingress,
-        ),
-        (
-            "horizontalpodautoscalers",
-            autoscaling.list_namespaced_horizontal_pod_autoscaler,
-            autoscaling.list_horizontal_pod_autoscaler_for_all_namespaces,
-            hpa,
-        ),
+    convert: dict[str, Callable[[Any], Resource | None]] = {
+        "replicasets": replica_set,
+        "jobs": job,
+        "cronjobs": cron_job,
+        "persistentvolumeclaims": pvc,
+        "ingresses": ingress,
+        "horizontalpodautoscalers": hpa,
+    }
+    found, gaps = listing.list_kinds(api, scope, [*convert, "configmaps"])
+    resources = [
+        resource
+        for name, to_resource in convert.items()
+        for item in found[name]
+        if (resource := to_resource(item))
     ]
-    for name, namespaced, all_namespaces, convert in kinds:
-        for item in fetch(name, namespaced, all_namespaces):
-            resource = convert(item)
-            if resource:
-                resources.append(resource)
-
-    for cm in fetch(
-        "configmaps", core.list_namespaced_config_map, core.list_config_map_for_all_namespaces
-    ):
-        if cm.metadata.name not in _SYSTEM_CONFIGMAPS:
-            configmaps.append(f"{cm.metadata.namespace}/{cm.metadata.name}")
+    configmaps = [
+        f"{cm.metadata.namespace}/{cm.metadata.name}"
+        for cm in found["configmaps"]
+        if cm.metadata.name not in _SYSTEM_CONFIGMAPS
+    ]
     return resources, configmaps, gaps

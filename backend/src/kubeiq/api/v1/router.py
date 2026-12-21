@@ -19,6 +19,7 @@ from kubeiq.api.v1 import (
     projects,
     settings,
     users,
+    watch,
 )
 from kubeiq.auth.deps import current_principal
 from kubeiq.products.insights import api as insights_api
@@ -45,6 +46,7 @@ protected.include_router(investigations.router)
 protected.include_router(settings.router)
 protected.include_router(users.router)
 protected.include_router(projects.router)
+protected.include_router(watch.router)
 protected.include_router(map_api.router)
 protected.include_router(manager_api.router)
 protected.include_router(insights_api.router)

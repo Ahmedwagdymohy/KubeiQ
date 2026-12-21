@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq import __version__
+from kubeiq.agent import budget
 from kubeiq.auth import google, membership
 from kubeiq.auth import repository as audit
 from kubeiq.auth import repository as auth_repository
@@ -95,7 +96,8 @@ async def providers() -> list[Provider]:
 
 @router.get("/ai", response_model=AISettingsOut)
 async def get_ai(session: SessionDep, base: SettingsDep) -> AISettingsOut:
-    return service.to_view(await service.load_ai(session, base), base)
+    used = await budget.used_today(session)
+    return service.to_view(await service.load_ai(session, base), base, used)
 
 
 @router.put("/ai", response_model=AISettingsOut)
@@ -108,7 +110,7 @@ async def put_ai(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     await repository.put_value(session, repository.AI_KEY, merged)
     await audit.record(session, admin.username, "settings.ai", detail=merged.get("model") or None)
-    return service.to_view(merged, base)
+    return service.to_view(merged, base, await budget.used_today(session))
 
 
 @router.post("/ai/test", response_model=TestResult)

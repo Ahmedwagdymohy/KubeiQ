@@ -22,6 +22,7 @@ from kubeiq.security.redaction import redact, redact_env_value
 _TRANSIENT_WAITING = {"ContainerCreating", "PodInitializing"}
 STUCK_AFTER = timedelta(minutes=5)
 RECENT_RESTART = timedelta(hours=1)
+STEADY_AFTER = timedelta(seconds=60)
 
 
 def collect(api: ApiClient, scope: Scope) -> list[PodSnapshot]:
@@ -66,6 +67,18 @@ def to_snapshot(pod: Any, now: datetime) -> PodSnapshot:
     return snapshot
 
 
+def _outlived_last_run(c: ContainerSnapshot, now: datetime) -> bool:
+    """A container that crashed recently but has now stayed up far longer than the run that
+    crashed has recovered (a fix landed). Between two crashes of a loop it has not."""
+    if c.state != "running" or not c.ready or not c.started_at:
+        return False
+    if not (c.last_started_at and c.last_finished_at):
+        return False
+    crashed_after = c.last_finished_at - c.last_started_at
+    needed = max(STEADY_AFTER, min(crashed_after * 10, RECENT_RESTART))
+    return now - c.started_at >= needed
+
+
 def is_unhealthy(pod: PodSnapshot, now: datetime) -> bool:
     if pod.phase == "Succeeded":
         return False
@@ -84,7 +97,8 @@ def is_unhealthy(pod: PodSnapshot, now: datetime) -> bool:
         if c.state == "terminated" and not c.init and (c.exit_code or 0) != 0:
             return True
         if c.last_finished_at and now - c.last_finished_at < RECENT_RESTART:
-            return True
+            if not _outlived_last_run(c, now):
+                return True
         if pod.phase == "Running" and not c.init and not c.ready and age > STUCK_AFTER:
             return True
     return False
@@ -126,11 +140,13 @@ def _container(spec: Any, status: Any, init: bool) -> ContainerSnapshot:
         )
     elif state and state.running:
         snap.state = "running"
+        snap.started_at = state.running.started_at
 
     last = status.last_state and status.last_state.terminated
     if last:
         snap.last_reason, snap.last_exit_code = last.reason, last.exit_code
         snap.last_finished_at = last.finished_at
+        snap.last_started_at = last.started_at
     return snap
 
 

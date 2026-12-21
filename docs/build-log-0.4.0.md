@@ -97,3 +97,42 @@ Running notes for the `release/0.4.0` branch, newest at the bottom. The summary 
   workloads and cluster totals only); cluster switching moved to Alt+1..9, which can still
   collide with browser tab shortcuts on Linux.
 - CI: new `smoke` job (kind, API, app, Playwright). Not run in GitHub Actions (nothing pushed).
+
+## Phase 2: What Makes It Worth Choosing
+
+- Detector Pack 2: new collectors for claims, Jobs, CronJobs, autoscalers, Ingresses, admission
+  webhook configurations and cert-manager certificates (`collectors/listing.py`,
+  `collectors/extras.py`), all read quietly so a cluster that forbids one kind still scans. New
+  detectors: `admission`, `storage`, `autoscaling`, `ingress`, `evictions`, `dns`, `rbac`, and
+  Job deadline and CronJob rules in `jobs`. The read-only role gained two rules (admission
+  webhook configurations, cert-manager certificates).
+- Eight new examples, 18 in the gate. The gate taught three things the unit tests could not:
+  Kubernetes keeps events for an hour, so a detector that reads events must also check the
+  present state or it reports a fixed problem (`_settled`); a pod that restarted before the fix
+  counted as unhealthy long after it recovered (`_outlived_last_run`); and a "restart to retry"
+  step after raising a quota deadlocks the rollout, because the restart needs room for one more
+  pod. The retry step is now an annotation on the controller, which makes it try at once and
+  changes nothing else.
+- Gate result (run 5, kind, Kubernetes v1.37.0, no model): 37 passed. 18 of 18 root causes
+  found, 17 fixes run as shown and the workload recovered, 1 (`failed-job.yaml`) runs only by
+  design (the example cannot recover). `backend/tests/e2e/scorecard.py` writes the numbers to
+  `website/src/data/scorecard.json`; none is typed by hand.
+- Unit-tested only, no kind example: LimitRange, Pod Security, evictions, DNS failures,
+  CronJobs, failed mounts, autoscaler at maximum or without metrics, certificates. TLS expiry
+  is read from cert-manager only: Secret values are never read, so a certificate that
+  cert-manager does not manage is not checked.
+- Watch: `watch/` (scan loop, `watch_incidents`), `GET/PUT /api/v1/watch`,
+  `GET /api/v1/incidents`, migration `0014`. Alerts for failing workloads are built from open
+  incidents and go through the alert engine that already existed (cooldown, quiet hours,
+  routing). Known limits: only critical incidents alert; with Watch off there are no workload
+  alerts; one process only (no leader election, which is out of scope with multi-replica).
+- Model budget: every call goes through `LiteLLMClient.complete`, which checks the daily cap
+  and records usage (`model_usage`). No real model was called in this build: the budget and the
+  Watch opt-in are tested with fakes.
+- Evidence: `Diagnosis.proof` resolved from the evidence bundle, shown as Show Evidence.
+- Not built in Phase 2: incidents on an Ingress, autoscaler or claim alone do not count in the
+  workload health numbers (they appear in Cluster Doctor and Watch); the model column of the
+  Scorecard (needs a paid model run); the Demo Cluster (stretch).
+- Checks: backend 370 passed on SQLite and on Postgres 15; ruff, mypy clean; frontend `tsc`,
+  ESLint, `next build` pass; Playwright smoke test and the screenshot tour pass on the new code;
+  Evidence fold, token budget field and incident history checked by eye.

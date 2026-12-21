@@ -512,3 +512,41 @@ def test_an_init_container_that_finished_does_not_keep_its_pod_unhealthy() -> No
         ),
     )
     assert not is_unhealthy(to_snapshot(api_pod, now), now)
+
+
+def test_a_root_cause_comes_with_its_proof() -> None:
+    from kubeiq.agent.diagnosis import from_rules
+
+    crashing = pod(
+        containers=[container(state="waiting", reason="CrashLoopBackOff", restart_count=4)]
+    )
+    back_off = event(crashing.ref, "BackOff", "Back-off restarting failed container app")
+    logs = [
+        LogExcerpt(
+            ref=f"{crashing.ref}/app",
+            pod=crashing.ref,
+            container="app",
+            previous=True,
+            lines=["starting", "Error: environment variable DATABASE_URL is not set"],
+        )
+    ]
+    b = bundle(pods=[crashing], events=[back_off], logs=logs)
+    proof = from_rules(only_incident(b), b).proof
+    assert [(p.kind, p.ref) for p in proof] == [("log", crashing.ref), ("event", crashing.ref)]
+    line = proof[0]
+    assert line.text == "Error: environment variable DATABASE_URL is not set"
+    assert (line.container, line.line, line.previous) == ("app", 2, True)
+    assert proof[1].title == "Event BackOff"
+
+    # A cause that is a field on another object points at that object.
+    svc = ServiceSnapshot(
+        ref="Service/shop/checkout",
+        name="checkout",
+        namespace="shop",
+        type="ClusterIP",
+        selector={"app": "checkut"},
+    )
+    running = pod(name="checkout-7f9c-x", app="checkout", unhealthy=False)
+    b = bundle(pods=[running], services=[svc])
+    (item,) = from_rules(only_incident(b), b).proof
+    assert (item.kind, item.ref) == ("spec", "Service/shop/checkout")

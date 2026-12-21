@@ -11,8 +11,9 @@ from functools import lru_cache
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.agent import budget
 from kubeiq.agent.llm import get_llm
-from kubeiq.agent.service import diagnose
+from kubeiq.agent.service import NO_LLM_NOTE, diagnose
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
@@ -67,13 +68,16 @@ class InvestigationRunner:
             # Saved Settings (AI model, limits) apply from the next investigation on.
             settings = await effective_settings(session, self.settings)
             llm = get_llm(settings)
+            note = NO_LLM_NOTE
+            if llm is not None and await budget.exhausted(session, settings):
+                llm, note = None, budget.BUDGET_REACHED
             await repository.mark_running(session, investigation, llm.model if llm else None)
             try:
                 api = self.registry.api_client(investigation.cluster_id)
                 scope = Scope(
                     cluster_id=investigation.cluster_id, namespace=investigation.namespace
                 )
-                report = await diagnose(api, scope, settings, llm, progress)
+                report = await diagnose(api, scope, settings, llm, progress, no_llm_note=note)
             except asyncio.CancelledError:
                 await repository.mark_failed(session, investigation, "Cancelled during shutdown")
                 raise
@@ -92,6 +96,8 @@ class InvestigationRunner:
                 # Final event first, then status: anyone who sees a finished status
                 # is guaranteed to find the complete timeline.
                 await progress(ProgressEvent(step="done", status="completed", detail=detail))
+                usage = getattr(llm, "usage", None)
+                investigation.tokens = usage.tokens if usage else None
                 await repository.mark_completed(session, investigation, report)
                 if not report.healthy:
                     from kubeiq.notifications.engine import investigation_finished

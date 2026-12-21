@@ -18,6 +18,8 @@ class AISettingsIn(BaseModel):
     api_key: str | None = None
     max_incidents: int = Field(default=3, ge=0, le=20)
     max_steps: int = Field(default=6, ge=1, le=20)
+    # Model tokens per day (UTC) across investigations, chat and Watch. 0 = no cap.
+    daily_tokens: int = Field(default=0, ge=0, le=1_000_000_000)
 
 
 class AISettingsOut(BaseModel):
@@ -30,6 +32,8 @@ class AISettingsOut(BaseModel):
     api_key_hint: str | None  # last 4 characters
     max_incidents: int
     max_steps: int
+    daily_tokens: int = 0
+    tokens_today: int = 0
     # Where the model in use comes from, so users understand env vs saved settings.
     active_source: Literal["settings", "environment", "none"]
     active_model: str | None

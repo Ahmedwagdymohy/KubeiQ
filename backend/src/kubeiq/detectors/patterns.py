@@ -57,6 +57,15 @@ PATTERNS: list[LogPattern] = [
         Certainty.MEDIUM,
     ),
     LogPattern(
+        "forbidden",
+        re.compile(
+            r'is forbidden: User "(system:serviceaccount:[\w.-]+:[\w.-]+)" cannot \w+ resource'
+        ),
+        "The pod's service account ({0}) is not allowed to do what the app asks of the API",
+        "Grant the service account the access the app needs with a Role and RoleBinding",
+        Certainty.HIGH,
+    ),
+    LogPattern(
         "exec_format",
         re.compile(r"(?i)exec format error"),
         "Image architecture does not match the node (amd64 vs arm64)",

@@ -89,3 +89,64 @@ scenarios:
     command: '^kubectl get job db-migrate -n kubeiq-demo -o json \| jq .* \| kubectl replace --force -f -$'
     # The example always exits 3, so the re-run fails again: the command must work, the Job cannot.
     after_fix: runs
+
+  # Detector Pack 2.
+  - file: pvc-missing-storageclass.yaml
+    workload: Deployment/kubeiq-demo/search
+    type: VolumeClaimPending
+    root_cause: '^PersistentVolumeClaim search-data asks for StorageClass fast-ssd, which does not exist$'
+    # The class comes from the cluster (kind's default is "standard").
+    command: '^kubectl get pvc search-data -n kubeiq-demo -o json \| jq .*\.spec\.storageClassName = "\S+". \| kubectl replace --force -f -$'
+    after_fix: healthy
+
+  - file: quota-exceeded.yaml
+    workload: Deployment/kubeiq-demo/thumbnailer
+    type: QuotaExceeded
+    root_cause: '^ResourceQuota batch-pods allows pods=1 and 1 is in use; a new pod needs 1 more$'
+    command: '^kubectl patch resourcequota batch-pods -n kubeiq-demo --type merge -p .*"pods":"2"'
+    after_fix: healthy
+
+  - file: missing-serviceaccount.yaml
+    workload: Deployment/kubeiq-demo/notifier
+    type: ServiceAccountMissing
+    root_cause: '^ServiceAccount notifier does not exist in kubeiq-demo; the pods are set to run as it$'
+    command: '^kubectl create serviceaccount notifier -n kubeiq-demo$'
+    after_fix: healthy
+
+  - file: rbac-forbidden.yaml
+    workload: Deployment/kubeiq-demo/config-watcher
+    type: CrashLoopBackOff
+    root_cause: '^ServiceAccount config-watcher is not allowed to list configmaps in kubeiq-demo$'
+    command: '^kubectl create role config-watcher-configmaps-reader --verb=get,list,watch --resource=configmaps -n kubeiq-demo && kubectl create rolebinding config-watcher-configmaps-reader --role=config-watcher-configmaps-reader --serviceaccount=kubeiq-demo:config-watcher -n kubeiq-demo$'
+    after_fix: healthy
+
+  - file: webhook-unreachable.yaml
+    workload: Deployment/kubeiq-demo/gateway
+    type: WebhookUnreachable
+    root_cause: '^Admission webhook image-policy\.kubeiq-demo\.example\.com must approve every new pod, and its Service image-policy does not exist; the API server refuses the pods$'
+    command: '^kubectl patch validatingwebhookconfiguration kubeiq-demo-image-policy --type json -p .*"/webhooks/0/failurePolicy","value":"Ignore"'
+    after_fix: healthy
+
+  - file: ingress-missing-service.yaml
+    workload: Ingress/kubeiq-demo/storefront
+    type: IngressBackendMissing
+    root_cause: '^Ingress storefront routes to Service storefront-web, which does not exist \(the namespace has Service storefront\)$'
+    command: '^kubectl patch ingress storefront -n kubeiq-demo --type json -p .*"/spec/rules/0/http/paths/0/backend/service/name","value":"storefront"'
+    after_fix: healthy
+
+  - file: hpa-missing-target.yaml
+    workload: HorizontalPodAutoscaler/kubeiq-demo/recommendations
+    type: ScaleTargetMissing
+    root_cause: '^HorizontalPodAutoscaler recommendations targets Deployment recomendations, which does not exist \(the namespace has Deployment recommendations\)$'
+    command: '^kubectl patch hpa recommendations -n kubeiq-demo --type merge -p .*"scaleTargetRef":\{"name":"recommendations"\}'
+    # With the target found the autoscaler needs metrics, and a bare kind cluster has no
+    # metrics-server: KubeiQ then reports that instead, on the Deployment.
+    after_fix: healthy
+
+  - file: job-deadline.yaml
+    workload: Job/kubeiq-demo/nightly-export
+    type: JobDeadlineExceeded
+    root_cause: '^Job nightly-export ran longer than its activeDeadlineSeconds \(20s\) and was stopped$'
+    command: '^kubectl get job nightly-export -n kubeiq-demo -o json \| jq .*\.spec\.activeDeadlineSeconds = <deadline-seconds>. \| kubectl replace --force -f -$'
+    values: {'<deadline-seconds>': '120'}
+    after_fix: healthy

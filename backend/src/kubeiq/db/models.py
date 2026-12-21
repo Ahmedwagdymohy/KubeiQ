@@ -63,6 +63,7 @@ class Investigation(Base):
     severity: Mapped[str | None] = mapped_column(String(16))
     report: Mapped[dict[str, Any] | None]
     error: Mapped[str | None] = mapped_column(Text)
+    tokens: Mapped[int | None] = mapped_column(Integer)  # model tokens this run used
 
     events: Mapped[list["InvestigationEvent"]] = relationship(
         back_populates="investigation",
@@ -333,3 +334,45 @@ class AlertState(Base):
     alert: Mapped[dict[str, Any] | None]
     since: Mapped[datetime] = mapped_column(default=_now)
     last_sent: Mapped[datetime | None]
+
+
+class WatchIncident(Base):
+    """A problem Watch found and follows: open while scans keep seeing it, resolved when a scan
+    no longer does. One open incident per workload; when it comes back, a new row."""
+
+    __tablename__ = "watch_incidents"
+    __table_args__ = (
+        Index("ix_watch_incidents_open", "org_id", "status", "cluster_id"),
+        Index("ix_watch_incidents_seen", "org_id", "last_seen"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str | None] = mapped_column(String(255))
+    workload: Mapped[str] = mapped_column(String(512))  # ref, e.g. "Deployment/shop/payment"
+    type: Mapped[str] = mapped_column(String(64))  # e.g. "CrashLoopBackOff"
+    severity: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(String(512))
+    root_cause: Mapped[str] = mapped_column(Text)
+    command: Mapped[str | None] = mapped_column(Text)  # the first fix command
+    source: Mapped[str] = mapped_column(String(8), default="rules")  # "rules" or "ai"
+    status: Mapped[str] = mapped_column(String(16), default="open")  # "open" or "resolved"
+    first_seen: Mapped[datetime] = mapped_column(default=_now)
+    last_seen: Mapped[datetime] = mapped_column(default=_now)
+    resolved_at: Mapped[datetime | None]
+    # How many times this workload had this problem in the week before, plus this one.
+    recurrence: Mapped[int] = mapped_column(Integer, default=1)
+    diagnosis: Mapped[dict[str, Any] | None]
+
+
+class ModelUsage(Base):
+    """Model tokens used per day, for the daily cap and for showing what was spent."""
+
+    __tablename__ = "model_usage"
+
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # UTC date, "2026-12-21"
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)

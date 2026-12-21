@@ -62,6 +62,7 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     agent/          LLM agent: tools, prompts, structured output; chat.converse = the shared tool-calling chat loop,
                     scoped.py = assistant tools limited to the user's namespaces, log_analysis.py
     investigations/ orchestration, async jobs, progress events
+    watch/          Watch: scheduled scans, incident history (watch_incidents); alerts are built from it
     security/       redaction of secrets/PII before anything reaches an LLM
     notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine
     settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env
@@ -90,7 +91,7 @@ website/            Marketing site (live at kubeiq.pages.dev): landing, product 
 ee/                 Commercial features (separate license)
 deploy/             install.sh (the one-line installer), uninstall.sh (removes only what it set up), connect.sh (read-only cluster access; edit here, then
                     `make sync-connect`), Caddyfile, rbac/
-examples/           Intentionally broken workloads for testing diagnoses
+examples/           Intentionally broken workloads; expected.yaml is the gate (root cause + working fix, no model)
 docs/               Architecture, roadmap, ADRs, agent.md (planned in-cluster agent),
                     requirements/ (planned product work, one file per area)
 ```
@@ -151,6 +152,9 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 - **UI follows `docs/design.md`**: logo-cyan accent, dark + light themes, Manrope for all text
   (mono only for commands/resource refs), concise root causes, no internals shown to users.
   Use the Tailwind tokens (`bg-surface`, `text-muted`, `bg-accent`, ...), never hard-coded colors.
+- **Events are history.** Kubernetes keeps events for an hour. A detector that reads events must
+  also check the present state, or it reports a problem that is already fixed. A new detector gets
+  an example in `examples/broken-workloads` and a line in `expected.yaml` when kind can reproduce it.
 - **Fix commands must be complete.** Users copy them as-is. Build them with `detectors/commands.py`:
   fill values from evidence, named placeholders only for unknowable values, verify on the workload.
 - Products live in the app sidebar (the shell in `components/shell/app-shell.tsx`, mounted by

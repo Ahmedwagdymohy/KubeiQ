@@ -14,7 +14,7 @@ from kubernetes.client import ApiClient
 from loguru import logger
 
 from kubeiq.clusters.errors import describe_error
-from kubeiq.collectors import events, logs, nodes, pods, services, workloads
+from kubeiq.collectors import events, extras, logs, nodes, pods, services, workloads
 from kubeiq.collectors.models import EvidenceBundle, Gap, ProgressEvent, Scope
 
 ProgressCallback = Callable[[ProgressEvent], Awaitable[None]]
@@ -66,18 +66,33 @@ async def collect_evidence(
         await emit(name, "completed", _summary(name, items))
         return items
 
+    async def more() -> extras.Extras:
+        """Claims, Jobs, autoscalers, Ingresses and the like: quiet, and never fatal."""
+        try:
+            return await asyncio.to_thread(extras.collect, api, scope)
+        except Exception as exc:
+            error = describe_error(exc)
+            logger.warning("Collector resources failed for {}: {}", scope.cluster_id, error)
+            return extras.Extras(gaps=[Gap(collector="resources", error=error)])
+
     (
         bundle.pods,
         bundle.events,
         bundle.workloads,
         bundle.services,
         bundle.nodes,
+        extra,
     ) = await asyncio.gather(
         run("pods", pods.collect, api, scope),
         run("events", events.collect, api, scope),
         run("workloads", workloads.collect, api, scope),
         run("services", services.collect, api, scope),
         run("nodes", nodes.collect, api, scope),
+        more(),
     )
+    for field in extras.Extras.model_fields:
+        if field != "gaps":
+            setattr(bundle, field, getattr(extra, field))
+    bundle.gaps.extend(extra.gaps)
     bundle.logs = await run("logs", logs.collect, api, bundle.pods)
     return bundle

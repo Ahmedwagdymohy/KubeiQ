@@ -27,6 +27,7 @@ from kubeiq.settings.service import (
     sync_uploaded_clusters,
 )
 from kubeiq.usage.history import sample_forever
+from kubeiq.watch import engine as watch
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -40,11 +41,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         master_key()  # created and announced on first start
         async with get_sessionmaker()() as session:
             interrupted = await repository.fail_interrupted(session)
+            resumed = await repository.requeue_interrupted(session)
             await sync_uploaded_clusters(session)
             await sync_gke(session)
             await sync_token_clusters(session)
         if interrupted:
             logger.warning("Marked {} interrupted investigation(s) as failed", interrupted)
+        for investigation in resumed:
+            logger.info("Starting interrupted investigation {} again", investigation.id)
+            get_runner().start(investigation)
         tasks = [asyncio.create_task(refresh_gke_forever())]
         if settings.usage_sample_seconds > 0:
             tasks.append(
@@ -54,6 +59,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tasks.append(
                 asyncio.create_task(alerts.run_forever(get_registry(), settings.alert_seconds))
             )
+        if settings.watch:
+            tasks.append(asyncio.create_task(watch.run_forever(get_registry())))
         yield
         logger.info("KubeiQ shutting down")
         for task in tasks:

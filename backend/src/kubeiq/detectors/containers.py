@@ -4,7 +4,7 @@ import json
 import re
 
 from kubeiq.collectors.models import ContainerSnapshot, EvidenceBundle, PodSnapshot
-from kubeiq.detectors import applog
+from kubeiq.detectors import applog, rbac
 from kubeiq.detectors.commands import (
     image_repository,
     placeholder,
@@ -102,6 +102,8 @@ def _crashloop_finding(bundle: EvidenceBundle, pod: PodSnapshot, c: ContainerSna
             _refine_missing_env(finding, pod, c, best.value)
         if best.pattern.key == "dns_host" and best.value:
             refine_unresolved_host(finding, bundle, pod, c, best.value, excerpt.lines)
+        if best.pattern.key == "forbidden":
+            rbac.refine_forbidden(finding, best.line, pod.namespace)
         return finding
 
     if exit_code in _EXIT_CODES:

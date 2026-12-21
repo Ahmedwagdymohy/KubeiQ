@@ -31,7 +31,10 @@ async def diagnose(
     settings: Settings,
     llm: LLMClient | None,
     on_progress: ProgressCallback | None = None,
+    skip_ai: set[str] | None = None,
+    no_llm_note: str = NO_LLM_NOTE,
 ) -> DiagnosisReport:
+    """``skip_ai``: workloads the model has already looked at (Watch asks once per incident)."""
     started = time.monotonic()
 
     async def emit(
@@ -59,7 +62,9 @@ async def diagnose(
         if not incident.needs_ai:
             diagnoses[index] = from_rules(incident, bundle)
         elif llm is None:
-            diagnoses[index] = from_rules(incident, bundle, note=NO_LLM_NOTE)
+            diagnoses[index] = from_rules(incident, bundle, note=no_llm_note)
+        elif skip_ai and incident.workload in skip_ai:
+            diagnoses[index] = from_rules(incident, bundle)
         elif len(ai_jobs) >= settings.agent_max_incidents:
             diagnoses[index] = from_rules(
                 incident, bundle, note="AI investigation limit reached for this run"

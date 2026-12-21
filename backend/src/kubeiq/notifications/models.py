@@ -18,7 +18,7 @@ RuleId = Literal[
 RULES: list[tuple[str, str]] = [
     ("cluster.unreachable", "A cluster becomes unreachable, and when it is back"),
     ("cluster.no_access", "KubeiQ loses read access to a cluster"),
-    ("workload.failing", "A workload keeps failing (CrashLoopBackOff, ImagePullBackOff, Pending)"),
+    ("workload.failing", "A workload keeps failing: the root cause, the fix, and when it is back"),
     ("node.not_ready", "A node is NotReady"),
     ("investigation.critical", "Cluster Doctor finds a critical issue"),
     ("event.reason", "A warning event with one of the chosen reasons"),

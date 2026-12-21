@@ -110,6 +110,23 @@ class TestPods:
         )
         assert not pods.to_snapshot(pod, NOW).unhealthy
 
+    def test_a_container_that_outlived_its_crash_has_recovered(self) -> None:
+        def restarted(up_for: timedelta) -> V1Pod:
+            crashed = NOW - up_for - timedelta(minutes=4)  # then the back-off, then this run
+            return make_pod(
+                V1ContainerState(running=V1ContainerStateRunning(started_at=NOW - up_for)),
+                ready=True,
+                restarts=8,
+                last=V1ContainerStateTerminated(
+                    exit_code=1, started_at=crashed - timedelta(seconds=1), finished_at=crashed
+                ),
+            )
+
+        # Between two crashes of a loop the container is "running" for a moment: still failing.
+        assert pods.to_snapshot(restarted(timedelta(seconds=20)), NOW).unhealthy
+        # It crashed after a second and has now been up for minutes: a fix landed.
+        assert not pods.to_snapshot(restarted(timedelta(minutes=3)), NOW).unhealthy
+
     def test_container_creating_is_unhealthy_only_when_stuck(self) -> None:
         state = V1ContainerState(waiting=V1ContainerStateWaiting(reason="ContainerCreating"))
         fresh = make_pod(state, phase="Pending", age=timedelta(seconds=30))

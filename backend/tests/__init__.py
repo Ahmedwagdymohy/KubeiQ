@@ -12,6 +12,7 @@ os.environ["KUBEIQ_DATA_DIR"] = _scratch
 os.environ["KUBEIQ_MASTER_KEY"] = "kiq-test-master-key"
 os.environ["KUBEIQ_USAGE_SAMPLE_SECONDS"] = "0"  # no background sampling in tests
 os.environ["KUBEIQ_ALERT_SECONDS"] = "0"  # no background alert checks in tests
+os.environ["KUBEIQ_WATCH"] = "false"  # no background scans in tests
 if os.environ.get("KUBEIQ_TEST_DATABASE_URL"):
     # Tests run the app and their own checks on different event loops: no shared connections.
     os.environ["KUBEIQ_DATABASE_POOL"] = "false"

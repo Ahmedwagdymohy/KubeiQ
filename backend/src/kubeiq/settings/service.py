@@ -28,6 +28,7 @@ def _ai_defaults(base: Settings) -> dict[str, Any]:
         "api_key": None,
         "max_incidents": base.agent_max_incidents,
         "max_steps": base.agent_max_steps,
+        "daily_tokens": base.llm_daily_tokens,
     }
 
 
@@ -40,6 +41,7 @@ def apply_ai(base: Settings, ai: dict[str, Any]) -> Settings:
     update: dict[str, Any] = {
         "agent_max_incidents": ai["max_incidents"],
         "agent_max_steps": ai["max_steps"],
+        "llm_daily_tokens": ai.get("daily_tokens", base.llm_daily_tokens),
     }
     if not ai["enabled"]:
         update["llm_model"] = None
@@ -57,7 +59,7 @@ async def effective_settings(session: AsyncSession, base: Settings) -> Settings:
     return apply_ai(base, await load_ai(session, base))
 
 
-def to_view(ai: dict[str, Any], base: Settings) -> AISettingsOut:
+def to_view(ai: dict[str, Any], base: Settings, tokens_today: int = 0) -> AISettingsOut:
     active = apply_ai(base, ai)
     if not ai["enabled"]:
         source = "none"
@@ -76,6 +78,8 @@ def to_view(ai: dict[str, Any], base: Settings) -> AISettingsOut:
         api_key_hint=hint,
         max_incidents=ai["max_incidents"],
         max_steps=ai["max_steps"],
+        daily_tokens=ai.get("daily_tokens", base.llm_daily_tokens),
+        tokens_today=tokens_today,
         active_source=source,
         active_model=active.llm_model,
     )

@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     usage_sample_seconds: int = 60
     # How often the alert engine checks clusters for notifications. 0 turns it off.
     alert_seconds: int = 60
+    # Watch: scheduled scans that keep incidents. False stops the loop whatever Settings say
+    # (tests, or a replica that should not scan).
+    watch: bool = True
     # Notification webhooks may point into private networks (10.x, 192.168.x, ...). Off by
     # default; loopback and cloud metadata addresses are refused either way.
     allow_private_webhooks: bool = False
@@ -63,6 +66,8 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.0
     agent_max_steps: int = 6
     agent_max_incidents: int = 3  # cap AI investigations per run to bound cost
+    # Model tokens KubeiQ may use per day (UTC), all features together. 0 = no cap.
+    llm_daily_tokens: int = 0
 
     @field_validator("cors_origins", mode="before")
     @classmethod

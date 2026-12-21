@@ -1,6 +1,6 @@
-"""The alert engine: once a minute, one look per cluster (status, pods, nodes, warning events)
-feeds every rule. An alert is sent when it starts, again after the cooldown if it is still on,
-and once more when it is resolved."""
+"""The alert engine: once a minute, one look per cluster (status, nodes, warning events) plus
+the incidents Watch has open feed every rule. An alert is sent when it starts, again after
+the cooldown if it is still on, and once more when it is resolved."""
 
 import asyncio
 from dataclasses import dataclass, field
@@ -21,16 +21,8 @@ from kubeiq.db.models import DEFAULT_ORG, AlertState
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.notifications import service
 from kubeiq.notifications.models import Alert, Rules
+from kubeiq.watch import service as watch
 
-FAILING_REASONS = {
-    "CrashLoopBackOff",
-    "ImagePullBackOff",
-    "ErrImagePull",
-    "CreateContainerConfigError",
-    "CreateContainerError",
-    "InvalidImageName",
-    "RunContainerError",
-}
 NO_RESOLVE = {"event.reason", "investigation.critical", "plan.limit"}
 ONCE = {"plan.limit"}  # said once when it starts; no reminders (a free install sits at 1 project)
 
@@ -86,15 +78,42 @@ def link(path: str) -> str | None:
     return f"{base.rstrip('/')}{path}" if base else None
 
 
-def _owner(pod: Any) -> tuple[str, str]:
-    """(kind, name) of the workload a pod belongs to, guessing Deployments from ReplicaSets."""
-    refs = pod.metadata.owner_references or []
-    if not refs:
-        return "Pod", pod.metadata.name
-    kind, name = refs[0].kind, refs[0].name
-    if kind == "ReplicaSet" and name.count("-") >= 1:
-        return "Deployment", name.rsplit("-", 1)[0]
-    return kind, name
+async def incident_alerts(
+    session: AsyncSession, clusters: dict[str, str], rules: Rules, now: datetime
+) -> list[Alert]:
+    """What Watch has open: each failing workload with its root cause and the fix. An incident
+    waits ``failing_minutes`` before it alerts, so a rollout that settles says nothing."""
+    alerts = []
+    for incident in await watch.open_incidents(session):
+        name = clusters.get(incident.cluster_id)
+        if name is None or incident.severity != "critical":
+            continue
+        if now - _aware(incident.first_seen) < timedelta(minutes=rules.failing_minutes):
+            continue
+        parts = incident.workload.split("/")
+        kind, what = parts[0], parts[-1]
+        namespace = incident.namespace or ""
+        where = f" in {namespace}" if namespace else ""
+        lines = [incident.root_cause]
+        if incident.command:
+            lines.append(f"Fix: {incident.command}")
+        times = watch.times_text(incident.recurrence)
+        lines.append(f"Failing {watch.since_text(incident, now)}" + (f". {times}" if times else ""))
+        alerts.append(
+            Alert(
+                key=f"workload.failing:{incident.cluster_id}:{namespace}/{kind}/{what}",
+                rule="workload.failing",
+                cluster_id=incident.cluster_id,
+                cluster=name,
+                title=f"{kind} {what}{where} is failing on {name}: {incident.type}",
+                text="\n".join(lines),
+                link=link(
+                    f"/doctor?cluster={incident.cluster_id}&namespace={namespace}"
+                    f"&focus={incident.workload}"
+                ),
+            )
+        )
+    return alerts
 
 
 def observe(
@@ -120,56 +139,6 @@ def observe(
                     ),
                 )
             )
-    failing: dict[str, tuple[str, str, str, str, int]] = {}
-    pods: list[Any] = core.list_pod_for_all_namespaces(_request_timeout=REQUEST_TIMEOUT).items
-    for pod in pods:
-        statuses = pod.status.container_statuses or [] if pod.status else []
-        reason = next(
-            (
-                s.state.waiting.reason
-                for s in statuses
-                if s.state and s.state.waiting and s.state.waiting.reason in FAILING_REASONS
-            ),
-            None,
-        )
-        if (
-            reason is None
-            and pod.status
-            and pod.status.phase == "Pending"
-            and not pod.metadata.deletion_timestamp
-        ):
-            reason = "Pending"
-        if reason is None:
-            continue
-        kind, name = _owner(pod)
-        key = f"workload.failing:{cluster_id}:{pod.metadata.namespace}/{kind}/{name}"
-        restarts = sum(s.restart_count or 0 for s in statuses)
-        failing.setdefault(key, (pod.metadata.namespace, kind, name, reason, restarts))
-    for key, (namespace, kind, name, reason, restarts) in failing.items():
-        STATE.first_seen.setdefault(key, now)
-        if now - STATE.first_seen[key] < timedelta(minutes=rules.failing_minutes):
-            continue
-        detail = f"{reason}" + (f", restarted {restarts} times" if restarts else "")
-        alerts.append(
-            Alert(
-                key=key,
-                rule="workload.failing",
-                cluster_id=cluster_id,
-                cluster=cluster,
-                title=f"{kind} {name} in {namespace} is failing on {cluster}",
-                text=f"{detail} for more than {rules.failing_minutes} minutes. "
-                "Cluster Doctor finds the root cause and the fix.",
-                link=link(
-                    f"/doctor?cluster={cluster_id}&namespace={namespace}&focus={kind}/{namespace}/{name}"
-                ),
-            )
-        )
-    for key in [
-        k
-        for k in STATE.first_seen
-        if k.startswith(f"workload.failing:{cluster_id}:") and k not in failing
-    ]:
-        del STATE.first_seen[key]
     if "event.reason" in rules.enabled and rules.event_reasons:
         wanted = set(rules.event_reasons)
         events: list[Any] = core.list_event_for_all_namespaces(
@@ -216,9 +185,11 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
             await STATE.load(session)
     current: list[Alert] = []
     unknown: set[str] = set()  # clusters KubeiQ could not look at this round
+    watched: dict[str, str] = {}
     for cluster in registry.list_clusters():
         if cluster.id not in wanted or cluster.id in hidden:
             continue
+        watched[cluster.id] = cluster.name
         status = await registry.check(cluster.id)
         if not status.reachable and status.can_read is not False:
             unknown.add(cluster.id)
@@ -256,6 +227,8 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
         except Exception as exc:
             unknown.add(cluster.id)
             logger.debug("Alert check failed for {}: {}", cluster.id, exc)
+    async with get_sessionmaker()() as session:
+        current += await incident_alerts(session, watched, rules, now)
     limits = [
         ("users", users, plan.max_users()),
         ("projects", len(projects), plan.max_projects()),

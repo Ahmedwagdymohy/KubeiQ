@@ -14,6 +14,14 @@ Intentionally failing workloads for testing KubeiQ diagnoses. Everything lives i
 | `init-container-crash.yaml` | Init:CrashLoopBackOff | init container cannot resolve `postgres-orders`: no Service with that name |
 | `failed-job.yaml` | Job failed | the migration's own error line is quoted, with a command to run the Job again (a model explains further) |
 | `crashloop-unknown-error.yaml` | CrashLoopBackOff | the config validation error is quoted and the mounted ConfigMap named (a model finds `queue.concurrency: 0`) |
+| `pvc-missing-storageclass.yaml` | Pending (volume) | the claim asks for StorageClass `fast-ssd`, which does not exist |
+| `quota-exceeded.yaml` | Pods never created | the namespace ResourceQuota refuses the pods |
+| `missing-serviceaccount.yaml` | Pods never created | the service account `notifier` does not exist |
+| `rbac-forbidden.yaml` | CrashLoopBackOff | service account `config-watcher` may not list ConfigMaps; a Role and RoleBinding are offered |
+| `webhook-unreachable.yaml` | Pods never created | an admission webhook that cannot be reached refuses the pods |
+| `ingress-missing-service.yaml` | Ingress routes nowhere | the Ingress points at a Service that does not exist |
+| `hpa-missing-target.yaml` | Autoscaler does nothing | the HorizontalPodAutoscaler targets a Deployment that does not exist |
+| `job-deadline.yaml` | Job failed | the Job ran past its `activeDeadlineSeconds` (20s) |
 
 ```bash
 kind create cluster --name kubeiq-dev
