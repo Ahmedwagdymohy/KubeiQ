@@ -16,12 +16,13 @@ from kubeiq.collectors.models import (
     make_ref,
 )
 from kubeiq.core.k8s import REQUEST_TIMEOUT
-from kubeiq.security.redaction import redact_env_value
+from kubeiq.security.redaction import redact, redact_env_value
 
 # Waiting reasons that are normal while a pod starts, unless they last too long.
 _TRANSIENT_WAITING = {"ContainerCreating", "PodInitializing"}
 STUCK_AFTER = timedelta(minutes=5)
 RECENT_RESTART = timedelta(hours=1)
+STEADY_AFTER = timedelta(seconds=60)
 
 
 def collect(api: ApiClient, scope: Scope) -> list[PodSnapshot]:
@@ -53,17 +54,29 @@ def to_snapshot(pod: Any, now: datetime) -> PodSnapshot:
         owner=f"{owner.kind}/{owner.name}" if owner else None,
         labels=meta.labels or {},
         conditions=[
-            Condition(type=c.type, status=c.status, reason=c.reason, message=c.message)
+            Condition(type=c.type, status=c.status, reason=c.reason, message=_text(c.message))
             for c in status.conditions or []
         ],
         containers=containers,
         volumes=[_volume(v) for v in spec.volumes or []],
         reason=status.reason,
-        message=status.message,
+        message=_text(status.message),
         created_at=meta.creation_timestamp,
     )
     snapshot.unhealthy = is_unhealthy(snapshot, now)
     return snapshot
+
+
+def _outlived_last_run(c: ContainerSnapshot, now: datetime) -> bool:
+    """A container that crashed recently but has now stayed up far longer than the run that
+    crashed has recovered (a fix landed). Between two crashes of a loop it has not."""
+    if c.state != "running" or not c.ready or not c.started_at:
+        return False
+    if not (c.last_started_at and c.last_finished_at):
+        return False
+    crashed_after = c.last_finished_at - c.last_started_at
+    needed = max(STEADY_AFTER, min(crashed_after * 10, RECENT_RESTART))
+    return now - c.started_at >= needed
 
 
 def is_unhealthy(pod: PodSnapshot, now: datetime) -> bool:
@@ -77,12 +90,15 @@ def is_unhealthy(pod: PodSnapshot, now: datetime) -> bool:
     if any(c.type == "PodScheduled" and c.reason == "Unschedulable" for c in pod.conditions):
         return True
     for c in pod.containers:
+        if c.init and c.state == "terminated" and c.exit_code == 0:
+            continue  # it finished its work; earlier failed tries no longer matter
         if c.state == "waiting" and (c.reason not in _TRANSIENT_WAITING or age > STUCK_AFTER):
             return True
         if c.state == "terminated" and not c.init and (c.exit_code or 0) != 0:
             return True
         if c.last_finished_at and now - c.last_finished_at < RECENT_RESTART:
-            return True
+            if not _outlived_last_run(c, now):
+                return True
         if pod.phase == "Running" and not c.init and not c.ready and age > STUCK_AFTER:
             return True
     return False
@@ -112,24 +128,31 @@ def _container(spec: Any, status: Any, init: bool) -> ContainerSnapshot:
         snap.state, snap.reason, snap.message = (
             "waiting",
             state.waiting.reason,
-            state.waiting.message,
+            _text(state.waiting.message),
         )
     elif state and state.terminated:
         t = state.terminated
         snap.state, snap.reason, snap.message, snap.exit_code = (
             "terminated",
             t.reason,
-            t.message,
+            _text(t.message),
             t.exit_code,
         )
     elif state and state.running:
         snap.state = "running"
+        snap.started_at = state.running.started_at
 
     last = status.last_state and status.last_state.terminated
     if last:
         snap.last_reason, snap.last_exit_code = last.reason, last.exit_code
         snap.last_finished_at = last.finished_at
+        snap.last_started_at = last.started_at
     return snap
+
+
+def _text(message: str | None) -> str | None:
+    """Status messages are written by the app (termination messages) or quote it: redact."""
+    return redact(message) if message else message
 
 
 def _env_var(env: Any) -> EnvVar:

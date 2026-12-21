@@ -3,8 +3,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
-import { Field, input, primaryButton, secondaryButton, Section } from "@/components/settings/fields";
-import { PlanUsage } from "@/components/settings/plan-usage";
+import { useConfirm } from "@/components/dialog";
+import { dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Section, textAction } from "@/components/settings/fields";
+import { PlanUsage, Waitlist } from "@/components/settings/plan-usage";
+import { useToast } from "@/components/toast";
+import { useClusterName } from "@/hooks/use-cluster-name";
 import {
   api,
   type Cluster,
@@ -42,6 +45,7 @@ export function ProjectsSection() {
       }
     >
       <div className="flex flex-col gap-4">
+        <QueryState query={projects} rows={4} title="The projects did not load" />
         {projects.data?.map((project) =>
           editing === project.id ? (
             <ProjectForm
@@ -61,36 +65,31 @@ export function ProjectsSection() {
           ),
         )}
         {projects.data?.length === 0 && editing !== "new" && (
-          <p className="text-sm text-muted">
-            No projects yet. KubeiQ works with the clusters you add to a project.
-          </p>
+          <p className="text-sm text-muted">No projects yet. KubeiQ works with the clusters you add to a project, so add one to start.</p>
         )}
-        {projects.error && <p className="text-sm text-danger">{projects.error.message}</p>}
-        {editing === "new" ? (
+        {!projects.data ? null : editing === "new" ? (
           <ProjectForm
             clusters={clusters.data ?? []}
             people={people}
             onDone={() => setEditing(null)}
           />
         ) : atProjectLimit ? (
-          <p className="text-sm text-muted">
-            The {plan.data?.plan} plan includes {plan.data?.projects.max} project. Add clusters to it,
-            or upgrade to Pro for more projects.
-          </p>
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-muted">
+              The {plan.data?.plan} plan includes {plan.data?.projects.max} {plan.data?.projects.max === 1 ? "project" : "projects"}. Add clusters to {plan.data?.projects.max === 1 ? "it" : "them"}.
+            </p>
+            {plan.data && <Waitlist url={plan.data.waitlist_url} emphasis />}
+          </div>
         ) : (
           <div>
             <button type="button" className={secondaryButton} onClick={() => setEditing("new")}>
-              Add project
+              Add Project
             </button>
           </div>
         )}
       </div>
     </Section>
   );
-}
-
-function clusterName(clusters: Cluster[], id: string) {
-  return clusters.find((c) => c.id === id)?.name ?? id;
 }
 
 function ProjectCard({
@@ -103,9 +102,15 @@ function ProjectCard({
   onEdit: () => void;
 }) {
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const nameOf = useClusterName();
+  const clusterName = (id: string) => clusters.find((c) => c.id === id)?.name ?? nameOf(id);
   const remove = useMutation({
     mutationFn: () => api.deleteProject(project.id),
+    onError: (e) => toast.error((e as Error).message),
     onSuccess: () => {
+      toast(`Deleted ${project.name}`);
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       queryClient.invalidateQueries({ queryKey: ["users"] });
       // Projects decide which clusters KubeiQ works with, and the plan usage.
@@ -124,17 +129,18 @@ function ProjectCard({
           )}
         </div>
         <div className="flex gap-4 text-sm">
-          <button type="button" onClick={onEdit} className="text-subtle hover:text-fg">
+          <button type="button" onClick={onEdit} className={textAction}>
             Edit
           </button>
           <button
             type="button"
             disabled={remove.isPending}
-            onClick={() => {
-              if (window.confirm(`Delete ${project.name}? Its members lose this access.`))
-                remove.mutate();
+            onClick={async () => {
+              const clusterCount = project.scopes.length;
+              const text = `Its members lose this access${clusterCount ? `, and KubeiQ stops showing its ${clusterCount === 1 ? "cluster" : `${clusterCount} clusters`} until another project holds ${clusterCount === 1 ? "it" : "them"}` : ""}.`;
+              if (await confirm({ title: `Delete ${project.name}?`, text, action: "Delete" })) remove.mutate();
             }}
-            className="text-subtle hover:text-danger"
+            className={dangerAction}
           >
             Delete
           </button>
@@ -146,7 +152,7 @@ function ProjectCard({
           {project.scopes.length === 0 && <span className="text-muted">No clusters yet</span>}
           {project.scopes.map((scope) => (
             <span key={scope.cluster_id}>
-              {clusterName(clusters, scope.cluster_id)}
+              {clusterName(scope.cluster_id)}
               <span className="text-muted">
                 {" · "}
                 {scope.namespaces.length ? scope.namespaces.join(", ") : "All namespaces"}
@@ -183,6 +189,7 @@ function ProjectForm({
   onDone: () => void;
 }) {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const initial = project ?? EMPTY;
   const [name, setName] = useState(initial.name);
   const [description, setDescription] = useState(initial.description ?? "");
@@ -220,6 +227,7 @@ function ProjectForm({
       queryClient.invalidateQueries({ queryKey: ["clusters"] });
       queryClient.invalidateQueries({ queryKey: ["plan"] });
       queryClient.invalidateQueries({ queryKey: ["me"] });
+      toast(project ? "Project saved" : "Project added");
       onDone();
     },
   });
@@ -283,7 +291,7 @@ function ProjectForm({
             />
             <button
               type="button"
-              className="px-2 text-sm text-subtle hover:text-danger"
+              className={`px-2 ${dangerAction}`}
               onClick={() => setScopes(scopes.filter((_, i) => i !== index))}
             >
               Remove
@@ -297,7 +305,7 @@ function ProjectForm({
               className="text-sm text-accent hover:underline"
               onClick={() => setScopes([...scopes, { cluster_id: "", namespaces: "" }])}
             >
-              Add cluster
+              Add Cluster
             </button>
           </div>
         )}
@@ -332,7 +340,7 @@ function ProjectForm({
       {save.error && <p className="text-sm text-danger">{save.error.message}</p>}
       <div className="flex gap-2">
         <button type="submit" className={primaryButton} disabled={save.isPending || !name.trim()}>
-          {save.isPending ? "Saving" : project ? "Save project" : "Add project"}
+          {save.isPending ? "Saving" : project ? "Save Project" : "Add Project"}
         </button>
         <button type="button" className={secondaryButton} onClick={onDone}>
           Cancel

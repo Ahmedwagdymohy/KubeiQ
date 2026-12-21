@@ -11,7 +11,7 @@ from typing import Any, Protocol
 from loguru import logger
 
 from kubeiq.core.config import Settings
-from kubeiq.security.redaction import redact
+from kubeiq.security.redaction import redact, redact_messages
 
 
 @dataclass
@@ -40,6 +40,19 @@ class LLMReply:
         return message
 
 
+@dataclass
+class Usage:
+    """Tokens one client has used (one investigation, one chat answer)."""
+
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+    @property
+    def tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
 class LLMError(RuntimeError):
     pass
 
@@ -58,17 +71,24 @@ class LiteLLMClient:
             raise ValueError("KUBEIQ_LLM_MODEL is not set")
         self.model = resolve_model(settings.llm_model, settings.llm_api_base)
         self._settings = settings
+        self.usage = Usage()
 
     async def complete(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None
     ) -> LLMReply:
         import litellm  # heavy import; only load when an LLM is actually used
 
+        from kubeiq.agent import budget
+
+        if await budget.over(self._settings):
+            raise LLMError(budget.BUDGET_REACHED)
+
         litellm.suppress_debug_info = True
         s = self._settings
         kwargs: dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            # The one place every prompt passes: redact again, whatever built the message.
+            "messages": redact_messages(messages),
             "timeout": s.llm_timeout,
             "num_retries": s.llm_max_retries,
             "temperature": s.llm_temperature,
@@ -89,6 +109,16 @@ class LiteLLMClient:
             logger.warning("LLM call to {} failed: {}", self.model, type(exc).__name__)
             raise LLMError(_describe(exc)) from exc
 
+        used = getattr(response, "usage", None)
+        prompt = int(getattr(used, "prompt_tokens", 0) or 0)
+        completion = int(getattr(used, "completion_tokens", 0) or 0)
+        self.usage.calls += 1
+        self.usage.prompt_tokens += prompt
+        self.usage.completion_tokens += completion
+        try:
+            await budget.add(prompt, completion)
+        except Exception:  # counting must never cost the answer
+            logger.exception("Could not record model usage")
         message = response.choices[0].message
         calls = []
         for call in message.tool_calls or []:

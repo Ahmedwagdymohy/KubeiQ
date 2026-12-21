@@ -72,6 +72,48 @@ def test_paths_are_validated() -> None:
         resource_path("", "v1", "pods", "shop", "../x")
 
 
+@pytest.mark.parametrize("segment", [".", "..", "...", "%2e%2e", "a/b", "", "x" * 254])
+def test_dot_segments_never_reach_the_cluster(segment: str) -> None:
+    """The HTTP client collapses "..", so one would leave the namespace a user is limited to."""
+    if segment:  # an empty resource is invalid; an empty namespace or name means "none"
+        for args in [("", "v1", "pods", segment), ("", "v1", "pods", "shop", segment)]:
+            with pytest.raises(InvalidPathError):
+                resource_path(*args)
+    with pytest.raises(InvalidPathError):
+        resource_path("", "v1", segment, "shop")
+    with pytest.raises(InvalidPathError):
+        resource_path(segment or "..", "v1", "pods", "shop")
+
+
+def test_a_limited_user_cannot_list_or_delete_outside_the_namespace(client: TestClient) -> None:
+    client.post("/api/v1/settings/kubeconfigs", json={"name": "staging", "content": KUBECONFIG})
+    scope = {"cluster_id": "upload:staging/staging"}
+    listed = client.get(
+        "/api/v1/manager/list",
+        params={**scope, "version": "v1", "resource": "..", "namespace": "shop"},
+    )
+    assert listed.status_code == 422
+    one = client.get(
+        "/api/v1/manager/object",
+        params={**scope, "version": "v1", "resource": "pods", "namespace": "shop", "name": ".."},
+    )
+    assert one.status_code == 422
+    client.put("/api/v1/settings/changes", json={"enabled": True})
+    deleted = client.post(
+        "/api/v1/manager/actions",
+        json={
+            **scope,
+            "action": "delete",
+            "version": "v1",
+            "resource": "..",
+            "namespace": "shop",
+            "name": "..",
+        },
+    )
+    assert deleted.status_code == 422
+    assert "Invalid" in deleted.json()["detail"]
+
+
 def test_actions_only_apply_to_fitting_kinds() -> None:
     base = {"cluster_id": "c", "version": "v1", "name": "x", "namespace": "shop"}
     with pytest.raises(actions.UnsupportedActionError):
@@ -205,3 +247,55 @@ def test_pods_of_a_service_need_no_group(client: TestClient) -> None:
         },
     )
     assert response.status_code == 404  # the cluster, not a 422 for the missing group
+
+
+def test_logs_since_returns_only_the_lines_after_the_last_one_shown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from typing import Any
+
+    from kubeiq.products.manager import resources
+
+    last = "2026-01-02T03:04:05.200000000Z"
+    text = "\n".join(
+        [
+            "2026-01-02T03:04:05.100000000Z one",
+            f"{last} two",
+            "2026-01-02T03:04:05.300000000Z three",
+            "2026-01-02T03:04:06.000000000Z four",
+        ]
+    )
+    queries: list[Any] = []
+
+    def fake_request(_api: object, _method: str, path: str, *, query: Any = None, **_: Any) -> Any:
+        if path.endswith("/log"):
+            queries.append(query)
+            return text
+        return {"spec": {"containers": [{"name": "app"}]}}
+
+    monkeypatch.setattr(resources, "request", fake_request)
+    logs = resources.pod_logs(None, "shop", "web-1", None, 500, False, last)  # type: ignore[arg-type]
+
+    # Kubernetes filters by the whole second; the lines already shown are dropped here.
+    assert ("sinceTime", "2026-01-02T03:04:05Z") in queries[0]
+    assert [line.split(" ", 1)[1] for line in logs.lines] == ["three", "four"]
+
+    full = resources.pod_logs(None, "shop", "web-1", None, 500, False)  # type: ignore[arg-type]
+    assert len(full.lines) == 4
+    assert all(key != "sinceTime" for key, _ in queries[1])
+
+
+def test_logs_since_keeps_everything_when_the_last_line_is_gone() -> None:
+    from kubeiq.products.manager.resources import lines_after
+
+    lines = ["2026-01-02T03:04:07.000000000Z a", "2026-01-02T03:04:08.000000000Z b"]
+    assert lines_after(lines, "2026-01-02T03:04:05.200000000Z") == lines
+    assert lines_after([], "2026-01-02T03:04:05.200000000Z") == []
+
+
+def test_logs_since_must_be_a_timestamp(client: TestClient) -> None:
+    response = client.get(
+        "/api/v1/manager/logs",
+        params={"cluster_id": "x", "namespace": "shop", "pod": "web-1", "since": "yesterday"},
+    )
+    assert response.status_code == 422

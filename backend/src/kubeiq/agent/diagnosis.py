@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from kubeiq.agent.evidence import EvidenceItem, resolve
 from kubeiq.collectors.models import EvidenceBundle, Gap
 from kubeiq.detectors.commands import arrange, verify_commands
 from kubeiq.detectors.models import Certainty, Incident, Severity
@@ -42,6 +43,8 @@ class Diagnosis(BaseModel):
     confidence: int
     confidence_reasons: list[str] = Field(default_factory=list)
     evidence: list[str] = Field(default_factory=list)
+    # The evidence spelled out: the log line, the event, the field, each with its object.
+    proof: list[EvidenceItem] = Field(default_factory=list)
     affected: list[str] = Field(default_factory=list)
     related: list[str] = Field(default_factory=list)
     source: Literal["rules", "ai"]
@@ -151,6 +154,7 @@ def from_rules(incident: Incident, bundle: EvidenceBundle, note: str | None = No
         confidence=confidence,
         confidence_reasons=reasons,
         evidence=root.evidence,
+        proof=resolve(root, bundle),
         affected=incident.affected,
         related=[f.summary for f in incident.related],
         source="rules",
@@ -177,6 +181,8 @@ def from_agent(
         confidence=confidence,
         confidence_reasons=reasons,
         evidence=answer.evidence + incident.root.evidence,
+        # What the rules saw; what the model read on top is in agent_steps ("Looked at").
+        proof=resolve(incident.root, bundle),
         affected=incident.affected,
         related=[f.summary for f in incident.related],
         source="ai",

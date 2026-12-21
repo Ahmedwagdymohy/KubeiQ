@@ -31,6 +31,8 @@ class Row(BaseModel):
     namespace: str | None
     created: str | None
     cells: list[Any]
+    # Status details for pods, workloads and nodes (see enrich.py); None for other kinds.
+    extra: dict[str, Any] | None = None
 
 
 class ResourceList(BaseModel):
@@ -51,6 +53,12 @@ class KubeEvent(BaseModel):
     message: str
     count: int
     last_seen: str | None
+    first_seen: str | None = None
+    # The object it is about, for cluster-wide feeds.
+    kind: str | None = None
+    name: str | None = None
+    namespace: str | None = None
+    source: str | None = None
 
 
 class WorkloadPod(BaseModel):
@@ -58,6 +66,15 @@ class WorkloadPod(BaseModel):
     status: str  # waiting reason (CrashLoopBackOff, ...) or phase
     ready: str  # "1/2"
     restarts: int
+
+
+class SearchHit(BaseModel):
+    group: str
+    version: str
+    resource: str
+    kind: str
+    namespace: str | None
+    name: str
 
 
 class PodLogs(BaseModel):
@@ -69,13 +86,17 @@ class PodLogs(BaseModel):
 
 class Action(BaseModel):
     cluster_id: str
-    action: Literal["scale", "restart", "delete", "cordon", "uncordon"]
+    action: Literal[
+        "scale", "restart", "delete", "cordon", "uncordon", "trigger", "suspend", "resume", "drain"
+    ]
     group: str = ""
     version: str
     resource: str
     namespace: str | None = None
     name: str
     replicas: int | None = Field(default=None, ge=0, le=1000)
+    # The cluster's name, typed by the user: required for changes on production clusters.
+    confirm: str | None = Field(default=None, max_length=128)
 
 
 class ActionResult(BaseModel):

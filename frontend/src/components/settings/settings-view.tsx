@@ -3,6 +3,8 @@
 import type { ReactNode } from "react";
 
 import { AboutSection } from "@/components/settings/about-section";
+import { NotificationsSection } from "@/components/settings/notifications-section";
+import { AppearanceSection, DangerSection, GeneralSection, LicenseSection } from "@/components/settings/workspace-sections";
 import { AccountSection } from "@/components/settings/account-section";
 import { ActivitySection } from "@/components/settings/activity-section";
 import { AISection } from "@/components/settings/ai-section";
@@ -11,11 +13,17 @@ import { ClustersSection } from "@/components/settings/clusters-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
 import { SignInSection } from "@/components/settings/signin-section";
 import { UsersSection } from "@/components/settings/users-section";
-import { useHash } from "@/hooks/use-hash";
+import { control } from "@/components/settings/fields";
+import { goToHash, useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
 import { areaFromHash, settingsAreas, type SettingsArea } from "@/lib/settings-nav";
 
 const VIEWS: Record<SettingsArea, () => ReactNode> = {
+  general: () => <GeneralSection />,
+  notifications: () => <NotificationsSection />,
+  appearance: () => <AppearanceSection />,
+  license: () => <LicenseSection />,
+  danger: () => <DangerSection />,
   ai: () => <AISection />,
   clusters: () => <ClustersSection />,
   changes: () => <ChangesSection />,
@@ -35,24 +43,42 @@ export function SettingsView() {
   const areas = settingsAreas(admin);
   const active = areaFromHash(hash, admin);
 
+  const groups = [...new Set(areas.map((a) => a.group))];
+
   return (
     <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-      <nav
-        aria-label="Settings"
-        className="shrink-0 border-b border-border lg:w-[208px] lg:border-b-0 lg:border-r lg:p-3"
-      >
-        <p className="hidden px-2.5 pb-2 pt-1 text-xs text-subtle lg:block">Settings</p>
-        <ul className="flex gap-5 overflow-x-auto px-4 lg:flex-col lg:gap-0.5 lg:px-0">
-          {areas.map(({ id, label }) => (
-            <li key={id} className="shrink-0">
+      {/* Below lg: one grouped picker instead of a long strip of fourteen links. */}
+      <div className="shrink-0 border-b border-border px-4 py-3 sm:px-6 lg:hidden">
+        <label className="mx-auto flex max-w-[800px] items-center gap-3 text-sm">
+          <span className="shrink-0 font-medium text-muted">Settings</span>
+          <select value={active} onChange={(e) => goToHash(e.target.value)} className={`${control} h-10 min-w-0 flex-1 font-medium`}>
+            {groups.map((group) => (
+              <optgroup key={group} label={group}>
+                {areas
+                  .filter((a) => a.group === group)
+                  .map(({ id, label }) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+      </div>
+      <nav aria-label="Settings" className="hidden w-[208px] shrink-0 border-r border-border p-3 lg:block">
+        <ul className="flex flex-col gap-0.5">
+          {areas.map(({ id, label, group }, i) => (
+            <li key={id}>
+              {(i === 0 || areas[i - 1].group !== group) && (
+                <p className={`px-2.5 pb-1.5 text-xs font-medium text-subtle ${i === 0 ? "pt-1" : "pt-4"}`}>{group}</p>
+              )}
               <a
                 href={`#${id}`}
                 aria-current={id === active ? "page" : undefined}
-                className={`flex h-11 items-center whitespace-nowrap border-b-2 text-sm transition-colors lg:h-8 lg:rounded-lg lg:border-b-0 lg:px-2.5 ${
-                  id === active
-                    ? "border-accent font-semibold text-fg lg:bg-surface-2"
-                    : "border-transparent font-medium text-muted hover:text-fg lg:hover:bg-surface"
-                }`}
+                className={`flex h-8 items-center whitespace-nowrap rounded-lg px-2.5 text-sm transition-colors ${
+                  id === "danger" && id !== active ? "!text-danger " : ""
+                }${id === active ? "bg-surface-2 font-semibold text-fg" : "font-medium text-muted hover:bg-surface hover:text-fg"}`}
               >
                 {label}
               </a>
@@ -60,9 +86,7 @@ export function SettingsView() {
           ))}
         </ul>
       </nav>
-      <div className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:py-8">
-        <div className="mx-auto max-w-[1152px]">{VIEWS[active]()}</div>
-      </div>
+      <div className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:py-8">{VIEWS[active]()}</div>
     </div>
   );
 }

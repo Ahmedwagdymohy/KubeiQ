@@ -18,6 +18,7 @@ KEEP_TAIL = 50
 MAX_LINES = 120
 MAX_LINE_LENGTH = 500
 MAX_PODS = 10
+KUBELET_NO_LOGS = "unable to retrieve container logs"
 
 _INTERESTING = re.compile(
     r"(?i)\b(error|exception|fatal|panic|traceback|failed|refused|denied|timeout|"
@@ -62,6 +63,10 @@ def _fetch(core: CoreV1Api, pod: PodSnapshot, container: str, previous: bool) ->
         )
     except ApiException as exc:
         excerpt.error = f"{exc.status} {exc.reason}"
+        return excerpt
+    if (raw or "").startswith(KUBELET_NO_LOGS):
+        # The kubelet answers 200 with this text when a finished container's log is gone.
+        excerpt.error = "The log of this run is no longer on the node"
         return excerpt
     excerpt.lines, excerpt.truncated = condense((raw or "").splitlines())
     return excerpt

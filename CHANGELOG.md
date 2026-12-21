@@ -2,6 +2,191 @@
 
 All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Upgrading from 0.3.0
+
+Nothing has to be done before the upgrade; database migrations run when the API starts. After
+it, check these (details in `docs/user/backup-and-upgrade.md`):
+
+- **Uploaded kubeconfigs can no longer run programs.** A kubeconfig that logs in through `exec`
+  or an `auth-provider`, or that points to files, is refused on upload, and those fields are
+  removed from stored files when they are used. A cluster saved that way in 0.3.0 loses its
+  login: connect it again with the connect command.
+- **Watch is on.** KubeiQ scans every cluster in a project every 5 minutes, with rules only. It
+  calls no model unless you turn that on. `KUBEIQ_WATCH=false` turns it off.
+- **Notifications are new**; nothing is sent until you add a channel. Channels cannot reach
+  private network addresses unless `KUBEIQ_ALLOW_PRIVATE_WEBHOOKS=true`.
+- **Re-apply the read-only role** (`deploy/rbac/kubeiq-readonly.yaml`, or run the connect
+  command again) to give KubeiQ the read rules added since 0.3.0. Old connections keep working
+  without it; the features that need the new rules stay empty. Where cluster changes are on,
+  re-apply `deploy/rbac/kubeiq-changes.yaml` as well.
+- Set a **daily token budget** if you use a paid model (Settings, AI Model).
+
+### Added
+
+- **Watch.** KubeiQ scans every cluster on a schedule (every 5 minutes; Settings, Notifications)
+  and keeps a history of what broke, why, since when and how often it came back. Overview shows
+  how long each workload has been failing and what was resolved in the last day. Alerts for
+  failing workloads are built from these incidents, so the message carries the root cause and
+  the fix command. Watch runs without a model; using the model for unexplained incidents is an
+  opt-in. `KUBEIQ_WATCH=false` turns the loop off.
+- **Detector Pack 2.** With no model, Cluster Doctor now also explains pods that are never
+  created (ResourceQuota, LimitRange, a missing ServiceAccount, an admission webhook that is
+  down or says no, Pod Security), volume claims that stay Pending and volumes that fail to
+  mount, RBAC "forbidden" errors in a crashing app (with the Role and RoleBinding to create),
+  Ingresses that route to a missing Service, autoscalers with a missing target, no metrics or
+  stuck at their maximum, evictions, DNS failures, Jobs past their deadline, CronJobs that
+  cannot start and cert-manager certificates that are not ready or about to expire.
+- **Show Evidence.** Every root cause lists the exact events, log lines and object fields it
+  rests on, each linked to the object in Cluster Manager.
+- **The gate covers 18 broken workloads** (`examples/broken-workloads`): each must get the right
+  root cause and a fix command that works, with no model, on a kind cluster. The results are
+  published as the Scorecard on the website.
+- **Daily token budget** for the model (Settings, AI Model, or `KUBEIQ_LLM_DAILY_TOKENS`). When
+  it is reached KubeiQ keeps diagnosing without the model until the next day. Each investigation
+  records the tokens it used.
+- Investigations that were running when the server restarted start again instead of failing.
+
+- **One health verdict everywhere.** The status bar, Overview, the Cluster Map and alerts count
+  failing and degraded workloads the same way, from the detectors Cluster Doctor uses. The
+  status bar shows the connection and the workload health as two separate facts; a reachable
+  cluster is "Connected", not "Healthy".
+- Overview's Needs Attention shows why each workload is failing and what is actually broken
+  (for example the Service in front of a Deployment), and reads one small health call per
+  cluster instead of the whole Cluster Map.
+- Cluster Doctor: the scan header shows the cluster, namespace and time with Re-run; affected
+  resources link to Cluster Manager and the Map; history has paging and a cluster filter;
+  suggested namespaces to investigate; Stop for Ask KubeiQ answers.
+- Cluster Map keeps your zoom and position while it refreshes, puts selection, search and
+  Problems Only in the address, and links each object to Cluster Manager and its logs.
+- Cluster Manager: keyboard-reachable rows, a resizable details panel, the open tab in the
+  address, YAML drafts that survive a tab switch, logs that append instead of reloading, and a
+  terminal that keeps its shell when the font size changes.
+- Timeline groups repeated events per workload with an activity strip; Pod Distribution tells
+  "not scheduled" from "starting" and links each pod.
+- Shared dialogs, confirmations, toasts, loading/empty/error states and a visible focus ring
+  on every screen; friendly error and not-found pages.
+- The assistant keeps its conversation and a running answer when the panel is closed.
+- A browser smoke test (Playwright) for the first-run path, run in CI.
+- **A calmer sidebar.** Products, Insights and System. Pin up to five items to the top (any resource
+  kind too, from Cluster Manager's kind list), or collapse the sidebar to an icon rail; both follow
+  you to any browser.
+- **Cluster status bar.** The cluster in scope, its health (reachable, readable, nodes Ready),
+  version, nodes, namespaces, pods and CPU and memory usage when metrics-server runs. "No access"
+  opens its fix; "Degraded" opens Cluster Doctor.
+- **Command palette (Ctrl+K).** Jump to any page, resource kind or setting, find objects by name in
+  the cluster in scope and open or investigate them, switch clusters, toggle the theme.
+- **Ctrl+1 to Ctrl+9** switch clusters. KubeiQ remembers your last cluster per user.
+- Breadcrumbs: Cluster Manager / Deployments / checkout.
+- **Clusters screen.** One row per cluster with its labels, how it connects, its default namespace,
+  when it was added and whether it works, each tested on its own (Test, Test All). Edit a cluster in
+  one dialog: General (display name, labels, default namespace, project), Connection (test, replace
+  credentials) and Usage (metrics on or off, CPU and memory warning and critical levels that colour
+  every usage bar).
+- **Labels and environments.** Presets (production, staging, development, ...) and custom labels
+  with colours, shown in the cluster switcher. Changes on a production cluster ask for its name.
+- **Connect with a token.** API server address, ServiceAccount token and CA, tested before saving.
+  TLS is always verified; there is no switch to skip it.
+
+- **Cluster cards on Overview.** Switch between the ledger and a card per cluster, at four sizes
+  (Glance, Standard, Detailed, Full): health, nodes, pods, namespaces, CPU, memory and disk bars,
+  24-hour trend lines, failing workloads with Investigate, the latest warnings. Filter by label
+  (other cards dim), sort by health, name or usage, and open a card into a large view. Your choice
+  is saved per user.
+- **Usage history** (ADR 0015): KubeiQ records each cluster's usage every minute, keeps a day of
+  minutes and a week of 10-minute averages, so trend lines show measured data only. Disk usage comes
+  from the kubelet when KubeiQ's identity may read it, and is never guessed.
+
+- **Resource tables that read like kubectl and more.** Pods show their real reason as a coloured
+  pill (CrashLoopBackOff, ImagePullBackOff, Init:Error), a dot per container, restarts highlighted,
+  CPU and memory against their limits, node and IP; workloads their images and strategy; nodes their
+  usage, pods of allocatable and taints. Sort by any column, show, hide and reorder columns (saved per
+  user and kind), compact rows, a searchable namespace picker, and click a namespace to filter.
+  Failing rows offer Investigate.
+- **Live lists.** Tables follow the cluster through Kubernetes watches, batched so a crash-looping pod
+  does not flicker, with a Live indicator; big lists render only the rows on screen (5,000 rows).
+
+- **Edit YAML with a diff.** Edit an object, review what the API server would store (a dry run),
+  then apply. A few seconds later KubeiQ checks whether something in the cluster set fields back
+  (an autoscaler) and says which. Create objects from YAML the same way.
+- **Terminal and files.** Open a shell in a container (bash, ash or sh, whichever it has; distroless
+  images get the `kubectl debug` command), browse its files and download one. Both need cluster
+  changes on and an editor, and every session and download is recorded.
+- **A better log viewer.** Live or paused (new lines wait), search with next and previous, wrap,
+  timestamps, errors and warnings coloured, copy and download.
+- **More actions.** Drain a node (respects disruption budgets, skips DaemonSet pods), run a CronJob
+  now, suspend and resume CronJobs and Jobs. Production clusters ask for their name first.
+
+- **Analyze logs with AI.** One click in the log viewer: a summary, the lines that matter (click one
+  to jump to it), the root cause, fix steps with complete commands and what to watch next, from
+  bounded, redacted logs plus the pod's status and events. Ask follow-up questions in place.
+- **Cluster assistant.** The sparkle button in the top bar opens an assistant for the cluster in
+  scope: "why is checkout failing", "which pods restarted today". It looks at the cluster live with
+  read-only tools it picks itself (each check shows as it runs), stays inside the namespaces you may
+  read, and keeps your conversations (rename, delete). It starts with suggestions from the
+  cluster's current problems.
+
+- **Timeline.** Everything that happened in a cluster in one live feed: Kubernetes events plus
+  KubeiQ's own entries (investigations, changes made in Cluster Manager, terminals, connections).
+  Filter by type, source, namespace and text; open an event's details; Explain a warning with the
+  assistant.
+- **Pod Distribution.** A balance score for how evenly pods spread, pods per node against
+  allocatable with the average marked, node cards with usage, pending pods with Investigate, and
+  nodes that look safe to remove, with why.
+- **Health-first map.** Cluster Map's overview shows failing apps first, then degraded, then healthy.
+
+- **Settings, regrouped.** Areas grouped as Workspace, People, Intelligence, Operations and System.
+  New: General (show usage, namespaces in lists, compact rows, typing the name to delete, for the
+  whole workspace), Appearance (theme, row density, code font, for you), License (plan, limits and
+  usage), a fuller About with Copy diagnostics, and a Danger Zone (clear activity, remove all
+  clusters, reset the workspace), each with a typed confirmation and recorded.
+- **Users show their status.** Invited until the first sign-in, then the last sign-in time; revoke an
+  invitation, send a new password, or copy the sign-in link for Google users.
+
+- **Notifications.** Alerts in Slack, Microsoft Teams, Discord, Telegram, email or a signed webhook,
+  each with Send test. Rules: a cluster unreachable (and back), lost read access, a workload failing
+  longer than N minutes, a node NotReady, a critical Cluster Doctor finding, warning events with
+  chosen reasons, plan limits. One check per cluster per minute feeds every rule; an alert goes out
+  once, again after the cooldown, and when resolved, never during quiet hours. Choose per cluster
+  which channels and rules apply. Alerts link back to KubeiQ (set `KUBEIQ_APP_URL`).
+- **Activity you can search.** Filter by action, user, cluster and text, page through it, and open an
+  entry's details; it refreshes by itself.
+- Every change endpoint is covered by a test that a viewer cannot use it.
+
+### Changed
+- The read-only role reads metrics and the remaining built-in kinds (still no Secrets). Run the
+  connect command again on existing clusters to show usage.
+- The optional changes role adds what the new actions need (update and create on common kinds,
+  pod eviction, pod exec). Apply it again where cluster changes are on.
+
+### Security
+- **An uploaded kubeconfig can no longer run a command on the KubeiQ server.** Files that log in
+  through a plugin (`exec`, `auth-provider`) or point at files on disk are refused at upload and at
+  connect, and those fields are removed before any stored file is used. Use the connect command.
+- **Cluster Manager paths cannot leave their namespace.** `.` and `..` are refused in every part
+  of a request.
+- **The incident chat and AI investigations stay inside the namespaces you may read.**
+- **Redaction catches more**: `DB_PASS`, `ENCRYPTION_KEY`, `AccountKey`, Stripe, Google and GitLab
+  keys, quoted and multi-word values, and long random strings with no name. Every message is
+  redacted once more just before it goes to the model. Event and container status messages are
+  redacted too. Names of Secrets and ConfigMaps are no longer masked: a diagnosis needs them.
+- Refused cluster changes are recorded in Activity, like the ones that went through.
+- Notification webhooks cannot reach loopback or cloud metadata addresses, or private networks
+  unless `KUBEIQ_ALLOW_PRIVATE_WEBHOOKS=true`, and do not follow redirects.
+- Next.js 16.4.6, LiteLLM 1.114 and four other packages, for published advisories.
+
+### Fixed
+- One malformed AI reply no longer fails a whole scan: that issue keeps its rule-based result.
+- Alerts survive a restart: nothing is sent twice and "Resolved" is not lost. A cluster KubeiQ
+  cannot reach no longer marks its workload alerts as resolved.
+- The plan-limit alert is sent once, not on every reminder.
+- Sign-in with an email longer than 64 characters failed on Postgres.
+- The Files tab works on production clusters: it asks for the cluster name once per session.
+- Three more failures are explained without an AI model: a hostname that points at a Service that
+  does not exist, a crash with an error KubeiQ has no rule for (the line the app died on is
+  quoted, and the ConfigMap it reads is named), and a failed Job (with a command to run it again).
+
 ## 0.3.0 — 2026-10-30
 
 ### Added

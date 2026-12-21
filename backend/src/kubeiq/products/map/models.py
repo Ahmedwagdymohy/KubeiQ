@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from kubeiq.collectors.models import Gap
+from kubeiq.health.models import WorkloadHealth
 
 Status = Literal["healthy", "warning", "error"]
 
@@ -56,5 +57,7 @@ class ClusterMap(BaseModel):
     collected_at: datetime
     nodes: list[MapNode] = Field(default_factory=list)
     edges: list[MapEdge] = Field(default_factory=list)
-    counts: dict[Status, int] = Field(default_factory=dict)
+    counts: dict[Status, int] = Field(default_factory=dict)  # per object on the map
+    # Per workload, counted like every other screen (kubeiq.health): the headline figure.
+    workloads: WorkloadHealth | None = None
     gaps: list[Gap] = Field(default_factory=list)

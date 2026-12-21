@@ -1,0 +1,26 @@
+# CrashLoopBackOff: the app watches ConfigMaps through the API, and its ServiceAccount has
+# no permission to read them.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: config-watcher
+  namespace: kubeiq-demo
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: config-watcher
+  namespace: kubeiq-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: config-watcher}
+  template:
+    metadata:
+      labels: {app: config-watcher}
+    spec:
+      serviceAccountName: config-watcher
+      containers:
+        - name: watcher
+          image: registry.k8s.io/kubectl:v1.31.0
+          args: ["get", "configmaps", "--watch", "--namespace", "kubeiq-demo"]

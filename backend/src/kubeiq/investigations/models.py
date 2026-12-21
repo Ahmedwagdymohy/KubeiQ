@@ -47,6 +47,7 @@ class InvestigationSummary(BaseModel):
     summary: str | None
     severity: str | None
     error: str | None
+    tokens: int | None = None  # model tokens this run used
 
 
 class InvestigationDetail(InvestigationSummary):

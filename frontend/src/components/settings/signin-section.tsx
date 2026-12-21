@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
 import { GoogleMark } from "@/components/auth/google-mark";
-import { Field, input, primaryButton, Section, Switch } from "@/components/settings/fields";
+import { Field, input, primaryButton, QueryState, Section, Switch } from "@/components/settings/fields";
+import { useToast } from "@/components/toast";
 import { CodeBlock } from "@/components/ui";
 import { api, type GoogleSettings } from "@/lib/api";
 
@@ -17,7 +18,7 @@ export function SignInSection() {
       title="Sign-In"
       description="How people sign in. Passwords and the master key always work. Add Google so your team signs in with their Google accounts"
     >
-      {saved.error && <p className="text-sm text-danger">{saved.error.message}</p>}
+      <QueryState query={saved} rows={5} title="The sign-in settings did not load" />
       {saved.data && <GoogleForm data={saved.data} />}
     </Section>
   );
@@ -28,6 +29,7 @@ function GoogleForm({ data }: { data: GoogleSettings }) {
   const [enabled, setEnabled] = useState(data.enabled);
   const [clientId, setClientId] = useState(data.client_id);
   const [secret, setSecret] = useState("");
+  const toast = useToast();
 
   const save = useMutation({
     mutationFn: () =>
@@ -40,6 +42,7 @@ function GoogleForm({ data }: { data: GoogleSettings }) {
       queryClient.setQueryData(["settings", "google"], data);
       queryClient.invalidateQueries({ queryKey: ["auth", "providers"] });
       setSecret("");
+      toast("Sign-in settings saved");
     },
   });
   const submit = (e: FormEvent) => {
@@ -95,7 +98,6 @@ function GoogleForm({ data }: { data: GoogleSettings }) {
           <button type="submit" className={`${primaryButton} self-start`} disabled={save.isPending}>
             {save.isPending ? "Saving" : "Save"}
           </button>
-          {save.isSuccess && !save.isPending && <span className="text-sm text-muted">Saved</span>}
           {save.error && <span className="text-sm text-danger">{(save.error as Error).message}</span>}
         </div>
     </form>

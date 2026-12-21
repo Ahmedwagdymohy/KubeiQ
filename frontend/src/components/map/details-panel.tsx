@@ -6,6 +6,9 @@ import { CloseIcon } from "@/components/icons";
 import { KubeIcon, kindLabel } from "@/components/map/kube-icon";
 import { Dot } from "@/components/ui";
 import type { ClusterMap, MapNode } from "@/lib/api";
+import { logsLink, managerLink } from "@/lib/map/links";
+
+const secondary = "rounded-lg border border-control px-3 py-2 text-center text-sm font-medium text-fg transition-colors hover:bg-surface";
 
 const STATUS = {
   healthy: { tone: "healthy", label: "Healthy" },
@@ -18,11 +21,14 @@ export function DetailsPanel({
   map,
   onSelect,
   onClose,
+  bare = false,
 }: {
   node: MapNode;
   map: ClusterMap;
   onSelect: (id: string) => void;
   onClose: () => void;
+  /** Inside a sheet, which has its own title and close button. */
+  bare?: boolean;
 }) {
   const byId = new Map(map.nodes.map((n) => [n.id, n]));
   const related = map.edges
@@ -36,30 +42,40 @@ export function DetailsPanel({
       `&namespace=${encodeURIComponent(node.namespace ?? "")}` +
       `&focus=${encodeURIComponent(node.investigate)}`;
 
+  const manager = managerLink(map.cluster_id, node);
+  const logs = logsLink(map.cluster_id, node);
+
   return (
-    <aside className="flex h-full w-full flex-col overflow-y-auto border-l border-border bg-bg">
-      <div className="flex items-start gap-3 border-b border-border p-5">
-        <KubeIcon
-          kind={node.kind}
-          size={36}
-          className={node.status === "healthy" ? "text-healthy" : node.status === "error" ? "text-danger" : "text-warning"}
-        />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <h2 className="break-words font-semibold">{node.name}</h2>
-          <p className="text-sm text-subtle">
-            {kindLabel(node.kind)}
-            {node.namespace ? ` in ${node.namespace}` : ""}
-          </p>
+    <aside className={`flex w-full flex-col bg-bg ${bare ? "" : "h-full overflow-y-auto border-l border-border"}`}>
+      {bare ? (
+        <p className="px-5 pt-4 text-sm text-subtle">
+          {kindLabel(node.kind)}
+          {node.namespace ? ` in ${node.namespace}` : ""}
+        </p>
+      ) : (
+        <div className="flex items-start gap-3 border-b border-border p-5">
+          <KubeIcon
+            kind={node.kind}
+            size={36}
+            className={node.status === "healthy" ? "text-healthy" : node.status === "error" ? "text-danger" : "text-warning"}
+          />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h2 className="break-words font-semibold">{node.name}</h2>
+            <p className="text-sm text-subtle">
+              {kindLabel(node.kind)}
+              {node.namespace ? ` in ${node.namespace}` : ""}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close details"
+            className="rounded p-1 text-subtle transition-colors hover:bg-surface-2 hover:text-fg"
+          >
+            <CloseIcon width={18} height={18} />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close details"
-          className="rounded p-1 text-subtle transition-colors hover:bg-surface-2 hover:text-fg"
-        >
-          <CloseIcon width={18} height={18} />
-        </button>
-      </div>
+      )}
 
       <div className="flex flex-col gap-6 p-5">
         <div className="flex flex-col gap-3">
@@ -77,6 +93,20 @@ export function DetailsPanel({
           )}
           {investigate && (
             <p className="text-xs text-subtle">Get the root cause and the exact commands to fix it</p>
+          )}
+          {(manager || logs) && (
+            <div className="flex flex-wrap gap-2">
+              {manager && (
+                <Link href={manager} className={`${secondary} flex-1`}>
+                  Open in Cluster Manager
+                </Link>
+              )}
+              {logs && (
+                <Link href={logs} className={secondary}>
+                  Logs
+                </Link>
+              )}
+            </div>
           )}
         </div>
 

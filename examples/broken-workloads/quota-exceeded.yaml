@@ -1,0 +1,38 @@
+# Only one of two replicas is created: a ResourceQuota allows a single pod of this priority.
+# The quota is scoped to its own PriorityClass so it does not touch the other examples.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: kubeiq-demo-batch
+value: 1000
+description: Used by examples/broken-workloads/quota-exceeded.yaml
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: batch-pods
+  namespace: kubeiq-demo
+spec:
+  hard: {pods: "1"}
+  scopeSelector:
+    matchExpressions:
+      - {scopeName: PriorityClass, operator: In, values: [kubeiq-demo-batch]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thumbnailer
+  namespace: kubeiq-demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: thumbnailer}
+  template:
+    metadata:
+      labels: {app: thumbnailer}
+    spec:
+      priorityClassName: kubeiq-demo-batch
+      containers:
+        - name: worker
+          image: busybox:1.36
+          command: ["sh", "-c", "echo resizing; sleep 3600"]

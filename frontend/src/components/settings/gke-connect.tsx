@@ -3,8 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
+import { useConfirm } from "@/components/dialog";
 import { ClusterRows, connectUrl, SourceCard, Step } from "@/components/settings/cluster-parts";
-import { Field, input, primaryButton, secondaryButton } from "@/components/settings/fields";
+import { Field, input, primaryButton, QueryState, secondaryButton } from "@/components/settings/fields";
+import { useToast } from "@/components/toast";
 import { Dot, Terminal } from "@/components/ui";
 import { api, type Cluster, type GkeProject, type GkeProjectCheck, type GkeSettings } from "@/lib/api";
 
@@ -49,6 +51,8 @@ export function GkeProjectCard({
   actions?: (cluster: Cluster) => ReactNode;
 }) {
   const save = useSaveProjects();
+  const confirm = useConfirm();
+  const toast = useToast();
   const email = settings.identity.email;
   // gke:<project>/<location>/<name>: a cluster KubeiQ reaches but may not read needs the binding.
   const fix = (cluster: Cluster) => {
@@ -61,9 +65,12 @@ export function GkeProjectCard({
       title={project.project_id}
       kind={`Google Cloud project${project.internal_ip ? ", private endpoints" : ""}`}
       removing={save.isPending}
-      onRemove={() => {
-        if (window.confirm(`Remove ${project.project_id}? KubeiQ will stop reading its GKE clusters.`))
-          save.mutate(projectsOf(settings).filter((p) => p.project_id !== project.project_id));
+      onRemove={async () => {
+        if (await confirm({ title: `Remove ${project.project_id}?`, text: "KubeiQ stops reading this project's GKE clusters. Nothing changes in Google Cloud.", action: "Remove" }))
+          save.mutate(
+            projectsOf(settings).filter((p) => p.project_id !== project.project_id),
+            { onSuccess: () => toast(`Removed ${project.project_id}`), onError: (e) => toast.error((e as Error).message) },
+          );
       }}
     >
       {project.error ? (
@@ -86,6 +93,7 @@ export function GkeProjectCard({
 export function GkePanel() {
   const gke = useQuery({ queryKey: ["settings", "gke"], queryFn: api.gke });
   const save = useSaveProjects();
+  const toast = useToast();
   const identity = gke.data?.identity;
   const vm = identity?.vm;
   // The VM's project is usually the clusters' project too: start from it.
@@ -117,7 +125,12 @@ export function GkePanel() {
       className="flex flex-col gap-6 rounded-lg border border-border bg-bg p-4"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate([...projectsOf(gke.data), body], { onSuccess: () => setTyped("") });
+        save.mutate([...projectsOf(gke.data), body], {
+          onSuccess: () => {
+            setTyped("");
+            toast(`Added ${body.project_id}`);
+          },
+        });
       }}
     >
       <Step n={1} title="Your Project">
@@ -137,6 +150,7 @@ export function GkePanel() {
       </Step>
 
       <Step n={2} title="Service Account">
+        <QueryState query={gke} rows={2} title="The Google identity did not load" />
         {identity && (
           <p className="flex items-start gap-2 text-sm">
             <span className="pt-1.5">

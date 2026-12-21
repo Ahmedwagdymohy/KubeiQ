@@ -1,9 +1,11 @@
 """User management (admins only). The free plan allows up to 3 users."""
 
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import delete
+from pydantic import BaseModel
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import google, plan, repository
@@ -22,7 +24,7 @@ from kubeiq.auth.models import (
 )
 from kubeiq.auth.passwords import generate_password, hash_password
 from kubeiq.core.config import Settings, get_settings
-from kubeiq.db.models import ProjectMember, User
+from kubeiq.db.models import DEFAULT_ORG, AuditEvent, ProjectMember, User
 from kubeiq.db.session import get_session
 
 router = APIRouter(tags=["users"])
@@ -35,7 +37,19 @@ def _builtin(user: User, base: Settings) -> bool:
     return user.username == base.admin_username and user.password_hash is None
 
 
-async def _out(session: AsyncSession, user: User, base: Settings) -> UserOut:
+async def _sign_ins(session: AsyncSession) -> dict[str, datetime]:
+    """The newest successful sign-in per username."""
+    rows = await session.execute(
+        select(AuditEvent.username, func.max(AuditEvent.created_at))
+        .where(AuditEvent.action == "auth.login", AuditEvent.ok.is_(True))
+        .group_by(AuditEvent.username)
+    )
+    return {name: at for name, at in rows.all()}
+
+
+async def _out(
+    session: AsyncSession, user: User, base: Settings, sign_ins: dict[str, datetime] | None = None
+) -> UserOut:
     projects = [
         ProjectAccess(project_id=p.id, project=p.name, role=m.role)
         for m, p in await repository.memberships(session, user.id)
@@ -48,6 +62,8 @@ async def _out(session: AsyncSession, user: User, base: Settings) -> UserOut:
         auth_provider="google" if user.auth_provider == "google" else "password",
         created_at=user.created_at,
         projects=projects,
+        status="active" if _builtin(user, base) or user.username in (sign_ins or {}) else "invited",
+        last_sign_in=(sign_ins or {}).get(user.username),
     )
 
 
@@ -67,13 +83,15 @@ async def plan_usage(admin: AdminUser, session: SessionDep) -> PlanOut:
         users=Usage(used=await repository.count_users(session), max=plan.max_users()),
         projects=Usage(used=len(projects), max=plan.max_projects()),
         clusters=Usage(used=len(repository.clusters_of(projects)), max=plan.max_clusters()),
+        waitlist_url=plan.WAITLIST_URL,
     )
 
 
 @router.get("/users", response_model=UsersOut)
 async def list_users(admin: AdminUser, session: SessionDep, base: SettingsDep) -> UsersOut:
     await repository.ensure_admin(session, base.admin_username)
-    users = [await _out(session, u, base) for u in await repository.list_users(session)]
+    sign_ins = await _sign_ins(session)
+    users = [await _out(session, u, base, sign_ins) for u in await repository.list_users(session)]
     return UsersOut(users=users, max_users=plan.max_users(), plan=plan.plan_name())
 
 
@@ -82,7 +100,7 @@ async def _check_room(session: AsyncSession) -> None:
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
             f"The {plan.plan_name()} plan allows up to {plan.max_users()} users. "
-            "Upgrade to add more.",
+            f"{plan.UPGRADE_HINT}",
         )
 
 
@@ -188,6 +206,62 @@ async def delete_user(
     await session.delete(user)
     await session.commit()
     await repository.record(session, admin.username, "user.delete", target=username)
+
+
+class AuditPage(BaseModel):
+    items: list[AuditOut]
+    total: int
+
+
+@router.get("/audit/search", response_model=AuditPage)
+async def search_audit(
+    admin: AdminUser,
+    session: SessionDep,
+    username: str | None = None,
+    action: str | None = None,
+    target_kind: str | None = None,
+    cluster_id: str | None = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 25,
+) -> AuditPage:
+    """The activity log with filters and pages: who, what (an action or its prefix like
+    "k8s."), which kind of target, which cluster, and free text."""
+    conditions = [AuditEvent.org_id == DEFAULT_ORG]
+    if username:
+        conditions.append(AuditEvent.username == username)
+    if action:
+        conditions.append(
+            AuditEvent.action.startswith(action)
+            if action.endswith(".")
+            else AuditEvent.action == action
+        )
+    if target_kind:
+        conditions.append(AuditEvent.target.startswith(f"{target_kind}/"))
+    if cluster_id:
+        conditions.append(AuditEvent.cluster_id == cluster_id)
+    if q:
+        like = f"%{q.lower()}%"
+        conditions.append(
+            or_(
+                func.lower(AuditEvent.target).like(like),
+                func.lower(AuditEvent.detail).like(like),
+                func.lower(AuditEvent.username).like(like),
+                func.lower(AuditEvent.action).like(like),
+            )
+        )
+    total = await session.scalar(select(func.count()).select_from(AuditEvent).where(*conditions))
+    rows = await session.execute(
+        select(AuditEvent)
+        .where(*conditions)
+        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return AuditPage(
+        items=[AuditOut.model_validate(e, from_attributes=True) for e in rows.scalars()],
+        total=int(total or 0),
+    )
 
 
 @router.get("/audit", response_model=list[AuditOut])

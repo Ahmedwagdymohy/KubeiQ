@@ -1,0 +1,44 @@
+# The Ingress routes to Service "storefront-web"; the Service is called "storefront".
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storefront
+  namespace: kubeiq-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: storefront}
+  template:
+    metadata:
+      labels: {app: storefront}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          ports: [{containerPort: 80}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storefront
+  namespace: kubeiq-demo
+spec:
+  selector: {app: storefront}
+  ports: [{port: 80, targetPort: 80}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: storefront
+  namespace: kubeiq-demo
+spec:
+  rules:
+    - host: shop.kubeiq-demo.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: storefront-web
+                port: {number: 80}

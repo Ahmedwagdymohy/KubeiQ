@@ -19,7 +19,8 @@ spec:
           args:
             - |
               echo "waiting for postgres-orders:5432"
-              nslookup postgres-orders >/dev/null 2>&1 || { echo "ERROR: could not resolve host postgres-orders: Name or service not known"; exit 1; }
+              # The full name: busybox nslookup does not follow the search domains.
+              nslookup postgres-orders.kubeiq-demo.svc.cluster.local >/dev/null 2>&1 || { echo "ERROR: could not resolve host postgres-orders: Name or service not known"; exit 1; }
       containers:
         - name: api
           image: busybox:1.36

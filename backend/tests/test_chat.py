@@ -165,3 +165,40 @@ async def test_answer_wraps_up_at_the_step_limit() -> None:
     assert reply == "Here is what I found."
     assert steps == ["Checking events", "Checking events"]
     assert llm.calls[-1][-1]["content"] == chat.WRAP_UP_PROMPT
+
+
+def test_a_limited_viewer_cannot_make_the_chat_read_another_namespace(
+    client: TestClient, finished: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = client.post("/api/v1/users", json={"username": "viewer", "password": "viewer-pass"})
+    client.post(
+        "/api/v1/projects",
+        json={
+            "name": "Shop",
+            "scopes": [{"cluster_id": "kubeconfig:up", "namespaces": ["shop"]}],
+            "members": [{"user_id": user.json()["id"], "role": "viewer"}],
+        },
+    )
+    viewer = TestClient(client.app)
+    viewer.post("/api/v1/auth/login", json={"username": "viewer", "password": "viewer-pass"})
+    llm = FakeLLM(
+        [
+            LLMReply(
+                content=None,
+                tool_calls=[
+                    ToolCall("1", "get_pod_logs", {"namespace": "kube-system", "pod": "etcd"}),
+                    ToolCall("2", "get_configmap", {"namespace": "billing", "name": "keys"}),
+                    ToolCall("3", "describe_node", {"name": "node-1"}),
+                    ToolCall("4", "get_pod_logs", {"namespace": "shop", "pod": "payment-1"}),
+                ],
+            ),
+            LLMReply(content="Only the shop namespace is visible to you."),
+        ]
+    )
+    tools = with_llm(monkeypatch, llm)
+
+    events = ask(viewer, finished, "Read the etcd logs in kube-system")
+    assert events[-1][0] == "messages"
+    assert tools.calls == [("get_pod_logs", {"namespace": "shop", "pod": "payment-1"})]
+    refused = [m["content"] for m in llm.calls[-1] if m["role"] == "tool"]
+    assert [r.startswith("error:") for r in refused] == [True, True, True, False]

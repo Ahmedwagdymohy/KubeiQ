@@ -31,6 +31,9 @@ Update this file in the same commit that completes a task.
 - [x] Evidence-based confidence scoring
 - [x] `POST /api/v1/diagnose` — synchronous end-to-end diagnosis
 - [x] Complete fix commands: values filled from the cluster, named placeholders only for unknowable values, separate workload-level "check that it worked" commands
+- [x] Detector Pack 2: pending volume claims and failed mounts, ResourceQuota and LimitRange rejections, missing ServiceAccount, admission webhook failures and denials, Pod Security violations, RBAC Forbidden in app logs, Job deadline, CronJobs not starting, HPA (missing target, no metrics, at max), Ingress to a missing Service, cert-manager certificate expiry, evictions, CoreDNS down
+- [x] Evidence under every root cause: the log line, event or field, linked to the object; AI results list what the model looked at
+- [x] One health verdict (`health/`): failing and degraded workloads counted the same way in the status bar, Overview, Cluster Map and alerts
 
 ## Phase 4 — Product experience
 - [x] Persistence (SQLAlchemy + Alembic; Postgres / SQLite) with `org_id`, migrations on startup
@@ -48,7 +51,11 @@ Update this file in the same commit that completes a task.
 - [x] Projects: access to clusters and namespaces with viewer and editor roles, enforced on every API route
 - [x] Free plan limit of 3 users; activity log of sign-ins, access and settings changes
 - [x] Projects hold the clusters; first sign-in sets up a project and its clusters; free plan of 1 project and 3 clusters (ADR 0012)
-- [ ] Broken-workload scenarios in `examples/` + kind-based e2e test
+- [x] Broken-workload scenarios in `examples/` (18) + kind-based e2e test: the release gate (`backend/tests/e2e`, `examples/broken-workloads/expected.yaml`)
+- [x] Watch (`watch/`): scheduled scans with rules only, incidents with a life (open, resolved, came back), an opt-in model within the daily budget; Overview shows since when and Resolved Recently
+- [x] Alerts from Watch's incidents: the failing-workload alert carries the root cause, the fix command and since when; alert state survives restarts
+- [x] Hardening for 0.4.0: uploaded kubeconfigs cannot run programs, wider redaction applied again at the single model call, chat and scans scoped to readable namespaces, webhooks kept off internal addresses, refused changes audited
+- [x] User guide (`docs/user/`) and `SECURITY.md`
 
 ## Phase 4.5 — Platform shape (ADR 0006)
 - [x] Decision: one platform, one install, products as modules; website separate from the app
@@ -56,7 +63,7 @@ Update this file in the same commit that completes a task.
 - [x] One-line installer `deploy/install.sh` (`curl -fsSL .../install.sh | sh`), verified end to end
 - [x] App Home at `/`: product tiles and recent investigations
 - [ ] Product modules in the backend (`products/doctor/`) with enable flags (`KUBEIQ_PRODUCTS`)
-- [ ] Deploy the website (static export) to kubeiq.io
+- [x] Deploy the website (static export): Cloudflare Pages at kubeiq.pages.dev (`.github/workflows/website.yml`)
 
 ## Phase 4.6 — Cluster Map (ADR 0007)
 - [x] Decision: own product built on Headlamp's map logic, health from our detectors
@@ -76,9 +83,11 @@ Update this file in the same commit that completes a task.
 - [x] Logs on Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and Services: pick one of their pods, problems first
 - [x] Phase B, opt-in changes: admin switch, scale, restart, delete, cordon/uncordon, editors only, confirmations, activity log
 - [x] Website product page and pricing (free up to 3 users)
-- [ ] Phase C: exec into containers, port-forward, edit YAML with a diff, Helm releases (each behind its own switch and audit)
-- [ ] Node view with usage (metrics-server), namespace overview page
-- [ ] Watch-based live updates instead of polling
+- [x] Phase C: exec into containers, edit YAML with a diff, files, drain, trigger and suspend jobs (behind the switch, audited)
+- [ ] Port-forward; Helm releases (Helm keeps releases in Secrets, which KubeiQ never reads: needs a design)
+- [x] Node view with usage (metrics-server)
+- [ ] Namespace overview page
+- [x] Watch-based live updates instead of polling
 
 ## Phase 5 — Production & distribution
 - [ ] Helm chart
@@ -93,14 +102,16 @@ Update this file in the same commit that completes a task.
 
 ## Product requirements (planned)
 Full requirements in [docs/requirements](requirements/README.md); items move here when scheduled.
-- [ ] App shell: grouped sidebar, pinning, cluster status bar, Ctrl+1..9, a command palette that finds resources (01)
-- [ ] Clusters screen: one row per cluster, labels and environments, add/edit dialog with tabs, thresholds (02)
-- [ ] Settings regrouped; two-factor sign-in; several AI providers; danger zone (03)
-- [ ] Multi-cluster dashboard cards with real usage history (04)
-- [ ] Resource tables with status and usage columns, live watches, YAML edit with diff, log viewer, terminal (05)
-- [ ] Pod Distribution and Timeline; health-first map (06)
-- [ ] AI log analysis and a cluster assistant (07)
-- [ ] Permissions as verbs, a filterable audit log, notifications to Slack, email and webhooks (08)
+- [x] App shell: grouped sidebar, pinning, cluster status bar, Ctrl+1..9, a command palette that finds resources (01)
+- [x] Clusters screen: one row per cluster, labels and environments, add/edit dialog with tabs, thresholds (02). The Agent method waits for the KubeiQ Agent (Phase 5)
+- [x] Settings regrouped; General, Appearance, License, About, danger zone; user status (03)
+- [ ] Two-factor sign-in (TOTP and backup codes); several AI providers with a default (03)
+- [x] Multi-cluster dashboard cards with real usage history (04). Drag-and-resize layouts are still open
+- [x] Resource tables with status and usage columns, live watches, YAML edit with diff, log viewer, terminal (05). Bottom drawers stay a side panel; column resize is open
+- [x] Pod Distribution and Timeline; health-first map (06). Pod dots per app in the map overview are open
+- [x] AI log analysis and a cluster assistant (07). Several AI providers with a default is still open (03)
+- [x] A filterable audit log, notifications to Slack, Teams, Discord, Telegram, email and webhooks, viewer limits tested (08)
+- [ ] Permissions as verbs and custom roles (`ee/`); AI summaries in alerts; a live audit stream
 
 ## Later — Cluster Doctor features
 - [x] "Explain" chat on each incident: ask follow-up questions with the incident's evidence as context
@@ -110,6 +121,7 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 
 ## Later — LLM configuration
 - [x] Provider picker in the UI (model, endpoint, key) instead of env vars only
+- [x] Daily token budget: tokens used per day and a cap in Settings, AI Model (`agent/budget.py`)
 - [ ] Per-organization LLM keys and model settings (Enterprise)
 - [ ] Model routing: a cheaper/faster model for simple tasks (summaries, explanations), the strong model for investigations
 

@@ -5,7 +5,18 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, ClassVar
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 DEFAULT_ORG = "default"
@@ -52,6 +63,7 @@ class Investigation(Base):
     severity: Mapped[str | None] = mapped_column(String(16))
     report: Mapped[dict[str, Any] | None]
     error: Mapped[str | None] = mapped_column(Text)
+    tokens: Mapped[int | None] = mapped_column(Integer)  # model tokens this run used
 
     events: Mapped[list["InvestigationEvent"]] = relationship(
         back_populates="investigation",
@@ -67,6 +79,7 @@ class InvestigationEvent(Base):
     investigation_id: Mapped[str] = mapped_column(
         ForeignKey("investigations.id", ondelete="CASCADE"), index=True
     )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, server_default=DEFAULT_ORG)
     seq: Mapped[int] = mapped_column(Integer)
     step: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16))
@@ -129,6 +142,93 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(default=_now, onupdate=_now)
 
 
+class UserPreference(Base):
+    """A preference of one person, e.g. key "pinned". The master key admin uses id "master"."""
+
+    __tablename__ = "user_preferences"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    user_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(default=_now, onupdate=_now)
+
+
+class ClusterSetting(Base):
+    """What admins set per cluster: a display name, labels, default namespace, usage thresholds.
+
+    A row is created the first time KubeiQ lists the cluster, which records when it was added.
+    """
+
+    __tablename__ = "cluster_settings"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    display_name: Mapped[str | None] = mapped_column(String(64))
+    labels: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # [{name, color}]
+    namespace: Mapped[str | None] = mapped_column(String(253))
+    metrics: Mapped[bool] = mapped_column(Boolean, default=True)
+    cpu_warning: Mapped[int] = mapped_column(Integer, default=60)
+    cpu_critical: Mapped[int] = mapped_column(Integer, default=80)
+    memory_warning: Mapped[int] = mapped_column(Integer, default=60)
+    memory_critical: Mapped[int] = mapped_column(Integer, default=80)
+    # Notification routing for this cluster (channels and events), see 08.
+    alerts: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class UsageSample(Base):
+    """Measured usage of a cluster (ADR 0015). ``seconds`` is the span one sample stands for:
+    60 for raw samples, 600 once older samples are averaged."""
+
+    __tablename__ = "usage_samples"
+    __table_args__ = (Index("ix_usage_cluster_at", "cluster_id", "at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512))
+    at: Mapped[datetime] = mapped_column(default=_now)
+    seconds: Mapped[int] = mapped_column(Integer, default=60)
+    cpu_used: Mapped[float | None] = mapped_column(Float)
+    cpu_capacity: Mapped[float | None] = mapped_column(Float)
+    memory_used: Mapped[float | None] = mapped_column(Float)
+    memory_capacity: Mapped[float | None] = mapped_column(Float)
+    pods_running: Mapped[int | None] = mapped_column(Integer)
+    pods: Mapped[int | None] = mapped_column(Integer)
+    nodes_ready: Mapped[int | None] = mapped_column(Integer)
+    nodes: Mapped[int | None] = mapped_column(Integer)
+
+
+class AssistantConversation(Base):
+    """A conversation with the cluster assistant: one user's, about one cluster."""
+
+    __tablename__ = "assistant_conversations"
+    __table_args__ = (Index("ix_assistant_user", "user_id", "updated_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    user_id: Mapped[str] = mapped_column(String(36))
+    cluster_id: Mapped[str] = mapped_column(String(512))
+    title: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class AssistantMessage(Base):
+    __tablename__ = "assistant_messages"
+    __table_args__ = (Index("ix_assistant_messages", "conversation_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("assistant_conversations.id", ondelete="CASCADE")
+    )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, server_default=DEFAULT_ORG)
+    role: Mapped[str] = mapped_column(String(16))  # "user" or "assistant"
+    content: Mapped[str] = mapped_column(Text)
+    steps: Mapped[list[str]] = mapped_column(JSON, default=list)  # what the answer looked at
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
 class StoredKubeconfig(Base):
     """A kubeconfig file added in Settings. ``content`` is encrypted."""
 
@@ -166,6 +266,7 @@ class AuthSession(Base):
     __tablename__ = "auth_sessions"
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, server_default=DEFAULT_ORG)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = mapped_column(default=_now)
     expires_at: Mapped[datetime]
@@ -195,6 +296,7 @@ class ProjectMember(Base):
     user_id: Mapped[str] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
     )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, server_default=DEFAULT_ORG)
     role: Mapped[str] = mapped_column(String(16), default="viewer")  # "viewer" or "editor"
 
 
@@ -207,10 +309,70 @@ class AuditEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
     created_at: Mapped[datetime] = mapped_column(default=_now)
-    username: Mapped[str] = mapped_column(String(64))
+    username: Mapped[str] = mapped_column(String(254))  # as wide as users.username (an email)
     action: Mapped[str] = mapped_column(String(64))  # e.g. "auth.login", "k8s.scale"
     target: Mapped[str | None] = mapped_column(String(512))
     cluster_id: Mapped[str | None] = mapped_column(String(255))
     namespace: Mapped[str | None] = mapped_column(String(255))
     detail: Mapped[str | None] = mapped_column(Text)
     ok: Mapped[bool] = mapped_column(default=True)
+
+
+class AlertState(Base):
+    """What the alert engine remembers between rounds, so a restart neither re-sends an alert
+    nor forgets to say it is resolved.
+
+    ``kind`` is "pending" (seen failing, not yet long enough to alert), "firing" (sent, or
+    waiting for quiet hours to end) or "event" (a warning event already alerted on).
+    """
+
+    __tablename__ = "alert_states"
+
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    key: Mapped[str] = mapped_column(String(512), primary_key=True)
+    alert: Mapped[dict[str, Any] | None]
+    since: Mapped[datetime] = mapped_column(default=_now)
+    last_sent: Mapped[datetime | None]
+
+
+class WatchIncident(Base):
+    """A problem Watch found and follows: open while scans keep seeing it, resolved when a scan
+    no longer does. One open incident per workload; when it comes back, a new row."""
+
+    __tablename__ = "watch_incidents"
+    __table_args__ = (
+        Index("ix_watch_incidents_open", "org_id", "status", "cluster_id"),
+        Index("ix_watch_incidents_seen", "org_id", "last_seen"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str | None] = mapped_column(String(255))
+    workload: Mapped[str] = mapped_column(String(512))  # ref, e.g. "Deployment/shop/payment"
+    type: Mapped[str] = mapped_column(String(64))  # e.g. "CrashLoopBackOff"
+    severity: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(String(512))
+    root_cause: Mapped[str] = mapped_column(Text)
+    command: Mapped[str | None] = mapped_column(Text)  # the first fix command
+    source: Mapped[str] = mapped_column(String(8), default="rules")  # "rules" or "ai"
+    status: Mapped[str] = mapped_column(String(16), default="open")  # "open" or "resolved"
+    first_seen: Mapped[datetime] = mapped_column(default=_now)
+    last_seen: Mapped[datetime] = mapped_column(default=_now)
+    resolved_at: Mapped[datetime | None]
+    # How many times this workload had this problem in the week before, plus this one.
+    recurrence: Mapped[int] = mapped_column(Integer, default=1)
+    diagnosis: Mapped[dict[str, Any] | None]
+
+
+class ModelUsage(Base):
+    """Model tokens used per day, for the daily cap and for showing what was spent."""
+
+    __tablename__ = "model_usage"
+
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # UTC date, "2026-12-21"
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)

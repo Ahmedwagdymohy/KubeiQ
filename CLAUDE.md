@@ -15,8 +15,11 @@ licensing. Never ship a product as a separate download. Paid tiers gate organiza
 features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 
 - **Core (OSS, Apache-2.0):** everything outside `ee/`.
-- **Pro / Enterprise (commercial, `ee/`):** RBAC, SSO (generic OIDC/LDAP/SAML), audit logs,
-  managed hosting. Sign in with Google is core (ADR 0013).
+- **Pro / Enterprise (commercial, `ee/`):** more users, projects and clusters, custom roles, SSO
+  (generic OIDC/LDAP/SAML), audit export, retention and the live audit stream, per-team AI keys,
+  managed hosting. Sign in with Google is core (ADR 0013). The activity log itself (viewing and
+  search) is core: it is the safety record for ADR 0009. Scheduled scans, alerts and reports are
+  core too.
   Enabled at runtime by a license key. Core must never import from `ee/`; `ee/` plugs into core
   through explicit extension points.
 
@@ -38,6 +41,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0012 | Projects hold the clusters (lists show projects' clusters, admins too); first sign-in opens /welcome; free plan 3 users, 1 project, 3 clusters |
 | 0013 | Sign in with Google is free core (OIDC + PKCE on the server, invite only: admins allow emails with a role); generic OIDC/LDAP/SAML stay `ee/` |
 | 0014 | One command connects a cluster: a one-time code, KubeiQ serves `connect.sh`, tests the cluster before saving, links local Docker networks (minikube) |
+| 0015 | Usage history: a sample per cluster per minute in our own database, 10-minute averages after a day, 7 days; disk only from the kubelet, never guessed |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -48,35 +52,46 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
   src/kubeiq/
     api/            HTTP routes (versioned under /api/v1)
     core/           config, logging, shared utilities
-    clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE (cloud identity)
+    clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE (cloud identity), token;
+                    meta.py = per-cluster settings (display name, labels, default namespace, thresholds)
     connect/        one-command connect: one-time codes, served copy of deploy/connect.sh + rbac (make sync-connect)
+    usage/          cluster summary for the status bar and dashboard (node readiness, metrics-server usage),
+                    history.py = usage samples for trend lines (ADR 0015)
     collectors/     read-only evidence collectors (pods, events, logs, deployments, network)
     detectors/      deterministic rule engine (CrashLoopBackOff, ImagePull, OOM, ...)
-    agent/          LLM agent: tools, prompts, structured output
+    agent/          LLM agent: tools, prompts, structured output; chat.converse = the shared tool-calling chat loop,
+                    scoped.py = assistant tools limited to the user's namespaces, log_analysis.py
     investigations/ orchestration, async jobs, progress events
+    watch/          Watch: scheduled scans, incident history (watch_incidents); alerts are built from it
     security/       redaction of secrets/PII before anything reaches an LLM
+    notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine
     settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env
     auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit
     db/             persistence models, sessions, Alembic migrations (applied at startup)
     products/map/   Cluster Map: extra collectors, relations (ported from Headlamp), health, /api/v1/map
     products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions
+    products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights
   tests/
 frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Router, React Query)
   src/app/page.tsx    Overview: cluster ledger (workload health per cluster), failing workloads, recent investigations
   src/app/doctor/     Cluster Doctor (/doctor?id=<investigation>; ?cluster=&namespace=&focus=<ref> starts a scan)
   src/app/map/        Cluster Map (React Flow + ELK); graph logic in src/lib/map (adapted from Headlamp)
   src/app/manager/    Cluster Manager (?cluster&namespace&kind&name&in are shareable)
+  src/app/timeline/, src/app/distribution/  Insights: the event timeline and pod distribution
   src/app/login/      Sign-in page; AuthGate (components/auth) sends signed-out users here
   src/app/welcome/    First sign-in: create the project, then add clusters (AuthGate sends new admins)
   src/app/settings/   Settings: AI model, clusters, cluster changes, users, projects, activity, account
-  src/components/     UI building blocks (ui.tsx, icons.tsx), shell/ (sidebar + top bar frame), overview/, doctor/ ...
-  src/hooks/          use-investigation (SSE progress), use-me (signed-in user, access), use-can-edit, use-hash
-  src/lib/api.ts      typed API client and SSE helper; lib/scope.ts = cluster in scope (top bar), lib/fleet.ts = workload health
+  src/components/     UI building blocks (ui.tsx, icons.tsx), shell/ (sidebar, top bar, status bar,
+                      command palette), overview/, doctor/ ...
+  src/hooks/          use-investigation (SSE progress), use-me (signed-in user, access), use-can-edit, use-hash,
+                      use-preferences (per-user settings saved on the server: pins, sidebar, last cluster)
+  src/lib/api.ts      typed API client and SSE helper; lib/scope.ts = cluster in scope (status bar), lib/fleet.ts = workload health,
+                      lib/navigation.ts = sidebar groups (also used by the palette and breadcrumb)
 website/            Marketing site (live at kubeiq.pages.dev): landing, product pages, pricing, install. Static export
 ee/                 Commercial features (separate license)
 deploy/             install.sh (the one-line installer), uninstall.sh (removes only what it set up), connect.sh (read-only cluster access; edit here, then
                     `make sync-connect`), Caddyfile, rbac/
-examples/           Intentionally broken workloads for testing diagnoses
+examples/           Intentionally broken workloads; expected.yaml is the gate (root cause + working fix, no model)
 docs/               Architecture, roadmap, ADRs, agent.md (planned in-cluster agent),
                     requirements/ (planned product work, one file per area)
 ```
@@ -87,7 +102,9 @@ docs/               Architecture, roadmap, ADRs, agent.md (planned in-cluster ag
 # Backend
 cd backend && uv sync                 # install
 uv run uvicorn kubeiq.main:app --reload
-uv run pytest                         # tests
+uv run pytest                         # tests (SQLite)
+KUBEIQ_TEST_DATABASE_URL=postgresql+asyncpg://user:pass@localhost:5432/scratch uv run pytest   # same suite on Postgres (the database is emptied)
+KUBEIQ_E2E_KUBECONFIG=/tmp/kubeiq-e2e.kubeconfig uv run pytest tests/e2e -v   # the release gate, on a kind cluster only
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src
 
@@ -135,6 +152,9 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 - **UI follows `docs/design.md`**: logo-cyan accent, dark + light themes, Manrope for all text
   (mono only for commands/resource refs), concise root causes, no internals shown to users.
   Use the Tailwind tokens (`bg-surface`, `text-muted`, `bg-accent`, ...), never hard-coded colors.
+- **Events are history.** Kubernetes keeps events for an hour. A detector that reads events must
+  also check the present state, or it reports a problem that is already fixed. A new detector gets
+  an example in `examples/broken-workloads` and a line in `expected.yaml` when kind can reproduce it.
 - **Fix commands must be complete.** Users copy them as-is. Build them with `detectors/commands.py`:
   fill values from evidence, named placeholders only for unknowable values, verify on the workload.
 - Products live in the app sidebar (the shell in `components/shell/app-shell.tsx`, mounted by
@@ -154,6 +174,11 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
   false hydration errors).
 - Keep `.gitignore` patterns narrow. A broad glob (`kubeconfig*`) once hid `kubeconfig.py` from git
   *and* from ruff. For risky changes, verify on a fresh clone: `git clone . /tmp/k && make -C /tmp/k check-backend`.
+- **The gate.** Every workload in `examples/broken-workloads` must get the right root cause and
+  a working fix with no AI model (`backend/tests/e2e`, expectations in `expected.yaml`). A new
+  detector adds its broken example and its expectation in the same change.
+- A kubeconfig from outside (upload, connect) never reaches the Kubernetes client with `exec`,
+  `auth-provider` or file references: `settings/kubeconfigs.py` refuses and strips them.
 - Keep code simple and modular; match surrounding style; add tests with every feature.
 
 ## Git workflow

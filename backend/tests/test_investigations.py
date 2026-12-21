@@ -2,7 +2,7 @@ import asyncio
 import json
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,7 @@ from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import EventOut
 from kubeiq.main import create_app
 from tests.conftest import AUTH
+from tests.database import database_url
 from tests.test_clusters_api import FakeRegistry, FakeSource
 
 REPORT = DiagnosisReport(
@@ -57,7 +58,7 @@ def _clear_caches() -> None:
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setenv("KUBEIQ_DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+    monkeypatch.setenv("KUBEIQ_DATABASE_URL", database_url(tmp_path / "test.db"))
     monkeypatch.setenv("KUBEIQ_LLM_MODEL", "")
     _clear_caches()
 
@@ -77,7 +78,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
 
 def fake_diagnose(fail: bool = False) -> Any:
     async def run(
-        api: Any, scope: Any, settings: Any, llm: Any, on_progress: Any
+        api: Any, scope: Any, settings: Any, llm: Any, on_progress: Any, **kw: Any
     ) -> DiagnosisReport:
         await on_progress(ProgressEvent(step="pods", status="started"))
         await asyncio.sleep(0.05)
@@ -200,17 +201,29 @@ async def test_interrupted_runs_are_marked_failed(
 ) -> None:
     from kubeiq.db.migrate import upgrade_database
 
-    monkeypatch.setenv("KUBEIQ_DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'restart.db'}")
+    monkeypatch.setenv("KUBEIQ_DATABASE_URL", database_url(tmp_path / "restart.db"))
     _clear_caches()
     await upgrade_database()
     async with db_session.get_sessionmaker()() as session:
-        stuck = Investigation(cluster_id="c", status=InvestigationStatus.RUNNING)
-        session.add(stuck)
+        # An old one is no longer waited for: failed. A recent one starts again.
+        stuck = Investigation(
+            cluster_id="c",
+            status=InvestigationStatus.RUNNING,
+            created_at=datetime.now(UTC) - timedelta(hours=2),
+        )
+        recent = Investigation(cluster_id="c", status=InvestigationStatus.RUNNING)
+        session.add_all([stuck, recent])
         await session.commit()
+        await repository.add_event(session, recent.id, 1, "pods", "started", None)
         assert await repository.fail_interrupted(session) == 1
+        assert [i.id for i in await repository.requeue_interrupted(session)] == [recent.id]
         await session.refresh(stuck)
         assert stuck.status == InvestigationStatus.FAILED
         assert stuck.error == "Interrupted by a server restart"
+        again = await repository.get(session, recent.id)
+        assert again is not None and again.status == InvestigationStatus.QUEUED
+        await session.refresh(again, ["events"])
+        assert again.events == []  # its timeline starts over
     await db_session.get_engine().dispose()
     _clear_caches()
 
@@ -232,7 +245,7 @@ async def test_stream_keeps_out_of_order_live_events(
     from kubeiq.api.v1.investigations import _events
     from kubeiq.db.migrate import upgrade_database
 
-    monkeypatch.setenv("KUBEIQ_DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'order.db'}")
+    monkeypatch.setenv("KUBEIQ_DATABASE_URL", database_url(tmp_path / "order.db"))
     _clear_caches()
     await upgrade_database()
     async with db_session.get_sessionmaker()() as session:

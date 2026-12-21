@@ -1,0 +1,169 @@
+{
+  "generated": "2026-12-21",
+  "kubernetes": "v1.37.0",
+  "settle_seconds": 51,
+  "scenarios": [
+    {
+      "file": "crashloop-missing-env.yaml",
+      "failure": "CrashLoopBackOff",
+      "workload": "Deployment/kubeiq-demo/payment",
+      "root_cause": "Environment variable DATABASE_URL is missing",
+      "command": "kubectl set env deployment/payment DATABASE_URL=<database-url> -c app -n kubeiq-demo",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "image-pull-bad-tag.yaml",
+      "failure": "ImagePullBackOff",
+      "workload": "Deployment/kubeiq-demo/frontend",
+      "root_cause": "Image nginx:1.99.99-does-not-exist not found in the registry (wrong tag or name)",
+      "command": "kubectl set image deployment/frontend web=nginx:1.27-alpine -n kubeiq-demo",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "oom-killed.yaml",
+      "failure": "OOMKilled",
+      "workload": "Deployment/kubeiq-demo/report-worker",
+      "root_cause": "Memory limit 64Mi is too low (container OOMKilled)",
+      "command": "kubectl set resources deployment/report-worker -c worker --limits=memory=256Mi -n kubeiq-demo",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "selector-mismatch.yaml",
+      "failure": "SelectorMismatch",
+      "workload": "Deployment/kubeiq-demo/checkout",
+      "root_cause": "Service selector app=checkut matches no pods (pods use app=checkout)",
+      "command": "kubectl patch service checkout -n kubeiq-demo -p '{\"spec\":{\"selector\":{\"app\":\"checkout\"}}}'",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "pending-insufficient-cpu.yaml",
+      "failure": "FailedScheduling",
+      "workload": "Deployment/kubeiq-demo/analytics",
+      "root_cause": "Pod requests 64 cpu; no node has that free",
+      "command": "kubectl set resources deployment/analytics -c engine --requests=cpu=5 -n kubeiq-demo",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "readiness-probe-failure.yaml",
+      "failure": "ReadinessProbeFailed",
+      "workload": "Deployment/kubeiq-demo/inventory",
+      "root_cause": "Readiness probe uses port 8081; container listens on 80",
+      "command": "kubectl patch deployment/inventory -n kubeiq-demo --type json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/readinessProbe/httpGet/port\",\"value\":80}]'",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "missing-secret-key.yaml",
+      "failure": "CreateContainerConfigError",
+      "workload": "Deployment/kubeiq-demo/billing",
+      "root_cause": "Secret billing-db is missing key 'password'",
+      "command": "kubectl patch secret billing-db -n kubeiq-demo --type merge -p '{\"stringData\":{\"password\":\"<password>\"}}'",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "init-container-crash.yaml",
+      "failure": "CrashLoopBackOff",
+      "workload": "Deployment/kubeiq-demo/orders",
+      "root_cause": "Init container 'wait-for-db' cannot resolve postgres-orders: no Service named postgres-orders in kubeiq-demo",
+      "command": "kubectl create service clusterip postgres-orders --tcp=5432:5432 -n kubeiq-demo",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "crashloop-unknown-error.yaml",
+      "failure": "CrashLoopBackOff",
+      "workload": "Deployment/kubeiq-demo/queue-worker",
+      "root_cause": "config validation failed: queue.concurrency must be between 1 and 64 (got 0)",
+      "command": "kubectl edit configmap queue-worker-config -n kubeiq-demo",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "failed-job.yaml",
+      "failure": "JobFailed",
+      "workload": "Job/kubeiq-demo/db-migrate",
+      "root_cause": "migration 0042 aborted: lock timeout acquiring table 'invoices' (held by pid 4711)",
+      "command": "kubectl get job db-migrate -n kubeiq-demo -o json | jq 'del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, .metadata.ownerReferences, .spec.selector, .spec.template.metadata.labels[\"controller-uid\"], .spec.template.metadata.labels[\"batch.kubernetes.io/controller-uid\"])' | kubectl replace --force -f -",
+      "found": true,
+      "fixed": "runs"
+    },
+    {
+      "file": "pvc-missing-storageclass.yaml",
+      "failure": "VolumeClaimPending",
+      "workload": "Deployment/kubeiq-demo/search",
+      "root_cause": "PersistentVolumeClaim search-data asks for StorageClass fast-ssd, which does not exist",
+      "command": "kubectl get pvc search-data -n kubeiq-demo -o json | jq 'del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, .metadata.annotations, .metadata.finalizers) | .spec.storageClassName = \"standard\"' | kubectl replace --force -f -",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "quota-exceeded.yaml",
+      "failure": "QuotaExceeded",
+      "workload": "Deployment/kubeiq-demo/thumbnailer",
+      "root_cause": "ResourceQuota batch-pods allows pods=1 and 1 is in use; a new pod needs 1 more",
+      "command": "kubectl patch resourcequota batch-pods -n kubeiq-demo --type merge -p '{\"spec\":{\"hard\":{\"pods\":\"2\"}}}'",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "missing-serviceaccount.yaml",
+      "failure": "ServiceAccountMissing",
+      "workload": "Deployment/kubeiq-demo/notifier",
+      "root_cause": "ServiceAccount notifier does not exist in kubeiq-demo; the pods are set to run as it",
+      "command": "kubectl create serviceaccount notifier -n kubeiq-demo",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "rbac-forbidden.yaml",
+      "failure": "CrashLoopBackOff",
+      "workload": "Deployment/kubeiq-demo/config-watcher",
+      "root_cause": "ServiceAccount config-watcher is not allowed to list configmaps in kubeiq-demo",
+      "command": "kubectl create role config-watcher-configmaps-reader --verb=get,list,watch --resource=configmaps -n kubeiq-demo && kubectl create rolebinding config-watcher-configmaps-reader --role=config-watcher-configmaps-reader --serviceaccount=kubeiq-demo:config-watcher -n kubeiq-demo",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "webhook-unreachable.yaml",
+      "failure": "WebhookUnreachable",
+      "workload": "Deployment/kubeiq-demo/gateway",
+      "root_cause": "Admission webhook image-policy.kubeiq-demo.example.com must approve every new pod, and its Service image-policy does not exist; the API server refuses the pods",
+      "command": "kubectl patch validatingwebhookconfiguration kubeiq-demo-image-policy --type json -p '[{\"op\":\"replace\",\"path\":\"/webhooks/0/failurePolicy\",\"value\":\"Ignore\"}]'",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "ingress-missing-service.yaml",
+      "failure": "IngressBackendMissing",
+      "workload": "Ingress/kubeiq-demo/storefront",
+      "root_cause": "Ingress storefront routes to Service storefront-web, which does not exist (the namespace has Service storefront)",
+      "command": "kubectl patch ingress storefront -n kubeiq-demo --type json -p '[{\"op\":\"replace\",\"path\":\"/spec/rules/0/http/paths/0/backend/service/name\",\"value\":\"storefront\"}]'",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "hpa-missing-target.yaml",
+      "failure": "ScaleTargetMissing",
+      "workload": "HorizontalPodAutoscaler/kubeiq-demo/recommendations",
+      "root_cause": "HorizontalPodAutoscaler recommendations targets Deployment recomendations, which does not exist (the namespace has Deployment recommendations)",
+      "command": "kubectl patch hpa recommendations -n kubeiq-demo --type merge -p '{\"spec\":{\"scaleTargetRef\":{\"name\":\"recommendations\"}}}'",
+      "found": true,
+      "fixed": true
+    },
+    {
+      "file": "job-deadline.yaml",
+      "failure": "JobDeadlineExceeded",
+      "workload": "Job/kubeiq-demo/nightly-export",
+      "root_cause": "Job nightly-export ran longer than its activeDeadlineSeconds (20s) and was stopped",
+      "command": "kubectl get job nightly-export -n kubeiq-demo -o json | jq 'del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, .metadata.ownerReferences, .spec.selector, .spec.template.metadata.labels[\"controller-uid\"], .spec.template.metadata.labels[\"batch.kubernetes.io/controller-uid\"]) | .spec.activeDeadlineSeconds = <deadline-seconds>' | kubectl replace --force -f -",
+      "found": true,
+      "fixed": true
+    }
+  ]
+}

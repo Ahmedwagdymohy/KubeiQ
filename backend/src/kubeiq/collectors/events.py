@@ -7,6 +7,7 @@ from kubernetes.client import ApiClient, CoreV1Api
 
 from kubeiq.collectors.models import EventRecord, Scope, make_ref
 from kubeiq.core.k8s import REQUEST_TIMEOUT
+from kubeiq.security.redaction import redact
 
 WINDOW = timedelta(hours=1)
 MAX_EVENTS = 200
@@ -64,7 +65,7 @@ def to_record(event: Any) -> EventRecord:
         ref=make_ref("Event", meta.namespace, meta.name),
         type=event.type or "Warning",
         reason=event.reason or "Unknown",
-        message=(event.message or "").strip(),
+        message=redact((event.message or "").strip()),
         involved=make_ref(obj.kind or "Unknown", obj.namespace, obj.name or ""),
         count=event.count or 1,
         first_seen=event.first_timestamp or last_seen,

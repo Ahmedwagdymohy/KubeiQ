@@ -55,6 +55,8 @@ class ContainerSnapshot(BaseModel):
     last_reason: str | None = None
     last_exit_code: int | None = None
     last_finished_at: datetime | None = None
+    last_started_at: datetime | None = None
+    started_at: datetime | None = None  # the run in progress
     requests: dict[str, str] = Field(default_factory=dict)
     limits: dict[str, str] = Field(default_factory=dict)
     env: list[EnvVar] = Field(default_factory=list)
@@ -144,6 +146,91 @@ class LogExcerpt(BaseModel):
     error: str | None = None
 
 
+class ClaimSnapshot(BaseModel):
+    ref: str
+    name: str
+    namespace: str
+    phase: str
+    storage_class: str | None = None
+    size: str | None = None
+    access_modes: list[str] = Field(default_factory=list)
+
+
+class JobSnapshot(BaseModel):
+    ref: str
+    name: str
+    namespace: str
+    owner: str | None = None  # e.g. "CronJob/nightly-export"
+    active: int = 0
+    succeeded: int = 0
+    failed: int = 0
+    complete: bool = False
+    failed_reason: str | None = None  # "BackoffLimitExceeded", "DeadlineExceeded"
+    failed_message: str | None = None
+    backoff_limit: int | None = None
+    deadline_seconds: int | None = None
+
+
+class CronJobSnapshot(BaseModel):
+    ref: str
+    name: str
+    namespace: str
+    schedule: str
+    suspended: bool = False
+    active: int = 0
+    last_schedule: datetime | None = None
+    last_success: datetime | None = None
+    starting_deadline_seconds: int | None = None
+
+
+class AutoscalerSnapshot(BaseModel):
+    ref: str
+    name: str
+    namespace: str
+    target: str  # ref of what it scales, e.g. "Deployment/shop/web"
+    min_replicas: int = 1
+    max_replicas: int
+    current: int = 0
+    desired: int = 0
+    conditions: list[Condition] = Field(default_factory=list)
+
+
+class IngressBackend(BaseModel):
+    service: str
+    port: str | None = None
+    pointer: str  # JSON pointer to the service name in the Ingress spec
+    host: str | None = None
+    path: str | None = None
+
+
+class IngressSnapshot(BaseModel):
+    ref: str
+    name: str
+    namespace: str
+    class_name: str | None = None
+    backends: list[IngressBackend] = Field(default_factory=list)
+    tls_secrets: list[str] = Field(default_factory=list)  # names only
+
+
+class WebhookSnapshot(BaseModel):
+    kind: Literal["validatingwebhookconfiguration", "mutatingwebhookconfiguration"]
+    name: str
+    webhooks: list[str] = Field(default_factory=list)  # names, in order
+    policies: list[str] = Field(default_factory=list)  # failurePolicy per webhook
+
+
+class CertificateSnapshot(BaseModel):
+    """A cert-manager Certificate. The dates come from its status, never from the Secret."""
+
+    ref: str
+    name: str
+    namespace: str
+    ready: bool = True
+    message: str | None = None
+    not_after: datetime | None = None
+    dns_names: list[str] = Field(default_factory=list)
+
+
 class Gap(BaseModel):
     collector: str
     error: str
@@ -158,6 +245,16 @@ class EvidenceBundle(BaseModel):
     services: list[ServiceSnapshot] = Field(default_factory=list)
     nodes: list[NodeSnapshot] = Field(default_factory=list)
     logs: list[LogExcerpt] = Field(default_factory=list)
+    claims: list[ClaimSnapshot] = Field(default_factory=list)
+    jobs: list[JobSnapshot] = Field(default_factory=list)
+    cronjobs: list[CronJobSnapshot] = Field(default_factory=list)
+    autoscalers: list[AutoscalerSnapshot] = Field(default_factory=list)
+    ingresses: list[IngressSnapshot] = Field(default_factory=list)
+    certificates: list[CertificateSnapshot] = Field(default_factory=list)
+    webhooks: list[WebhookSnapshot] = Field(default_factory=list)
+    # None: the classes could not be read, so nothing is concluded from their absence.
+    storage_classes: list[str] | None = None
+    default_storage_class: str | None = None
     gaps: list[Gap] = Field(default_factory=list)
 
     @property

@@ -130,3 +130,16 @@ def test_password_hashing() -> None:
     assert verify_password("s3cret-pass", stored)
     assert not verify_password("wrong", stored)
     assert "s3cret" not in stored
+
+
+def test_activity_keeps_a_long_email_as_the_username(client: TestClient) -> None:
+    """audit_events.username was 64 wide while users are 254: Postgres refused the sign-in."""
+    email = f"{'a' * 180}@{'b' * 60}.example.com"
+    created = client.post("/api/v1/users", json={"username": email, "password": "long-pass-1"})
+    assert created.status_code == 201
+    person = TestClient(client.app)
+    signed_in = person.post(
+        "/api/v1/auth/login", json={"username": email, "password": "long-pass-1"}
+    )
+    assert signed_in.status_code == 200
+    assert email in [e["username"] for e in client.get("/api/v1/audit").json()]

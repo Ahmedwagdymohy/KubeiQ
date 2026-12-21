@@ -4,6 +4,7 @@ import json
 import re
 
 from kubeiq.collectors.models import ContainerSnapshot, EvidenceBundle, PodSnapshot
+from kubeiq.detectors import applog, rbac
 from kubeiq.detectors.commands import (
     image_repository,
     placeholder,
@@ -99,11 +100,97 @@ def _crashloop_finding(bundle: EvidenceBundle, pod: PodSnapshot, c: ContainerSna
         finding.details["log_line"] = best.line
         if best.pattern.key == "missing_env" and best.value:
             _refine_missing_env(finding, pod, c, best.value)
+        if best.pattern.key == "dns_host" and best.value:
+            refine_unresolved_host(finding, bundle, pod, c, best.value, excerpt.lines)
+        if best.pattern.key == "forbidden":
+            rbac.refine_forbidden(finding, best.line, pod.namespace)
         return finding
 
     if exit_code in _EXIT_CODES:
         finding.cause, finding.fix, finding.certainty = _EXIT_CODES[exit_code]
+        return finding
+    explain_from_log(finding, bundle, pod, c)
     return finding
+
+
+def explain_from_log(
+    finding: Finding, bundle: EvidenceBundle, pod: PodSnapshot, c: ContainerSnapshot
+) -> None:
+    """No known pattern: quote the line the app died on. Medium certainty, so a model still
+    looks deeper when one is configured."""
+    for excerpt in logs_for(bundle, pod, c.name):
+        found = applog.error_line(excerpt.lines)
+        if not found:
+            continue
+        number, line = found
+        exit_code = finding.details.get("exit_code")
+        finding.cause = applog.quote(line)
+        finding.certainty = Certainty.MEDIUM
+        finding.details["log_line"] = line
+        finding.evidence.append(
+            f"{excerpt.ref}{'@previous' if excerpt.previous else ''}#L{number + 1}"
+        )
+        kind = "Init container" if c.init else "Container"
+        finding.summary = f"{kind} '{c.name}' exits with code {exit_code}: {finding.cause}"
+        configmaps = applog.mounted_configmaps(pod, c)
+        workload = finding.workload or pod.ref
+        if applog.is_config_error(line) and configmaps:
+            ns = _kubectl_ns(pod)
+            names = " or ".join(configmaps)
+            finding.fix = (
+                f"The app rejects its configuration. Correct the value in ConfigMap {names}, "
+                "then restart the workload"
+            )
+            restart = (
+                [f"kubectl rollout restart {target(workload)} {ns}"]
+                if workload.split("/")[0] in {"Deployment", "StatefulSet", "DaemonSet"}
+                else []
+            )
+            finding.commands[0:0] = [
+                *(f"kubectl edit configmap {name} {ns}" for name in configmaps),
+                *restart,
+            ]
+        else:
+            finding.fix = "The app stops with this error. Fix what it names, then redeploy"
+        return
+
+
+def refine_unresolved_host(
+    finding: Finding,
+    bundle: EvidenceBundle,
+    pod: PodSnapshot,
+    c: ContainerSnapshot,
+    host: str,
+    lines: list[str],
+) -> None:
+    """A bare name (or name.namespace) is a Service in the cluster: say whether it exists."""
+    parts = host.split(".")
+    in_cluster = len(parts) == 1 or host.endswith((".svc", ".svc.cluster.local"))
+    if not in_cluster and len(parts) != 2:
+        return  # an outside name: DNS or egress, which rules cannot tell apart
+    name = parts[0]
+    namespace = parts[1] if len(parts) > 1 else pod.namespace
+    if namespace != pod.namespace and bundle.scope.namespace:
+        return  # the other namespace was not collected
+    if any(s.name == name and s.namespace == namespace for s in bundle.services):
+        return
+    who = f"Init container '{c.name}'" if c.init else f"Container '{c.name}'"
+    finding.cause = f"{who} cannot resolve {host}: no Service named {name} in {namespace}"
+    finding.certainty = Certainty.HIGH
+    finding.fix = (
+        f"Deploy what provides {name} (its Service is missing), or correct the hostname in "
+        "the app's config if the Service has another name"
+    )
+    ns = f"-n {namespace}"
+    port = next(
+        (m.group(1) for line in lines if (m := re.search(rf"{re.escape(host)}:(\d{{2,5}})", line))),
+        None,
+    )
+    commands = [f"kubectl get services {ns}"]
+    if port:
+        commands.insert(0, f"kubectl create service clusterip {name} --tcp={port}:{port} {ns}")
+    finding.commands[0:0] = commands
+    finding.verify = [f"kubectl get service {name} {ns}"]
 
 
 def _refine_missing_env(

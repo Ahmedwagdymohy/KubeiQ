@@ -17,6 +17,11 @@ export type Cluster = {
   /** the CLI a context logs in with (gke-gcloud-auth-plugin, aws, az), which KubeiQ cannot run */
   login?: string | null;
   hidden?: boolean;
+  /** the name in its source (kubeconfig context); `name` may be a display name */
+  context?: string;
+  labels?: ClusterLabel[];
+  settings?: ClusterMeta;
+  added_at?: string | null;
   status: {
     reachable: boolean;
     version: string | null;
@@ -26,9 +31,42 @@ export type Cluster = {
   } | null;
 };
 
+export type LabelColor = "red" | "amber" | "blue" | "green" | "violet" | "cyan" | "pink" | "slate";
+export type ClusterLabel = { name: string; color: LabelColor };
+export type Thresholds = { warning: number; critical: number };
+export type ClusterMeta = {
+  display_name: string | null;
+  labels: ClusterLabel[];
+  namespace: string | null;
+  metrics: boolean;
+  cpu: Thresholds;
+  memory: Thresholds;
+};
+export type ClusterProbe = NonNullable<Cluster["status"]>;
+export type TokenClusterInput = {
+  name: string;
+  server: string;
+  token: string | null;
+  ca: string | null;
+  namespace?: string | null;
+  project_id?: string | null;
+};
+
 export type Severity = "critical" | "warning" | "info";
 
 export type AgentStep = { tool: string; arguments: Record<string, unknown>; ok: boolean };
+
+/** One piece of proof under a root cause: a log line, an event, a status or a field. */
+export type EvidenceItem = {
+  kind: "log" | "event" | "status" | "spec";
+  ref: string; // the object to open, e.g. "Pod/shop/web-abc"
+  title: string;
+  text: string;
+  container: string | null;
+  line: number | null;
+  previous: boolean;
+  count: number | null;
+};
 
 export type Diagnosis = {
   incident_id: string;
@@ -44,6 +82,7 @@ export type Diagnosis = {
   confidence: number;
   confidence_reasons: string[];
   evidence: string[];
+  proof?: EvidenceItem[]; // missing on reports saved before it existed
   affected: string[];
   related: string[];
   source: "rules" | "ai";
@@ -130,7 +169,36 @@ export type ClusterMap = {
   collected_at: string;
   nodes: MapNode[];
   edges: MapEdge[];
+  /** Per object on the map. The headline figure is `workloads`. */
   counts: Record<MapStatus, number>;
+  workloads: WorkloadHealth | null;
+  gaps: { collector: string; error: string }[];
+};
+
+/** A workload with a problem: "failing" is critical, "degraded" a warning. */
+export type UnhealthyWorkload = {
+  ref: string;
+  kind: string;
+  namespace: string;
+  name: string;
+  status: "failing" | "degraded";
+  problem: string;
+  reason: string;
+  /** The object that is actually broken when it is not the workload itself (e.g. its Service). */
+  broken: string | null;
+  since: string | null;
+};
+
+/** Workload health of a cluster: the same counts on every screen (see docs/design.md, Health). */
+export type WorkloadHealth = {
+  cluster_id: string;
+  namespace: string | null;
+  total: number;
+  failing: number;
+  degraded: number;
+  healthy: number;
+  unhealthy: UnhealthyWorkload[];
+  checked_at: string;
   gaps: { collector: string; error: string }[];
 };
 
@@ -156,6 +224,8 @@ export type AISettings = {
   api_key_hint: string | null;
   max_incidents: number;
   max_steps: number;
+  daily_tokens: number; // model tokens per day (UTC); 0 = no cap
+  tokens_today: number;
   active_source: "settings" | "environment" | "none";
   active_model: string | null;
 };
@@ -170,7 +240,30 @@ export type AISettingsInput = {
   api_key?: string;
   max_incidents: number;
   max_steps: number;
+  daily_tokens: number;
 };
+
+/** A problem Watch found and follows: open while scans keep seeing it, then resolved. */
+export type WatchIncident = {
+  id: string;
+  cluster_id: string;
+  namespace: string | null;
+  workload: string; // "Deployment/shop/payment"
+  type: string;
+  severity: Severity;
+  title: string;
+  root_cause: string;
+  command: string | null;
+  source: "rules" | "ai";
+  status: "open" | "resolved";
+  first_seen: string;
+  last_seen: string;
+  resolved_at: string | null;
+  recurrence: number; // times in the last 7 days, this one included
+};
+
+export type WatchSettings = { enabled: boolean; interval_minutes: number; use_model: boolean };
+export type WatchStatus = WatchSettings & { last_scan: string | null; model_available: boolean };
 
 export type TestResult = { ok: boolean; model: string | null; message: string; latency_ms: number | null };
 
@@ -187,6 +280,11 @@ export type About = {
   database: string;
   secrets: string;
   local_kubeconfig: { path: string; contexts: number; error: string | null };
+  build: string | null;
+  started_at: string | null;
+  python: string | null;
+  clusters: number;
+  users: number;
 };
 
 export type GkeProject = { project_id: string; internal_ip: boolean };
@@ -239,7 +337,7 @@ export type GoogleSettingsInput = {
 };
 
 export type Usage = { used: number; max: number };
-export type Plan = { plan: string; users: Usage; projects: Usage; clusters: Usage };
+export type Plan = { plan: string; users: Usage; projects: Usage; clusters: Usage; waitlist_url: string };
 
 export type WorkloadPod = { name: string; status: string; ready: string; restarts: number };
 
@@ -268,7 +366,10 @@ export type User = {
   created_at: string;
   projects: ProjectAccess[];
   password?: string | null; // only right after it was generated
+  status?: "invited" | "active";
+  last_sign_in?: string | null;
 };
+export type WorkspaceSettings = { show_usage: boolean; namespace_badges: boolean; compact_rows: boolean; confirm_delete: boolean };
 
 export type Users = { users: User[]; max_users: number; plan: string };
 
@@ -308,11 +409,35 @@ export type KindInfo = {
   verbs: string[];
 };
 export type KindCategory = { name: string; kinds: KindInfo[] };
+export type ContainerState = { name: string; state: "running" | "waiting" | "terminated"; reason: string | null; ready: boolean; restarts: number };
+export type RowExtra = {
+  tone?: "ok" | "warning" | "bad" | "done";
+  status?: string;
+  containers?: ContainerState[];
+  restarts?: number;
+  node?: string | null;
+  ip?: string | null;
+  cpu?: number | null;
+  memory?: number | null;
+  cpu_limit?: number | null;
+  memory_limit?: number | null;
+  cpu_capacity?: number;
+  memory_capacity?: number;
+  pods?: number;
+  pods_capacity?: number;
+  roles?: string[];
+  taints?: string[];
+  unschedulable?: boolean;
+  strategy?: string | null;
+  images?: string[];
+  owner?: string | null;
+};
 export type ResourceRow = {
   name: string;
   namespace: string | null;
   created: string | null;
   cells: (string | number | boolean | null)[];
+  extra?: RowExtra | null;
 };
 export type ResourceList = {
   columns: { name: string; type: string; description: string }[];
@@ -341,7 +466,13 @@ export type KubeEvent = {
   message: string;
   count: number;
   last_seen: string | null;
+  first_seen?: string | null;
+  kind?: string | null;
+  name?: string | null;
+  namespace?: string | null;
+  source?: string | null;
 };
+export type UsagePoint = { at: string; cpu: number | null; memory: number | null; pods_running: number | null };
 export type PodLogs = { container: string; containers: string[]; lines: string[]; truncated: boolean };
 export type ObjectRef = {
   group: string;
@@ -352,9 +483,105 @@ export type ObjectRef = {
 };
 export type ClusterAction = ObjectRef & {
   cluster_id: string;
-  action: "scale" | "restart" | "delete" | "cordon" | "uncordon";
+  action: "scale" | "restart" | "delete" | "cordon" | "uncordon" | "trigger" | "suspend" | "resume" | "drain";
   replicas?: number;
+  confirm?: string;
 };
+
+export type ApplyResult = { yaml: string; object: Record<string, unknown>; name: string; namespace: string | null; created: boolean; dry_run: boolean };
+export type FileListing = { path: string; entries: { name: string; directory: boolean }[]; truncated: boolean };
+
+export type LogAnalysis = {
+  summary: string;
+  status: "healthy" | "degraded" | "failing";
+  errors: { line: number; meaning: string; severity: "critical" | "warning" | "info" }[];
+  root_cause: string | null;
+  fix_steps: string[];
+  commands: string[];
+  watch: string[];
+};
+export type AnalyzedLogs = { pod: string; namespace: string; container: string; previous: boolean; lines: string[]; analysis: LogAnalysis };
+export type Conversation = { id: string; cluster_id: string; title: string; created_at: string; updated_at: string };
+export type AssistantMessage = { id: number; role: "user" | "assistant"; content: string; steps: string[]; created_at: string };
+
+export type TimelineItem = {
+  id: string;
+  source: "kubernetes" | "kubeiq";
+  type: "Normal" | "Warning";
+  reason: string;
+  message: string;
+  kind: string | null;
+  name: string | null;
+  namespace: string | null;
+  count: number;
+  first_seen: string | null;
+  last_seen: string | null;
+  component: string | null;
+  link: string | null;
+};
+export type PodDot = { name: string; namespace: string; phase: string; tone: "ok" | "warning" | "bad" | "done" };
+export type NodeLoad = {
+  name: string;
+  ready: boolean;
+  unschedulable: boolean;
+  roles: string[];
+  taints: string[];
+  pods: PodDot[];
+  running: number;
+  pending: number;
+  failed: number;
+  pods_capacity: number;
+  cpu_used: number | null;
+  cpu_capacity: number;
+  cpu_requested: number;
+  memory_used: number | null;
+  memory_capacity: number;
+  memory_requested: number;
+  candidate: string | null;
+};
+export type Distribution = {
+  score: number;
+  verdict: "Well balanced" | "Moderate" | "Imbalanced";
+  average: number;
+  nodes: NodeLoad[];
+  pending: PodDot[];
+  issues: string[];
+  metrics: boolean;
+};
+
+export type ChannelType = "slack" | "teams" | "discord" | "telegram" | "webhook" | "email";
+export type Channel = { id: string; name: string; type: ChannelType; enabled: boolean; config: Record<string, unknown>; secrets: string[]; last_error: string | null };
+export type ChannelInput = { id?: string; name: string; type: ChannelType; enabled: boolean; config: Record<string, unknown> };
+export type AlertRules = {
+  enabled: string[];
+  failing_minutes: number;
+  event_reasons: string[];
+  cooldown_minutes: number;
+  quiet_start: number | null;
+  quiet_end: number | null;
+};
+export type Notifications = { channels: Channel[]; rules: AlertRules; available: { id: string; label: string }[] };
+export type ClusterAlerts = { channels: string[] | null; events: string[] | null };
+
+export type Gauge = { used: number; capacity: number };
+export type ClusterHealthState = "healthy" | "degraded" | "unhealthy" | "no-access" | "offline";
+export type ClusterSummary = {
+  health: ClusterHealthState;
+  reason: string | null;
+  version: string | null;
+  nodes: number | null;
+  nodes_ready: number | null;
+  namespaces: number | null;
+  pods: number | null;
+  pods_running: number | null;
+  cpu: Gauge | null;
+  memory: Gauge | null;
+  disk: Gauge | null;
+  metrics: boolean;
+  metrics_error: string | null;
+};
+export type SearchHit = ObjectRef & { kind: string };
+export type Preferences = Record<string, unknown>;
 
 /** Fired when the backend says the session is gone, so the app can send the user to sign in. */
 export const UNAUTHORIZED_EVENT = "kubeiq:unauthorized";
@@ -444,6 +671,52 @@ export const api = {
   /** Admins: every connected cluster, also those not in a project yet. */
   allClusters: () => request<Cluster[]>("/api/v1/clusters?all=true"),
   plan: () => request<Plan>("/api/v1/plan"),
+  /** Open incidents and the ones resolved in the last `hours`, within the caller's access. */
+  incidents: (hours = 24) => request<WatchIncident[]>(`/api/v1/incidents?hours=${hours}`),
+  watch: () => request<WatchStatus>("/api/v1/watch"),
+  saveWatch: (body: WatchSettings) => request<WatchStatus>("/api/v1/watch", json("PUT", body)),
+  clusterSummary: (clusterId: string) =>
+    request<ClusterSummary>(`/api/v1/clusters/${encodeCluster(clusterId)}/summary`),
+  usage: (clusterId: string, hours = 24) =>
+    request<UsagePoint[]>(`/api/v1/clusters/${encodeCluster(clusterId)}/usage?hours=${hours}`),
+  feed: (clusterId: string, opts: { namespace?: string | null; warnings?: boolean; limit?: number } = {}) =>
+    request<KubeEvent[]>(`/api/v1/manager/feed?${query({ cluster_id: clusterId, ...opts })}`),
+  aiStatus: () => request<{ enabled: boolean }>("/api/v1/ai/status"),
+  analyzeLogs: (body: { cluster_id: string; namespace: string; pod: string; container?: string; previous: boolean }) =>
+    request<AnalyzedLogs>("/api/v1/ai/logs/analyze", json("POST", body)),
+  conversations: (clusterId: string) =>
+    request<Conversation[]>(`/api/v1/ai/conversations?${query({ cluster_id: clusterId })}`),
+  createConversation: (clusterId: string) =>
+    request<Conversation>("/api/v1/ai/conversations", json("POST", { cluster_id: clusterId })),
+  conversation: (id: string) =>
+    request<Conversation & { messages: AssistantMessage[] }>(`/api/v1/ai/conversations/${id}`),
+  renameConversation: (id: string, title: string) =>
+    request<Conversation>(`/api/v1/ai/conversations/${id}`, json("PATCH", { title })),
+  deleteConversation: (id: string) => request<void>(`/api/v1/ai/conversations/${id}`, json("DELETE")),
+  suggestions: (clusterId: string) => request<string[]>(`/api/v1/ai/suggestions?${query({ cluster_id: clusterId })}`),
+  timeline: (clusterId: string, namespace: string | null) =>
+    request<TimelineItem[]>(`/api/v1/insights/timeline?${query({ cluster_id: clusterId, namespace })}`),
+  distribution: (clusterId: string, namespace: string | null) =>
+    request<Distribution>(`/api/v1/insights/distribution?${query({ cluster_id: clusterId, namespace })}`),
+  workspace: () => request<WorkspaceSettings>("/api/v1/me/workspace"),
+  saveWorkspace: (body: WorkspaceSettings) => request<WorkspaceSettings>("/api/v1/settings/general", json("PUT", body)),
+  danger: (action: "clear-activity" | "remove-clusters" | "reset", confirm: string) =>
+    request<void>(`/api/v1/settings/danger/${action}`, json("POST", { confirm })),
+  notifications: () => request<Notifications>("/api/v1/settings/notifications"),
+  saveChannel: (body: ChannelInput) => request<Notifications>("/api/v1/settings/notifications/channels", json("POST", body)),
+  deleteChannel: (id: string) => request<Notifications>(`/api/v1/settings/notifications/channels/${id}`, json("DELETE")),
+  saveAlertRules: (body: AlertRules) => request<Notifications>("/api/v1/settings/notifications/rules", json("PUT", body)),
+  testChannel: (id: string) => request<TestResult>("/api/v1/settings/notifications/test", json("POST", { channel_id: id })),
+  clusterAlerts: (clusterId: string) => request<ClusterAlerts>(`/api/v1/settings/clusters/alerts?${query({ cluster_id: clusterId })}`),
+  saveClusterAlerts: (clusterId: string, body: ClusterAlerts) =>
+    request<ClusterAlerts>("/api/v1/settings/clusters/alerts", json("PUT", { cluster_id: clusterId, ...body })),
+  searchAudit: (params: Record<string, string | number | undefined>) =>
+    request<{ items: AuditEvent[]; total: number }>(`/api/v1/audit/search?${query(params)}`),
+  preferences: () => request<Preferences>("/api/v1/me/preferences"),
+  savePreference: (key: string, value: unknown) =>
+    request<void>(`/api/v1/me/preferences/${key}`, json("PUT", value)),
+  search: (clusterId: string, q: string, signal?: AbortSignal) =>
+    request<SearchHit[]>(`/api/v1/manager/search?${query({ cluster_id: clusterId, q })}`, { signal }),
   namespaces: (clusterId: string) =>
     request<string[]>(`/api/v1/clusters/${encodeCluster(clusterId)}/namespaces`),
   startInvestigation: (clusterId: string, namespace: string | null) =>
@@ -457,6 +730,9 @@ export const api = {
     request<InvestigationSummary[]>(
       `/api/v1/investigations?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
     ),
+  /** The same list for one cluster (or all of them when `clusterId` is null). */
+  investigationHistory: (clusterId: string | null, limit = 20, before?: string) =>
+    request<InvestigationSummary[]>(`/api/v1/investigations?${query({ cluster_id: clusterId, limit, before })}`),
   chat: (investigationId: string, incidentId: string) =>
     request<ChatThread>(
       `/api/v1/investigations/${investigationId}/chat?${query({ incident_id: incidentId })}`,
@@ -487,6 +763,18 @@ export const api = {
       "/api/v1/connect/codes",
       json("POST", { project_id: projectId, replaces: replaces ?? null }),
     ),
+  /** Probe one cluster now (Test). */
+  cluster: (clusterId: string) => request<Cluster>(`/api/v1/clusters/${encodeCluster(clusterId)}`),
+  saveClusterMeta: (clusterId: string, body: ClusterMeta) =>
+    request<ClusterMeta>("/api/v1/settings/clusters/meta", json("PUT", { cluster_id: clusterId, ...body })),
+  testTokenCluster: (body: TokenClusterInput) =>
+    request<ClusterProbe>("/api/v1/settings/token-clusters/test", json("POST", body)),
+  addTokenCluster: (body: TokenClusterInput) =>
+    request<ClusterProbe>("/api/v1/settings/token-clusters", json("POST", body)),
+  updateTokenCluster: (body: TokenClusterInput) =>
+    request<ClusterProbe>(`/api/v1/settings/token-clusters/${body.name}`, json("PUT", body)),
+  deleteTokenCluster: (name: string) =>
+    request<void>(`/api/v1/settings/token-clusters/${name}`, json("DELETE")),
   hideCluster: (clusterId: string, hidden: boolean) =>
     request<void>("/api/v1/settings/clusters/hidden", json("PUT", { cluster_id: clusterId, hidden })),
   /** Admins: every connected cluster, without probing them (fast). */
@@ -521,17 +809,53 @@ export const api = {
     request<PodLogs>(
       `/api/v1/manager/logs?${query({ cluster_id: clusterId, namespace, pod, ...opts })}`,
     ),
+  /** Only the lines after `since`, the timestamp of the last line already shown. */
+  logsSince: (clusterId: string, namespace: string, pod: string, opts: { container?: string; tail: number; since: string }) =>
+    request<PodLogs>(`/api/v1/manager/logs?${query({ cluster_id: clusterId, namespace, pod, ...opts })}`),
+  applyYaml: (body: {
+    cluster_id: string;
+    yaml: string;
+    namespace?: string | null;
+    existing?: string | null;
+    dry_run: boolean;
+    confirm?: string;
+  }) => request<ApplyResult>("/api/v1/manager/apply", json("POST", body)),
+  files: (clusterId: string, namespace: string, pod: string, container: string, path: string, confirm?: string) =>
+    request<FileListing>(`/api/v1/manager/files?${query({ cluster_id: clusterId, namespace, pod, container, path, confirm })}`),
   runAction: (body: ClusterAction) =>
     request<{ ok: boolean; message: string }>("/api/v1/manager/actions", json("POST", body)),
   changesSetting: () => request<{ enabled: boolean }>("/api/v1/settings/changes"),
   saveChangesSetting: (enabled: boolean) =>
     request<{ enabled: boolean }>("/api/v1/settings/changes", json("PUT", { enabled })),
+  workloadHealth: (clusterId: string, namespace?: string | null, fresh = false) =>
+    request<WorkloadHealth>(`/api/v1/fleet/health?${query({ cluster_id: clusterId, namespace: namespace || undefined, fresh: fresh || undefined })}`),
   map: (clusterId: string, namespace: string | null) =>
     request<ClusterMap>(
       `/api/v1/map?cluster_id=${encodeURIComponent(clusterId)}` +
         (namespace ? `&namespace=${encodeURIComponent(namespace)}` : ""),
     ),
 };
+
+/** Server-sent "change" events while objects of a kind change (lists refetch on each batch). */
+export function watchUrl(clusterId: string, kind: KindInfo, namespace: string | null): string {
+  return `${API_BASE_URL}/api/v1/manager/watch?${query({
+    cluster_id: clusterId,
+    group: kind.group,
+    version: kind.version,
+    resource: kind.resource,
+    namespace: kind.namespaced ? namespace : null,
+  })}`;
+}
+
+export function fileDownloadUrl(clusterId: string, namespace: string, pod: string, container: string, path: string, confirm?: string) {
+  return `${API_BASE_URL}/api/v1/manager/files/download?${query({ cluster_id: clusterId, namespace, pod, container, path, confirm })}`;
+}
+
+/** The terminal's WebSocket address (same host as the API, ws or wss). */
+export function terminalUrl(clusterId: string, namespace: string, pod: string, container: string, confirm?: string) {
+  const base = (API_BASE_URL || window.location.origin).replace(/^http/, "ws");
+  return `${base}/api/v1/manager/exec?${query({ cluster_id: clusterId, namespace, pod, container, confirm })}`;
+}
 
 /** The address of KubeiQ's API as seen from outside: the page's own origin behind the proxy. */
 export function apiOrigin(): string {
@@ -563,23 +887,22 @@ export function streamInvestigation(
 
 
 /**
- * Ask a follow-up question about an incident. `onStep` gets each live check the AI runs
- * ("Reading logs of pod web-1"); resolves with the stored question and answer.
+ * POST and read server-sent events: `step` events go to `onStep` ("Reading logs of pod web-1"),
+ * then the `messages` event's data is returned, or an `error` event throws.
  */
-export async function askIncident(
-  investigationId: string,
-  incidentId: string,
-  message: string,
+export async function postStream<T>(
+  path: string,
+  body: unknown,
   onStep: (detail: string) => void,
   signal?: AbortSignal,
-): Promise<ChatMessage[]> {
+): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/api/v1/investigations/${investigationId}/chat`, {
+    response = await fetch(`${API_BASE_URL}${path}`, {
       method: "POST",
       credentials: "include",
       headers: { "content-type": "application/json", accept: "text/event-stream" },
-      body: JSON.stringify({ incident_id: incidentId, message }),
+      body: JSON.stringify(body),
       signal,
     });
   } catch (error) {
@@ -589,8 +912,8 @@ export async function askIncident(
   if (!response.ok || !response.body) {
     let detail = `Request failed (${response.status})`;
     try {
-      const body = await response.json();
-      if (typeof body.detail === "string") detail = body.detail;
+      const data = await response.json();
+      if (typeof data.detail === "string") detail = data.detail;
     } catch {
       // keep the generic message
     }
@@ -617,9 +940,28 @@ export async function askIncident(
       if (!data.length) continue; // pings
       const payload = JSON.parse(data.join("\n"));
       if (event === "step") onStep(payload.detail);
-      else if (event === "messages") return payload as ChatMessage[];
+      else if (event === "messages") return payload as T;
       else if (event === "error") throw new ApiError(payload.detail, 502);
     }
   }
   throw new ApiError("The answer was interrupted. Try again", 0);
+}
+
+/**
+ * Ask a follow-up question about an incident. `onStep` gets each live check the AI runs
+ * ("Reading logs of pod web-1"); resolves with the stored question and answer.
+ */
+export function askIncident(
+  investigationId: string,
+  incidentId: string,
+  message: string,
+  onStep: (detail: string) => void,
+  signal?: AbortSignal,
+): Promise<ChatMessage[]> {
+  return postStream<ChatMessage[]>(
+    `/api/v1/investigations/${investigationId}/chat`,
+    { incident_id: incidentId, message },
+    onStep,
+    signal,
+  );
 }

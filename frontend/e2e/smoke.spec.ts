@@ -1,0 +1,65 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * The path a new user takes, end to end: sign in, create the project, add the cluster, run an
+ * investigation, open an issue, open the object behind it.
+ *
+ * Needs a fresh KubeiQ with one cluster whose `kubeiq-demo` namespace holds
+ * examples/broken-workloads, and no AI model (the rules must be enough).
+ */
+const KEY = process.env.KUBEIQ_MASTER_KEY ?? "";
+const SHOTS = process.env.KUBEIQ_SHOTS; // a folder: also save a screenshot of every step
+
+async function shot(page: Page, name: string) {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+}
+
+test("sign in, welcome, scan, open an issue, open the object", async ({ page }) => {
+  test.skip(!KEY, "Set KUBEIQ_MASTER_KEY to the master key of the KubeiQ under test");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  // Signed-out visitors land on the sign-in page.
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Sign In" })).toBeVisible();
+  await shot(page, "01-sign-in");
+  await page.getByLabel("Password").fill(KEY);
+  await page.getByRole("button", { name: "Sign In" }).click();
+
+  // First sign-in: Welcome. One click creates the project, then the cluster joins it.
+  await expect(page).toHaveURL(/\/welcome/);
+  await shot(page, "02-welcome");
+  await page.getByRole("button", { name: "Create Project" }).click();
+  await expect(page.getByRole("heading", { name: /Add Clusters to/ })).toBeVisible();
+  const cluster = page.getByRole("checkbox").first();
+  await cluster.click(); // saved on the server, then shown as checked
+  await expect(page.getByRole("button", { name: "Open KubeiQ" })).toBeVisible();
+  await shot(page, "03-welcome-clusters");
+  await page.getByRole("button", { name: "Open KubeiQ" }).click();
+
+  // Overview says what is failing, and the status bar agrees with it.
+  await expect(page.getByRole("heading", { name: "Needs Attention" })).toBeVisible();
+  await expect(page.getByText(/\d+ failing/).first()).toBeVisible();
+  await shot(page, "04-overview");
+
+  // Cluster Doctor: scan the demo namespace with no model.
+  await page.goto("/doctor");
+  await page.getByRole("button", { name: /kubeiq-demo/ }).first().click();
+  const issue = page.getByRole("button", { name: /payment/ }).first();
+  await expect(issue).toBeVisible({ timeout: 120_000 });
+  await shot(page, "05-doctor-results");
+
+  // Open an issue: the root cause and a complete fix command.
+  await issue.click();
+  await expect(page.getByText("Environment variable DATABASE_URL is missing").first()).toBeVisible();
+  await expect(page.getByText(/kubectl set env deployment\/payment DATABASE_URL=/).first()).toBeVisible();
+  await shot(page, "06-doctor-issue");
+
+  // Open the object behind it in Cluster Manager.
+  await page.getByRole("link", { name: /Open .*payment.* in Cluster Manager/ }).first().click();
+  await expect(page).toHaveURL(/\/manager\?.*name=payment/);
+  await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible();
+  await shot(page, "07-manager-object");
+
+  expect(errors, "no uncaught errors in the page").toEqual([]);
+});

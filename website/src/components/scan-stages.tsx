@@ -12,14 +12,14 @@ const STAGES = [
     text: `Pods, events, workloads, services, nodes and logs, read with the access your kubeconfig already has. Secret values are never read`,
     picture: "/screens/stage-read.jpg",
     alt: "Cluster Manager listing the pods of kubeiq-demo with their status and restarts",
-    tone: "bg-tide-1 text-white",
+    tone: "bg-tide-1 text-tide-ink",
   },
   {
     name: "Name the Cause",
     text: "Known failures are recognized in seconds and their symptoms grouped under one root cause: 126 restarts of payment become one missing variable",
     picture: "/screens/stage-cause.jpg",
     alt: "Cluster Doctor naming the root cause of payment: environment variable DATABASE_URL is missing",
-    tone: "bg-tide-2 text-white",
+    tone: "bg-tide-2 text-tide-ink",
   },
   {
     name: "Dig Deeper",

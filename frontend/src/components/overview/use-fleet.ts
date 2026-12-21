@@ -2,93 +2,93 @@
 
 import { useQueries, useQuery } from "@tanstack/react-query";
 
-import { useMe } from "@/hooks/use-me";
-import { api, type Cluster, type ClusterMap } from "@/lib/api";
-import { byNamespace, countBy, workloadsFromMap, type NamespaceHealth, type Workload } from "@/lib/fleet";
-
-const REFRESH_MS = 30_000;
+import { HEALTH_REFRESH_MS, healthKey } from "@/hooks/use-cluster-health";
+import { api, type Cluster } from "@/lib/api";
+import { clusterTone } from "@/lib/clusters";
+import { byNamespace, byUrgency, countsOf, type Counts, type NamespaceHealth, type Workload } from "@/lib/fleet";
 
 export type ClusterHealth = {
   cluster: Cluster;
+  /** Workloads that are failing or degraded, the failing ones first. */
   workloads: Workload[];
+  /** Namespaces that hold a problem. */
   namespaces: NamespaceHealth[];
-  counts: ReturnType<typeof countBy>;
-  state: "loading" | "ready" | "offline" | "error";
+  counts: Counts;
+  /** Every workload KubeiQ checked, healthy ones included. */
+  total: number;
+  /** "ready" means the workloads were actually checked. */
+  state: "loading" | "ready" | "offline" | "no-access" | "error";
   error: string | null;
   updatedAt: number;
 };
 
-/** Merge the maps of the namespaces a project member may see into one. */
-function merge(maps: ClusterMap[]): ClusterMap {
-  const [first] = maps;
-  return {
-    ...first,
-    nodes: maps.flatMap((m) => m.nodes),
-    edges: maps.flatMap((m) => m.edges),
-  };
-}
+const NONE: Counts = { healthy: 0, degraded: 0, failing: 0 };
 
-/** Workload health for every cluster, from the Cluster Map API (the same detectors as the map). */
+/**
+ * Workload health for every cluster: one small call per cluster (the server merges the
+ * namespaces a member may see), under the same key the status bar reads, so both show one answer.
+ */
 export function useFleet() {
-  const me = useMe();
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters });
   const list = clusters.data ?? [];
 
-  const scopeFor = (cluster: Cluster): (string | null)[] => {
-    if (!me.data || me.data.role === "admin") return [null];
-    const access = me.data.access.filter((a) => a.cluster_id === cluster.id);
-    if (access.some((a) => a.namespaces === null)) return [null];
-    return [...new Set(access.flatMap((a) => a.namespaces ?? []))];
-  };
-
-  const maps = useQueries({
+  const checks = useQueries({
     queries: list.map((cluster) => ({
-      queryKey: ["fleet", cluster.id, scopeFor(cluster).join(",")],
-      queryFn: async () => {
-        const scopes = scopeFor(cluster);
-        if (scopes.length === 0) return null;
-        return merge(await Promise.all(scopes.map((ns) => api.map(cluster.id, ns))));
-      },
-      enabled: Boolean(cluster.status?.reachable) && Boolean(me.data),
-      refetchInterval: REFRESH_MS,
+      queryKey: healthKey(cluster.id),
+      queryFn: () => api.workloadHealth(cluster.id),
+      enabled: Boolean(cluster.status?.reachable),
+      refetchInterval: HEALTH_REFRESH_MS,
     })),
   });
 
   const health: ClusterHealth[] = list.map((cluster, i) => {
-    const q = maps[i];
-    const workloads = q?.data ? workloadsFromMap(q.data) : [];
-    const state: ClusterHealth["state"] = !cluster.status?.reachable
-      ? "offline"
-      : q?.error
-        ? "error"
-        : q?.data !== undefined
-          ? "ready"
+    const q = checks[i];
+    const tone = clusterTone(cluster);
+    const unreachable = !cluster.status?.reachable;
+    const state: ClusterHealth["state"] = unreachable
+      ? tone === "no-access"
+        ? "no-access"
+        : tone === "checking"
+          ? "loading"
+          : "offline"
+      : q?.data
+        ? "ready"
+        : q?.error
+          ? tone === "no-access"
+            ? "no-access"
+            : "error"
           : "loading";
     return {
       cluster,
-      workloads,
-      namespaces: byNamespace(workloads),
-      counts: countBy(workloads),
+      workloads: q?.data ? byUrgency(q.data.unhealthy) : [],
+      namespaces: q?.data ? byNamespace(byUrgency(q.data.unhealthy)) : [],
+      counts: q?.data ? countsOf(q.data) : NONE,
+      total: q?.data?.total ?? 0,
       state,
-      error: !cluster.status?.reachable
-        ? (cluster.status?.error ?? "Cluster unreachable")
-        : q?.error
-          ? (q.error as Error).message
-          : null,
+      error:
+        state === "offline"
+          ? (cluster.status?.error ?? "Cluster unreachable")
+          : state === "no-access"
+            ? (cluster.status?.error ?? "KubeiQ cannot read this cluster")
+            : state === "error"
+              ? (q.error as Error).message
+              : null,
       updatedAt: q?.dataUpdatedAt ?? 0,
     };
   });
 
   const refetch = () => {
     clusters.refetch();
-    maps.forEach((m) => m.refetch());
+    checks.forEach((c, i) => {
+      if (list[i]?.status?.reachable) c.refetch();
+    });
   };
 
   return {
     clusters,
     health,
     loading: clusters.isPending || health.some((h) => h.state === "loading"),
-    fetching: clusters.isFetching || maps.some((m) => m.isFetching),
+    fetching: clusters.isFetching || checks.some((c) => c.isFetching),
     refetch,
   };
 }

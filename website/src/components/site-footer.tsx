@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 import { Action } from "@/components/ui";
-import { DOCS_URL, GITHUB_URL, PICTURE_CREDITS, PRODUCTS } from "@/lib/site";
+import { DOCS_URL, GITHUB_URL, LICENSE_URL, PICTURE_CREDITS, PRODUCTS } from "@/lib/site";
 
 const link = "underline decoration-transparent decoration-2 underline-offset-4 transition-colors hover:decoration-current";
 
@@ -10,7 +10,7 @@ export function SiteFooter() {
   return (
     <footer data-reveal className="relative flex flex-col overflow-hidden bg-inverse lg:min-h-[100svh] text-inverse-ink">
       <div className="frame grid gap-12 pt-[clamp(64px,9vw,128px)] md:grid-cols-12">
-        <div className="flex flex-col items-start gap-8 md:col-span-7">
+        <div className="flex flex-col items-start gap-8 md:col-span-6">
           <h2 data-rise className="text-[11vw] font-extrabold leading-[0.92] tracking-[-0.045em] md:text-[clamp(48px,5vw,88px)]">
             Built in the Open
           </h2>
@@ -23,7 +23,7 @@ export function SiteFooter() {
             </Action>
           </div>
         </div>
-        <nav aria-label="Footer" className="grid grid-cols-2 gap-x-8 gap-y-8 text-base font-semibold md:col-span-5 md:grid-cols-2">
+        <nav aria-label="Footer" className="grid grid-cols-2 gap-x-8 gap-y-8 text-base font-semibold sm:grid-cols-3 md:col-span-6">
           <div className="flex flex-col gap-2.5">
             <p className="text-inverse-muted">Products</p>
             {PRODUCTS.map((p) => (
@@ -43,7 +43,19 @@ export function SiteFooter() {
             <a href={DOCS_URL} className={link}>
               Docs
             </a>
-            <a href={`${GITHUB_URL}/blob/main/LICENSE`} className={link}>
+          </div>
+          <div className="flex flex-col gap-2.5">
+            <p className="text-inverse-muted">Check for Yourself</p>
+            <Link href="/security" className={link}>
+              Security
+            </Link>
+            <Link href="/scorecard" className={link}>
+              Scorecard
+            </Link>
+            <Link href="/compare" className={link}>
+              What It Does
+            </Link>
+            <a href={LICENSE_URL} className={link}>
               Apache-2.0 License
             </a>
           </div>

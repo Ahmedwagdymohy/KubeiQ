@@ -1,18 +1,25 @@
 """Settings API: AI model and kubeconfig files. Secrets are write-only."""
 
 import asyncio
+import os
+import platform
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from kubernetes.client import VersionApi
 from pydantic import BaseModel, Field
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq import __version__
+from kubeiq.agent import budget
 from kubeiq.auth import google, membership
 from kubeiq.auth import repository as audit
+from kubeiq.auth import repository as auth_repository
 from kubeiq.auth.deps import AdminUser, require_admin
+from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterStatus
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.gke import (
@@ -26,11 +33,33 @@ from kubeiq.clusters.registry import (
     PROBE_TIMEOUT_SECONDS,
     get_gke_source,
     get_local_source,
+    get_registry,
+    get_token_source,
     get_uploaded_source,
     probe_read,
+    test_client,
 )
+from kubeiq.clusters.token import TokenClusterIn
 from kubeiq.core.config import Settings, get_settings
+from kubeiq.db.models import (
+    DEFAULT_ORG,
+    AppSetting,
+    AssistantConversation,
+    AssistantMessage,
+    AuditEvent,
+    ClusterSetting,
+    ConnectCode,
+    IncidentMessage,
+    Investigation,
+    InvestigationEvent,
+    Project,
+    ProjectMember,
+    UsageSample,
+    UserPreference,
+)
 from kubeiq.db.session import get_session
+from kubeiq.notifications import service as notify
+from kubeiq.notifications.models import Alert, ChannelIn, ClusterAlerts, NotificationsOut, Rules
 from kubeiq.settings import kubeconfigs, repository, service
 from kubeiq.settings.crypto import decrypt, encrypt
 from kubeiq.settings.models import (
@@ -38,6 +67,7 @@ from kubeiq.settings.models import (
     AISettingsIn,
     AISettingsOut,
     ChangesSettings,
+    DangerIn,
     GkeSettingsIn,
     GkeSettingsOut,
     GoogleSettingsIn,
@@ -46,8 +76,11 @@ from kubeiq.settings.models import (
     KubeconfigOut,
     LocalKubeconfig,
     TestResult,
+    WorkspaceSettings,
 )
 from kubeiq.settings.providers import PROVIDERS, Provider
+
+STARTED_AT = datetime.now(UTC)
 
 router = APIRouter(prefix="/settings", tags=["settings"], dependencies=[Depends(require_admin)])
 
@@ -63,7 +96,8 @@ async def providers() -> list[Provider]:
 
 @router.get("/ai", response_model=AISettingsOut)
 async def get_ai(session: SessionDep, base: SettingsDep) -> AISettingsOut:
-    return service.to_view(await service.load_ai(session, base), base)
+    used = await budget.used_today(session)
+    return service.to_view(await service.load_ai(session, base), base, used)
 
 
 @router.put("/ai", response_model=AISettingsOut)
@@ -76,7 +110,7 @@ async def put_ai(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     await repository.put_value(session, repository.AI_KEY, merged)
     await audit.record(session, admin.username, "settings.ai", detail=merged.get("model") or None)
-    return service.to_view(merged, base)
+    return service.to_view(merged, base, await budget.used_today(session))
 
 
 @router.post("/ai/test", response_model=TestResult)
@@ -106,7 +140,7 @@ async def add_kubeconfig(
     body: KubeconfigIn, session: SessionDep, admin: AdminUser
 ) -> KubeconfigOut:
     try:
-        kubeconfigs.inspect(body.content)
+        kubeconfigs.inspect(body.content, strict=True)
     except kubeconfigs.InvalidKubeconfigError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     try:
@@ -144,6 +178,118 @@ async def hide_cluster(body: Visibility, session: SessionDep, admin: AdminUser) 
         "settings.cluster.hide" if body.hidden else "settings.cluster.show",
         cluster_id=body.cluster_id,
     )
+
+
+class ClusterMetaIn(meta.ClusterMeta):
+    cluster_id: str = Field(min_length=1, max_length=512)
+
+
+@router.put("/clusters/meta", response_model=meta.ClusterMeta)
+async def put_cluster_meta(
+    body: ClusterMetaIn, session: SessionDep, admin: AdminUser
+) -> meta.ClusterMeta:
+    """A cluster's display name, labels, default namespace and usage thresholds."""
+    settings = meta.ClusterMeta(**body.model_dump(exclude={"cluster_id"}))
+    await meta.save(session, body.cluster_id, settings)
+    await audit.record(
+        session,
+        admin.username,
+        "settings.cluster.edit",
+        cluster_id=body.cluster_id,
+        detail=", ".join(label.name for label in settings.labels) or None,
+    )
+    return settings
+
+
+async def _token_entry(session: AsyncSession, name: str) -> dict[str, Any] | None:
+    return next((e for e in await service.load_token_clusters(session) if e["name"] == name), None)
+
+
+async def _test_token(body: TokenClusterIn, token: str) -> ClusterStatus:
+    client = get_token_source().client_for(body.name, body.server, token, body.ca)
+    return await test_client(client, PROBE_TIMEOUT_SECONDS + 2)
+
+
+@router.post("/token-clusters/test", response_model=ClusterStatus)
+async def test_token_cluster(body: TokenClusterIn, session: SessionDep) -> ClusterStatus:
+    """Test an API server + token before saving: reachable, trusted and readable."""
+    saved = await _token_entry(session, body.name)
+    token = body.token or (decrypt(saved["token"]) if saved else None)
+    if not token:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Paste the token to test it")
+    return await _test_token(body, token)
+
+
+def _usable(result: ClusterStatus) -> None:
+    if not result.reachable:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, result.error or "Unreachable")
+    if result.can_read is False:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "The token works but cannot read the cluster. Bind it to the kubeiq-readonly role",
+        )
+
+
+@router.post("/token-clusters", response_model=ClusterStatus, status_code=status.HTTP_201_CREATED)
+async def add_token_cluster(
+    body: TokenClusterIn, session: SessionDep, admin: AdminUser
+) -> ClusterStatus:
+    """Connect with an API server address and a ServiceAccount token, tested before saving."""
+    if await _token_entry(session, body.name):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"'{body.name}' already exists")
+    if not body.token:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Paste the token")
+    result = await _test_token(body, body.token)
+    _usable(result)
+    entries = await service.load_token_clusters(session)
+    entries.append(
+        {
+            "name": body.name,
+            "server": body.server,
+            "token": encrypt(body.token),
+            "ca": body.ca,
+            "namespace": body.namespace,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+    )
+    await service.save_token_clusters(session, entries)
+    cluster_id = get_token_source().make_id(body.name)
+    await membership.add_to_project(session, body.project_id, [cluster_id])
+    await audit.record(session, admin.username, "settings.cluster.add", cluster_id=cluster_id)
+    return result
+
+
+@router.put("/token-clusters/{name}", response_model=ClusterStatus)
+async def update_token_cluster(
+    name: str, body: TokenClusterIn, session: SessionDep, admin: AdminUser
+) -> ClusterStatus:
+    """Replace the address, token or CA. A missing token keeps the saved one."""
+    saved = await _token_entry(session, name)
+    if saved is None or body.name != name:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Cluster not found")
+    token = body.token or decrypt(saved["token"])
+    result = await _test_token(body, token)
+    _usable(result)
+    saved.update(server=body.server, token=encrypt(token), ca=body.ca, namespace=body.namespace)
+    entries = [
+        saved if e["name"] == name else e for e in await service.load_token_clusters(session)
+    ]
+    await service.save_token_clusters(session, entries)
+    await audit.record(session, admin.username, "settings.cluster.edit", cluster_id=f"token:{name}")
+    return result
+
+
+@router.delete("/token-clusters/{name}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_token_cluster(name: str, session: SessionDep, admin: AdminUser) -> None:
+    entries = await service.load_token_clusters(session)
+    kept = [e for e in entries if e["name"] != name]
+    if len(kept) == len(entries):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Cluster not found")
+    await service.save_token_clusters(session, kept)
+    cluster_id = get_token_source().make_id(name)
+    await membership.remove(session, cluster_id)
+    await meta.forget(session, cluster_id)
+    await audit.record(session, admin.username, "settings.cluster.remove", cluster_id=cluster_id)
 
 
 @router.get("/changes", response_model=ChangesSettings)
@@ -261,10 +407,195 @@ async def put_google(
     return _google_view(saved, request)
 
 
+@router.get("/notifications", response_model=NotificationsOut)
+async def get_notifications(session: SessionDep) -> NotificationsOut:
+    return notify.view(await notify.load(session))
+
+
+@router.post("/notifications/channels", response_model=NotificationsOut)
+async def save_channel(body: ChannelIn, session: SessionDep, admin: AdminUser) -> NotificationsOut:
+    """Add a channel, or replace one (by id). Secrets left out keep their saved values."""
+    doc = await notify.load(session)
+    existing = next((c for c in doc["channels"] if c["id"] == body.id), None) if body.id else None
+    if body.id and existing is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Channel not found")
+    try:
+        channel = notify.merge_channel(existing, body)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    doc["channels"] = [channel if c["id"] == channel["id"] else c for c in doc["channels"]]
+    if existing is None:
+        doc["channels"].append(channel)
+    await repository.put_value(session, notify.KEY, doc)
+    await audit.record(
+        session, admin.username, "settings.notifications.channel", target=channel["name"]
+    )
+    return notify.view(doc)
+
+
+@router.delete("/notifications/channels/{channel_id}", response_model=NotificationsOut)
+async def delete_channel(
+    channel_id: str, session: SessionDep, admin: AdminUser
+) -> NotificationsOut:
+    doc = await notify.load(session)
+    doc["channels"] = [c for c in doc["channels"] if c["id"] != channel_id]
+    await repository.put_value(session, notify.KEY, doc)
+    await audit.record(
+        session, admin.username, "settings.notifications.channel.delete", target=channel_id
+    )
+    return notify.view(doc)
+
+
+@router.put("/notifications/rules", response_model=NotificationsOut)
+async def save_rules(body: Rules, session: SessionDep, admin: AdminUser) -> NotificationsOut:
+    doc = await notify.load(session)
+    doc["rules"] = body.model_dump()
+    await repository.put_value(session, notify.KEY, doc)
+    await audit.record(session, admin.username, "settings.notifications.rules")
+    return notify.view(doc)
+
+
+class ChannelTest(BaseModel):
+    channel_id: str
+
+
+@router.post("/notifications/test", response_model=TestResult)
+async def test_channel(body: ChannelTest, session: SessionDep, admin: AdminUser) -> TestResult:
+    doc = await notify.load(session)
+    channel = next((c for c in doc["channels"] if c["id"] == body.channel_id), None)
+    if channel is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Channel not found")
+    alert = Alert(
+        key="test",
+        rule="cluster.unreachable",
+        cluster_id=None,
+        cluster=None,
+        title="KubeiQ test message",
+        text=f"Sent by {admin.username} from Settings. Alerts will look like this.",
+    )
+    error = await notify.deliver(channel, alert)
+    return TestResult(ok=error is None, message=error or "Sent")
+
+
+class ClusterAlertsIn(ClusterAlerts):
+    cluster_id: str = Field(min_length=1, max_length=512)
+
+
+@router.get("/clusters/alerts", response_model=ClusterAlerts)
+async def get_cluster_alerts(cluster_id: str, session: SessionDep) -> ClusterAlerts:
+    return notify.routing(await session.get(ClusterSetting, (DEFAULT_ORG, cluster_id)))
+
+
+@router.put("/clusters/alerts", response_model=ClusterAlerts)
+async def put_cluster_alerts(
+    body: ClusterAlertsIn, session: SessionDep, admin: AdminUser
+) -> ClusterAlerts:
+    """Which channels a cluster sends to, and for which rules (None: all)."""
+    rows = await meta.seen(session, [body.cluster_id])
+    routing = ClusterAlerts(channels=body.channels, events=body.events)
+    rows[body.cluster_id].alerts = routing.model_dump()
+    await session.commit()
+    await audit.record(
+        session, admin.username, "settings.cluster.alerts", cluster_id=body.cluster_id
+    )
+    return routing
+
+
+@router.get("/general", response_model=WorkspaceSettings)
+async def get_general(session: SessionDep) -> WorkspaceSettings:
+    return WorkspaceSettings(**(await repository.get_value(session, repository.GENERAL_KEY) or {}))
+
+
+@router.put("/general", response_model=WorkspaceSettings)
+async def put_general(
+    body: WorkspaceSettings, session: SessionDep, admin: AdminUser
+) -> WorkspaceSettings:
+    await repository.put_value(session, repository.GENERAL_KEY, body.model_dump())
+    await audit.record(session, admin.username, "settings.general")
+    return body
+
+
+def _confirm(body: DangerIn, phrase: str) -> None:
+    if body.confirm.strip().lower() != phrase:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f'Type "{phrase}" to confirm')
+
+
+@router.post("/danger/clear-activity", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_activity(body: DangerIn, session: SessionDep, admin: AdminUser) -> None:
+    """Delete the activity log. The clearing itself is recorded as the first new entry."""
+    _confirm(body, "clear activity")
+    await session.execute(delete(AuditEvent).where(AuditEvent.org_id == DEFAULT_ORG))
+    await session.commit()
+    await audit.record(session, admin.username, "settings.activity.clear")
+
+
+async def _remove_clusters(session: AsyncSession) -> int:
+    """Remove every cluster added in Settings (files, tokens, GKE projects) and take all
+    clusters out of the projects. The server's own kubeconfig cannot be removed here."""
+    removed = 0
+    for row in await repository.list_kubeconfigs(session):
+        await session.delete(row)
+        removed += 1
+    await session.commit()
+    await service.sync_uploaded_clusters(session)
+    tokens = await service.load_token_clusters(session)
+    removed += len(tokens)
+    await service.save_token_clusters(session, [])
+    await repository.put_value(session, repository.GKE_KEY, {"projects": []})
+    get_gke_source().set_projects([])
+    for project in await auth_repository.list_projects(session):
+        project.scopes = []
+    await session.execute(delete(ClusterSetting).where(ClusterSetting.org_id == DEFAULT_ORG))
+    await session.commit()
+    return removed
+
+
+@router.post("/danger/remove-clusters", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_clusters(body: DangerIn, session: SessionDep, admin: AdminUser) -> None:
+    _confirm(body, "remove clusters")
+    removed = await _remove_clusters(session)
+    await audit.record(session, admin.username, "settings.clusters.remove-all", detail=str(removed))
+
+
+@router.post("/danger/reset", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_workspace(
+    body: DangerIn, session: SessionDep, admin: AdminUser, base: SettingsDep
+) -> None:
+    """Back to a fresh install: clusters, projects, users (except the built-in admin), settings,
+    investigations and conversations go. The activity log stays, with this reset in it."""
+    _confirm(body, "reset workspace")
+    await _remove_clusters(session)
+    for model in (
+        IncidentMessage,
+        InvestigationEvent,
+        Investigation,
+        AssistantMessage,
+        AssistantConversation,
+        UsageSample,
+        UserPreference,
+        ConnectCode,
+        ProjectMember,
+        Project,
+    ):
+        await session.execute(delete(model))
+    await session.execute(delete(AppSetting).where(AppSetting.org_id == DEFAULT_ORG))
+    for user in await auth_repository.list_users(session):
+        if user.username != base.admin_username:
+            await auth_repository.delete_user_sessions(session, user.id)
+            await session.delete(user)
+    await session.commit()
+    await audit.record(session, admin.username, "settings.reset")
+
+
 @router.get("/about", response_model=AboutOut)
-async def about(base: SettingsDep) -> AboutOut:
+async def about(base: SettingsDep, session: SessionDep) -> AboutOut:
     local = get_local_source()
     return AboutOut(
+        build=os.environ.get("KUBEIQ_BUILD") or None,
+        started_at=STARTED_AT,
+        python=platform.python_version(),
+        clusters=len(get_registry().list_clusters()),
+        users=await auth_repository.count_users(session),
         version=__version__,
         database="PostgreSQL" if base.database_url.startswith("postgres") else "SQLite",
         secrets="Encrypted with KUBEIQ_SECRET_KEY"

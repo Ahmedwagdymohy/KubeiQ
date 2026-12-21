@@ -17,6 +17,7 @@ from kubeiq.clusters.base import (
     exec_login,
 )
 from kubeiq.clusters.kubeconfig import KubeconfigSource
+from kubeiq.settings import kubeconfigs
 
 
 class UploadedKubeconfigSource(ClusterSource):
@@ -68,7 +69,10 @@ class UploadedKubeconfigSource(ClusterSource):
         """A client for one context of a kubeconfig, also before it is saved (to test it)."""
         configuration = Configuration()
         k8s_config.load_kube_config_from_dict(
-            config, context=context, client_configuration=configuration, persist_config=False
+            kubeconfigs.sanitize(config),
+            context=context,
+            client_configuration=configuration,
+            persist_config=False,
         )
         if self._localhost_alias:
             KubeconfigSource._apply_localhost_alias(configuration, self._localhost_alias)

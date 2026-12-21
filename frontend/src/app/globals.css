@@ -23,9 +23,23 @@
   --warning-soft: #fdf3e2;
   --danger: #c4242a;
   --danger-soft: #fdecea;
+  --overlay: rgba(11, 17, 21, 0.4);
+  --overlay-shadow: rgba(11, 17, 21, 0.3);
   --terminal: #0f1418;
   --terminal-text: #e3e9ee;
   --terminal-warn: #fbbf24;
+  --terminal-error: #f2706d;
+  --terminal-key: #7fd4e6;
+  --terminal-string: #9fd8a8;
+  --terminal-number: #f0c46c;
+  --label-red: #c4242a;
+  --label-amber: #a8590a;
+  --label-blue: #2563c9;
+  --label-green: #23803d;
+  --label-violet: #7b4ad1;
+  --label-cyan: #0b7f96;
+  --label-pink: #be2f7a;
+  --label-slate: #5f6a75;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -50,9 +64,23 @@
     --warning-soft: #241b0b;
     --danger: #f2706d;
     --danger-soft: #2a1414;
+    --overlay: rgba(0, 0, 0, 0.62);
+    --overlay-shadow: rgba(0, 0, 0, 0.6);
     --terminal: #0b0e11;
     --terminal-text: #e3e9ee;
     --terminal-warn: #fbbf24;
+  --terminal-error: #f2706d;
+  --terminal-key: #7fd4e6;
+  --terminal-string: #9fd8a8;
+  --terminal-number: #f0c46c;
+    --label-red: #f2706d;
+    --label-amber: #f0b43c;
+    --label-blue: #79a8f5;
+    --label-green: #63c983;
+    --label-violet: #b292f3;
+    --label-cyan: #39c1db;
+    --label-pink: #f07ab4;
+    --label-slate: #a3abb2;
   }
 }
 
@@ -77,9 +105,23 @@
   --warning-soft: #241b0b;
   --danger: #f2706d;
   --danger-soft: #2a1414;
+  --overlay: rgba(0, 0, 0, 0.62);
+  --overlay-shadow: rgba(0, 0, 0, 0.6);
   --terminal: #0b0e11;
   --terminal-text: #e3e9ee;
   --terminal-warn: #fbbf24;
+  --terminal-error: #f2706d;
+  --terminal-key: #7fd4e6;
+  --terminal-string: #9fd8a8;
+  --terminal-number: #f0c46c;
+  --label-red: #f2706d;
+  --label-amber: #f0b43c;
+  --label-blue: #79a8f5;
+  --label-green: #63c983;
+  --label-violet: #b292f3;
+  --label-cyan: #39c1db;
+  --label-pink: #f07ab4;
+  --label-slate: #a3abb2;
 }
 
 @theme inline {
@@ -101,11 +143,25 @@
   --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-overlay: var(--overlay);
+  --shadow-overlay: 0 24px 48px -12px var(--overlay-shadow);
   --color-terminal: var(--terminal);
   --color-terminal-fg: var(--terminal-text);
   --color-terminal-warn: var(--terminal-warn);
+  --color-terminal-error: var(--terminal-error);
+  --color-terminal-key: var(--terminal-key);
+  --color-terminal-string: var(--terminal-string);
+  --color-terminal-number: var(--terminal-number);
+  --color-label-red: var(--label-red);
+  --color-label-amber: var(--label-amber);
+  --color-label-blue: var(--label-blue);
+  --color-label-green: var(--label-green);
+  --color-label-violet: var(--label-violet);
+  --color-label-cyan: var(--label-cyan);
+  --color-label-pink: var(--label-pink);
+  --color-label-slate: var(--label-slate);
   --font-sans: var(--font-manrope);
-  --font-mono: var(--font-jetbrains-mono);
+  --font-mono: var(--font-code, var(--font-jetbrains-mono));
 }
 
 body {
@@ -122,6 +178,36 @@ body {
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .show-in-dark { display: block; }
   :root:not([data-theme="light"]) .show-in-light { display: none; }
+}
+
+/* One focus ring for every control, shown for keyboard use only. Components must not remove
+   it (no `outline-none` on anything a user can reach); the dialog panel itself is the one
+   exception, because focus lands on it only to be moved on. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline-offset: 0;
+  border-radius: inherit;
+}
+
+/* Loading placeholders and toasts */
+@keyframes skeleton {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.skeleton { animation: skeleton 1.6s ease-in-out infinite; }
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.toast-in { animation: toast-in 160ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton, .toast-in { animation: none; }
 }
 
 /* Indeterminate scanning bar shown while an investigation runs */
@@ -152,3 +238,8 @@ body {
 .kube-map .react-flow__controls-button:hover { background: var(--surface-2); color: var(--text); }
 .kube-map .react-flow__controls-button svg { fill: currentColor; }
 .kube-map .react-flow__node { cursor: default; }
+
+/* Appearance › Code font: the system's monospace instead of JetBrains Mono. */
+:root[data-mono="system"] {
+  --font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}

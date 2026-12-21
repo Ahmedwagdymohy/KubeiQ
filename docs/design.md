@@ -57,16 +57,61 @@ Never hard-code colors; use the Tailwind tokens (`bg-frame`, `bg-surface`, `text
   items and semibold (600) for the active one, so they read clearly on the tinted frame.
 - **Mono (JetBrains Mono) only for things users copy or match exactly**: commands and resource refs.
 
+## Health vocabulary
+
+Every screen answers "is it healthy?" with the same two facts, never mixed:
+
+- **Connection**: can KubeiQ reach the cluster and read it. "Connected", "Unreachable",
+  "No access". A reachable cluster is "Connected", never "Healthy".
+- **Workload health**: of the things that run (Deployments, StatefulSets, DaemonSets, Jobs,
+  CronJobs, bare Pods), how many are **failing** (a critical problem) or **degraded** (a
+  warning). Counted per workload by the same detectors Cluster Doctor uses
+  (`kubeiq/health`, `GET /api/v1/fleet/health`), so "9 failing" is the same nine in the status
+  bar, on Overview, on the Cluster Map and in alerts. Say "9 failing of 14 workloads"; a count of
+  affected objects ("26 objects affected") is secondary and always labelled as such.
+
+Read it with `useClusterHealth` (`hooks/use-cluster-health.ts`); do not count from another source.
+Severity is never colour alone: `Dot` carries a shape and a label, and where severity is the
+main information the word is shown.
+
+## Shared building blocks
+
+- **Dialogs**: `Dialog`, `Modal`, `Sheet` (`components/dialog.tsx`): focus trap and restore,
+  scroll lock, Escape. No component writes its own `role="dialog"`.
+- **Confirmation**: `useConfirm()`, never `window.confirm`. A question as the title
+  ("Remove staging?"), one sentence of consequence, a verb on the button.
+- **Feedback**: `useToast()` for "Saved", "Copied" and the like. Errors that block stay inline.
+- **States**: every pane has a skeleton, an empty state that says what to do next and an error
+  with Try Again (`components/states.tsx`). No blank panes and no lone "Loading".
+- **Time**: `TimeAgo` (relative, exact time on hover).
+- **Focus**: one global `:focus-visible` ring; `outline-none` is not used on anything reachable.
+- **Hydration**: a screen that picks its first render from a query renders the server's version
+  until `useHydrated()` is true.
+
 ## Layout patterns
 
 - **App shell (framed sheet)**: one tinted frame holds a 228px labelled sidebar (logo + KubeiQ,
   Overview, Cluster Doctor, Cluster Map, Cluster Manager; Settings, Docs and the user row at the
-  bottom) and a 48px top bar (page title or breadcrumb, the cluster in scope, theme toggle), with no
+  bottom) and a 48px top bar (breadcrumb, Search, theme toggle), with no
   rule between them. The page sits on a white sheet inset 8px from the right and bottom, 1px edge,
   16px radius, no shadow. Active nav item: a neutral grey pill. On a phone the frame disappears: a
   48px top bar with a menu button that opens the navigation as a full-screen sheet.
-- **Cluster in scope**: the top bar picker (`lib/scope.ts`) is the cluster every product opens on;
-  picking one switches the page you are on. A `?cluster=` link still wins on the page it opens.
+- **Sidebar** (`components/shell/sidebar.tsx`): Pinned (up to 5), Products, Insights (Timeline,
+  Pod Distribution), then Settings, Activity, Docs and the user row. Resource kinds are not repeated
+  here: they live in Cluster Manager's kind list, where any kind (custom resources too) can be pinned
+  to the sidebar. Pins show on hover. The collapse button beside the logo folds it to a 60px icon rail
+  with tooltips. Pins and the rail are saved per user (`use-preferences`).
+- **Cluster status bar**: a 40px row at the top of the sheet (not on Settings): the cluster switcher
+  (dot, mono name; a menu with every cluster, working first, broken ones with their reason, Ctrl+N
+  hints, Add a cluster), health as coloured text that links to its fix, version, nodes, namespaces,
+  pods, then CPU and memory bars on the right (60% amber, 80% red). Narrow screens keep the switcher
+  and health; usage hides without metrics-server, never shows zero.
+- **Cluster in scope**: the switcher (`lib/scope.ts`) is the cluster every product opens on;
+  picking one switches the page you are on, and is remembered per user. A `?cluster=` link still
+  wins on the page it opens. Ctrl+1..9 switch with a short toast.
+- **Command palette** (Ctrl+K or Search in the top bar): a centred 640px card, groups Recent,
+  Objects (server search in the cluster in scope, mono names, Investigate on the row), Pages,
+  Resources, Settings, Actions; arrow keys, Enter opens, Shift+Enter investigates.
 - **Buttons**: one filled primary per screen, in the cyan accent. Everything else is outlined
   (`border-control`) or a text action. Tabs are 2px underlines. Cards are 8px radius, 1px edge.
 - **Overview**: answers "is anything broken and what do I do?". Title row with the finding as the
@@ -74,10 +119,39 @@ Never hard-code colors; use the Tailwind tokens (`bg-frame`, `bg-surface`, `text
   AI-off notice; the **cluster ledger** (one row per cluster, workload health as a 100% stacked bar
   of healthy / degraded / failing with the figures, then its namespaces as thinner rows); Failing
   Workloads with their reason and an Investigate action; Recent Investigations.
+- **Overview fleet**: a Cards / Ledger switch (saved per user). Cards come in four sizes as a
+  segmented control (Glance, Standard, Detailed, Full), a sort select and label chips that dim the
+  cards that do not match. A card: status dot, mono name (opens the large view), version and method,
+  labels, health as coloured text; stats in a 4-column row; usage meters (60px label, 6px bar coloured
+  by the cluster's thresholds, percent, absolute values from Detailed); trend sparklines (one 2px
+  accent line on a 0-100 scale, crosshair and value on hover, "Since 03:56" while history is young,
+  breaks where nothing was recorded); failing workloads with Investigate; latest warnings. Offline or
+  unreadable cards show the reason and Fix in Settings, never empty numbers.
+- **Settings groups**: the area list has small group labels (Workspace, People, Intelligence,
+  Operations, System); Danger Zone is last, in red. Its actions are red-bordered cards with the
+  phrase to type in mono and a filled red button that stays disabled until the phrase matches.
+- **Notifications** (Settings): Channels as bordered rows (name, type, then Send test, Pause, Edit,
+  Remove as text actions; a failed last delivery in red under the row) and an Add Channel form with
+  type chips and the type's fields (secrets show "Configured"); "When to alert" as checkboxes with
+  inline parameters, cooldown and quiet hours, one Save. Edit Cluster has an Alerts tab (channels and
+  rules for that cluster; all checked means all).
+- **Activity** (Settings): filter selects and search above a list of entries, each with a coloured
+  action pill (red deletes and failures, amber cluster changes, grey sign-ins, cyan settings), the
+  target in mono, time, who and where; a details panel on wide screens; "Showing 1 to 25 of 259" with
+  Previous and Next.
 - **Settings**: one view per area (`/settings#ai`, `#clusters`, ...), an area list beside it. Each
   area is a label column (title, description, a summary such as the model in use or seats used)
   beside a grey panel with the controls.
-- **Add a cluster** (Settings › Clusters, Welcome): two choices, Kubeconfig and Google Cloud.
+- **Clusters** (Settings › Clusters): "Connected Clusters N" with Test All and the primary Add
+  Cluster. One bordered list, a row per cluster: status dot (pulses while testing), mono name, label
+  chips, "Not in a project" in amber when no project holds it; the line under it says Connected ·
+  version, the method, namespace and when it was added; the reason wraps under broken rows. Row
+  actions are text: Test, Fix (login contexts), Edit, Remove (token and added files) or Hide. Each row
+  tests itself, so a slow cluster never holds the page. Sources (server kubeconfig, files, GKE
+  projects) fold under "Where clusters come from". **Edit** is a dialog with tabs General, Connection,
+  Usage; **Add** is a dialog with method cards (Command recommended, Kubeconfig, Token, Google Cloud,
+  Agent planned). Labels are pills in `--label-*` colours (soft background, coloured text).
+- **Add a cluster** (Welcome, and the Command card): two choices, Kubeconfig and Google Cloud.
   Kubeconfig is three steps: where it runs (GKE, EKS, AKS, minikube, kind, Other; clouds show their
   login command and what to replace), one command with the one-time code (Options: name, context,
   project, allow changes), then a live line that waits, shows why it failed, or turns into
@@ -105,7 +179,7 @@ Never hard-code colors; use the Tailwind tokens (`bg-frame`, `bg-surface`, `text
   to one line afterwards (no durations shown).
 - **Healthy state**: always state what was checked ("Checked 8 pods, 3 workloads…") so the
   result is clearly real work, not a placeholder.
-- **Cluster Map**: full-height canvas under a toolbar (cluster, namespace, search, Problems only,
+- **Cluster Map**: full-height canvas under a toolbar (cluster, namespace, search, Problems Only,
   Expand all, counts, Live). Overview shows each app as stacked cards; clicking one focuses it.
   Kind icons are coloured by health (cyan healthy, amber warning, red broken) with no tile behind
   them; broken nodes get a red border and a badge. Details panel on the right: status, the one-line
@@ -114,9 +188,40 @@ Never hard-code colors; use the Tailwind tokens (`bg-frame`, `bg-surface`, `text
 - **Cluster Manager**: toolbar (cluster, namespace), kind sidebar grouped by category with a
   filter and an icon per kind (`manager/kind-icons.tsx`, drawn in our stroke style; the active
   kind's icon is cyan), a table from the server's own columns, and an object panel with Overview / YAML / Events /
-  Logs tabs. Actions sit in the panel header next to Investigate and Show on map, only when the
+  Logs tabs. Actions sit in the panel header next to Investigate and Show on Map, only when the
   user may change things. Text that is not a command (YAML, logs) uses the code block, not the
   `$` terminal.
+- **Resource tables**: the header row has the kind, "N" (or "N of M" while filtering), a Live dot
+  when the watch is connected, then Columns (show, hide, reorder, compact rows, Reset) and the name
+  filter. Headers sort (click again for descending, a third time to clear). Status is a pill with soft
+  background (healthy, warning, danger; grey for Completed); containers are 10px squares; restarts
+  amber above 0 and bold red above 10; usage is a 48px bar plus the value, or the value alone when no
+  limit is set. Failing rows show Investigate on hover. Namespace cells filter on click.
+- **Object panel tabs**: Overview, YAML, Events, Logs, and for pods (when changes are allowed)
+  Terminal and Files. YAML is highlighted in the terminal palette (`--terminal-key`, `-string`,
+  `-number`) with Edit, Copy, Download; Edit is a dark textarea, then "Review changes" shows the dry
+  run as a diff (green added, red removed, unchanged runs folded to ⋯), then Apply. Logs have a
+  controls row (container, lines, before last restart, Live / Resume · N new) and a tools row
+  (search with "1 of 4" and arrows, Wrap, Timestamps, Copy, Download); error lines use
+  `--terminal-error`, warnings `--terminal-warn`. The terminal opens on request (sessions are
+  audited) in xterm with the terminal tokens.
+- **Assistant**: "Assistant" with a cyan sparkle in the top bar opens a 460px panel on the right
+  (full screen on a phone) for the cluster in scope: header with History and New, suggested questions
+  as outlined rows when empty, the user's questions as grey bubbles on the right, answers as text
+  with "Looked at: ..." above them and commands in the terminal block, one live line ("Looking for
+  failing pods") while it works. `openAssistant(question)` opens it with a question (Explain).
+- **Log analysis**: Analyze (sparkle, outlined) at the end of the log controls opens a bordered card
+  above the logs: status pill, summary, "Lines that matter" (mono line, meaning in severity colour;
+  clicking jumps to and highlights the line), root cause, numbered fix steps, the terminal block,
+  watch next, Investigate this workload, and an "Ask about these logs" field.
+- **Timeline** (`/timeline`): title with the warnings count in amber and Live; a filter row
+  (Type and Source as segmented controls, namespace picker, search); rows with a dot (amber warning,
+  cyan KubeiQ, grey normal), the reason (amber for warnings), the object in mono with its kind icon,
+  ×count, a two-line message and the source; Explain and Open on hover; a 400px details panel.
+- **Pod Distribution** (`/distribution`): three cards (Balance score with its verdict, Average,
+  Issues), "Pods per node" bars against the largest allocatable with a 1px average marker, rows that
+  expand into pod squares coloured by state, Pending pods with Investigate, node cards (a ring of pods
+  against allocatable, counts, CPU and memory bars, taints in mono), Scale-down candidates with why.
 - **Dialogs** for changes: title as a question ("Restart checkout?"), one sentence on the effect,
   Cancel and the action. Deleting requires typing the name; the delete button uses `bg-danger`.
 - **Sign-in**: one centered white card on the frame tint with the logo; the hint says the admin uses the master key.

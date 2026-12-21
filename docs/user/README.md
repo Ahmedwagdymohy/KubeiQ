@@ -1,0 +1,38 @@
+# KubeiQ User Guide
+
+How to install, connect and run KubeiQ. Each page is one task: what it is, the steps, what to
+expect and what can go wrong. Names in **bold** are the labels you see in the app.
+
+## Start Here
+
+| Page | What it covers |
+|------|----------------|
+| [Install](install.md) | Requirements, the one-line installer, Docker Compose by hand, first sign-in, HTTPS, pinning a version, uninstall |
+| [Connect Clusters](connect-clusters.md) | The connect command, kubeconfig files, GKE, minikube and kind, the read-only role, projects and plan limits |
+| [AI Model](ai-model.md) | Running without a model, choosing a provider, what is sent and what is masked, limits and the daily token budget |
+
+## Run It
+
+| Page | What it covers |
+|------|----------------|
+| [Watch and Alerts](watch-and-alerts.md) | Scheduled scans, incidents, channels, alert rules, cooldown, quiet hours, alerts per cluster |
+| [Users and Projects](users-and-projects.md) | The master key admin, users, viewer and editor roles, projects, the free plan |
+| [Sign In with Google](google-sign-in.md) | The OAuth client, the redirect URI, allowing people by email |
+| [Cluster Changes](cluster-changes.md) | The admin switch, the changes role, confirmations, production clusters, the terminal and files |
+| [Backup and Upgrade](backup-and-upgrade.md) | What to back up, how to upgrade, upgrading from 0.3.0 |
+
+## When Something Is Wrong
+
+| Page | What it covers |
+|------|----------------|
+| [Troubleshooting](troubleshooting.md) | Unreachable and No access, missing usage numbers, model errors, alerts that do not arrive, a lost master key, logs |
+| [What Cluster Doctor Finds Without a Model](reference-detectors.md) | Every failure the rules recognise and the fix each one offers |
+
+## Related
+
+- [`SECURITY.md`](../../SECURITY.md): the security model and how to report a vulnerability
+- [`CHANGELOG.md`](../../CHANGELOG.md): what changed in each version
+- [`examples/broken-workloads`](../../examples/broken-workloads/README.md): broken workloads to
+  try KubeiQ on, and the test that gates each release
+- [Architecture](../architecture.md) and the [decision records](../adr/README.md), for how it is
+  built

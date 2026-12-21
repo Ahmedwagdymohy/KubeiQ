@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent.llm import LiteLLMClient, LLMError
 from kubeiq.clusters.gke import GkeProject
-from kubeiq.clusters.registry import get_gke_source, get_uploaded_source
+from kubeiq.clusters.registry import get_gke_source, get_token_source, get_uploaded_source
 from kubeiq.core.config import Settings
 from kubeiq.settings import repository
 from kubeiq.settings.crypto import decrypt, encrypt
@@ -28,6 +28,7 @@ def _ai_defaults(base: Settings) -> dict[str, Any]:
         "api_key": None,
         "max_incidents": base.agent_max_incidents,
         "max_steps": base.agent_max_steps,
+        "daily_tokens": base.llm_daily_tokens,
     }
 
 
@@ -40,6 +41,7 @@ def apply_ai(base: Settings, ai: dict[str, Any]) -> Settings:
     update: dict[str, Any] = {
         "agent_max_incidents": ai["max_incidents"],
         "agent_max_steps": ai["max_steps"],
+        "llm_daily_tokens": ai.get("daily_tokens", base.llm_daily_tokens),
     }
     if not ai["enabled"]:
         update["llm_model"] = None
@@ -57,7 +59,7 @@ async def effective_settings(session: AsyncSession, base: Settings) -> Settings:
     return apply_ai(base, await load_ai(session, base))
 
 
-def to_view(ai: dict[str, Any], base: Settings) -> AISettingsOut:
+def to_view(ai: dict[str, Any], base: Settings, tokens_today: int = 0) -> AISettingsOut:
     active = apply_ai(base, ai)
     if not ai["enabled"]:
         source = "none"
@@ -76,6 +78,8 @@ def to_view(ai: dict[str, Any], base: Settings) -> AISettingsOut:
         api_key_hint=hint,
         max_incidents=ai["max_incidents"],
         max_steps=ai["max_steps"],
+        daily_tokens=ai.get("daily_tokens", base.llm_daily_tokens),
+        tokens_today=tokens_today,
         active_source=source,
         active_model=active.llm_model,
     )
@@ -114,6 +118,21 @@ async def sync_uploaded_clusters(session: AsyncSession) -> None:
         for row in await repository.list_kubeconfigs(session)
     }
     get_uploaded_source().set_files(files)
+
+
+async def load_token_clusters(session: AsyncSession) -> list[dict[str, Any]]:
+    value = await repository.get_value(session, repository.TOKEN_KEY) or {}
+    return list(value.get("clusters") or [])
+
+
+async def save_token_clusters(session: AsyncSession, entries: list[dict[str, Any]]) -> None:
+    await repository.put_value(session, repository.TOKEN_KEY, {"clusters": entries})
+    get_token_source().set_entries(entries)
+
+
+async def sync_token_clusters(session: AsyncSession) -> None:
+    """Load token clusters into the cluster registry (startup and after changes)."""
+    get_token_source().set_entries(await load_token_clusters(session))
 
 
 async def load_gke_projects(session: AsyncSession) -> list[GkeProject]:

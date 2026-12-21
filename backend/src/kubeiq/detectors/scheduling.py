@@ -69,7 +69,10 @@ def detect_pending(bundle: EvidenceBundle) -> list[Finding]:
             if found:
                 value = found.group(1) if found.groups() else ""
                 finding.cause, finding.fix = cause.format(value), fix.format(value)
-                finding.certainty = Certainty.HIGH
+                # A claim that is not bound: the storage detector says why.
+                finding.certainty = (
+                    Certainty.MEDIUM if "PersistentVolumeClaim" in cause else Certainty.HIGH
+                )
                 if value in {"cpu", "memory"}:
                     requests = {c.name: c.requests.get(value) for c in pod.containers if c.requests}
                     finding.details["requests"] = requests

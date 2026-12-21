@@ -113,7 +113,7 @@ async def connect(
 ) -> Connected:
     """Test the kubeconfig, then save it and put its cluster in the code's project."""
     try:
-        config, contexts, _ = kubeconfigs.inspect(content)
+        config, contexts, _ = kubeconfigs.inspect(content, strict=True)
     except kubeconfigs.InvalidKubeconfigError as exc:
         raise ConnectError(422, f"KubeiQ cannot use this kubeconfig: {exc}") from exc
     context = _main_context(config, contexts)

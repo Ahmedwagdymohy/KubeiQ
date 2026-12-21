@@ -1,15 +1,27 @@
 """Readiness and liveness probe failures."""
 
-from kubeiq.collectors.models import ContainerSnapshot, EvidenceBundle, PodSnapshot, Probe
+from datetime import UTC, datetime, timedelta
+
+from kubeiq.collectors.models import (
+    ContainerSnapshot,
+    EventRecord,
+    EvidenceBundle,
+    PodSnapshot,
+    Probe,
+)
 from kubeiq.detectors.commands import target
 from kubeiq.detectors.helpers import app_containers, events_for, workload_of
 from kubeiq.detectors.models import Certainty, Finding, Severity
 from kubeiq.detectors.registry import detector
 
+RECENT_FAILURE = timedelta(minutes=2)
+FLAPPING_FAILURES = 5
+
 
 @detector("probes")
 def detect_probe_failures(bundle: EvidenceBundle) -> list[Finding]:
     findings = []
+    now = datetime.now(UTC)
     # Not limited to unhealthy pods: a pod can fail readiness for minutes before it is flagged.
     for pod in bundle.pods:
         events = [e for e in events_for(bundle, pod.ref) if e.reason == "Unhealthy"]
@@ -18,6 +30,8 @@ def detect_probe_failures(bundle: EvidenceBundle) -> list[Finding]:
             if not failing:
                 continue
             container = _probed_container(app_containers(pod), kind)
+            if container and container.ready and _settled(failing, now):
+                continue  # it failed while starting, or before a fix: it passes now
             probe = (
                 (container.readiness_probe if kind == "Readiness" else container.liveness_probe)
                 if container
@@ -44,6 +58,14 @@ def detect_probe_failures(bundle: EvidenceBundle) -> list[Finding]:
                     finding.commands.insert(0, fix)
             findings.append(finding)
     return findings
+
+
+def _settled(failing: list[EventRecord], now: datetime) -> bool:
+    """A ready container whose probe failures are few or old is fine. Many recent failures on
+    a ready container mean it flaps, which is worth reporting."""
+    last = max((e.last_seen for e in failing if e.last_seen), default=None)
+    recent = last is not None and now - last < RECENT_FAILURE
+    return not recent or sum(e.count for e in failing) < FLAPPING_FAILURES
 
 
 def _probed_container(containers: list[ContainerSnapshot], kind: str) -> ContainerSnapshot | None:

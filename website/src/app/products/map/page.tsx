@@ -1,16 +1,17 @@
-import type { Metadata } from "next";
 import Image from "next/image";
 
 import { FeatureRows, Screen, Split } from "@/components/blocks";
 import { FieldHero } from "@/components/field-hero";
 import { InstallBand } from "@/components/install-band";
 import { rise } from "@/components/ui";
+import { pageMeta } from "@/lib/meta";
 
-export const metadata: Metadata = {
+export const metadata = pageMeta({
   title: "Cluster Map",
   description:
-    "A live picture of your Kubernetes namespace: every resource, how it connects and what is broken.",
-};
+    "A picture of your Kubernetes namespace: every resource, how it connects and what is broken, refreshed every 10 seconds.",
+  path: "/products/map",
+});
 
 const FEATURES = [
   {
@@ -19,15 +20,19 @@ const FEATURES = [
   },
   {
     title: "Spot What Is Broken",
-    text: "Red means broken, with the reason in one line, so you know where to look before you open a terminal",
+    text: "Failing apps come first, then degraded, then healthy. Red means broken, with the reason in one line, from the same checks Cluster Doctor uses",
   },
   {
     title: "Investigate in One Click",
     text: "Click a broken resource and Cluster Doctor opens on it with the root cause and the commands to fix it",
   },
   {
-    title: "Always Current",
-    text: "The map refreshes every few seconds, so you watch a fix roll out and the red turn into cyan",
+    title: "Refreshed Every 10 Seconds",
+    text: "The map reads the cluster again every 10 seconds and tells you how old the picture is: Updated 10s ago. If a refresh fails, it says so instead of showing an old map as current",
+  },
+  {
+    title: "Your View Stays Put",
+    text: "Zoom and position hold while the map refreshes. What you selected, your search and Problems Only are in the address, so a link opens the same view",
   },
 ];
 
@@ -38,7 +43,7 @@ export default function MapProductPage() {
         lines={["Cluster", "Map"]}
         size="title"
         shape="screen"
-        sentence="A live chart of your namespace. Every app and the resources behind it, how they connect and which ones are broken, with the reason"
+        sentence="A chart of your namespace. Every app and the resources behind it, how they connect and which ones are broken, with the reason"
         figure={
           <Screen
             dark="/screens/map-overview-dark.jpg"
@@ -104,7 +109,8 @@ export default function MapProductPage() {
       >
         <p>
           Click a broken pod and see why it fails in one line. One more click opens Cluster Doctor on that
-          workload with the commands to fix it and to check that it worked
+          workload with the commands to fix it and to check that it worked. Every object also links to
+          Cluster Manager and its logs
         </p>
         <p className="text-base text-muted">
           Cluster Map builds on the resource map of{" "}
@@ -115,7 +121,7 @@ export default function MapProductPage() {
         </p>
       </Split>
 
-      <InstallBand sentence="Install KubeiQ once and Cluster Map is ready under the Products menu" />
+      <InstallBand sentence="Install KubeiQ once and Cluster Map is in the sidebar" />
     </>
   );
 }

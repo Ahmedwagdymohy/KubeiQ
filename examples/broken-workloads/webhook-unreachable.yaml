@@ -1,0 +1,41 @@
+# No pod is ever created: an admission webhook must approve the pods and its Service is gone.
+# The webhook only looks at pods labelled for this example, in this namespace.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: kubeiq-demo-image-policy
+webhooks:
+  - name: image-policy.kubeiq-demo.example.com
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 5
+    clientConfig:
+      service: {name: image-policy, namespace: kubeiq-demo, path: /validate}
+    rules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: kubeiq-demo}
+    objectSelector:
+      matchLabels: {image-policy: enforced}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: kubeiq-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: gateway}
+  template:
+    metadata:
+      labels: {app: gateway, image-policy: enforced}
+    spec:
+      containers:
+        - name: proxy
+          image: nginx:1.27-alpine
+          ports: [{containerPort: 80}]

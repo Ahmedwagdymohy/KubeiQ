@@ -313,3 +313,62 @@ def test_tool_calls_are_described_in_plain_language() -> None:
         describe_call("get_configmap", {"namespace": "x", "name": "cfg"}) == "Reading ConfigMap cfg"
     )
     assert describe_call("list_pods", {"namespace": "x"}) == "Listing pods"
+
+
+async def test_a_scan_of_one_namespace_keeps_the_model_inside_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bundle = unclear_bundle()
+    tools = FakeTools()
+
+    async def fake_collect(*args: Any, **kwargs: Any) -> EvidenceBundle:
+        return bundle
+
+    monkeypatch.setattr(service, "collect_evidence", fake_collect)
+    monkeypatch.setattr(service, "AgentTools", lambda api: tools)
+    llm = FakeLLM(
+        [
+            LLMReply(
+                content=None,
+                tool_calls=[
+                    ToolCall("1", "get_configmap", {"namespace": "billing", "name": "keys"}),
+                    ToolCall("2", "describe_node", {"name": "node-1"}),
+                ],
+            ),
+            LLMReply(content=json.dumps(ANSWER)),
+        ]
+    )
+    assert bundle.scope.namespace == "shop"
+    await service.diagnose(None, bundle.scope, Settings(), llm=llm)  # type: ignore[arg-type]
+    assert tools.calls == [("describe_node", {"name": "node-1"})]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        json.dumps(ANSWER | {"confidence": None}),
+        json.dumps(ANSWER | {"confidence": "high"}),
+        json.dumps(ANSWER | {"confidence": [90]}),
+    ],
+)
+def test_a_malformed_confidence_does_not_break_the_answer(reply: str) -> None:
+    assert parse_answer(reply).confidence == 50
+
+
+def test_a_reply_that_is_not_an_object_is_a_value_error() -> None:
+    with pytest.raises(ValueError, match="JSON object"):
+        parse_answer('[{"root_cause": "x"}]')
+
+
+async def test_one_broken_ai_incident_falls_back_to_rules(
+    patched_collect: EvidenceBundle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def boom(*args: Any, **kwargs: Any) -> None:
+        raise TypeError("int() argument must be a string")
+
+    monkeypatch.setattr(service, "investigate", boom)
+    llm = FakeLLM([])
+    report = await service.diagnose(None, patched_collect.scope, Settings(), llm=llm)  # type: ignore[arg-type]
+    [diagnosis] = report.diagnoses
+    assert diagnosis.source == "rules"
+    assert diagnosis.note is not None and diagnosis.note.startswith("AI investigation failed")

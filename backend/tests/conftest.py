@@ -15,6 +15,7 @@ from kubeiq.db import session as db_session
 from kubeiq.db.migrate import upgrade_database
 from kubeiq.main import create_app
 from kubeiq.settings import crypto
+from tests.database import database_url
 
 MASTER_KEY = os.environ["KUBEIQ_MASTER_KEY"]  # set in tests/__init__.py
 AUTH = {"Authorization": f"Bearer {MASTER_KEY}"}
@@ -37,7 +38,7 @@ def _fresh_master_key() -> Iterator[None]:
 def client(  # an app with a real registry and a temporary database
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[TestClient]:
-    monkeypatch.setenv("KUBEIQ_DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+    monkeypatch.setenv("KUBEIQ_DATABASE_URL", database_url(tmp_path / "test.db"))
     monkeypatch.setenv("KUBEIQ_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("KUBEIQ_LLM_MODEL", "openai/env-model")
     monkeypatch.setenv("KUBEIQ_KUBECONFIG", str(tmp_path / "missing-kubeconfig"))
@@ -48,6 +49,7 @@ def client(  # an app with a real registry and a temporary database
         registry_module.get_registry,
         registry_module.get_local_source,
         registry_module.get_uploaded_source,
+        registry_module.get_token_source,
         crypto._fernet,
     )
     for fn in caches:

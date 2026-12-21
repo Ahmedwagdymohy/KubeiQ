@@ -1,0 +1,218 @@
+# Connect Clusters
+
+KubeiQ reads a cluster through the Kubernetes API with credentials you give it. The recommended
+way is one command that creates a read-only service account for KubeiQ in the cluster. KubeiQ
+never gets your own credentials.
+
+Open **Settings › Clusters** and choose **Add Cluster**. The dialog offers these methods:
+
+| Method | Use it for |
+|--------|------------|
+| **Command** (Recommended) | Any cluster kubectl already reaches: GKE, EKS, AKS, minikube, kind, on-prem |
+| **Kubeconfig** | When the machine with kubectl cannot reach KubeiQ over the network |
+| **Token** | An API server address, a ServiceAccount token and its CA, entered by hand |
+| **Google Cloud** | GKE clusters, when KubeiQ runs on a Google Cloud VM |
+| **Agent** | Planned, not available yet |
+
+Only admins can add clusters.
+
+## The Connect Command
+
+1. In **Add a Cluster**, choose **Command**.
+2. Under **Where Does It Run?** pick the provider. For GKE, EKS and AKS the panel first shows the
+   provider's own command that gives kubectl access (for example
+   `aws eks update-kubeconfig --name <cluster> --region <region>`).
+3. Under **Run This Command**, copy the command. It looks like this:
+
+   ```bash
+   curl -fsSL https://<your-kubeiq>/api/v1/connect.sh | sh -s -- --code <code>
+   ```
+
+   **Options** lets you set the **Name in KubeiQ**, the **kubectl context**, the **Project**, and
+   whether to also allow the changes Cluster Manager offers.
+4. Run it anywhere kubectl reaches the cluster: your laptop, Cloud Shell, a bastion or the KubeiQ
+   server. The machine needs `kubectl` and `curl`, and must reach KubeiQ's address.
+5. The panel moves to **Connected** by itself, and the cluster is in the project.
+
+The code is valid for 15 minutes and connects one cluster. If the command fails, fix the cause
+and run the same command again while the code is valid; after that choose **Get a New Command**.
+
+### What the Command Does in the Cluster
+
+- Creates the namespace `kubeiq` and the ServiceAccount `kubeiq` in it
+- Applies the ClusterRole `kubeiq-readonly` and its binding
+  ([`deploy/rbac/kubeiq-readonly.yaml`](../../deploy/rbac/kubeiq-readonly.yaml))
+- Creates a token for that ServiceAccount (the Secret `kubeiq-token` in the `kubeiq` namespace)
+- Sends a kubeconfig holding that token, the API server address and its CA to KubeiQ
+
+KubeiQ tests the cluster before it saves anything: it must reach the API server and be allowed to
+read. When the test fails, nothing is saved and the command prints why.
+
+### Command Options
+
+| Option | Effect |
+|--------|--------|
+| `--name NAME` | Cluster name in KubeiQ. Default: the context name, lowercased |
+| `--context CONTEXT` | kubectl context to use. Default: the current one |
+| `--server URL` | API server address KubeiQ should use, when it differs from the one in your kubeconfig |
+| `--changes` | Also apply the changes role, see [Cluster Changes](cluster-changes.md) |
+| `--kubeiq URL` | KubeiQ's address, when the script was not downloaded from KubeiQ |
+| `--remove` | Remove everything the script created in the cluster |
+
+### Remove Access
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/connect.sh \
+  | sh -s -- --remove --context <context>
+```
+
+This deletes the two ClusterRoles, their bindings and the `kubeiq` namespace. Then remove the
+cluster in **Settings › Clusters**; removing it there changes nothing in the cluster.
+
+## A Kubeconfig File
+
+Use this when the machine with kubectl cannot reach KubeiQ.
+
+1. Create a read-only kubeconfig where kubectl works. Without a code the script prints the file
+   instead of sending it:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/connect.sh \
+     | sh -s -- --name prod > kubeiq-prod.yaml
+   ```
+
+2. In **Add a Cluster**, choose **Kubeconfig**. Enter a **Name** (lowercase letters, numbers and
+   dashes, up to 40 characters), paste the file under **Kubeconfig** or choose it from your
+   computer, and select **Add Cluster**.
+
+The file is stored encrypted and is never shown again.
+
+### What Is Refused in an Uploaded Kubeconfig
+
+| In the file | Message | What to do |
+|-------------|---------|------------|
+| `exec` on a user (gcloud, aws, az and other login plugins) | `User ... logs in by running '...'. KubeiQ never runs commands from a kubeconfig` | Use the connect command, which creates a token instead |
+| `auth-provider` on a user | `User ... uses an auth-provider plugin, which KubeiQ does not run` | Use the connect command |
+| `client-certificate`, `client-key`, `tokenFile` or `token-file` on a user | `User ... points to a file` | Embed the data: `kubectl config view --minify --flatten --context=<context>` |
+| `certificate-authority` on a cluster | `Cluster ... points to a CA file` | Embed it with the same `--flatten` command |
+
+Why: the Kubernetes client runs `exec` and `auth-provider` plugins and reads the files a
+kubeconfig names. For a file that comes from outside, that would be command execution and file
+disclosure on the KubeiQ server. These fields are refused on upload and on connect, and they are
+also removed every time a stored file is used, so a file saved by an older version cannot run
+anything either.
+
+A kubeconfig produced by `gcloud`, `aws` or `az` uses `exec`, so it is always refused. That is
+expected: run the connect command against that cluster instead.
+
+## The Server's Own Kubeconfig
+
+The installer mounts `~/.kube` of the installing user into the API container, read-only. Its
+contexts appear under **Settings › Clusters › Where clusters come from** as **Server
+kubeconfig**. They cannot be removed there; hide the ones KubeiQ should not use.
+
+In Docker, KubeiQ reaches API servers at `127.0.0.1` or `localhost` through
+`host.docker.internal` (`KUBEIQ_KUBECONFIG_LOCALHOST_ALIAS`, set in `docker-compose.yml`), so a
+local cluster that publishes its API server on the host works from this file.
+
+## minikube and kind on the Same Machine
+
+Local clusters that run in Docker sit on their own Docker network, which the KubeiQ containers
+cannot reach by default.
+
+- **minikube**: the installer joins KubeiQ to the `minikube` network when it exists. Start
+  minikube first, or run the installer again afterwards.
+- **Any local cluster**: run the connect command on that machine. When KubeiQ answers that it
+  cannot reach the cluster, the command finds the Docker network the cluster runs on, connects
+  KubeiQ's API container to it, and tries again. It records the network as `KUBEIQ_NETWORKS` in
+  `~/kubeiq/.env`, so the link survives an update.
+
+kind names its contexts `kind-<cluster>`. Pass `--context kind-<cluster>` when it is not the
+current context.
+
+If the link fails, the command prints the manual step:
+`docker network connect <network> <backend-container>`.
+
+## GKE Through the Machine's Google Identity
+
+When KubeiQ runs on a Google Cloud VM, it can use the VM's service account. No key is stored and
+every request carries a short-lived token.
+
+1. In **Add a Cluster**, choose **Google Cloud**.
+2. **Your Project**: enter the **Project ID** that holds the GKE clusters.
+3. **Service Account**: the panel shows the identity KubeiQ runs as. When it is the VM's default
+   account, or there is none, it shows the `gcloud` commands that give the VM a dedicated
+   account. Run them from Cloud Shell or your computer, not from the VM: the VM stops for a
+   moment.
+4. **Check Access**: select **Check**. It lists the project's clusters and, per cluster, the
+   exact commands for anything missing. Two things are needed:
+   - `roles/container.clusterViewer` on the project, so KubeiQ can list clusters
+   - read access inside each cluster, granted with
+
+     ```bash
+     curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/connect.sh \
+       | sh -s -- --google-identity <service-account-email>
+     ```
+
+     This binds the read-only role to that Google identity instead of creating a token.
+5. **Add the Project**: select **Add Project**. KubeiQ finds every cluster in it, and new ones
+   as they appear.
+
+Off Google Cloud this method reports that the server has no Google identity. Use the connect
+command instead.
+
+## The Read-Only Role
+
+[`deploy/rbac/kubeiq-readonly.yaml`](../../deploy/rbac/kubeiq-readonly.yaml) grants `get`, `list`
+and `watch` on:
+
+- Pods and pod logs, events, Services, endpoints and EndpointSlices, nodes, namespaces,
+  ConfigMaps, PersistentVolumes and claims, ServiceAccounts, ResourceQuotas, LimitRanges
+- Deployments, ReplicaSets, StatefulSets, DaemonSets, Jobs, CronJobs, HorizontalPodAutoscalers
+- Ingresses, IngressClasses, NetworkPolicies, Gateway API gateways and routes
+- StorageClasses, PodDisruptionBudgets, PriorityClasses, RBAC roles and bindings,
+  CustomResourceDefinitions
+- Admission webhook configurations and cert-manager Certificates, which Cluster Doctor uses to
+  name a failing webhook and to read certificate expiry dates
+- Node and pod metrics from metrics-server (`get`, `list`)
+
+**Secrets are not in the role.** KubeiQ lists Secrets as metadata only (names, never values),
+and with this role it cannot read them at all.
+
+## The Optional Changes Role
+
+[`deploy/rbac/kubeiq-changes.yaml`](../../deploy/rbac/kubeiq-changes.yaml) adds what Cluster
+Manager's changes need. Apply it only where you turn changes on. See
+[Cluster Changes](cluster-changes.md).
+
+## Projects Hold Clusters
+
+KubeiQ works with the clusters that are in a project. A connected cluster that is in no project
+is listed in Settings as **Not in a project** and is not shown anywhere else, also not to admins.
+
+- A cluster connected with a code joins the project the code was made for.
+- With one project, a cluster added any other way joins that project.
+- **Settings › Clusters › Edit › General** has the **Project** switch per cluster.
+
+See [Users and Projects](users-and-projects.md).
+
+## Plan Limits
+
+The free plan includes 3 clusters, counted as distinct clusters across all projects. A fourth
+cluster still connects, but stays outside the project, and the command says so:
+`The Free plan includes 3 clusters, so it is not in project <name> yet`. Removing or hiding a
+cluster frees its place. **Settings › License** shows the usage and the link to
+**Join the Waitlist** for a larger plan.
+
+## What Can Go Wrong
+
+| Message | Cause and fix |
+|---------|---------------|
+| `This connect code is not valid or has expired` | Codes last 15 minutes and work once. Copy a new command from **Settings › Clusters** |
+| `Cannot reach KubeiQ at ...` | The machine running the command cannot reach KubeiQ. Use the kubeconfig method, or pass `--kubeiq <url>` with an address that works from there |
+| `KubeiQ cannot reach <server>` | KubeiQ's server cannot reach the API server address in your kubeconfig. Pass `--server` with an address it can reach, or run KubeiQ where it has network access (VPN, private endpoint) |
+| `... only works on this machine` | The API server is at `127.0.0.1`. Fine when KubeiQ runs on the same machine; otherwise pass `--server` |
+| `KubeiQ reached <server>, but the cluster refused its access` | The role was not applied. Run the command again with a kubectl user that may create ClusterRoles |
+| `The token was not issued` | The cluster's token controller did not fill the Secret within 30 seconds. Check the control plane |
+
+For a cluster that worked and then stopped, see [Troubleshooting](troubleshooting.md).

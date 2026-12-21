@@ -23,7 +23,21 @@ def detector(name: str) -> Callable[[Detector], Detector]:
 
 def run_detectors(bundle: EvidenceBundle) -> list[Finding]:
     # Import modules for their registration side effect.
-    from kubeiq.detectors import containers, network, nodes, probes, scheduling, workloads  # noqa: F401
+    from kubeiq.detectors import (  # noqa: F401
+        admission,
+        autoscaling,
+        containers,
+        dns,
+        evictions,
+        ingress,
+        jobs,
+        network,
+        nodes,
+        probes,
+        scheduling,
+        storage,
+        workloads,
+    )
 
     findings: list[Finding] = []
     for name, fn in _DETECTORS.items():

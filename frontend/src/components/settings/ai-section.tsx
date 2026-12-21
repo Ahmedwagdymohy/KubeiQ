@@ -7,16 +7,18 @@ import {
   Field,
   input,
   primaryButton,
+  QueryState,
   secondaryButton,
   Section,
   Switch,
 } from "@/components/settings/fields";
+import { useToast } from "@/components/toast";
 import { Dot } from "@/components/ui";
 import { api, type AISettings, type AISettingsInput, type Provider, type TestResult } from "@/lib/api";
 
 const SOURCE_LABEL: Record<AISettings["active_source"], string> = {
   settings: "from these settings",
-  environment: "from the server environment (KUBEIQ_LLM_MODEL)",
+  environment: "set on the server",
   none: "",
 };
 
@@ -31,7 +33,8 @@ export function AISection() {
       description="KubeiQ finds known problems without AI. With a model it also investigates the unclear ones and writes the fix. Your key is encrypted and never shown again"
       aside={settings.data && <InUse saved={settings.data} />}
     >
-      {settings.error && <p className="text-sm text-danger">{(settings.error as Error).message}</p>}
+      <QueryState query={settings} rows={6} title="The AI settings did not load" />
+      {settings.data && <QueryState query={providers} rows={6} title="The providers did not load" />}
       {settings.data && providers.data && (
         // Remount with fresh values after every save.
         <AIForm key={settings.dataUpdatedAt} saved={settings.data} providers={providers.data} />
@@ -53,7 +56,7 @@ function InUse({ saved }: { saved: AISettings }) {
           <span className="text-subtle">{SOURCE_LABEL[saved.active_source]}</span>
         </span>
       ) : (
-        <span>AI is off. Investigations use rules only</span>
+        <span>AI is off. Investigations run without a model</span>
       )}
     </div>
   );
@@ -69,10 +72,12 @@ function AIForm({ saved, providers }: { saved: AISettings; providers: Provider[]
     api_version: saved.api_version ?? "",
     max_incidents: saved.max_incidents,
     max_steps: saved.max_steps,
+    daily_tokens: saved.daily_tokens ?? 0,
   });
   // undefined: keep the saved key; "": remove it; text: replace it.
   const [key, setKey] = useState<string | undefined>(undefined);
   const [test, setTest] = useState<TestResult | null>(null);
+  const toast = useToast();
   const provider = providers.find((p) => p.id === form.provider) ?? providers[0];
 
   const body = (): AISettingsInput => ({
@@ -83,7 +88,10 @@ function AIForm({ saved, providers }: { saved: AISettings; providers: Provider[]
   });
   const save = useMutation({
     mutationFn: () => api.saveAISettings(body()),
-    onSuccess: (data) => queryClient.setQueryData(["settings", "ai"], data),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["settings", "ai"], data);
+      toast("AI model saved");
+    },
   });
   const runTest = useMutation({
     mutationFn: () => api.testAISettings(body()),
@@ -101,7 +109,7 @@ function AIForm({ saved, providers }: { saved: AISettings; providers: Provider[]
       <Switch
         checked={form.enabled}
         onChange={(v) => set("enabled", v)}
-        label="Use AI to investigate problems the rules cannot explain"
+        label="Use AI to investigate problems KubeiQ cannot explain on its own"
       />
 
       <div className={`flex flex-col gap-6 ${form.enabled ? "" : "pointer-events-none opacity-50"}`}>
@@ -184,7 +192,7 @@ function AIForm({ saved, providers }: { saved: AISettings; providers: Provider[]
         </div>
 
         <div className="grid gap-5 sm:grid-cols-2">
-          <Field label="AI investigations per scan" hint="Limits cost: the rest use rules only">
+          <Field label="AI investigations per scan" hint="Limits cost: the rest are diagnosed without a model">
             <input
               className={input}
               type="number"
@@ -202,6 +210,19 @@ function AIForm({ saved, providers }: { saved: AISettings; providers: Provider[]
               max={20}
               value={form.max_steps}
               onChange={(e) => set("max_steps", Number(e.target.value))}
+            />
+          </Field>
+          <Field
+            label="Daily token budget"
+            hint={`${(saved.tokens_today ?? 0).toLocaleString()} used today (UTC). 0 means no limit. When it is reached, KubeiQ diagnoses without a model until tomorrow`}
+          >
+            <input
+              className={input}
+              type="number"
+              min={0}
+              step={10000}
+              value={form.daily_tokens}
+              onChange={(e) => set("daily_tokens", Math.max(0, Number(e.target.value)))}
             />
           </Field>
         </div>
@@ -222,12 +243,11 @@ function AIForm({ saved, providers }: { saved: AISettings; providers: Provider[]
           disabled={runTest.isPending || !form.enabled || !form.model.trim()}
           onClick={() => runTest.mutate()}
         >
-          {runTest.isPending ? "Testing" : "Test connection"}
+          {runTest.isPending ? "Testing" : "Test Connection"}
         </button>
-        {save.isSuccess && !save.isPending && <span className="text-sm text-accent">Saved</span>}
         {save.error && <span className="text-sm text-danger">{(save.error as Error).message}</span>}
         {test && (
-          <span className={`text-sm ${test.ok ? "text-accent" : "text-danger"}`}>
+          <span role="status" className={`text-sm ${test.ok ? "text-healthy" : "text-danger"}`}>
             {test.ok ? `Connected to ${test.model} in ${test.latency_ms} ms` : test.message}
           </span>
         )}

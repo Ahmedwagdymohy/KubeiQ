@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { Step } from "@/components/settings/cluster-parts";
 import { Field, input, primaryButton, secondaryButton } from "@/components/settings/fields";
+import { useToast } from "@/components/toast";
 import { Dot, Spinner, Terminal } from "@/components/ui";
 import { api, apiOrigin, type ConnectStatus } from "@/lib/api";
 
@@ -339,7 +340,7 @@ function Progress({
 }
 
 /** For machines that cannot reach KubeiQ: create the file with connect.sh, then paste it here. */
-function PasteKubeconfig({
+export function PasteKubeconfig({
   onAdded,
   onBack,
 }: {
@@ -349,11 +350,13 @@ function PasteKubeconfig({
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [content, setContent] = useState("");
+  const toast = useToast();
   const add = useMutation({
     mutationFn: () => api.addKubeconfig(cleanName(name), content),
     onSuccess: (file) => {
       queryClient.invalidateQueries({ queryKey: ["clusters"] });
       queryClient.invalidateQueries({ queryKey: ["settings", "kubeconfigs"] });
+      toast(`Added ${file.name}`);
       onAdded(file.name);
       onBack();
     },

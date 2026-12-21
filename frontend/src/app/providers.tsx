@@ -5,7 +5,9 @@ import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
 import { AuthGate } from "@/components/auth/auth-gate";
+import { ConfirmProvider } from "@/components/dialog";
 import { AppShell } from "@/components/shell/app-shell";
+import { ToastProvider } from "@/components/toast";
 
 export function Providers({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -17,9 +19,13 @@ export function Providers({ children }: { children: ReactNode }) {
   );
   return (
     <QueryClientProvider client={client}>
-      <AuthGate>
-        {pathname === "/login" || pathname === "/welcome" ? children : <AppShell>{children}</AppShell>}
-      </AuthGate>
+      <ToastProvider>
+        <ConfirmProvider>
+          <AuthGate>
+            {pathname === "/login" || pathname === "/welcome" ? children : <AppShell>{children}</AppShell>}
+          </AuthGate>
+        </ConfirmProvider>
+      </ToastProvider>
     </QueryClientProvider>
   );
 }

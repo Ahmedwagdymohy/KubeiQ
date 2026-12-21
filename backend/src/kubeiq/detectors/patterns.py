@@ -57,6 +57,15 @@ PATTERNS: list[LogPattern] = [
         Certainty.MEDIUM,
     ),
     LogPattern(
+        "forbidden",
+        re.compile(
+            r'is forbidden: User "(system:serviceaccount:[\w.-]+:[\w.-]+)" cannot \w+ resource'
+        ),
+        "The pod's service account ({0}) is not allowed to do what the app asks of the API",
+        "Grant the service account the access the app needs with a Role and RoleBinding",
+        Certainty.HIGH,
+    ),
+    LogPattern(
         "exec_format",
         re.compile(r"(?i)exec format error"),
         "Image architecture does not match the node (amd64 vs arm64)",
@@ -70,6 +79,19 @@ PATTERNS: list[LogPattern] = [
         ),
         "Database or dependency rejected the app's credentials",
         "Check the username and password in the Secret the app uses",
+        Certainty.MEDIUM,
+    ),
+    LogPattern(
+        "dns_host",
+        re.compile(
+            r"(?i)(?:could not resolve host|couldn't resolve host|no such host|ENOTFOUND|"
+            r"name or service not known|temporary failure in name resolution|"
+            r"can't resolve|bad address)"
+            r"[:\s'\"]+(?!name\b|or\b|service\b|in\b)([a-z0-9][a-z0-9.-]*[a-z0-9])"
+        ),
+        "Hostname {0} cannot be resolved (DNS)",
+        "Verify the name {0} in the app config, that its Service exists, and that CoreDNS is "
+        "healthy",
         Certainty.MEDIUM,
     ),
     LogPattern(

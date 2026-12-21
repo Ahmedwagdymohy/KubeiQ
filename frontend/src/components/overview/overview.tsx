@@ -4,44 +4,70 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
-import { headline, timeAgo, tone } from "@/components/doctor/history-list";
-import { RefreshIcon } from "@/components/icons";
+import { headline, tone } from "@/components/doctor/history-list";
+import { CheckIcon, RefreshIcon } from "@/components/icons";
+import { ClusterCards, SIZES, type CardSize, type CardSort } from "@/components/overview/cluster-cards";
 import { type ClusterHealth, useFleet } from "@/components/overview/use-fleet";
 import { primaryButton, secondaryButton } from "@/components/settings/fields";
-import { Dot } from "@/components/ui";
+import { EmptyState, ErrorState, Skeleton } from "@/components/states";
+import { Dot, TimeAgo } from "@/components/ui";
+import { useClusterName } from "@/hooks/use-cluster-name";
 import { useMe } from "@/hooks/use-me";
-import { api, type MapStatus } from "@/lib/api";
-import { investigateHref, managerHref, type Workload } from "@/lib/fleet";
+import { usePreference } from "@/hooks/use-preferences";
+import { api } from "@/lib/api";
+import { exactTime } from "@/lib/time";
+import { brokenObject, investigateHref, managerHref, type Workload, type WorkloadStatus } from "@/lib/fleet";
 
-const STATUS: Record<MapStatus, { label: string; bar: string; text: string }> = {
+const STATUS: Record<WorkloadStatus, { label: string; bar: string; text: string }> = {
   healthy: { label: "Healthy", bar: "bg-healthy", text: "text-fg" },
-  warning: { label: "Degraded", bar: "bg-warning", text: "text-warning" },
-  error: { label: "Failing", bar: "bg-danger", text: "text-danger" },
+  degraded: { label: "Degraded", bar: "bg-warning", text: "text-warning" },
+  failing: { label: "Failing", bar: "bg-danger", text: "text-danger" },
 };
-const ORDER: MapStatus[] = ["healthy", "warning", "error"];
+const ORDER: WorkloadStatus[] = ["healthy", "degraded", "failing"];
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** Where an admin connects a cluster. */
+const CONNECT_HREF = "/settings#clusters";
+
+/** What the Needs Attention list can honestly say. */
+type Checked = "loading" | "error" | "none" | "unchecked" | "checked";
 
 export function Overview() {
   const fleet = useFleet();
   const ready = fleet.health.filter((h) => h.state === "ready");
-  const problems = ready.flatMap((h) =>
-    h.workloads.filter((w) => w.status !== "healthy").map((w) => ({ cluster: h.cluster.id, w })),
-  );
-  const failing = problems.filter((p) => p.w.status === "error").length;
-  const degraded = problems.length - failing;
-  const total = ready.reduce((sum, h) => sum + h.workloads.length, 0);
+  const problems = ready.flatMap((h) => h.workloads.map((w) => ({ cluster: h.cluster.id, w })));
+  const failing = ready.reduce((sum, h) => sum + h.counts.failing, 0);
+  const degraded = ready.reduce((sum, h) => sum + h.counts.degraded, 0);
+  const total = ready.reduce((sum, h) => sum + h.total, 0);
   const worst = [...ready].sort(
-    (a, b) => b.counts.error - a.counts.error || b.counts.warning - a.counts.warning,
+    (a, b) => b.counts.failing - a.counts.failing || b.counts.degraded - a.counts.degraded,
   )[0];
   const updated = Math.max(0, ...fleet.health.map((h) => h.updatedAt));
+  const count = fleet.clusters.data?.length ?? 0;
+  // The clusters did not load at all: say so instead of pretending there are none.
+  const failed = fleet.clusters.isError && !fleet.clusters.data;
+  const checked: Checked = failed
+    ? "error"
+    : ready.length
+      ? "checked"
+      : fleet.loading
+        ? "loading"
+        : count === 0
+          ? "none"
+          : "unchecked";
+
+  // Clusters KubeiQ tried and could not read; the ones still loading are not counted against it.
+  const unchecked = count - ready.length - fleet.health.filter((h) => h.state === "loading").length;
 
   let finding = "Checking your clusters";
-  if (!fleet.loading || ready.length) {
-    if (fleet.clusters.data?.length === 0) finding = "No clusters connected yet";
-    else if (problems.length === 0 && ready.length)
+  if (checked === "error") finding = "Your clusters did not load";
+  else if (checked === "none") finding = "No clusters connected yet";
+  else if (checked === "unchecked")
+    finding = count === 1 ? "KubeiQ could not check your cluster" : `KubeiQ could not check any of your ${count} clusters`;
+  else if (checked === "checked") {
+    if (failing + degraded === 0)
       finding = `All ${plural(total, "workload")} are healthy across ${plural(ready.length, "cluster")}`;
-    else if (problems.length) {
-      const where = new Set(problems.map((p) => p.cluster)).size;
+    else {
+      const where = ready.filter((h) => h.counts.failing + h.counts.degraded > 0).length;
       const parts = [failing && `${failing} failing`, degraded && `${degraded} degraded`]
         .filter(Boolean)
         .join(" and ");
@@ -49,6 +75,7 @@ export function Overview() {
         where === 1 ? `in ${worst?.cluster.name}` : `across ${where} clusters`
       }`;
     }
+    if (unchecked > 0) finding += `. ${plural(unchecked, "cluster")} could not be checked`;
   }
 
   return (
@@ -57,7 +84,7 @@ export function Overview() {
         <div className="flex min-w-0 flex-col gap-1">
           <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
           <p className="text-[15px] text-muted">
-            {problems.length ? <span className="text-fg">{capitalise(finding)}</span> : finding}
+            {failing + degraded > 0 ? <span className="text-fg">{capitalise(finding)}</span> : finding}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -84,11 +111,20 @@ export function Overview() {
       <AINotice />
       <OutsideProjectNotice />
 
-      <Ledger health={fleet.health} loading={fleet.clusters.isPending} />
+      {failed ? (
+        <section className="rounded-lg border border-border">
+          <ErrorState title="Your clusters did not load" error={fleet.clusters.error} onRetry={fleet.refetch} />
+        </section>
+      ) : (
+        <Fleet health={fleet.health} loading={fleet.clusters.isPending} />
+      )}
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <FailingWorkloads problems={problems} loading={fleet.loading && !ready.length} />
-        <RecentInvestigations />
+        <NeedsAttention problems={problems} checked={checked} unchecked={unchecked} onRetry={fleet.refetch} />
+        <div className="flex min-w-0 flex-col gap-4">
+          <ResolvedRecently />
+          <RecentInvestigations />
+        </div>
       </div>
     </div>
   );
@@ -202,6 +238,107 @@ function Panel({
   );
 }
 
+/* ---------- The fleet: cluster cards or the ledger, the user's choice ---------- */
+
+type FleetPrefs = { view: "cards" | "ledger"; size: CardSize; sort: CardSort; labels: string[] };
+const FLEET_DEFAULT: FleetPrefs = { view: "ledger", size: "standard", sort: "health", labels: [] };
+
+function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex rounded-lg border border-control p-0.5">
+      {options.map(([id, text]) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={value === id}
+          onClick={() => onChange(id)}
+          className={`h-7 rounded-md px-2.5 text-sm transition-colors ${value === id ? "bg-surface-2 font-medium text-fg" : "text-muted hover:text-fg"}`}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Cards or ledger (remembered per user), with sizes, sort and label filters for the cards. */
+function Fleet({ health, loading }: { health: ClusterHealth[]; loading: boolean }) {
+  const [saved, setPrefs] = usePreference<Partial<FleetPrefs>>("overview", FLEET_DEFAULT);
+  const prefs = { ...FLEET_DEFAULT, ...saved };
+  const set = (patch: Partial<FleetPrefs>) => setPrefs({ ...prefs, ...patch });
+  const allLabels = [...new Map(health.flatMap((h) => h.cluster.labels ?? []).map((l) => [l.name, l])).values()];
+  const active = prefs.labels.filter((l) => allLabels.some((a) => a.name === l));
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented
+          label="View"
+          value={prefs.view}
+          options={[
+            ["cards", "Cards"],
+            ["ledger", "Ledger"],
+          ]}
+          onChange={(view) => set({ view })}
+        />
+        {prefs.view === "cards" && (
+          <>
+            <Segmented label="Card size" value={prefs.size} options={SIZES} onChange={(size) => set({ size })} />
+            <select
+              aria-label="Sort clusters"
+              value={prefs.sort}
+              onChange={(e) => set({ sort: e.target.value as CardSort })}
+              className="h-8 rounded-lg border border-control bg-bg px-2 text-sm text-fg focus:border-accent"
+            >
+              <option value="health">Sort by health</option>
+              <option value="name">Sort by name</option>
+              <option value="cpu">Sort by CPU</option>
+              <option value="memory">Sort by memory</option>
+            </select>
+            {allLabels.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5" aria-label="Filter by label">
+                {allLabels.map((l) => {
+                  const on = active.includes(l.name);
+                  return (
+                    <button
+                      key={l.name}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => set({ labels: on ? active.filter((a) => a !== l.name) : [...active, l.name] })}
+                      className={`h-7 rounded-full border px-2.5 text-xs transition-colors ${
+                        on ? "border-accent font-medium text-fg" : "border-control text-muted hover:text-fg"
+                      }`}
+                    >
+                      {l.name}
+                    </button>
+                  );
+                })}
+                {active.length > 0 && (
+                  <button type="button" onClick={() => set({ labels: [] })} className="px-1 text-xs text-subtle hover:text-fg">
+                    Clear
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      {prefs.view === "cards" ? (
+        loading ? (
+          <LedgerSkeleton />
+        ) : health.length === 0 ? (
+          <Ledger health={health} loading={false} />
+        ) : (
+          <ClusterCards health={health} size={prefs.size} sort={prefs.sort} labels={active} />
+        )
+      ) : (
+        <Ledger health={health} loading={loading} />
+      )}
+    </div>
+  );
+}
+
 /* ---------- The cluster ledger: one row per cluster, its workloads as a 100% bar ---------- */
 
 function Legend() {
@@ -218,7 +355,7 @@ function Legend() {
 }
 
 function Ledger({ health, loading }: { health: ClusterHealth[]; loading: boolean }) {
-  const workloads = health.reduce((sum, h) => sum + h.workloads.length, 0);
+  const workloads = health.reduce((sum, h) => sum + h.total, 0);
   return (
     <Panel
       title="Cluster Ledger"
@@ -229,44 +366,71 @@ function Ledger({ health, loading }: { health: ClusterHealth[]; loading: boolean
       }
       action={<Legend />}
     >
-      <div
-        role="table"
-        aria-label="Workload health by cluster"
-        className="flex flex-col border-t border-border"
-      >
+      {loading ? (
+        <LedgerSkeleton />
+      ) : health.length === 0 ? (
+        <NoClusters />
+      ) : (
         <div
-          role="row"
-          className="hidden h-9 items-center gap-5 px-4 text-xs text-subtle lg:grid lg:grid-cols-[minmax(160px,220px)_minmax(0,1fr)_repeat(3,64px)_80px]"
+          role="table"
+          aria-label="Workload health by cluster"
+          className="flex flex-col border-t border-border"
         >
-          <span role="columnheader">Cluster and namespaces</span>
-          <span role="columnheader">Workload health</span>
-          {ORDER.map((s) => (
-            <span key={s} role="columnheader" className="text-right">
-              {STATUS[s].label}
+          <div
+            role="row"
+            className="hidden h-9 items-center gap-5 px-4 text-xs text-subtle lg:grid lg:grid-cols-[minmax(160px,220px)_minmax(0,1fr)_repeat(3,64px)_80px]"
+          >
+            <span role="columnheader">Cluster and namespaces</span>
+            <span role="columnheader">Workload health</span>
+            {ORDER.map((s) => (
+              <span key={s} role="columnheader" className="text-right">
+                {STATUS[s].label}
+              </span>
+            ))}
+            <span role="columnheader" className="sr-only">
+              Actions
             </span>
+          </div>
+          {health.map((h) => (
+            <ClusterRows key={h.cluster.id} health={h} />
           ))}
-          <span role="columnheader" className="sr-only">
-            Actions
-          </span>
         </div>
-        {loading && <LedgerSkeleton />}
-        {!loading && health.length === 0 && (
-          <p className="px-4 py-6 text-sm text-muted">
-            No clusters yet.{" "}
-            <Link href="/settings#clusters" className="text-accent hover:underline">
-              Add a kubeconfig in Settings
-            </Link>
-          </p>
-        )}
-        {health.map((h) => (
-          <ClusterRows key={h.cluster.id} health={h} />
-        ))}
-      </div>
+      )}
     </Panel>
   );
 }
 
+/** Nothing is connected: admins get the way in, everyone else is told who to ask. */
+function NoClusters() {
+  const me = useMe();
+  const admin = me.data?.role === "admin";
+  return (
+    <EmptyState
+      className="border-t border-border"
+      title="Connect a Cluster"
+      text={
+        admin
+          ? "KubeiQ shows the health of your workloads as soon as a cluster is connected. It takes one command"
+          : "No cluster is shared with you yet. Ask an admin to connect one and add it to your project"
+      }
+      action={
+        admin ? (
+          <Link href={CONNECT_HREF} className={primaryButton}>
+            Connect a Cluster
+          </Link>
+        ) : undefined
+      }
+    />
+  );
+}
+
 const NAMESPACE_ROWS = 5;
+const SUB: Record<Exclude<ClusterHealth["state"], "ready">, string> = {
+  offline: "Unreachable",
+  "no-access": "No access",
+  error: "Could not read workloads",
+  loading: "Reading workloads",
+};
 
 function ClusterRows({ health }: { health: ClusterHealth }) {
   const [all, setAll] = useState(false);
@@ -281,23 +445,17 @@ function ClusterRows({ health }: { health: ClusterHealth }) {
       <LedgerRow
         strong
         name={cluster.name}
-        sub={
-          state === "ready"
-            ? `Kubernetes ${cluster.status?.version ?? ""} · ${plural(health.workloads.length, "workload")}`
-            : state === "offline"
-              ? "Offline"
-              : state === "error"
-                ? "Could not read workloads"
-                : "Reading workloads"
-        }
+        sub={state === "ready" ? `Kubernetes ${cluster.status?.version ?? ""} · ${plural(health.total, "workload")}` : SUB[state]}
         counts={state === "ready" ? counts : null}
         state={state}
         error={health.error}
         action={
-          state === "offline" ? (
-            admin && <Link href="/settings#clusters" className="text-sm font-medium text-accent hover:underline">
-              Fix in Settings
-            </Link>
+          state === "offline" || state === "no-access" ? (
+            admin && (
+              <Link href={CONNECT_HREF} className="text-sm font-medium text-accent hover:underline">
+                Fix in Settings
+              </Link>
+            )
           ) : (
             <Link href={mapHref} className="text-sm font-medium text-muted transition-colors hover:text-fg">
               Open Map
@@ -310,8 +468,9 @@ function ClusterRows({ health }: { health: ClusterHealth }) {
           <LedgerRow
             key={ns.namespace}
             name={ns.namespace}
-            sub={plural(ns.workloads.length, "workload")}
-            counts={countOf(ns.workloads)}
+            sub={ns.workloads.length === 1 ? "1 workload needs attention" : `${ns.workloads.length} workloads need attention`}
+            counts={{ healthy: null, degraded: ns.degraded, failing: ns.failing }}
+            names={ns.workloads.map((w) => w.name)}
             state="ready"
             action={
               <Link
@@ -336,16 +495,14 @@ function ClusterRows({ health }: { health: ClusterHealth }) {
   );
 }
 
-function countOf(workloads: Workload[]) {
-  const c: Record<MapStatus, number> = { healthy: 0, warning: 0, error: 0 };
-  for (const w of workloads) c[w.status]++;
-  return c;
-}
+/** A namespace row knows its problems but not how many healthy workloads sit beside them. */
+type RowCounts = { healthy: number | null; degraded: number; failing: number };
 
 function LedgerRow({
   name,
   sub,
   counts,
+  names,
   state,
   error,
   action,
@@ -353,13 +510,15 @@ function LedgerRow({
 }: {
   name: string;
   sub: string;
-  counts: Record<MapStatus, number> | null;
+  counts: RowCounts | null;
+  /** Namespace rows: the workloads that need attention, in place of the bar. */
+  names?: string[];
   state: ClusterHealth["state"];
   error?: string | null;
   action: React.ReactNode;
   strong?: boolean;
 }) {
-  const total = counts ? counts.healthy + counts.warning + counts.error : 0;
+  const total = counts ? (counts.healthy ?? 0) + counts.degraded + counts.failing : 0;
   return (
     <div
       role="row"
@@ -377,45 +536,67 @@ function LedgerRow({
       </div>
 
       <div role="cell" className="order-last col-span-2 min-w-0 lg:order-none lg:col-span-1">
-        {counts && total > 0 ? (
-          <HealthBar counts={counts} thick={strong} />
+        {names ? (
+          <span className="block truncate font-mono text-xs text-muted" title={names.join(", ")}>
+            {names.join(", ")}
+          </span>
+        ) : counts && counts.healthy !== null && total > 0 ? (
+          <HealthBar counts={{ healthy: counts.healthy, degraded: counts.degraded, failing: counts.failing }} thick={strong} />
         ) : state === "loading" ? (
-          <span className={`block w-full rounded-[3px] bg-surface-2 ${strong ? "h-3" : "h-1.5"}`} />
+          <Skeleton className={`w-full rounded-[3px] ${strong ? "h-3" : "h-1.5"}`} />
         ) : state === "ready" ? (
           <span className="text-sm text-subtle">No workloads</span>
         ) : (
-          <span className="block truncate text-sm text-danger">{error}</span>
+          <span className={`block truncate text-sm ${state === "no-access" ? "text-warning" : "text-danger"}`} title={error ?? undefined}>
+            {error}
+          </span>
         )}
       </div>
 
-      {ORDER.map((s) => (
-        <span
-          key={s}
-          role="cell"
-          className={`hidden text-right tabular-nums lg:block ${strong ? "text-[15px] font-medium" : "text-sm"} ${
-            !counts ? "text-subtle" : counts[s] === 0 ? "text-subtle" : STATUS[s].text
-          }`}
-        >
-          {counts ? counts[s] : "-"}
-        </span>
-      ))}
+      {ORDER.map((s) => {
+        const n = counts ? counts[s] : null;
+        return (
+          <span
+            key={s}
+            role="cell"
+            className={`hidden text-right tabular-nums lg:block ${strong ? "text-[15px] font-medium" : "text-sm"} ${
+              !n ? "text-subtle" : STATUS[s].text
+            }`}
+          >
+            {n ?? "-"}
+          </span>
+        );
+      })}
 
+      {/* The action stays on screen at every width; the counts fold into words below lg. */}
       <div role="cell" className="flex items-center justify-end gap-3">
         {counts && (
           <span className="text-xs tabular-nums text-muted lg:hidden">
-            {counts.error > 0 && <span className="text-danger">{counts.error} failing · </span>}
-            {counts.warning > 0 && <span className="text-warning">{counts.warning} degraded · </span>}
-            {counts.healthy} healthy
+            {[
+              counts.failing > 0 && (
+                <span key="failing" className="text-danger">
+                  {counts.failing} failing
+                </span>
+              ),
+              counts.degraded > 0 && (
+                <span key="degraded" className="text-warning">
+                  {counts.degraded} degraded
+                </span>
+              ),
+              counts.healthy !== null && <span key="healthy">{counts.healthy} healthy</span>,
+            ]
+              .filter(Boolean)
+              .flatMap((part, i) => (i ? [" · ", part] : [part]))}
           </span>
         )}
-        <span className="hidden lg:inline">{action}</span>
+        {action && <span className="shrink-0">{action}</span>}
       </div>
     </div>
   );
 }
 
 /** A 100% stacked bar: healthy, degraded, failing, split by 2px seams. */
-function HealthBar({ counts, thick }: { counts: Record<MapStatus, number>; thick: boolean }) {
+function HealthBar({ counts, thick }: { counts: Record<WorkloadStatus, number>; thick: boolean }) {
   const label = ORDER.map((s) => `${counts[s]} ${STATUS[s].label.toLowerCase()}`).join(", ");
   return (
     <div
@@ -437,83 +618,200 @@ function HealthBar({ counts, thick }: { counts: Record<MapStatus, number>; thick
 
 function LedgerSkeleton() {
   return (
-    <div className="flex flex-col gap-3 border-t border-border px-4 py-4">
-      <span className="h-4 w-40 rounded bg-surface-2" />
-      <span className="h-3 w-full rounded-[3px] bg-surface-2" />
+    <div role="status" aria-label="Loading clusters" className="flex flex-col gap-3 border-t border-border px-4 py-4">
+      <Skeleton className="h-4 w-40" />
+      <Skeleton className="h-3 w-full rounded-[3px]" />
     </div>
   );
 }
 
-/* ---------- What to do: the failing workloads, each with Investigate ---------- */
+/* ---------- What to do: every workload that needs attention, each with Investigate ---------- */
 
-const FAILING_ROWS = 6;
+const ATTENTION_ROWS = 6;
 
-function FailingWorkloads({
+function NeedsAttention({
   problems,
-  loading,
+  checked,
+  unchecked,
+  onRetry,
 }: {
   problems: { cluster: string; w: Workload }[];
-  loading: boolean;
+  checked: Checked;
+  /** Clusters whose workloads could not be read, so "nothing" is not claimed for them. */
+  unchecked: number;
+  onRetry: () => void;
 }) {
   const [all, setAll] = useState(false);
-  const shown = all ? problems : problems.slice(0, FAILING_ROWS);
+  const nameOf = useClusterName();
+  // What Watch knows about each problem: since when, and whether it keeps coming back.
+  const incidents = useIncidents();
+  const history = new Map(
+    (incidents.data ?? []).filter((i) => i.status === "open").map((i) => [`${i.cluster_id}|${i.workload}`, i]),
+  );
+  const several = new Set(problems.map((p) => p.cluster)).size > 1;
+  const shown = all ? problems : problems.slice(0, ATTENTION_ROWS);
   return (
     <Panel
-      title="Failing Workloads"
+      title="Needs Attention"
       meta={problems.length ? problems.length : undefined}
       action={
-        problems.length > FAILING_ROWS ? (
+        problems.length > ATTENTION_ROWS ? (
           <button
             type="button"
             onClick={() => setAll((v) => !v)}
             className="text-sm font-medium text-muted transition-colors hover:text-fg"
           >
-            {all ? "Show fewer" : `View all ${problems.length}`}
+            {all ? "Show Fewer" : `View All ${problems.length}`}
           </button>
         ) : undefined
       }
     >
       <ul className="flex flex-col border-t border-border">
-        {loading &&
-          [0, 1, 2].map((i) => (
-            <li key={i} className="flex h-[68px] flex-col justify-center gap-2 px-4">
-              <span className="h-3.5 w-48 rounded bg-surface-2" />
-              <span className="h-3 w-72 max-w-full rounded bg-surface-2" />
-            </li>
-          ))}
-        {!loading && problems.length === 0 && (
-          <li className="px-4 py-6 text-sm text-muted">
-            Nothing is failing. Every workload KubeiQ can see is running as expected
+        {checked === "loading" && (
+          <li role="status" aria-label="Loading">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex h-[68px] flex-col justify-center gap-2 px-4">
+                <Skeleton className="h-3.5 w-48" />
+                <Skeleton className="h-3 w-72 max-w-full" />
+              </div>
+            ))}
           </li>
         )}
-        {shown.map(({ cluster, w }) => (
-          <li
-            key={`${cluster}|${w.ref}`}
-            className="group flex min-h-[70px] items-center gap-3 border-t border-border/70 px-4 py-2.5 first:border-t-0"
-          >
-            <Dot tone={w.status === "error" ? "critical" : "warning"} />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                <span className="truncate font-medium">{w.name}</span>
-                <span className="truncate font-mono text-xs text-subtle">
-                  {w.kind}/{w.namespace}
-                </span>
-              </span>
-              <span className="line-clamp-2 text-sm text-muted sm:truncate" title={w.reason ?? undefined}>
-                {w.reason ?? "Not ready"}
-              </span>
-            </div>
-            <Link
-              href={managerHref(cluster, w)}
-              className="hidden shrink-0 text-sm text-subtle transition-colors hover:text-fg sm:inline"
-            >
-              Open
-            </Link>
-            <Link href={investigateHref(cluster, w)} className={`${secondaryButton} shrink-0`}>
-              Investigate
-            </Link>
+        {checked === "error" && (
+          <li>
+            <ErrorState title="Workload health did not load" onRetry={onRetry} className="!py-8" />
           </li>
-        ))}
+        )}
+        {checked === "none" && (
+          <li className="px-4 py-6 text-sm text-muted">Workloads that fail or degrade show up here once a cluster is connected</li>
+        )}
+        {checked === "unchecked" && (
+          <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-6 text-sm text-muted">
+            No cluster could be checked, so KubeiQ cannot say what needs attention
+            <button type="button" onClick={onRetry} className="font-medium text-accent hover:underline">
+              Try Again
+            </button>
+          </li>
+        )}
+        {checked === "checked" && problems.length === 0 && (
+          <li className="px-4 py-6 text-sm text-muted">
+            Nothing is failing. Every workload KubeiQ checked is running as expected
+            {unchecked > 0 && `. ${plural(unchecked, "cluster")} could not be checked`}
+          </li>
+        )}
+        {shown.map(({ cluster, w }) => {
+          const broken = brokenObject(w);
+          // The workload runs; something it depends on is what is broken.
+          const indirect = Boolean(w.broken) && (broken.kind !== w.kind || broken.name !== w.name);
+          const incident = history.get(`${cluster}|${w.ref}`);
+          return (
+            <li
+              key={`${cluster}|${w.ref}|${w.broken ?? ""}`}
+              className="flex min-h-[70px] items-center gap-3 border-t border-border/70 px-4 py-2.5 first:border-t-0"
+            >
+              <Dot tone={w.status === "failing" ? "critical" : "warning"} label={w.status === "failing" ? "Failing" : "Degraded"} />
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                  <span className="truncate font-medium">{broken.name}</span>
+                  <span className="truncate font-mono text-xs text-subtle">
+                    {broken.kind}/{broken.namespace}
+                  </span>
+                  {several && <span className="truncate text-xs text-subtle">{nameOf(cluster)}</span>}
+                </span>
+                {/* Why it is failing (the root cause when rules know it), not just the symptom. */}
+                <span className="line-clamp-2 text-sm text-muted sm:truncate" title={w.reason || undefined}>
+                  {w.reason || w.problem || "Not ready"}
+                  {indirect && ` · affects ${w.kind} ${w.name}`}
+                </span>
+                {incident && (
+                  <span className="text-[13px] text-subtle">
+                    Since <time dateTime={incident.first_seen} title={exactTime(incident.first_seen)}>{sinceText(incident.first_seen)}</time>
+                    {incident.recurrence > 1 && (
+                      <span className="text-warning"> · {timesText(incident.recurrence)}</span>
+                    )}
+                  </span>
+                )}
+              </div>
+              <Link
+                href={managerHref(cluster, broken)}
+                className="hidden shrink-0 text-sm text-subtle transition-colors hover:text-fg sm:inline"
+              >
+                Open
+              </Link>
+              <Link href={investigateHref(cluster, w)} className={`${secondaryButton} shrink-0`}>
+                Investigate
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>
+  );
+}
+
+/** Open incidents and those resolved in the last day; shared by the panels on this page. */
+function useIncidents() {
+  return useQuery({ queryKey: ["incidents", 24], queryFn: () => api.incidents(24), refetchInterval: 60_000 });
+}
+
+/** "09:14" today, "19 Dec 09:14" before that. */
+function sinceText(value: string) {
+  const at = new Date(value);
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (at.toDateString() === new Date().toDateString()) return time;
+  return `${at.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
+}
+
+function timesText(count: number) {
+  const word = ["", "", "second", "third", "fourth", "fifth"][count] ?? `${count}th`;
+  return `${word} time in 7 days`;
+}
+
+function lasted(from: string, to: string) {
+  const minutes = Math.max(1, Math.round((new Date(to).getTime() - new Date(from).getTime()) / 60_000));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} h ${minutes % 60} min` : `${Math.floor(hours / 24)} days`;
+}
+
+/** What Watch saw end in the last day: the proof that a fix worked, and what to keep an eye on. */
+function ResolvedRecently() {
+  const incidents = useIncidents();
+  const nameOf = useClusterName();
+  const resolved = (incidents.data ?? [])
+    .filter((i) => i.status === "resolved" && i.resolved_at)
+    .sort((a, b) => (b.resolved_at ?? "").localeCompare(a.resolved_at ?? ""))
+    .slice(0, 5);
+  if (resolved.length === 0) return null; // nothing to say; the panel would only add noise
+  return (
+    <Panel title="Resolved Recently" meta="last 24 hours">
+      <ul className="flex flex-col border-t border-border">
+        {resolved.map((i) => {
+          const [kind, , name] = i.workload.split("/");
+          return (
+            <li key={i.id} className="flex min-h-[60px] items-start gap-3 border-t border-border/70 px-4 py-2.5 first:border-t-0">
+              <span className="pt-1 text-accent">
+                <CheckIcon width={14} height={14} aria-label="Resolved" />
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                  <span className="truncate font-medium">{name ?? i.workload}</span>
+                  <span className="truncate font-mono text-xs text-subtle">
+                    {kind}
+                    {i.namespace ? `/${i.namespace}` : ""}
+                  </span>
+                </span>
+                <span className="line-clamp-2 text-sm text-muted" title={i.root_cause}>
+                  {i.root_cause}
+                </span>
+                <span className="text-[13px] text-subtle">
+                  {nameOf(i.cluster_id)} · lasted {lasted(i.first_seen, i.resolved_at ?? i.last_seen)} · resolved{" "}
+                  <TimeAgo value={i.resolved_at} />
+                </span>
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </Panel>
   );
@@ -521,34 +819,44 @@ function FailingWorkloads({
 
 function RecentInvestigations() {
   const recent = useQuery({ queryKey: ["investigations", 6], queryFn: () => api.investigations(6) });
+  const nameOf = useClusterName();
   return (
     <Panel
       title="Recent Investigations"
       action={
         <Link href="/doctor" className="text-sm font-medium text-muted transition-colors hover:text-fg">
-          View all
+          View All
         </Link>
       }
     >
       <ul className="flex flex-col border-t border-border">
-        {recent.isPending &&
-          [0, 1, 2].map((i) => (
-            <li key={i} className="flex h-[60px] flex-col justify-center gap-2 px-4">
-              <span className="h-3.5 w-32 rounded bg-surface-2" />
-              <span className="h-3 w-44 rounded bg-surface-2" />
-            </li>
-          ))}
+        {recent.isPending && (
+          <li role="status" aria-label="Loading">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex h-[60px] flex-col justify-center gap-2 px-4">
+                <Skeleton className="h-3.5 w-32" />
+                <Skeleton className="h-3 w-44" />
+              </div>
+            ))}
+          </li>
+        )}
         {recent.isError && (
-          <li className="px-4 py-6 text-sm text-danger">
-            Could not load investigations.{" "}
-            <button type="button" onClick={() => recent.refetch()} className="underline">
-              Retry
-            </button>
+          <li>
+            <ErrorState title="Investigations did not load" error={recent.error} onRetry={() => recent.refetch()} className="!py-8" />
           </li>
         )}
         {recent.data?.length === 0 && (
-          <li className="px-4 py-6 text-sm text-muted">
-            No investigations yet. Investigate a workload to see its root cause here
+          <li>
+            <EmptyState
+              className="!py-8"
+              title="No Investigations Yet"
+              text="Investigate a workload to see its root cause here"
+              action={
+                <Link href="/doctor" className={secondaryButton}>
+                  Open Cluster Doctor
+                </Link>
+              }
+            />
           </li>
         )}
         {recent.data?.map((item) => (
@@ -561,11 +869,11 @@ function RecentInvestigations() {
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="truncate text-sm font-medium">{headline(item)}</span>
                 <span className="truncate font-mono text-xs text-subtle">
-                  {item.cluster_id.split(":").pop()}
+                  {nameOf(item.cluster_id)}
                   {item.namespace ? `/${item.namespace}` : ""}
                 </span>
               </span>
-              <span className="shrink-0 text-xs tabular-nums text-subtle">{timeAgo(item.created_at)}</span>
+              <TimeAgo value={item.created_at} className="shrink-0 text-xs tabular-nums text-subtle" />
             </Link>
           </li>
         ))}

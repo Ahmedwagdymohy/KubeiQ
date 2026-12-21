@@ -20,6 +20,9 @@ class Settings(BaseSettings):
 
     # SQLite by default (zero setup). Postgres: postgresql+asyncpg://user:pass@host/kubeiq
     database_url: str = "sqlite+aiosqlite:///./kubeiq.db"
+    # Off: every query opens its own connection. Only for tests, where several event loops
+    # share one engine (Postgres connections belong to the loop that opened them).
+    database_pool: bool = True
     max_concurrent_investigations: int = 4
 
     # Where KubeiQ keeps local state such as the generated encryption key (/data in Docker).
@@ -34,6 +37,17 @@ class Settings(BaseSettings):
     # Where the browser app lives when it is not on the API's origin (local development:
     # http://localhost:3000). Sign-in with Google returns there. Empty: the API's own origin.
     app_url: str | None = None
+
+    # How often to record each cluster's usage for trend lines (ADR 0015). 0 turns it off.
+    usage_sample_seconds: int = 60
+    # How often the alert engine checks clusters for notifications. 0 turns it off.
+    alert_seconds: int = 60
+    # Watch: scheduled scans that keep incidents. False stops the loop whatever Settings say
+    # (tests, or a replica that should not scan).
+    watch: bool = True
+    # Notification webhooks may point into private networks (10.x, 192.168.x, ...). Off by
+    # default; loopback and cloud metadata addresses are refused either way.
+    allow_private_webhooks: bool = False
 
     kubeconfig: str | None = None
     # Set to host.docker.internal when running in Docker against kind/minikube/k3d clusters.
@@ -52,6 +66,8 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.0
     agent_max_steps: int = 6
     agent_max_incidents: int = 3  # cap AI investigations per run to bound cost
+    # Model tokens KubeiQ may use per day (UTC), all features together. 0 = no cap.
+    llm_daily_tokens: int = 0
 
     @field_validator("cors_origins", mode="before")
     @classmethod
