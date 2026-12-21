@@ -3,6 +3,8 @@
 import { useState, type ReactNode } from "react";
 
 import { CheckIcon, CopyIcon } from "@/components/icons";
+import { useToast } from "@/components/toast";
+import { exactTime, timeAgo } from "@/lib/time";
 
 const DOTS: Record<string, string> = {
   critical: "bg-danger",
@@ -11,13 +13,35 @@ const DOTS: Record<string, string> = {
   healthy: "bg-healthy",
 };
 
-export function Dot({ tone, pulse = false }: { tone: string; pulse?: boolean }) {
+const DOT_LABELS: Record<string, string> = {
+  critical: "Critical",
+  warning: "Warning",
+  info: "Info",
+  healthy: "Healthy",
+};
+
+/**
+ * A status dot. Colour is never the only signal: screen readers get the word, and a critical
+ * dot is a diamond and a warning a square, so the three read apart without colour.
+ */
+export function Dot({ tone, pulse = false, label }: { tone: string; pulse?: boolean; label?: string }) {
+  const shape = tone === "critical" ? "rotate-45 rounded-[1px]" : tone === "warning" ? "rounded-[2px]" : "rounded-full";
   return (
     <span
-      className={`inline-block h-2 w-2 shrink-0 rounded-full ${DOTS[tone] ?? "bg-subtle"} ${
-        pulse ? "animate-pulse" : ""
-      }`}
+      role="img"
+      aria-label={label ?? DOT_LABELS[tone] ?? tone}
+      className={`inline-block h-2 w-2 shrink-0 ${shape} ${DOTS[tone] ?? "bg-subtle"} ${pulse ? "animate-pulse" : ""}`}
     />
+  );
+}
+
+/** A relative time ("5m ago") whose tooltip and machine value are the exact time. */
+export function TimeAgo({ value, className = "" }: { value: string | number | Date | null | undefined; className?: string }) {
+  if (!value) return null;
+  return (
+    <time dateTime={new Date(value).toISOString()} title={exactTime(value)} className={className} suppressHydrationWarning>
+      {timeAgo(value)}
+    </time>
   );
 }
 
@@ -27,13 +51,15 @@ export function SectionLabel({ children }: { children: ReactNode }) {
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
+  const toast = useToast();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
+      toast("Copied");
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      // clipboard unavailable (insecure context); nothing to do
+      toast.error("Copying needs HTTPS or localhost. Select the text and copy it instead");
     }
   };
   return (

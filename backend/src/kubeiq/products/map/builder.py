@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from kubeiq.collectors.models import EnvSource, EvidenceBundle, Gap, PodSnapshot
 from kubeiq.detectors.models import Incident, Severity
+from kubeiq.health.service import summarize
 from kubeiq.products.map.models import ClusterMap, MapEdge, MapNode, Resource, Status
 from kubeiq.products.map.relations import build_edges
 
@@ -177,5 +178,6 @@ def build_map(
         nodes=list(nodes.values()),
         edges=edges,
         counts={s: counts.get(s, 0) for s in ("healthy", "warning", "error")},
+        workloads=summarize(bundle, incidents),
         gaps=[*bundle.gaps, *(gaps or [])],
     )

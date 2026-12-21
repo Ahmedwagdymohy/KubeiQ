@@ -23,6 +23,8 @@
   --warning-soft: #fdf3e2;
   --danger: #c4242a;
   --danger-soft: #fdecea;
+  --overlay: rgba(11, 17, 21, 0.4);
+  --overlay-shadow: rgba(11, 17, 21, 0.3);
   --terminal: #0f1418;
   --terminal-text: #e3e9ee;
   --terminal-warn: #fbbf24;
@@ -62,6 +64,8 @@
     --warning-soft: #241b0b;
     --danger: #f2706d;
     --danger-soft: #2a1414;
+    --overlay: rgba(0, 0, 0, 0.62);
+    --overlay-shadow: rgba(0, 0, 0, 0.6);
     --terminal: #0b0e11;
     --terminal-text: #e3e9ee;
     --terminal-warn: #fbbf24;
@@ -101,6 +105,8 @@
   --warning-soft: #241b0b;
   --danger: #f2706d;
   --danger-soft: #2a1414;
+  --overlay: rgba(0, 0, 0, 0.62);
+  --overlay-shadow: rgba(0, 0, 0, 0.6);
   --terminal: #0b0e11;
   --terminal-text: #e3e9ee;
   --terminal-warn: #fbbf24;
@@ -137,6 +143,8 @@
   --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-overlay: var(--overlay);
+  --shadow-overlay: 0 24px 48px -12px var(--overlay-shadow);
   --color-terminal: var(--terminal);
   --color-terminal-fg: var(--terminal-text);
   --color-terminal-warn: var(--terminal-warn);
@@ -170,6 +178,36 @@ body {
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .show-in-dark { display: block; }
   :root:not([data-theme="light"]) .show-in-light { display: none; }
+}
+
+/* One focus ring for every control, shown for keyboard use only. Components must not remove
+   it (no `outline-none` on anything a user can reach); the dialog panel itself is the one
+   exception, because focus lands on it only to be moved on. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline-offset: 0;
+  border-radius: inherit;
+}
+
+/* Loading placeholders and toasts */
+@keyframes skeleton {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.skeleton { animation: skeleton 1.6s ease-in-out infinite; }
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.toast-in { animation: toast-in 160ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton, .toast-in { animation: none; }
 }
 
 /* Indeterminate scanning bar shown while an investigation runs */

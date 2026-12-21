@@ -156,7 +156,36 @@ export type ClusterMap = {
   collected_at: string;
   nodes: MapNode[];
   edges: MapEdge[];
+  /** Per object on the map. The headline figure is `workloads`. */
   counts: Record<MapStatus, number>;
+  workloads: WorkloadHealth | null;
+  gaps: { collector: string; error: string }[];
+};
+
+/** A workload with a problem: "failing" is critical, "degraded" a warning. */
+export type UnhealthyWorkload = {
+  ref: string;
+  kind: string;
+  namespace: string;
+  name: string;
+  status: "failing" | "degraded";
+  problem: string;
+  reason: string;
+  /** The object that is actually broken when it is not the workload itself (e.g. its Service). */
+  broken: string | null;
+  since: string | null;
+};
+
+/** Workload health of a cluster: the same counts on every screen (see docs/design.md, Health). */
+export type WorkloadHealth = {
+  cluster_id: string;
+  namespace: string | null;
+  total: number;
+  failing: number;
+  degraded: number;
+  healthy: number;
+  unhealthy: UnhealthyWorkload[];
+  checked_at: string;
   gaps: { collector: string; error: string }[];
 };
 
@@ -750,6 +779,8 @@ export const api = {
   changesSetting: () => request<{ enabled: boolean }>("/api/v1/settings/changes"),
   saveChangesSetting: (enabled: boolean) =>
     request<{ enabled: boolean }>("/api/v1/settings/changes", json("PUT", { enabled })),
+  workloadHealth: (clusterId: string, namespace?: string | null, fresh = false) =>
+    request<WorkloadHealth>(`/api/v1/fleet/health?${query({ cluster_id: clusterId, namespace: namespace || undefined, fresh: fresh || undefined })}`),
   map: (clusterId: string, namespace: string | null) =>
     request<ClusterMap>(
       `/api/v1/map?cluster_id=${encodeURIComponent(clusterId)}` +
