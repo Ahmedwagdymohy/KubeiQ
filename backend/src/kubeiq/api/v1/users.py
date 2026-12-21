@@ -83,6 +83,7 @@ async def plan_usage(admin: AdminUser, session: SessionDep) -> PlanOut:
         users=Usage(used=await repository.count_users(session), max=plan.max_users()),
         projects=Usage(used=len(projects), max=plan.max_projects()),
         clusters=Usage(used=len(repository.clusters_of(projects)), max=plan.max_clusters()),
+        waitlist_url=plan.WAITLIST_URL,
     )
 
 
@@ -99,7 +100,7 @@ async def _check_room(session: AsyncSession) -> None:
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
             f"The {plan.plan_name()} plan allows up to {plan.max_users()} users. "
-            "Upgrade to add more.",
+            f"{plan.UPGRADE_HINT}",
         )
 
 

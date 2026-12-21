@@ -33,10 +33,10 @@ async def _out(session: AsyncSession, project: Project) -> ProjectOut:
 
 
 def _limit(message: str) -> HTTPException:
-    # 402 like the user limit: the fix is a license, not a permission.
+    # 402 like the user limit: the fix is a bigger plan, not a permission.
     return HTTPException(
         status.HTTP_402_PAYMENT_REQUIRED,
-        f"The {plan.plan_name()} plan allows {message}. A license raises it",
+        f"The {plan.plan_name()} plan allows {message}. {plan.UPGRADE_HINT}",
     )
 
 

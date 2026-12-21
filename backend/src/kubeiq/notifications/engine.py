@@ -9,12 +9,15 @@ from typing import Any
 
 from kubernetes.client import ApiClient, CoreV1Api
 from loguru import logger
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import membership, plan
 from kubeiq.auth import repository as auth_repository
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.core.config import get_settings
 from kubeiq.core.k8s import REQUEST_TIMEOUT
+from kubeiq.db.models import DEFAULT_ORG, AlertState
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.notifications import service
 from kubeiq.notifications.models import Alert, Rules
@@ -28,14 +31,51 @@ FAILING_REASONS = {
     "InvalidImageName",
     "RunContainerError",
 }
-NO_RESOLVE = {"event.reason", "investigation.critical"}
+NO_RESOLVE = {"event.reason", "investigation.critical", "plan.limit"}
+ONCE = {"plan.limit"}  # said once when it starts; no reminders (a free install sits at 1 project)
 
 
 @dataclass
 class State:
+    """In memory between rounds, saved after each one (``alert_states``) and loaded again
+    after a restart, so alerts are neither sent twice nor left unresolved."""
+
     first_seen: dict[str, datetime] = field(default_factory=dict)  # failing since (debounce)
     firing: dict[str, tuple[Alert, datetime | None]] = field(default_factory=dict)  # last sent
     events_seen: set[str] = field(default_factory=set)
+    loaded: bool = False
+
+    async def load(self, session: AsyncSession) -> None:
+        rows = (
+            await session.scalars(select(AlertState).where(AlertState.org_id == DEFAULT_ORG))
+        ).all()
+        for row in rows:
+            if row.kind == "pending":
+                self.first_seen.setdefault(row.key, _aware(row.since))
+            elif row.kind == "event":
+                self.events_seen.add(row.key)
+            elif row.kind == "firing" and row.alert and row.key not in self.firing:
+                last = _aware(row.last_sent) if row.last_sent else None
+                self.firing[row.key] = (Alert(**row.alert), last)
+        self.loaded = True
+
+    async def save(self, session: AsyncSession, now: datetime) -> None:
+        await session.execute(delete(AlertState).where(AlertState.org_id == DEFAULT_ORG))
+        session.add_all(
+            [AlertState(kind="pending", key=k, since=since) for k, since in self.first_seen.items()]
+            + [AlertState(kind="event", key=k, since=now) for k in self.events_seen]
+            + [
+                AlertState(
+                    kind="firing", key=k, alert=alert.model_dump(), since=now, last_sent=last
+                )
+                for k, (alert, last) in self.firing.items()
+            ]
+        )
+        await session.commit()
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)  # SQLite drops the zone
 
 
 STATE = State()
@@ -172,12 +212,16 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
         hidden = await membership.hidden(session)
         projects = await auth_repository.list_projects(session)
         users = await auth_repository.count_users(session)
+        if not STATE.loaded:
+            await STATE.load(session)
     current: list[Alert] = []
+    unknown: set[str] = set()  # clusters KubeiQ could not look at this round
     for cluster in registry.list_clusters():
         if cluster.id not in wanted or cluster.id in hidden:
             continue
         status = await registry.check(cluster.id)
         if not status.reachable and status.can_read is not False:
+            unknown.add(cluster.id)
             current.append(
                 Alert(
                     key=f"cluster.unreachable:{cluster.id}",
@@ -191,6 +235,7 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
             )
             continue
         if status.can_read is False:
+            unknown.add(cluster.id)
             current.append(
                 Alert(
                     key=f"cluster.no_access:{cluster.id}",
@@ -209,6 +254,7 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
                 asyncio.to_thread(observe, api, cluster.id, cluster.name, rules, now), 30
             )
         except Exception as exc:
+            unknown.add(cluster.id)
             logger.debug("Alert check failed for {}: {}", cluster.id, exc)
     limits = [
         ("users", users, plan.max_users()),
@@ -224,7 +270,7 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
                     cluster_id=None,
                     cluster=None,
                     title=f"The {plan.plan_name()} plan's {what} limit is reached",
-                    text=f"{used} of {most} {what}. A license raises the limit.",
+                    text=f"{used} of {most} {what}. {plan.UPGRADE_HINT}",
                     link=link("/settings#license"),
                 )
             )
@@ -236,7 +282,7 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
         for alert in current:
             previous = STATE.firing.get(alert.key)
             last = previous[1] if previous else None
-            if last is None or now - last >= cooldown:
+            if last is None or (now - last >= cooldown and alert.rule not in ONCE):
                 count = await service.dispatch(session, alert, now)
                 STATE.firing[alert.key] = (alert, now if count else last)
                 if count:
@@ -245,6 +291,10 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
                 STATE.firing[alert.key] = (alert, last)
         for key, (alert, last) in list(STATE.firing.items()):
             if key in live:
+                continue
+            # A workload on a cluster KubeiQ cannot see is unknown, not fixed: keep the alert
+            # until the cluster answers again.
+            if alert.cluster_id in unknown and not alert.rule.startswith("cluster."):
                 continue
             del STATE.firing[key]
             if alert.rule in NO_RESOLVE or last is None:
@@ -258,6 +308,7 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
             )
             if await service.dispatch(session, resolved, now):
                 sent.append(resolved)
+        await STATE.save(session, now)
     return sent
 
 

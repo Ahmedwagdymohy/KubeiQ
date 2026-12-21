@@ -25,8 +25,8 @@ _SENSITIVE_KEY = (
 )
 # Kubernetes field names that hold the name of something, not a secret. A diagnosis needs them
 # ("secretName: db-creds" is how a missing Secret is found).
-_NOT_SECRET = (  # noqa: S105 - field names, not a password
-    r"(?!(?:topologyKey|secretKeyRef|configMapKeyRef|secretRef|secretName|imagePullSecrets?|"
+_NOT_SECRET = (
+    r"(?!(?:topologyKey|secretKeyRef|configMapKeyRef|secretRef|secretName|imagePullSecrets?|"  # noqa: S105
     r"tokenExpirationSeconds|automountServiceAccountToken|serviceAccountToken|authorization|"
     r"author|authority)(?![A-Za-z0-9_.-]))"
 )

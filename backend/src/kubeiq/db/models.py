@@ -78,6 +78,7 @@ class InvestigationEvent(Base):
     investigation_id: Mapped[str] = mapped_column(
         ForeignKey("investigations.id", ondelete="CASCADE"), index=True
     )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, server_default=DEFAULT_ORG)
     seq: Mapped[int] = mapped_column(Integer)
     step: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16))
@@ -220,6 +221,7 @@ class AssistantMessage(Base):
     conversation_id: Mapped[str] = mapped_column(
         ForeignKey("assistant_conversations.id", ondelete="CASCADE")
     )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, server_default=DEFAULT_ORG)
     role: Mapped[str] = mapped_column(String(16))  # "user" or "assistant"
     content: Mapped[str] = mapped_column(Text)
     steps: Mapped[list[str]] = mapped_column(JSON, default=list)  # what the answer looked at
@@ -263,6 +265,7 @@ class AuthSession(Base):
     __tablename__ = "auth_sessions"
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, server_default=DEFAULT_ORG)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = mapped_column(default=_now)
     expires_at: Mapped[datetime]
@@ -292,6 +295,7 @@ class ProjectMember(Base):
     user_id: Mapped[str] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
     )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, server_default=DEFAULT_ORG)
     role: Mapped[str] = mapped_column(String(16), default="viewer")  # "viewer" or "editor"
 
 
@@ -304,10 +308,28 @@ class AuditEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
     created_at: Mapped[datetime] = mapped_column(default=_now)
-    username: Mapped[str] = mapped_column(String(64))
+    username: Mapped[str] = mapped_column(String(254))  # as wide as users.username (an email)
     action: Mapped[str] = mapped_column(String(64))  # e.g. "auth.login", "k8s.scale"
     target: Mapped[str | None] = mapped_column(String(512))
     cluster_id: Mapped[str | None] = mapped_column(String(255))
     namespace: Mapped[str | None] = mapped_column(String(255))
     detail: Mapped[str | None] = mapped_column(Text)
     ok: Mapped[bool] = mapped_column(default=True)
+
+
+class AlertState(Base):
+    """What the alert engine remembers between rounds, so a restart neither re-sends an alert
+    nor forgets to say it is resolved.
+
+    ``kind`` is "pending" (seen failing, not yet long enough to alert), "firing" (sent, or
+    waiting for quiet hours to end) or "event" (a warning event already alerted on).
+    """
+
+    __tablename__ = "alert_states"
+
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    key: Mapped[str] = mapped_column(String(512), primary_key=True)
+    alert: Mapped[dict[str, Any] | None]
+    since: Mapped[datetime] = mapped_column(default=_now)
+    last_sent: Mapped[datetime | None]

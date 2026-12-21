@@ -210,3 +210,95 @@ def test_viewers_cannot_change_anything(client: TestClient) -> None:
     )
     assert viewer.get("/api/v1/settings/notifications").status_code == 403
     assert viewer.get("/api/v1/audit/search").status_code == 403
+
+
+def _watching(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> list[Alert]:
+    """A project with one cluster, one Slack channel, and a list that collects what is sent."""
+    client.post("/api/v1/settings/kubeconfigs", json={"name": "staging", "content": KUBECONFIG})
+    client.post(
+        "/api/v1/projects",
+        json={
+            "name": "Shop",
+            "scopes": [{"cluster_id": "upload:staging/staging", "namespaces": []}],
+            "members": [],
+        },
+    )
+    client.post("/api/v1/settings/notifications/channels", json=SLACK)
+    sent: list[Alert] = []
+    monkeypatch.setattr(channels, "send", lambda kind, config, alert: sent.append(alert))
+    monkeypatch.setattr(engine, "STATE", engine.State())
+    return sent
+
+
+def _failing(cluster_id: str = "upload:staging/staging") -> Alert:
+    return Alert(
+        key=f"workload.failing:{cluster_id}:shop/Deployment/web",
+        rule="workload.failing",
+        cluster_id=cluster_id,
+        cluster="staging",
+        title="Deployment web in shop is failing on staging",
+        text="CrashLoopBackOff",
+    )
+
+
+def test_a_restart_neither_resends_nor_loses_the_resolution(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _watching(client, monkeypatch)
+    registry = Registry()
+    now = datetime(2026, 10, 30, 12, tzinfo=UTC)
+
+    asyncio.run(engine.evaluate(registry, now))  # type: ignore[arg-type]
+    assert [a.title for a in sent] == ["staging is unreachable"]
+
+    monkeypatch.setattr(engine, "STATE", engine.State())  # KubeiQ restarted
+    asyncio.run(engine.evaluate(registry, now + timedelta(minutes=5)))  # type: ignore[arg-type]
+    assert len(sent) == 1  # it remembers that this alert went out
+
+    monkeypatch.setattr(engine, "STATE", engine.State())  # and again, then the cluster is back
+    registry.reachable = True
+    monkeypatch.setattr(engine, "observe", lambda *a: [])
+    asyncio.run(engine.evaluate(registry, now + timedelta(minutes=6)))  # type: ignore[arg-type]
+    assert [a.title for a in sent][1:] == ["Resolved: staging is unreachable"]
+
+
+def test_an_unreachable_cluster_does_not_resolve_its_workload_alerts(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _watching(client, monkeypatch)
+    registry = Registry()
+    registry.reachable = True
+    monkeypatch.setattr(engine, "observe", lambda *a: [_failing()])
+    now = datetime(2026, 10, 30, 12, tzinfo=UTC)
+
+    asyncio.run(engine.evaluate(registry, now))  # type: ignore[arg-type]
+    assert [a.rule for a in sent] == ["workload.failing"]
+
+    registry.reachable = False  # the API server went away: the workload is unknown, not fixed
+    asyncio.run(engine.evaluate(registry, now + timedelta(minutes=1)))  # type: ignore[arg-type]
+    assert [(a.rule, a.resolved) for a in sent][1:] == [("cluster.unreachable", False)]
+
+    def broken(*args: Any) -> list[Alert]:
+        raise TimeoutError
+
+    registry.reachable = True  # reachable again, but the look itself fails
+    monkeypatch.setattr(engine, "observe", broken)
+    asyncio.run(engine.evaluate(registry, now + timedelta(minutes=2)))  # type: ignore[arg-type]
+    assert [(a.rule, a.resolved) for a in sent][2:] == [("cluster.unreachable", True)]
+
+    monkeypatch.setattr(engine, "observe", lambda *a: [])  # seen healthy: now it is resolved
+    asyncio.run(engine.evaluate(registry, now + timedelta(minutes=3)))  # type: ignore[arg-type]
+    assert [(a.rule, a.resolved) for a in sent][3:] == [("workload.failing", True)]
+
+
+def test_the_plan_limit_is_said_once(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    sent = _watching(client, monkeypatch)
+    rules = client.get("/api/v1/settings/notifications").json()["rules"]
+    rules["enabled"] = ["plan.limit"]
+    assert client.put("/api/v1/settings/notifications/rules", json=rules).status_code == 200
+    registry = Registry()
+    now = datetime(2026, 10, 30, 12, tzinfo=UTC)
+    for day in range(3):  # one project of one: every free install is at this limit, always
+        asyncio.run(engine.evaluate(registry, now + timedelta(days=day)))  # type: ignore[arg-type]
+    assert [a.key for a in sent] == ["plan.limit:projects"]
+    assert "waitlist" in sent[0].text

@@ -90,6 +90,7 @@ class PlanOut(BaseModel):
     users: Usage
     projects: Usage
     clusters: Usage
+    waitlist_url: str  # where to ask for a bigger plan
 
 
 class UsersOut(BaseModel):
