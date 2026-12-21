@@ -11,7 +11,7 @@ import { FINDINGS, SCAN } from "@/lib/voyage";
 const pad = (n: number) => String(n).padStart(3, "0");
 
 /**
- * The live thing: steer the wheel to one of the nine broken workloads from a real scan and read its
+ * The live thing: steer the wheel to one of the broken workloads from a real scan and read its
  * log entry: position, observation (root cause), action (fix) and the check that proves it.
  */
 export function BearingFinder() {
@@ -51,8 +51,9 @@ export function BearingFinder() {
             Steer to What Broke
           </h2>
           <p data-rise style={rise(1)} className="max-w-[44ch] text-lg leading-relaxed">
-            A real scan of the {SCAN.namespace} namespace found {FINDINGS.length} failing workloads.
-            Pick one, or turn the wheel, and read its entry in the log
+            These {FINDINGS.length} findings come from a real scan of the {SCAN.namespace} namespace, with
+            the names and commands as KubeiQ wrote them. Pick one, or turn the wheel, and read its entry
+            in the log
           </p>
         </div>
         <div
@@ -111,7 +112,7 @@ export function BearingFinder() {
             </span>
           </div>
 
-          <div key={finding.name} className="animate-[fade_200ms_ease-out]">
+          <div key={finding.name} className="fade-in">
             <div className="flex items-center gap-4 px-5 pb-4 pt-5">
               <button
                 type="button"

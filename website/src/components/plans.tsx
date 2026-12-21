@@ -1,29 +1,24 @@
-import { Action, rise, TextLink } from "@/components/ui";
-import { GITHUB_URL } from "@/lib/site";
+import { Action, rise } from "@/components/ui";
 
+/** What the free core includes today. Paid plans add room and organization features, never these. */
 export const FREE_FEATURES = [
-  "Cluster Doctor, Cluster Map and Cluster Manager",
-  "Up to 3 users, 1 project and 3 clusters",
+  "Cluster Doctor, Cluster Map, Cluster Manager, Timeline and Pod Distribution",
+  "Watch: scheduled scans and alerts",
+  "The assistant, with any AI model or none",
+  "The activity log, with search",
   "Sign in with Google",
-  "Read-only by default, opt-in changes with an activity log",
-  "Any AI model, or rules only",
-  "Community support on GitHub",
+  "3 users, 1 project and 3 clusters",
 ];
 
-const PRO_FEATURES = [
-  "Everything in Free",
-  "Unlimited users",
-  "Scheduled scans and alerts",
-  "PDF investigation reports",
-  "More cluster connections",
-];
+/** Planned, not on sale: more room, plus custom roles. */
+export const PRO_FEATURES = ["More users, projects and clusters", "Custom roles"];
 
-const ENTERPRISE_FEATURES = [
-  "Everything in Pro",
-  "SSO with OIDC and LDAP",
-  "Custom roles and fine-grained access",
-  "Audit log export and retention",
-  "AI keys per team, managed hosting",
+/** Planned, not on sale. */
+export const ENTERPRISE_FEATURES = [
+  "SSO with OIDC, LDAP and SAML",
+  "Audit export and retention",
+  "AI keys per team",
+  "Managed hosting",
 ];
 
 const sentence = (items: string[]) => items.join(". ");
@@ -38,7 +33,8 @@ export function Plans({ heading = true }: { heading?: boolean }) {
             Pricing
           </h2>
           <p data-rise style={rise(1)} className="max-w-[48ch] text-lg leading-relaxed md:col-span-6 md:col-start-7">
-            The core stays free and open source. Paid plans will add what teams and organizations need
+            The core is free and open source, with every product in it. Paid plans are planned for
+            larger teams and are not on sale yet
           </p>
         </div>
       )}
@@ -69,7 +65,7 @@ export function Plans({ heading = true }: { heading?: boolean }) {
               Pro and Enterprise
             </h3>
             <p data-rise style={rise(1)} className="max-w-[26ch] text-xl font-semibold leading-snug">
-              For teams, and for organizations at scale
+              Planned for larger teams. No prices yet
             </p>
             <p data-rise style={rise(2)} className="max-w-[44ch] text-lg leading-relaxed">
               <span className="font-bold">Pro:</span> {sentence(PRO_FEATURES)}.
@@ -80,11 +76,11 @@ export function Plans({ heading = true }: { heading?: boolean }) {
           </div>
           <div data-rise style={rise(4)} className="flex flex-col gap-5">
             <p className="text-[clamp(48px,4.4vw,76px)] font-extrabold leading-[0.9] tracking-[-0.04em] text-muted">
-              Coming Soon
+              Not on Sale Yet
             </p>
-            <TextLink href={GITHUB_URL} className="text-lg font-bold">
-              Watch the repository for updates
-            </TextLink>
+            <Action href="/pricing#waitlist" tone="ink" className="w-full sm:w-auto sm:self-start">
+              Join the Waitlist
+            </Action>
           </div>
         </div>
       </div>

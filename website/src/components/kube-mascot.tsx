@@ -14,13 +14,13 @@ const SPRITE_W = COLS * PX;
 const SPEED = 34; // px per second
 
 const COLORS: Record<string, string> = {
-  M: "#e9ebe7", // cap crown
-  W: "#39c1db", // cap badge
-  S: "#1c1f21", // cap peak and band
-  L: "#7fdcec", // top face
-  C: "#39c1db", // front face
-  D: "#1f8ea3", // side and feet
-  E: "#03161b", // eyes and mouth
+  M: "var(--kube-cap)", // cap crown
+  W: "var(--field)", // cap badge
+  S: "var(--kube-band)", // cap peak and band
+  L: "var(--kube-top)", // top face
+  C: "var(--field)", // front face
+  D: "var(--kube-side)", // side and feet
+  E: "var(--field-ink)", // eyes and mouth
 };
 
 const HEAD = [
@@ -77,7 +77,7 @@ function Sprite({ legs, blink, talking }: { legs: Legs; blink: boolean; talking:
       {grid.flatMap((row, y) =>
         [...row].map((cell, x) =>
           cell === "." ? null : (
-            <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill={COLORS[cell]} />
+            <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} style={{ fill: COLORS[cell] }} />
           ),
         ),
       )}
@@ -194,7 +194,7 @@ export function KubeMascot() {
         onClick={talk}
         onMouseEnter={() => setHop((h) => h + 1)}
         aria-label="Say hi to Kube"
-        className="pointer-events-auto invisible absolute bottom-0 left-0 cursor-pointer outline-none"
+        className="pointer-events-auto invisible absolute bottom-0 left-0 cursor-pointer"
       >
         {line && (
           <span

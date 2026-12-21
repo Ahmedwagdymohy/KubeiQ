@@ -1,15 +1,15 @@
-import type { Metadata } from "next";
-
 import { FeatureRows, Screen, Split } from "@/components/blocks";
 import { FieldHero } from "@/components/field-hero";
 import { InstallBand } from "@/components/install-band";
 import { rise } from "@/components/ui";
+import { pageMeta } from "@/lib/meta";
 
-export const metadata: Metadata = {
+export const metadata = pageMeta({
   title: "Cluster Manager",
   description:
-    "Browse every Kubernetes resource, including custom resources. Read YAML, events and logs, read-only by default.",
-};
+    "Browse every Kubernetes resource, custom resources included. Read and edit YAML with a diff, follow logs, open a terminal. Read-only by default.",
+  path: "/products/manager",
+});
 
 const FEATURES = [
   {
@@ -17,8 +17,16 @@ const FEATURES = [
     text: "Workloads, networking, config, storage, access and your custom resources, found on the cluster itself",
   },
   {
-    title: "YAML, Events and Logs",
-    text: "Open any object to read its YAML and recent events. Pods show live logs, including the run before the last crash",
+    title: "Live Tables",
+    text: "Lists follow the cluster as it changes. Pods show their real reason, restarts, CPU and memory against their limits. Sort, hide and reorder columns, and a failing row offers Investigate",
+  },
+  {
+    title: "Edit YAML With a Diff",
+    text: "Edit an object, review what the API server would store as a diff, then apply. A few seconds later KubeiQ checks whether something in the cluster set fields back, and says which",
+  },
+  {
+    title: "Terminal and Files",
+    text: "Open a shell in a container, browse its files and download one. Every session and download is recorded",
   },
   {
     title: "Safe by Default",
@@ -26,7 +34,7 @@ const FEATURES = [
   },
   {
     title: "Changes You Can Trust",
-    text: "Scale, restart, cordon and delete with a confirmation, limited to project editors, and recorded in Activity",
+    text: "Scale, restart, delete, cordon and drain, run or suspend a CronJob, each with a confirmation and limited to admins and project editors. A production cluster asks for its name first",
   },
 ];
 
@@ -44,7 +52,7 @@ export default function ManagerProductPage() {
         lines={["Cluster", "Manager"]}
         size="title"
         shape="screen"
-        sentence="Everything in your cluster in one place. Find any resource, read its YAML, events and logs, and jump to the map or an investigation"
+        sentence="Everything in your cluster in one place. Find any resource, read or edit its YAML, follow its logs, open a terminal, and jump to the map or an investigation"
         figure={
           <Screen
             dark="/screens/manager-dark.jpg"
@@ -57,17 +65,21 @@ export default function ManagerProductPage() {
 
       <FeatureRows
         title="The Whole Cluster, Read Safely"
-        intro="One table per kind, built from the server's own columns, and a panel for the object you pick"
+        intro="One table per kind and a panel for the object you pick. Reading works from the first minute. Editing, the terminal and files need cluster changes turned on"
         rows={FEATURES}
       />
 
       <Split
-        title="Logs Without a Terminal"
+        title="Logs That Keep Up"
         picture={<Screen dark="/screens/manager-logs-dark.jpg" alt="Live logs of a pod in Cluster Manager" />}
       >
         <p>
-          Follow a pod&apos;s logs live, switch containers, or read the run before the last restart. When
-          something looks wrong, Investigate opens Cluster Doctor on that workload
+          Follow a pod&apos;s logs live: new lines are added at the end and the view never reloads. Pause,
+          search with next and previous, switch containers, or read the run before the last restart
+        </p>
+        <p>
+          Errors and warnings are coloured, and you can copy or download what you see. With an AI model
+          set, one click summarizes the log and points at the lines that matter
         </p>
       </Split>
 
@@ -78,7 +90,8 @@ export default function ManagerProductPage() {
           </h2>
           <p data-rise style={rise(1)} className="max-w-[44ch] text-lg leading-relaxed">
             A ship keeps a log of every course change. Cluster Manager does the same: every scale, restart,
-            cordon or delete, and every attempt that was refused, lands in Activity with who, what and when
+            edit or delete, every terminal session, and every attempt that was refused, lands in Activity
+            with who, what and when. Search it by action, user, cluster or text
           </p>
           <figure data-rise style={rise(2)} className="flex flex-col gap-3">
             <Screen dark="/screens/activity.jpg" alt="Settings, Activity: sign-ins and every cluster change with who and when" />
@@ -127,7 +140,7 @@ export default function ManagerProductPage() {
         </div>
       </section>
 
-      <InstallBand sentence="Install KubeiQ once and Cluster Manager is ready under the Products menu" />
+      <InstallBand sentence="Install KubeiQ once and Cluster Manager is in the sidebar" />
     </>
   );
 }

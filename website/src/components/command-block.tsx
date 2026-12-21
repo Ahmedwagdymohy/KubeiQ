@@ -21,7 +21,7 @@ function CopyButton({ text }: { text: string }) {
       onClick={copy}
       aria-label={copied ? "Copied" : "Copy command"}
       title={copied ? "Copied" : "Copy"}
-      className="press shrink-0 rounded p-1 text-terminal-fg/60 transition-colors hover:bg-white/10 hover:text-terminal-fg"
+      className="press shrink-0 rounded p-1 text-terminal-fg/60 transition-colors hover:bg-terminal-fg/10 hover:text-terminal-fg"
     >
       {copied ? <CheckIcon className="text-field" /> : <CopyIcon />}
     </button>

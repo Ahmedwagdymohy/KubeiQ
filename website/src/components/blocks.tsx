@@ -19,17 +19,28 @@ export function Screen({
   priority?: boolean;
   sizes?: string;
 }) {
-  if (!light) return <Image src={dark} alt={alt} width={1600} height={1000} priority={priority} sizes={sizes} className="h-auto w-full" />;
+  if (!light) return <Image src={dark} alt={alt} width={1600} height={1000} preload={priority} sizes={sizes} className="h-auto w-full" />;
+  // Two themes: neither is preloaded and both stay lazy, so the browser only downloads the one the
+  // theme shows (the other is display: none). The picture on top of the page asks for high priority.
+  const fetchPriority = priority ? "high" : undefined;
   return (
     <>
-      <Image src={dark} alt={alt} width={1600} height={1000} priority={priority} sizes={sizes} className="show-in-dark h-auto w-full" />
-      <Image src={light} alt={alt} width={1600} height={1000} sizes={sizes} className="show-in-light h-auto w-full" />
+      <Image src={dark} alt={alt} width={1600} height={1000} fetchPriority={fetchPriority} sizes={sizes} className="show-in-dark h-auto w-full" />
+      <Image src={light} alt={alt} width={1600} height={1000} fetchPriority={fetchPriority} sizes={sizes} className="show-in-light h-auto w-full" />
     </>
   );
 }
 
 /** Features as rows of type: a large name on the left, what it does on the right. */
-export function FeatureRows({ title, intro, rows }: { title: string; intro: string; rows: { title: string; text: string }[] }) {
+export function FeatureRows({
+  title,
+  intro,
+  rows,
+}: {
+  title: string;
+  intro: ReactNode;
+  rows: { title: string; text: ReactNode }[];
+}) {
   return (
     <section data-reveal className="frame flex flex-col gap-14 pt-[clamp(96px,12vw,200px)]">
       <div className="grid gap-5 md:grid-cols-12">

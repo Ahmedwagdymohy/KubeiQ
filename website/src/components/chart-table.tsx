@@ -35,7 +35,7 @@ const PINNED: Pinned[] = [
   {
     slug: "manager",
     name: "Cluster Manager",
-    line: "Every resource with its YAML, events and logs, read-only by default",
+    line: "Every resource with its YAML, events, logs and a terminal, read-only by default",
     dark: "/screens/manager-dark.jpg",
     light: "/screens/manager-light.jpg",
     alt: "Cluster Manager listing deployments with one open",
@@ -49,7 +49,7 @@ export function ChartTable() {
     <section data-reveal className="flex flex-col gap-14 pt-[clamp(96px,12vw,200px)]">
       <div className="frame grid gap-6 md:grid-cols-12">
         <h2 data-rise className="text-[clamp(34px,4vw,60px)] font-extrabold leading-[0.98] tracking-[-0.035em] md:col-span-6">
-          Three Instruments, One Install
+          Three Products, One Install
         </h2>
         <p data-rise style={rise(1)} className="max-w-[46ch] text-lg leading-relaxed md:col-span-5 md:col-start-8 md:self-end">
           Every product ships in the same install and shares your clusters, users and AI settings. Each

@@ -1,0 +1,46 @@
+name: Join the Waitlist
+description: Hear when KubeiQ Pro or Enterprise goes on sale, and tell us what you need
+title: "Waitlist: "
+labels: ["waitlist"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pro and Enterprise are not on sale yet and have no prices. We will answer on this issue when
+        the plan you pick is ready.
+
+        Issues are public. Do not write anything private here: no email addresses, company secrets
+        or cluster names.
+  - type: dropdown
+    id: plan
+    attributes:
+      label: Which Plan
+      options:
+        - Pro (more users, projects and clusters, custom roles)
+        - Enterprise (SSO, audit export and retention, AI keys per team, managed hosting)
+        - Not sure yet
+    validations:
+      required: true
+  - type: input
+    id: users
+    attributes:
+      label: How Many Users
+      description: A rough number is fine
+      placeholder: "12"
+    validations:
+      required: true
+  - type: input
+    id: clusters
+    attributes:
+      label: How Many Clusters
+      description: A rough number is fine
+      placeholder: "8"
+    validations:
+      required: true
+  - type: textarea
+    id: note
+    attributes:
+      label: Anything Else
+      description: Optional. What you need most from a paid plan
+    validations:
+      required: false
