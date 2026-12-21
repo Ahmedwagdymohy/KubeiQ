@@ -136,3 +136,45 @@ Running notes for the `release/0.4.0` branch, newest at the bottom. The summary 
 - Checks: backend 370 passed on SQLite and on Postgres 15; ruff, mypy clean; frontend `tsc`,
   ESLint, `next build` pass; Playwright smoke test and the screenshot tour pass on the new code;
   Evidence fold, token budget field and incident history checked by eye.
+
+## Phase 3: Land the Two Branches
+
+- Cluster Security was merged into the release branch in the worktree (four small conflicts),
+  `0013` re-pointed onto `0011`, and the two code blockers from the plan fixed: the scan proxy
+  no longer filters with a regex on the raw path. It passes only plain API paths (every segment
+  made of plain characters; no encoding, no `.`/`..`, no empty segment), reads the resource from
+  the path's structure and forwards the path it checked. 22 bypass spellings are tested.
+  Reports are read and parsed off the event loop and capped at 200 MB. Result: 411 backend
+  tests pass on SQLite and Postgres, the frontend type-checks, lints and builds, and a copy of
+  the 0.3.0 database migrates `0004` to `0014` through `0011` with every row kept.
+- The live checks then failed on the network: release downloads from GitHub ran at about
+  20 KB/s. A live scan sat on "Installing trivy 0.75.0" for more than ten minutes, and the
+  script that downloads the eight pinned archives to check their checksums did not finish one.
+  Per the brief the merge is therefore **not on `release/0.4.0`**. It is kept as one merge commit
+  on the local branch `release/0.4.0-security` (`76b841e`), one commit ahead of the website
+  commit `63ae58b`.
+- KubeiQ Agent: Go is not installed here, so the code was compiled in a `golang:1.24` container
+  for the first time: `go vet` clean, `go test ./...` passes, the binary builds (`go.mod` needs
+  Go 1.24; 1.23 refuses it). Nothing else of the matrix was run (image, kind with the API server
+  unreachable, log follow, watch, exec, revoke, restarts, Caddy), and the known faults (close
+  codes on restart, half-close, protocol check, image tag in the manifest) are not fixed. The
+  Agent moves to 0.4.1. The branch is untouched.
+- Migration numbers: `release/0.4.0` has `0010 -> 0013 -> 0014`; the security branch has
+  `0010 -> 0011 -> 0013 -> 0014`. If 0.4.0 ships without Security, both late features must take
+  numbers after `0014` instead of `0011`/`0012`, because installs will already be at `0014`.
+
+## Phase 4: Tell People
+
+- Two agents with disjoint files: the website (`website/**`, the waitlist issue form) and the
+  docs (`docs/user/`, `SECURITY.md`, README, stale lines in the roadmap and architecture). Each
+  checked its claims against the code; both results were reviewed here (website lint and build
+  rerun, pages viewed at 1440px and 390px with no sideways overflow or page errors).
+- The Scorecard is filled from gate run 5 by `backend/tests/e2e/scorecard.py`.
+- Version set to 0.4.0 in the backend and the app. No tag, no merge, no deploy.
+- Not done: new screenshots and the demo recording (the website still shows 0.3.0-era
+  pictures); analytics (needs an outside service nobody chose); a comparison with named tools
+  (needs a human check of their current docs); the Security product page and the Agent on the
+  install page (both features are not on the branch).
+- Final checks on `release/0.4.0`: backend format, lint, types and 370 tests; frontend lint and
+  build; website lint and build. `make check` itself stops at the frontend step on this machine
+  because `pnpm` is not on the PATH; the same commands were run through `corepack pnpm`.
