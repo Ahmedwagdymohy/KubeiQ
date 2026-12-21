@@ -193,3 +193,9 @@ Running notes for the `release/0.4.0` branch, newest at the bottom. The summary 
   build log is only in the Cloudflare dashboard and was not read. Nothing was changed for it:
   the fix is to disconnect the repository from the `kubeiq` Worker in the dashboard (or point
   that build at `website/` on purpose).
+- With the lint fixed, the `docker` job ran for the first time on this branch (it needs
+  `backend` and `frontend`) and failed its scan: one fixable critical, CVE-2026-137199 in
+  `cross-spawn` 7.0.6, inside the npm that ships in `node:22-alpine`. The runtime stage of
+  `frontend/Dockerfile` only runs `node server.js`, so npm, npx, corepack and yarn are now
+  removed from it. The rebuilt image starts and serves `/login`; the scan itself could not be
+  run locally (Trivy could not download its database), so CI is the check.

@@ -20,7 +20,11 @@ RUN pnpm build
 FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
-RUN addgroup -S -g 10001 kubeiq && adduser -S -u 10001 -G kubeiq kubeiq
+# The server only needs node. The package managers in the base image are never run here, and
+# their bundled dependencies are what image scans flag, so they are left out.
+RUN addgroup -S -g 10001 kubeiq && adduser -S -u 10001 -G kubeiq kubeiq \
+    && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
+       /usr/local/bin/corepack /opt/yarn-v* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 COPY --from=builder --chown=kubeiq:kubeiq /app/.next/standalone ./
 COPY --from=builder --chown=kubeiq:kubeiq /app/.next/static ./.next/static
 # Standalone output leaves out public/ (logo, Kubernetes icons)
