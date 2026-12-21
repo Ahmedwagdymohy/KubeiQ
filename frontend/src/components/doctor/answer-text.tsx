@@ -1,3 +1,7 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+
+import { isRef, managerHref, REF_IN_TEXT } from "@/components/doctor/resource-links";
 import { CodeBlock, RichText, Terminal } from "@/components/ui";
 
 type Block =
@@ -45,24 +49,96 @@ function parse(text: string): Block[] {
   return blocks;
 }
 
-/** Inline formatting: **bold** and `code`. */
-function Inline({ text }: { text: string }) {
+/** Where links in an answer may go, and what happens when one is followed. */
+type Links = { cluster?: string | null; onNavigate?: () => void };
+
+const LINK = "font-medium text-accent underline-offset-2 hover:underline";
+const INLINE = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]\n]+\]\([^)\s]+\))/g;
+const MARKDOWN_LINK = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/;
+
+/**
+ * Model text is untrusted: only a path inside the app or an http(s) address becomes a link.
+ * Anything else (`javascript:`, `data:`, protocol-relative) stays plain text.
+ */
+function safeHref(href: string): { href: string; external: boolean } | null {
+  if (/^\/(?![/\\])/.test(href)) return { href, external: false };
+  try {
+    const url = new URL(href);
+    if (url.protocol === "https:" || url.protocol === "http:") return { href: url.toString(), external: true };
+  } catch {
+    // not an address
+  }
+  return null;
+}
+
+function Anchor({ href, links, children }: { href: string; links: Links; children: ReactNode }) {
+  const target = safeHref(href);
+  if (!target) return <>{children}</>;
+  return target.external ? (
+    <a href={target.href} target="_blank" rel="noopener noreferrer" className={LINK}>
+      {children}
+    </a>
+  ) : (
+    <Link href={target.href} onClick={links.onNavigate} className={LINK}>
+      {children}
+    </Link>
+  );
+}
+
+/** A resource ref ("Deployment/shop/checkout") that opens the object in Cluster Manager. */
+function Ref({ text, links, code = false }: { text: string; links: Links; code?: boolean }) {
+  const href = links.cluster ? managerHref(links.cluster, text) : null;
+  const label = code ? <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[0.85em]">{text}</code> : <span className="font-mono text-[0.9em]">{text}</span>;
+  if (!href) return code ? <RichText text={`\`${text}\``} /> : <>{text}</>;
+  return (
+    <Link href={href} onClick={links.onNavigate} title="Open in Cluster Manager" className="text-accent underline-offset-2 hover:underline">
+      {label}
+    </Link>
+  );
+}
+
+/** Plain text, with any resource refs in it turned into links. */
+function Plain({ text, links }: { text: string; links: Links }) {
+  if (!links.cluster) return <>{text}</>;
+  return <>{text.split(REF_IN_TEXT).map((part, i) => (i % 2 ? <Ref key={i} text={part} links={links} /> : part))}</>;
+}
+
+/** Inline formatting: **bold**, `code`, [links](/path) and resource refs. */
+function Inline({ text, links }: { text: string; links: Links }) {
   return (
     <>
-      {text.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
-        part.startsWith("**") && part.endsWith("**") && part.length > 4 ? (
-          <strong key={i} className="font-semibold text-fg">
-            {part.slice(2, -2)}
-          </strong>
-        ) : (
-          <RichText key={i} text={part} />
-        ),
-      )}
+      {text.split(INLINE).map((part, i) => {
+        if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+          return (
+            <strong key={i} className="font-semibold text-fg">
+              <Plain text={part.slice(2, -2)} links={links} />
+            </strong>
+          );
+        }
+        if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+          const code = part.slice(1, -1);
+          return isRef(code) ? <Ref key={i} text={code} links={links} code /> : <RichText key={i} text={part} />;
+        }
+        const link = part.match(MARKDOWN_LINK);
+        if (link) {
+          return (
+            <Anchor key={i} href={link[2]} links={links}>
+              {link[1]}
+            </Anchor>
+          );
+        }
+        return <Plain key={i} text={part} links={links} />;
+      })}
     </>
   );
 }
 
-export function AnswerText({ text }: { text: string }) {
+/**
+ * An answer from the model. With `cluster`, resource refs in it link to that cluster's objects in
+ * Cluster Manager; `onNavigate` runs when a link inside the app is followed (to close a panel).
+ */
+export function AnswerText({ text, cluster = null, onNavigate }: { text: string } & Links) {
+  const links: Links = { cluster, onNavigate };
   return (
     <div className="flex flex-col gap-3">
       {parse(text).map((block, i) => {
@@ -81,7 +157,7 @@ export function AnswerText({ text }: { text: string }) {
               >
                 {block.lines.map((line, j) => (
                   <li key={j}>
-                    <Inline text={line} />
+                    <Inline text={line} links={links} />
                   </li>
                 ))}
               </List>
@@ -90,7 +166,7 @@ export function AnswerText({ text }: { text: string }) {
           default:
             return (
               <p key={i}>
-                <Inline text={block.lines[0]} />
+                <Inline text={block.lines[0]} links={links} />
               </p>
             );
         }

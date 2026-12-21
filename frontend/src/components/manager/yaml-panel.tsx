@@ -3,7 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { useConfirm } from "@/components/dialog";
 import { input, primaryButton, secondaryButton } from "@/components/settings/fields";
+import { useToast } from "@/components/toast";
 import { useCanEdit } from "@/hooks/use-can-edit";
 import { api, type ApplyResult, type KindInfo, type KubeObject } from "@/lib/api";
 
@@ -108,43 +110,78 @@ export function reverted(saved: Record<string, unknown>, live: Record<string, un
     .map((k) => `${k} was changed back to ${b[k]}`);
 }
 
+/** YAML being edited: the text now and the text it started from (they differ once it is edited). */
+export type YamlDraft = { text: string; base: string };
+
 /**
  * The YAML tab: highlighted, copy and download; Edit (when changes are allowed) opens an editor,
  * Review shows the server's dry-run result as a diff, Apply saves, and a few seconds later KubeiQ
  * checks whether something in the cluster changed fields back.
+ *
+ * The draft is held by the page (`draft`, `onDraft`), so it is still there after a look at
+ * another tab, and the page can ask before it is thrown away.
  */
-export function YamlPanel({ cluster, kind, detail, objectRef }: { cluster: string; kind: KindInfo; detail: KubeObject; objectRef: { namespace: string | null; name: string } }) {
+export function YamlPanel({
+  cluster,
+  kind,
+  detail,
+  objectRef,
+  draft,
+  onDraft,
+}: {
+  cluster: string;
+  kind: KindInfo;
+  detail: KubeObject;
+  objectRef: { namespace: string | null; name: string };
+  draft: YamlDraft | null;
+  onDraft: (draft: YamlDraft | null) => void;
+}) {
+  const toast = useToast();
   const canEdit = useCanEdit(cluster, objectRef.namespace);
+  const confirm = useConfirm();
   const queryClient = useQueryClient();
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters });
   const info = clusters.data?.find((c) => c.id === cluster);
   const production = info?.labels?.some((l) => l.name === "production") ? info.name : null;
-  const [draft, setDraft] = useState<string | null>(null);
   const [review, setReview] = useState<ApplyResult | null>(null);
   const [typed, setTyped] = useState("");
-  const [done, setDone] = useState<{ message: string; warnings: string[] } | null>(null);
+  // Fields the cluster changed back after a save: worth reading, so they stay on the page.
+  const [revertedFields, setReverted] = useState<string[]>([]);
   const editable = canEdit && !detail.values_hidden && kind.verbs.includes("update");
 
   const send = (dry_run: boolean) =>
-    api.applyYaml({ cluster_id: cluster, yaml: draft ?? "", namespace: objectRef.namespace, existing: objectRef.name, dry_run, confirm: production ? typed : undefined });
+    api.applyYaml({ cluster_id: cluster, yaml: draft?.text ?? "", namespace: objectRef.namespace, existing: objectRef.name, dry_run, confirm: production ? typed : undefined });
   const check = useMutation({ mutationFn: () => send(true), onSuccess: setReview });
   const apply = useMutation({
     mutationFn: () => send(false),
     onSuccess: async (result) => {
-      setDraft(null);
+      onDraft(null);
       setReview(null);
-      setDone({ message: "Saved. Checking that it stays as saved", warnings: [] });
+      setReverted([]);
+      toast(`Applied to ${objectRef.name}`);
       queryClient.invalidateQueries({ queryKey: ["manager"] });
       await new Promise((r) => setTimeout(r, 4000));
       try {
         const live = await api.object(cluster, { group: kind.group, version: kind.version, resource: kind.resource, ...objectRef });
-        const warnings = reverted(result.object, live.object);
-        setDone({ message: warnings.length ? "Saved, but the cluster changed some fields back" : "Saved", warnings });
+        setReverted(reverted(result.object, live.object));
       } catch {
-        setDone({ message: "Saved", warnings: [] });
+        // The save went through; the check afterwards is a courtesy.
       }
     },
   });
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(detail.yaml);
+      toast("Copied");
+    } catch {
+      toast.error("Copying needs HTTPS or localhost. Download the file instead");
+    }
+  };
+  const cancel = async () => {
+    if (draft && draft.text !== draft.base && !(await confirm({ title: "Discard Your YAML Changes?", text: "Your edits have not been applied", action: "Discard" }))) return;
+    onDraft(null);
+    setReview(null);
+  };
   const download = () => {
     const url = URL.createObjectURL(new Blob([detail.yaml], { type: "text/yaml" }));
     const a = document.createElement("a");
@@ -165,11 +202,11 @@ export function YamlPanel({ cluster, kind, detail, objectRef }: { cluster: strin
           </>
         ) : (
           <textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            value={draft.text}
+            onChange={(e) => onDraft({ ...draft, text: e.target.value })}
             spellCheck={false}
             aria-label="YAML"
-            className="h-[60vh] w-full resize-y rounded-lg bg-terminal p-4 font-mono text-xs leading-5 text-terminal-fg outline-none ring-accent focus:ring-1"
+            className="h-[60vh] w-full resize-y rounded-lg bg-terminal p-4 font-mono text-xs leading-5 text-terminal-fg"
           />
         )}
         {production && (
@@ -185,25 +222,18 @@ export function YamlPanel({ cluster, kind, detail, objectRef }: { cluster: strin
           {review ? (
             <>
               <button type="button" className={primaryButton} disabled={apply.isPending || (production !== null && typed !== production)} onClick={() => apply.mutate()}>
-                {apply.isPending ? "Saving" : "Apply"}
+                {apply.isPending ? "Applying" : "Apply"}
               </button>
               <button type="button" className={secondaryButton} onClick={() => setReview(null)}>
-                Back to editing
+                Back to Editing
               </button>
             </>
           ) : (
             <button type="button" className={primaryButton} disabled={check.isPending} onClick={() => check.mutate()}>
-              {check.isPending ? "Checking" : "Review changes"}
+              {check.isPending ? "Checking" : "Review Changes"}
             </button>
           )}
-          <button
-            type="button"
-            className={secondaryButton}
-            onClick={() => {
-              setDraft(null);
-              setReview(null);
-            }}
-          >
+          <button type="button" className={secondaryButton} onClick={cancel}>
             Cancel
           </button>
         </div>
@@ -214,10 +244,10 @@ export function YamlPanel({ cluster, kind, detail, objectRef }: { cluster: strin
   return (
     <div className="flex flex-col gap-3 p-6">
       {detail.values_hidden && <p className="text-sm text-muted">Secret values are never read. Only names and metadata are shown.</p>}
-      {done && (
-        <div className="rounded-lg bg-surface px-3 py-2 text-sm">
-          <p className={done.warnings.length ? "text-warning" : "text-accent"}>{done.message}</p>
-          {done.warnings.map((w) => (
+      {revertedFields.length > 0 && (
+        <div role="status" className="rounded-lg bg-surface px-3 py-2 text-sm">
+          <p className="text-warning">Saved, but the cluster changed some fields back</p>
+          {revertedFields.map((w) => (
             <p key={w} className="font-mono text-xs text-muted">
               {w}
             </p>
@@ -226,11 +256,11 @@ export function YamlPanel({ cluster, kind, detail, objectRef }: { cluster: strin
       )}
       <div className="flex flex-wrap gap-2">
         {editable && (
-          <button type="button" className={secondaryButton} onClick={() => setDraft(detail.yaml)}>
+          <button type="button" className={secondaryButton} onClick={() => onDraft({ text: detail.yaml, base: detail.yaml })}>
             Edit
           </button>
         )}
-        <button type="button" className={secondaryButton} onClick={() => navigator.clipboard?.writeText(detail.yaml).catch(() => undefined)}>
+        <button type="button" className={secondaryButton} onClick={copy}>
           Copy
         </button>
         <button type="button" className={secondaryButton} onClick={download}>
@@ -264,7 +294,7 @@ export function CreateFromYaml({ cluster, namespace, onDone }: { cluster: string
         }}
         spellCheck={false}
         aria-label="YAML"
-        className="h-80 w-full resize-y rounded-lg bg-terminal p-4 font-mono text-xs leading-5 text-terminal-fg outline-none ring-accent focus:ring-1"
+        className="h-80 w-full resize-y rounded-lg bg-terminal p-4 font-mono text-xs leading-5 text-terminal-fg"
       />
       {checked && <p className="text-sm text-accent">Valid. The API server accepts {checked.name}</p>}
       {(check.error || create.error) && <p className="text-sm text-danger">{((check.error ?? create.error) as Error).message}</p>}

@@ -1,22 +1,32 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
+import { useHydrated } from "@/hooks/use-hydrated";
+
+import { Sheet } from "@/components/dialog";
+import { NamespacePicker } from "@/components/shared/namespace-picker";
 import { DetailsPanel } from "@/components/map/details-panel";
-import { MapCanvas } from "@/components/map/map-canvas";
+import { MapCanvas, type Centre } from "@/components/map/map-canvas";
 import { MapContext } from "@/components/map/map-context";
+import { control, secondaryButton } from "@/components/settings/fields";
+import { useMediaQuery } from "@/components/shared/use-media-query";
+import { EmptyState, ErrorState, Skeleton } from "@/components/states";
 import { Dot, Spinner } from "@/components/ui";
-import { useAllNamespaces } from "@/hooks/use-me";
-import { api } from "@/lib/api";
+import { healthLabel } from "@/hooks/use-cluster-health";
+import { useAllNamespaces, useMe } from "@/hooks/use-me";
+import { api, type ClusterMap } from "@/lib/api";
 import { resolveCluster, setClusterScope, useClusterPicked, useClusterScope } from "@/lib/scope";
 import { collapseGraph, findGroupContaining, getMainNode, groupGraph } from "@/lib/map/graph";
+import { mapUrl, type MapView } from "@/lib/map/links";
+import { exactTime } from "@/lib/time";
 
 const REFRESH_MS = 10_000;
-
-const control =
-  "h-8 rounded-lg border border-control bg-bg px-2.5 text-sm text-fg outline-none transition-colors focus:border-accent";
+/** The address follows the view a moment later, so typing in the search box is not a navigation per key. */
+const URL_DELAY_MS = 250;
 
 function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; children: string }) {
   return (
@@ -35,16 +45,116 @@ function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; c
   );
 }
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The verdict: workloads, as on Overview and in the status bar ("9 failing of 25 workloads").
+ * The objects drawn on the map are a second, smaller figure. An older server sends no workloads;
+ * then the objects are all there is to say.
+ */
+function Verdict({ map }: { map: ClusterMap }) {
+  const affected = map.counts.error + map.counts.warning;
+  const w = map.workloads;
+  if (!w) {
+    return (
+      <span className="flex items-center gap-2">
+        <Dot tone={map.counts.error ? "critical" : map.counts.warning ? "warning" : "healthy"} />
+        {affected ? `${plural(affected, "object", "objects")} affected` : `${plural(map.counts.healthy, "object", "objects")} healthy`}
+      </span>
+    );
+  }
+  const unhealthy = w.failing + w.degraded;
+  return (
+    <>
+      <span className="flex items-center gap-2 text-fg">
+        <Dot tone={w.failing ? "critical" : w.degraded ? "warning" : "healthy"} />
+        {unhealthy ? `${healthLabel(w)} of ${plural(w.total, "workload", "workloads")}` : w.total ? `${healthLabel(w)} · ${plural(w.total, "workload", "workloads")}` : healthLabel(w)}
+      </span>
+      {affected > 0 && <span className="text-subtle">{plural(affected, "object", "objects")} affected</span>}
+    </>
+  );
+}
+
+/** "Updated 10s ago", counting up between refreshes. The map is polled, so it is not called live. */
+function UpdatedAgo({ at, fetching, failed }: { at: number; fetching: boolean; failed: boolean }) {
+  // null until the first tick: the server and the first client render must agree.
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  if (!at) return null;
+  const seconds = now === null ? 0 : Math.max(0, Math.round((now - at) / 1000));
+  const ago = seconds < 5 ? "just now" : seconds < 60 ? `${seconds}s ago` : `${Math.floor(seconds / 60)}m ago`;
+  return (
+    <span className={`flex items-center gap-2 tabular-nums ${failed ? "text-warning" : "text-subtle"}`} title={now === null ? undefined : exactTime(at)}>
+      {fetching ? <Spinner /> : <span aria-hidden className={`h-2 w-2 rounded-full ${failed ? "bg-warning" : "bg-subtle"}`} />}
+      {failed ? `Not refreshing · updated ${ago}` : `Updated ${ago}`}
+    </span>
+  );
+}
+
+function MapSkeleton() {
+  return (
+    <div role="status" aria-label="Loading the map" className="grid grid-cols-2 gap-6 p-8 sm:grid-cols-3 lg:grid-cols-4">
+      {Array.from({ length: 8 }, (_, i) => (
+        <Skeleton key={i} className="h-[70px] w-full rounded-[10px]" />
+      ))}
+    </div>
+  );
+}
+
+function viewOf(params: URLSearchParams): MapView {
+  return {
+    cluster: params.get("cluster"),
+    namespace: params.get("namespace") ?? "",
+    // `focus` is accepted too: other products use it for "this object".
+    select: params.get("select") ?? params.get("focus"),
+    q: params.get("q") ?? "",
+    problems: params.get("problems") === "1",
+    expand: params.get("expand") === "1",
+  };
+}
+
 export function ClusterMapView() {
   const params = useSearchParams();
   const router = useRouter();
+  const me = useMe();
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters });
-  const [chosen, setChosen] = useState<string | null>(() => params.get("cluster"));
-  const [namespace, setNamespace] = useState(() => params.get("namespace") ?? "");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [problemsOnly, setProblemsOnly] = useState(false);
-  const [expandAll, setExpandAll] = useState(false);
-  const [query, setQuery] = useState("");
+  const linked = viewOf(params);
+  const [chosen, setChosen] = useState<string | null>(linked.cluster);
+  const [namespace, setNamespace] = useState(linked.namespace);
+  const [selectedId, setSelectedId] = useState<string | null>(linked.select);
+  const [problemsOnly, setProblemsOnly] = useState(linked.problems);
+  const [expandAll, setExpandAll] = useState(linked.expand);
+  const [query, setQuery] = useState(linked.q);
+  // A link that names an object (Cluster Manager's "Show on Map") selects and centres it.
+  const [centre, setCentre] = useState<Centre | null>(linked.select ? { id: linked.select, n: 1 } : null);
+  const wide = useMediaQuery("(min-width: 768px)");
+  const hydrated = useHydrated();
+
+  const focusOn = (id: string) => {
+    setSelectedId(id);
+    setCentre((c) => ({ id, n: (c?.n ?? 0) + 1 }));
+  };
+
+  // Follow the address when it changes from outside (a link while the Map is open), but not when
+  // it is only catching up with what this page wrote.
+  const linkedUrl = mapUrl(linked);
+  const [seenUrl, setSeenUrl] = useState(linkedUrl);
+  const [writtenUrl, setWrittenUrl] = useState<string | null>(null);
+  if (linkedUrl !== seenUrl) {
+    setSeenUrl(linkedUrl);
+    if (linkedUrl !== writtenUrl) {
+      if (linked.cluster && linked.cluster !== chosen) setChosen(linked.cluster);
+      setNamespace(linked.namespace);
+      setQuery(linked.q);
+      setProblemsOnly(linked.problems);
+      setExpandAll(linked.expand);
+      setSelectedId(linked.select);
+      if (linked.select) setCentre((c) => ({ id: linked.select!, n: (c?.n ?? 0) + 1 }));
+    }
+  }
 
   const scoped = useClusterScope();
   const cluster = chosen ?? resolveCluster(clusters.data, scoped);
@@ -62,28 +172,36 @@ export function ClusterMapView() {
   const allNamespaces = useAllNamespaces(cluster);
   // Users limited to some namespaces start with their first one instead of "All namespaces".
   const scope = allNamespaces ? namespace : namespace || (namespaces.data?.[0] ?? "");
+  const canLoad = allNamespaces || Boolean(scope);
   const map = useQuery({
     queryKey: ["map", cluster, scope],
     queryFn: () => api.map(cluster!, scope || null),
-    enabled: Boolean(cluster) && (allNamespaces || Boolean(scope)),
+    enabled: Boolean(cluster) && canLoad,
     refetchInterval: REFRESH_MS,
     placeholderData: keepPreviousData,
   });
 
-  const update = (next: { cluster?: string; namespace?: string }) => {
-    const c = next.cluster ?? cluster ?? "";
-    const ns = next.namespace ?? namespace;
-    setSelectedId(null);
-    router.replace(`/map?cluster=${encodeURIComponent(c)}${ns ? `&namespace=${encodeURIComponent(ns)}` : ""}`, {
-      scroll: false,
-    });
-  };
+  // The address carries the whole view: cluster, namespace, selection, search and the filters.
+  const url = mapUrl({ cluster, namespace: scope, select: selectedId, q: query, problems: problemsOnly, expand: expandAll });
+  useEffect(() => {
+    if (!cluster || url === linkedUrl) return;
+    const timer = setTimeout(() => {
+      setWrittenUrl(url);
+      router.replace(url, { scroll: false });
+    }, URL_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [url, linkedUrl, cluster, router]);
 
   useClusterPicked((id) => {
     setChosen(id);
     setNamespace("");
-    update({ cluster: id, namespace: "" });
+    setSelectedId(null);
   });
+
+  const pickNamespace = (ns: string) => {
+    setNamespace(ns);
+    setSelectedId(null);
+  };
 
   const grouped = useMemo(
     () => (map.data ? groupGraph(map.data.nodes, map.data.edges, { problemsOnly, query }) : null),
@@ -97,104 +215,149 @@ export function ClusterMapView() {
   const focusName =
     focusGroup && focusGroup.id !== "root" ? getMainNode(focusGroup.nodes ?? [])?.resource?.name : null;
 
+  // The view is fitted only when the set of things on the map changes: another cluster or
+  // namespace (of the data drawn, not of the pickers, which change before the data arrives), a
+  // filter, or stepping into a group. A refresh keeps zoom and pan.
+  const fitKey = map.data
+    ? [map.data.cluster_id, map.data.namespace ?? "", problemsOnly, query.trim().toLowerCase(), expandAll, focusGroup?.id ?? ""].join("#")
+    : "";
   // Layout only re-runs when what is drawn changes, not on every identical refresh.
   const layoutKey = useMemo(() => {
     if (!map.data || !graph) return "";
     const nodes = map.data.nodes.map((n) => `${n.id}:${n.status}`).join("|");
-    return [nodes, map.data.edges.length, problemsOnly, query, expandAll, focusGroup?.id ?? ""].join("#");
-  }, [map.data, graph, problemsOnly, query, expandAll, focusGroup?.id]);
+    return [fitKey, nodes, map.data.edges.length].join("#");
+  }, [map.data, graph, fitKey]);
 
   const selected = map.data?.nodes.find((n) => n.id === selectedId) ?? null;
-  const counts = map.data?.counts;
-  const problems = (counts?.error ?? 0) + (counts?.warning ?? 0);
+  const missing = Boolean(selectedId && map.data && !map.isPlaceholderData && !selected && !focusGroup);
+  const admin = me.data?.role === "admin";
+  const filtered = problemsOnly || Boolean(query.trim());
+  const close = () => setSelectedId(null);
+
+  // The server sent the skeleton; show the same until hydration is over (see useHydrated).
+  if (!hydrated || clusters.isPending) return <MapSkeleton />;
+  if (clusters.error) return <ErrorState title="Your clusters did not load" error={clusters.error} onRetry={() => clusters.refetch()} className="flex-1" />;
+  if (!cluster)
+    return (
+      <EmptyState
+        className="flex-1"
+        title="No Cluster Connected"
+        text={admin ? "Connect a cluster and the Map draws its workloads and how they depend on each other" : "Ask an admin to connect a cluster or add you to a project"}
+        action={
+          admin && (
+            <Link href="/settings#clusters" className={secondaryButton}>
+              Connect a Cluster
+            </Link>
+          )
+        }
+      />
+    );
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5 sm:px-5">
-        <select
-          aria-label="Namespace"
-          value={scope}
-          onChange={(e) => {
-            setNamespace(e.target.value);
-            update({ namespace: e.target.value });
-          }}
-          className={control}
-        >
-          {allNamespaces && <option value="">All namespaces</option>}
-          {namespaces.data?.map((ns) => (
-            <option key={ns} value={ns}>
-              {ns}
-            </option>
-          ))}
-        </select>
+        <NamespacePicker value={scope} namespaces={namespaces.data ?? []} allowAll={allNamespaces} loading={namespaces.isPending} onChange={pickNamespace} />
         <input
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search resources"
+          aria-label="Search resources"
           className={`${control} w-48`}
         />
         <Toggle on={problemsOnly} onClick={() => setProblemsOnly((v) => !v)}>
-          Problems only
+          Problems Only
         </Toggle>
         <Toggle on={expandAll} onClick={() => setExpandAll((v) => !v)}>
-          Expand all
+          Expand All
         </Toggle>
-        <div className="ml-auto flex items-center gap-4 text-sm text-muted">
-          {counts && (
-            <>
-              <span className="flex items-center gap-2">
-                <Dot tone={problems ? "critical" : "healthy"} />
-                {problems} {problems === 1 ? "problem" : "problems"}
-              </span>
-              <span className="flex items-center gap-2">
-                <Dot tone="healthy" />
-                {counts.healthy} healthy
-              </span>
-            </>
-          )}
-          <span className="flex items-center gap-2 text-subtle">
-            {map.isFetching ? <Spinner /> : <span className="h-2 w-2 rounded-full bg-healthy" />}
-            Live
-          </span>
+        <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
+          {map.data && !map.isPlaceholderData && <Verdict map={map.data} />}
+          <UpdatedAgo at={map.dataUpdatedAt} fetching={map.isFetching} failed={map.isRefetchError} />
         </div>
       </div>
 
       <div className="relative flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
-          {focusName && (
-            <button
-              type="button"
-              onClick={() => setSelectedId(null)}
-              className="absolute left-4 top-4 z-10 rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-muted shadow-md shadow-black/5 transition-colors hover:text-fg"
-            >
-              ← All resources <span className="text-subtle">/</span> <span className="text-fg">{focusName}</span>
-            </button>
+          <div className="absolute left-4 top-4 z-10 flex max-w-[calc(100%-2rem)] flex-col items-start gap-2">
+            {focusName && (
+              <button
+                type="button"
+                onClick={close}
+                className="rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-muted shadow-sm transition-colors hover:text-fg"
+              >
+                ← All Resources <span className="text-subtle">/</span> <span className="text-fg">{focusName}</span>
+              </button>
+            )}
+            {missing && (
+              <p role="status" className="flex items-center gap-3 rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-muted shadow-sm">
+                <span className="min-w-0 break-all">
+                  <span className="font-mono text-[13px] text-fg">{selectedId}</span> is not on this map
+                </span>
+                <button type="button" onClick={close} className="shrink-0 font-medium text-accent hover:underline">
+                  Dismiss
+                </button>
+              </p>
+            )}
+          </div>
+          {!map.data && !map.error && (canLoad || namespaces.isPending) && <MapSkeleton />}
+          {!map.data && !canLoad && namespaces.error && (
+            <ErrorState title="The namespaces did not load" error={namespaces.error} onRetry={() => namespaces.refetch()} className="h-full" />
           )}
-          {map.error && (
-            <p className="p-6 text-sm text-danger">{(map.error as Error).message}</p>
+          {!map.data && !canLoad && namespaces.data && (
+            <EmptyState className="h-full" title="No Namespace to Show" text="No namespace of this cluster is shared with you. Ask an admin to add one to your project" />
           )}
-          {map.isPending && cluster && <p className="p-6 text-sm text-muted">Loading the map</p>}
-          {graph && graph.nodes?.length === 0 && (
-            <p className="p-6 text-sm text-muted">
-              {problemsOnly ? "No problems here. Everything is healthy" : "No resources match"}
-            </p>
+          {map.error && !map.data && <ErrorState title="The map did not load" error={map.error} onRetry={() => map.refetch()} className="h-full" />}
+          {map.data && map.data.nodes.length === 0 && (
+            <EmptyState
+              className="h-full"
+              title={scope ? `Nothing Runs in ${scope}` : "Nothing Runs in This Cluster Yet"}
+              text={scope ? "This namespace has no workloads, services or volumes to draw" : "Deploy a workload and it shows up here with what it depends on"}
+              action={
+                scope && allNamespaces ? (
+                  <button type="button" className={secondaryButton} onClick={() => pickNamespace("")}>
+                    Show All Namespaces
+                  </button>
+                ) : undefined
+              }
+            />
           )}
-          {graph && (
+          {map.data && map.data.nodes.length > 0 && graph && graph.nodes?.length === 0 && (
+            <EmptyState
+              className="h-full"
+              title={query.trim() ? "No Resources Match" : "No Problems Here"}
+              text={query.trim() ? `Nothing on this map is called "${query.trim()}"${problemsOnly ? " and has a problem" : ""}` : "Everything on this map is healthy"}
+              action={
+                filtered ? (
+                  <button
+                    type="button"
+                    className={secondaryButton}
+                    onClick={() => {
+                      setQuery("");
+                      setProblemsOnly(false);
+                    }}
+                  >
+                    Show Everything
+                  </button>
+                ) : undefined
+              }
+            />
+          )}
+          {graph && (graph.nodes?.length ?? 0) > 0 && (
             <MapContext.Provider value={{ selectedId, select: setSelectedId }}>
-              <MapCanvas graph={graph} layoutKey={layoutKey} />
+              <MapCanvas graph={graph} layoutKey={layoutKey} fitKey={fitKey} centre={centre} />
             </MapContext.Provider>
           )}
         </div>
-        {selected && map.data && (
-          <div className="absolute inset-y-0 right-0 z-20 w-full max-w-[400px] shadow-2xl shadow-black/30 md:static md:shadow-none">
-            <DetailsPanel
-              node={selected}
-              map={map.data}
-              onSelect={setSelectedId}
-              onClose={() => setSelectedId(null)}
-            />
+        {selected && map.data && wide && (
+          <div className="w-[400px] shrink-0">
+            <DetailsPanel node={selected} map={map.data} onSelect={focusOn} onClose={close} />
           </div>
+        )}
+        {selected && map.data && !wide && (
+          <Sheet title={selected.name} onClose={close}>
+            <DetailsPanel node={selected} map={map.data} onSelect={focusOn} onClose={close} bare />
+          </Sheet>
         )}
       </div>
     </div>

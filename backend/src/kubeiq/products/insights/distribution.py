@@ -63,6 +63,13 @@ def verdict(score: int) -> Literal["Well balanced", "Moderate", "Imbalanced"]:
     return "Well balanced" if score >= 80 else "Moderate" if score >= 50 else "Imbalanced"
 
 
+def unscheduled_issue(count: int) -> str:
+    """Pods no node has taken. "Not scheduled" here; a pod on a node that is not running yet
+    is "starting", so the two never share the word "pending"."""
+    noun, them = ("pod", "it") if count == 1 else ("pods", "them")
+    return f"{count} {noun} not scheduled: no node has taken {them} yet"
+
+
 def _tone(pod: Any) -> Literal["ok", "warning", "bad", "done"]:
     phase = pod.status.phase if pod.status else "Unknown"
     if phase == "Succeeded":
@@ -188,8 +195,7 @@ def analyze(api: ApiClient, namespace: str | None) -> Distribution:
     if cordoned:
         issues.append(f"{len(cordoned)} cordoned: {', '.join(cordoned[:5])}")
     if pending:
-        noun = "pod" if len(pending) == 1 else "pods"
-        issues.append(f"{len(pending)} {noun} pending, not placed on any node")
+        issues.append(unscheduled_issue(len(pending)))
     loads.sort(key=lambda n: (-len(n.pods), n.name))
     return Distribution(
         score=score,

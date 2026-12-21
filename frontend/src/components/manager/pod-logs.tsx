@@ -1,16 +1,27 @@
 "use client";
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { keepPreviousData, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { SparkleIcon } from "@/components/icons";
 import { LogAnalysisPanel } from "@/components/manager/log-analysis";
-import { Switch } from "@/components/settings/fields";
+import { control, Switch } from "@/components/settings/fields";
+import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
+import { useToast } from "@/components/toast";
 import { Spinner } from "@/components/ui";
-import { api, type KindInfo } from "@/lib/api";
+import { api, type KindInfo, type PodLogs } from "@/lib/api";
 
-const control =
-  "h-8 rounded-lg border border-control bg-bg px-2 text-sm text-fg outline-none focus:border-accent";
+const POLL_MS = 3_000;
+/** Lines kept in the page while following; the oldest go first. */
+const KEEP = 5_000;
+const TRIM_TO = 4_000;
+/** The most lines one refresh brings (the server's cap). */
+const STEP = 2_000;
+/** A line's height (text-xs, leading-5), for drawing only the lines on screen. */
+const ROW = 20;
+const OVERSCAN = 30;
+/** With wrapping on, lines differ in height: the newest this many are drawn, more on request. */
+const WINDOW = 500;
 
 const LEVEL: [RegExp, string][] = [
   [/\b(ERROR|ERR|FATAL|CRIT(ICAL)?|PANIC|panic|Exception|Traceback)\b/, "text-terminal-error"],
@@ -28,12 +39,40 @@ function splitStamp(line: string): [Date | null, string] {
   return Number.isNaN(stamp.getTime()) ? [null, line] : [stamp, line.slice(space + 1)];
 }
 
+const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)$/;
+
+/** The timestamp a line starts with, exactly as Kubernetes wrote it (the server matches on it). */
+function stampOf(line: string | undefined): string | null {
+  if (!line) return null;
+  const stamp = line.slice(0, line.indexOf(" "));
+  return STAMP.test(stamp) ? stamp : null;
+}
+
 const toolButton = (on: boolean) =>
   `h-8 rounded-lg border px-2.5 text-sm transition-colors ${on ? "border-accent text-fg" : "border-control text-muted hover:text-fg"}`;
 
+const LogRow = memo(function LogRow({ line, index, wrap, stamps, mark }: { line: string; index: number; wrap: boolean; stamps: boolean; mark: "current" | "match" | "" }) {
+  const [stamp, rest] = splitStamp(line);
+  return (
+    <div
+      data-line={index}
+      className={`px-4 ${wrap ? "whitespace-pre-wrap break-words [contain-intrinsic-size:auto_1.25rem] [content-visibility:auto]" : "h-5 whitespace-pre"} ${levelClass(rest)} ${
+        mark === "current" ? "bg-terminal-fg/15" : mark === "match" ? "bg-terminal-fg/[0.06]" : ""
+      }`}
+    >
+      {stamps && stamp && <span className="mr-3 select-none text-terminal-fg/40">{stamp.toLocaleTimeString()}</span>}
+      {rest}
+    </div>
+  );
+});
+
 /**
- * A pod's logs: follow live or pause (new lines wait in a buffer), search with next and previous,
- * wrap, timestamps, colour by level, copy and download. Reads at most 2,000 lines.
+ * A pod's logs: follow or pause (new lines wait in a buffer), search with next and previous,
+ * wrap, timestamps, colour by level, copy and download.
+ *
+ * The first read is the last N lines; after that only the lines written since the last one shown
+ * are fetched and appended. Only the lines on screen are drawn: by position when lines are one
+ * row high, and the newest few hundred (more on request) when wrapping makes heights differ.
  */
 export function PodLogsView({
   cluster,
@@ -47,6 +86,8 @@ export function PodLogsView({
   /** Shown first in the controls row, e.g. the pod picker of a workload. */
   picker?: ReactNode;
 }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
   const [container, setContainer] = useState<string | undefined>();
   const [tail, setTail] = useState(500);
   const [previous, setPrevious] = useState(false);
@@ -57,18 +98,67 @@ export function PodLogsView({
   const [hit, setHit] = useState(0);
   const [analyzing, setAnalyzing] = useState(false);
   const [focus, setFocus] = useState(-1);
+  const [stalled, setStalled] = useState(false);
+  const [view, setView] = useState({ top: 0, height: 1000 });
+  const [limit, setLimit] = useState(WINDOW);
   const box = useRef<HTMLDivElement>(null);
+  // Following keeps the newest line in view only while the reader is at the bottom.
+  const stick = useRef(true);
+
+  const queryKey = ["manager", "logs", cluster, namespace, pod, container, tail, previous];
+  const keyText = JSON.stringify(queryKey);
+  // Read once; the lines after that arrive through the refresh below and are appended to this.
   const logs = useQuery({
-    queryKey: ["manager", "logs", cluster, namespace, pod, container, tail, previous],
+    queryKey,
     queryFn: () => api.logs(cluster, namespace, pod, { container, tail, previous }),
-    refetchInterval: previous ? false : 3_000,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     placeholderData: keepPreviousData,
   });
-  const latest = logs.data?.lines ?? [];
+
+  useEffect(() => {
+    if (previous) return;
+    const key = JSON.parse(keyText) as QueryKey;
+    let busy = false;
+    let stopped = false;
+    const timer = setInterval(async () => {
+      const current = queryClient.getQueryData<PodLogs>(key);
+      if (busy || document.hidden || !current) return;
+      busy = true;
+      try {
+        const since = stampOf(current.lines[current.lines.length - 1]);
+        const opts = { container: current.container || undefined };
+        const next = since
+          ? await api.logsSince(cluster, namespace, pod, { ...opts, tail: STEP, since })
+          : await api.logs(cluster, namespace, pod, { ...opts, tail, previous: false });
+        if (stopped) return;
+        queryClient.setQueryData<PodLogs>(key, (old) => {
+          if (!old || !since) return next;
+          if (next.lines.length === 0) return old;
+          const lines = [...old.lines, ...next.lines];
+          return { ...old, containers: next.containers, lines: lines.length > KEEP ? lines.slice(-TRIM_TO) : lines };
+        });
+        setStalled(false);
+      } catch {
+        if (!stopped) setStalled(true);
+      } finally {
+        busy = false;
+      }
+    }, POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [keyText, previous, cluster, namespace, pod, tail, queryClient]);
+
+  const latest = logs.data?.lines ?? EMPTY;
   const shown = paused ?? latest;
   const fresh = paused ? Math.max(0, latest.length - latest.lastIndexOf(paused[paused.length - 1]) - 1) : 0;
   const q = search.trim().toLowerCase();
-  const matches = q ? shown.flatMap((line, i) => (line.toLowerCase().includes(q) ? [i] : [])) : [];
+  const matches = useMemo(() => (q ? shown.flatMap((line, i) => (line.toLowerCase().includes(q) ? [i] : [])) : []), [shown, q]);
+  const matchSet = useMemo(() => new Set(matches), [matches]);
   const current = focus >= 0 ? focus : matches.length ? matches[((hit % matches.length) + matches.length) % matches.length] : -1;
   const jump = (line: string) => {
     const needle = line.slice(0, 80);
@@ -79,13 +169,24 @@ export function PodLogsView({
     }
   };
 
+  // Which lines are drawn. One row high: the ones in view, by position. Wrapped: the newest
+  // `limit`, stretched back to the line being looked at.
+  const virtual = !wrap;
+  const reach = current >= 0 ? Math.max(limit, shown.length - current + 20) : limit;
+  const first = virtual ? Math.max(0, Math.floor(view.top / ROW) - OVERSCAN) : Math.max(0, shown.length - reach);
+  const last = virtual ? Math.min(shown.length, Math.ceil((view.top + view.height) / ROW) + OVERSCAN) : shown.length;
+
   useEffect(() => {
-    if (current >= 0) box.current?.querySelector(`[data-line="${current}"]`)?.scrollIntoView({ block: "center" });
-  }, [current]);
+    const el = box.current;
+    if (current < 0 || !el) return;
+    if (virtual) el.scrollTop = Math.max(0, current * ROW - el.clientHeight / 2);
+    else el.querySelector(`[data-line="${current}"]`)?.scrollIntoView({ block: "center" });
+  }, [current, virtual]);
   useEffect(() => {
-    // Following: stay at the newest line unless the user is searching.
-    if (!paused && !q && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [latest.length, paused, q]);
+    // Following: stay at the newest line unless the user is searching or has scrolled up to read.
+    const el = box.current;
+    if (el && !paused && !q && stick.current) el.scrollTop = el.scrollHeight;
+  }, [latest.length, paused, q, wrap]);
 
   const text = (lines: string[]) =>
     lines
@@ -94,6 +195,14 @@ export function PodLogsView({
         return stamps && stamp ? `${stamp.toISOString()} ${rest}` : rest;
       })
       .join("\n");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text(shown));
+      toast(`Copied ${shown.length} ${shown.length === 1 ? "line" : "lines"}`);
+    } catch {
+      toast.error("Copying needs HTTPS or localhost. Download the logs instead");
+    }
+  };
   const download = () => {
     const url = URL.createObjectURL(new Blob([text(shown)], { type: "text/plain" }));
     const a = document.createElement("a");
@@ -114,7 +223,7 @@ export function PodLogsView({
             ))}
           </select>
         )}
-        <select aria-label="Lines" value={tail} onChange={(e) => setTail(Number(e.target.value))} className={control}>
+        <select aria-label="Lines to start from" value={tail} onChange={(e) => setTail(Number(e.target.value))} className={control}>
           {[100, 500, 1000, 2000].map((n) => (
             <option key={n} value={n}>
               Last {n} lines
@@ -123,11 +232,12 @@ export function PodLogsView({
         </select>
         <Switch checked={previous} onChange={setPrevious} label="Before last restart" />
         {!previous && (
-          <button type="button" className={toolButton(!paused)} onClick={() => setPaused(paused ? null : latest)}>
-            {paused ? (fresh ? `Resume · ${fresh} new` : "Resume") : "Live"}
+          <button type="button" className={toolButton(!paused)} aria-pressed={!paused} onClick={() => setPaused(paused ? null : latest)}>
+            {paused ? (fresh ? `Resume · ${fresh} new` : "Resume") : "Following"}
           </button>
         )}
-        {logs.isFetching && !paused && <Spinner />}
+        {logs.isFetching && <Spinner />}
+        {stalled && !previous && <span className="text-sm text-warning">Not updating. Trying again</span>}
         <button
           type="button"
           onClick={() => setAnalyzing(true)}
@@ -161,7 +271,7 @@ export function PodLogsView({
             onKeyDown={(e) => e.key === "Enter" && setHit((h) => h + (e.shiftKey ? -1 : 1))}
             placeholder="Search logs"
             aria-label="Search logs"
-            className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-sm outline-none"
+            className="h-full min-w-0 flex-1 rounded-lg bg-transparent px-2.5 text-sm"
           />
           {q && (
             <span className="shrink-0 px-2 text-xs tabular-nums text-subtle">
@@ -181,37 +291,61 @@ export function PodLogsView({
         <button type="button" className={toolButton(stamps)} onClick={() => setStamps(!stamps)} aria-pressed={stamps}>
           Timestamps
         </button>
-        <button type="button" className={toolButton(false)} onClick={() => navigator.clipboard?.writeText(text(shown)).catch(() => undefined)}>
+        <button type="button" className={toolButton(false)} onClick={copy} disabled={shown.length === 0}>
           Copy
         </button>
-        <button type="button" className={toolButton(false)} onClick={download}>
+        <button type="button" className={toolButton(false)} onClick={download} disabled={shown.length === 0}>
           Download
         </button>
       </div>
-      {logs.error && <p className="text-sm text-danger">{logs.error.message}</p>}
-      {logs.data && shown.length === 0 && <p className="text-sm text-muted">No logs yet</p>}
+      {logs.isPending && <SkeletonRows rows={8} />}
+      {logs.error && !logs.data && <ErrorState title="The logs did not load" error={logs.error} onRetry={() => logs.refetch()} />}
+      {logs.data && shown.length === 0 && (
+        <EmptyState
+          title={previous ? "Nothing From Before the Last Restart" : "No Logs Yet"}
+          text={previous ? "This container has not restarted, or the earlier logs are gone" : "This container has not written anything. New lines show up here as they are written"}
+          action={
+            previous ? (
+              <button type="button" className={toolButton(false)} onClick={() => setPrevious(false)}>
+                Show Current Logs
+              </button>
+            ) : undefined
+          }
+        />
+      )}
       {shown.length > 0 && (
-        <div ref={box} className="max-h-[70vh] min-h-48 overflow-auto rounded-lg bg-terminal py-3 font-mono text-xs leading-5 text-terminal-fg">
-          {shown.map((line, i) => {
-            const [stamp, rest] = splitStamp(line);
-            return (
-              <div
-                key={i}
-                data-line={i}
-                className={`px-4 ${wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"} ${levelClass(rest)} ${
-                  i === current ? "bg-white/15" : matches.includes(i) ? "bg-white/[0.06]" : ""
-                }`}
-              >
-                {stamps && stamp && <span className="mr-3 select-none text-terminal-fg/40">{stamp.toLocaleTimeString()}</span>}
-                {rest}
-              </div>
-            );
-          })}
+        <div
+          ref={box}
+          tabIndex={0}
+          role="log"
+          aria-label={`Logs of ${pod}`}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 2 * ROW;
+            if (virtual) setView({ top: el.scrollTop, height: el.clientHeight });
+          }}
+          className="max-h-[70vh] min-h-48 overflow-auto rounded-lg bg-terminal py-3 font-mono text-xs leading-5 text-terminal-fg"
+        >
+          {!virtual && first > 0 && (
+            <button type="button" onClick={() => setLimit(reach + WINDOW)} className="mx-4 mb-2 rounded border border-terminal-fg/20 px-2 py-0.5 text-terminal-fg/70 hover:text-terminal-fg">
+              Show {Math.min(WINDOW, first)} Earlier Lines ({first} more)
+            </button>
+          )}
+          <div className={virtual ? "w-max min-w-full" : ""}>
+            {virtual && first > 0 && <div style={{ height: first * ROW }} aria-hidden="true" />}
+            {shown.slice(first, last).map((line, i) => {
+              const index = first + i;
+              return <LogRow key={index} line={line} index={index} wrap={wrap} stamps={stamps} mark={index === current ? "current" : matchSet.has(index) ? "match" : ""} />;
+            })}
+            {virtual && last < shown.length && <div style={{ height: (shown.length - last) * ROW }} aria-hidden="true" />}
+          </div>
         </div>
       )}
     </div>
   );
 }
+
+const EMPTY: string[] = [];
 
 /** Logs of a workload or Service: pick one of its pods, the ones with problems first. */
 export function WorkloadLogs({
@@ -235,13 +369,14 @@ export function WorkloadLogs({
   const list = pods.data ?? [];
   const pod = list.find((p) => p.name === chosen)?.name ?? list[0]?.name;
 
-  if (pods.error) return <p className="p-6 text-sm text-danger">{pods.error.message}</p>;
-  if (pods.isPending) return <p className="p-6 text-sm text-muted">Loading</p>;
+  if (pods.error && !pods.data) return <ErrorState title="The pods did not load" error={pods.error} onRetry={() => pods.refetch()} />;
+  if (pods.isPending) return <SkeletonRows rows={6} className="p-6" />;
   if (!pod)
     return (
-      <p className="p-6 text-sm text-muted">
-        {kind.kind === "Service" ? "No pods match this Service's selector" : `No pods running for this ${kind.kind}`}
-      </p>
+      <EmptyState
+        title="No Pods to Read Logs From"
+        text={kind.kind === "Service" ? "No pods match this Service's selector. Check its selector on the YAML tab" : `This ${kind.kind} has no pods right now. The Events tab says why`}
+      />
     );
   return (
     <PodLogsView

@@ -1,5 +1,6 @@
 """Lists, objects, events and logs for any resource kind. Secret values are never fetched."""
 
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -180,7 +181,14 @@ def pod_logs(
     container: str | None,
     tail: int,
     previous: bool,
+    since: str | None = None,
 ) -> PodLogs:
+    """The last `tail` lines, or with `since` only the lines after that timestamp.
+
+    `since` is the timestamp of the last line the caller already has, as Kubernetes wrote it.
+    Kubernetes filters by the second, so the lines of that second come back again and the ones
+    the caller has are dropped here.
+    """
     obj = request(api, "GET", resource_path("", "v1", "pods", namespace, pod))
     spec = obj.get("spec") or {}
     containers = [c["name"] for c in spec.get("initContainers") or []] + [
@@ -200,6 +208,8 @@ def pod_logs(
     ]
     if previous:
         query.append(("previous", "true"))
+    if since:
+        query.append(("sinceTime", _whole_second(since)))
     text = request(
         api,
         "GET",
@@ -209,9 +219,26 @@ def pod_logs(
         raw=True,
     )
     lines = text.splitlines()
-    return PodLogs(
-        container=chosen, containers=containers, lines=lines, truncated=len(lines) >= tail
-    )
+    truncated = len(lines) >= tail
+    if since:
+        lines = lines_after(lines, since)
+    return PodLogs(container=chosen, containers=containers, lines=lines, truncated=truncated)
+
+
+def _whole_second(stamp: str) -> str:
+    """`2026-01-02T03:04:05.123456789Z` as `2026-01-02T03:04:05Z`, which is what sinceTime takes."""
+    return re.sub(r"\.\d+", "", stamp, count=1)
+
+
+def lines_after(lines: list[str], since: str) -> list[str]:
+    """The lines written after the one stamped `since` (each line starts with its timestamp).
+
+    When that line is no longer in the answer (more new lines than the tail), all of them are new.
+    """
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].split(" ", 1)[0] == since:
+            return lines[i + 1 :]
+    return lines
 
 
 # Kinds whose pods are found through spec.selector: their logs are the logs of those pods.

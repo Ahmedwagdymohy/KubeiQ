@@ -3,15 +3,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { timeAgo } from "@/components/doctor/history-list";
+import { useConfirm } from "@/components/dialog";
 import { PlusIcon } from "@/components/icons";
 import { AddClusterDialog, EditClusterDialog, METHOD_LABEL } from "@/components/settings/cluster-dialog";
 import { LabelList } from "@/components/settings/cluster-labels";
 import { SourceCard } from "@/components/settings/cluster-parts";
 import { ConnectPanel } from "@/components/settings/connect-panel";
-import { primaryButton, secondaryButton, Section } from "@/components/settings/fields";
+import { dangerAction, primaryButton, QueryState, secondaryButton, Section, textAction } from "@/components/settings/fields";
 import { GkeProjectCard } from "@/components/settings/gke-connect";
-import { Dot } from "@/components/ui";
+import { useToast } from "@/components/toast";
+import { Dot, TimeAgo } from "@/components/ui";
 import { api, type Cluster, type StoredKubeconfig } from "@/lib/api";
 
 type State = { label: string; tone: "healthy" | "warning" | "critical" | "info"; reason: string | null };
@@ -33,6 +34,8 @@ function stateOf(cluster: Cluster, probe: Cluster | undefined, testing: boolean,
  */
 export function ClustersSection() {
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
   const about = useQuery({ queryKey: ["settings", "about"], queryFn: api.about });
   const files = useQuery({ queryKey: ["settings", "kubeconfigs"], queryFn: api.kubeconfigs });
   const gke = useQuery({ queryKey: ["settings", "gke"], queryFn: api.gke });
@@ -56,23 +59,34 @@ export function ClustersSection() {
     mutationFn: ({ id, hidden }: { id: string; hidden: boolean }) => api.hideCluster(id, hidden),
     onSuccess: refresh,
   });
-  const removeFile = useMutation({ mutationFn: api.deleteKubeconfig, onSuccess: refresh });
-  const removeToken = useMutation({ mutationFn: api.deleteTokenCluster, onSuccess: refresh });
+  const removed = () => {
+    refresh();
+    toast("Removed");
+  };
+  const removeFile = useMutation({ mutationFn: api.deleteKubeconfig, onSuccess: removed });
+  const removeToken = useMutation({ mutationFn: api.deleteTokenCluster, onSuccess: removed });
   const gkeAvailable = Boolean(gke.data?.identity.email && !gke.data.identity.error);
 
   const fileOf = (c: Cluster): StoredKubeconfig | undefined =>
     files.data?.find((f) => c.id.startsWith(`upload:${f.name}/`));
 
-  const remove = (c: Cluster) => {
+  const remove = async (c: Cluster) => {
     if (c.method === "token") {
-      if (window.confirm(`Remove ${c.name}? KubeiQ forgets its address and token.`)) removeToken.mutate(c.context ?? c.name);
+      if (await confirm({ title: `Remove ${c.name}?`, text: "KubeiQ forgets its address and token. Nothing changes in the cluster.", action: "Remove" }))
+        removeToken.mutate(c.context ?? c.name);
       return;
     }
     const file = fileOf(c);
     if (!file) return;
     const others = file.contexts.length - 1;
-    const what = others > 0 ? `the kubeconfig ${file.name} and its ${others + 1} clusters` : `the kubeconfig ${file.name}`;
-    if (window.confirm(`Remove ${c.name}? This removes ${what} from KubeiQ.`)) removeFile.mutate(file.id);
+    const what = others > 0 ? `the kubeconfig ${file.name} and all ${others + 1} of its clusters` : `the kubeconfig ${file.name}`;
+    if (await confirm({ title: `Remove ${c.name}?`, text: `This removes ${what} from KubeiQ. Nothing changes in the cluster.`, action: "Remove" }))
+      removeFile.mutate(file.id);
+  };
+  const removeSource = async (f: StoredKubeconfig) => {
+    const count = f.contexts.length;
+    if (await confirm({ title: `Remove ${f.name}?`, text: `KubeiQ stops connecting to its ${count === 1 ? "cluster" : `${count} clusters`}. Nothing changes in the clusters.`, action: "Remove" }))
+      removeFile.mutate(f.id);
   };
   const error = hide.error ?? removeFile.error ?? removeToken.error;
 
@@ -98,8 +112,7 @@ export function ClustersSection() {
           </div>
         </div>
 
-        {clusters.isPending && <p className="text-sm text-muted">Loading clusters</p>}
-        {clusters.error && <p className="text-sm text-danger">{(clusters.error as Error).message}</p>}
+        <QueryState query={clusters} rows={4} title="The clusters did not load" />
         {clusters.data && visible.length === 0 && (
           <div className="flex flex-col gap-4 rounded-lg border border-border bg-bg p-4">
             <div className="flex flex-col gap-1">
@@ -124,7 +137,11 @@ export function ClustersSection() {
             ))}
           </ul>
         )}
-        {error && <p className="text-sm text-danger">{(error as Error).message}</p>}
+        {error && (
+          <p role="alert" className="text-sm text-danger">
+            {(error as Error).message}
+          </p>
+        )}
 
         {hidden.length > 0 && (
           <div className="flex flex-col gap-2 text-sm">
@@ -132,7 +149,7 @@ export function ClustersSection() {
               type="button"
               onClick={() => setShowHidden(!showHidden)}
               aria-expanded={showHidden}
-              className="self-start text-subtle transition-colors hover:text-fg"
+              className={`self-start ${textAction}`}
             >
               {hidden.length} hidden {hidden.length === 1 ? "cluster" : "clusters"} · {showHidden ? "Close" : "Show"}
             </button>
@@ -144,7 +161,7 @@ export function ClustersSection() {
                     <button
                       type="button"
                       onClick={() => hide.mutate({ id: c.id, hidden: false })}
-                      className="shrink-0 text-subtle transition-colors hover:text-fg"
+                      className={`shrink-0 ${textAction}`}
                     >
                       Unhide
                     </button>
@@ -159,9 +176,7 @@ export function ClustersSection() {
           files={files.data ?? []}
           localError={about.data?.local_kubeconfig.error ?? null}
           localPath={about.data?.local_kubeconfig.path ?? null}
-          onRemoveFile={(f) => {
-            if (window.confirm(`Remove ${f.name}? KubeiQ will stop connecting to its clusters.`)) removeFile.mutate(f.id);
-          }}
+          onRemoveFile={removeSource}
           gkeProjects={
             gke.data?.projects.map((project) => (
               <GkeProjectCard
@@ -205,7 +220,7 @@ function ClusterRow({
   });
   const state = stateOf(cluster, probe.data, probe.isFetching, probe.isError);
   const broken = state.tone === "critical" || state.tone === "warning";
-  const action = "text-sm text-subtle transition-colors hover:text-fg";
+  const action = textAction;
 
   return (
     <li className="flex flex-col gap-1.5 border-t border-border px-4 py-3 first:border-t-0">
@@ -231,7 +246,7 @@ function ClusterRow({
             Edit
           </button>
           {removable ? (
-            <button type="button" className={`${action} hover:!text-danger`} onClick={onRemove}>
+            <button type="button" className={dangerAction} onClick={onRemove}>
               Remove
             </button>
           ) : (
@@ -248,7 +263,11 @@ function ClusterRow({
         </span>
         <span>{METHOD_LABEL[cluster.method]}</span>
         <span>Namespace {cluster.namespace ?? "all"}</span>
-        {cluster.added_at && <span>Added {timeAgo(cluster.added_at)}</span>}
+        {cluster.added_at && (
+          <span>
+            Added <TimeAgo value={cluster.added_at} />
+          </span>
+        )}
       </div>
       {broken && state.reason && <p className="break-words pl-5 text-xs text-muted">{state.reason}</p>}
     </li>
@@ -277,7 +296,7 @@ function Sources({
         type="button"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
-        className="self-start text-sm text-subtle transition-colors hover:text-fg"
+        className={`self-start ${textAction}`}
       >
         Where clusters come from ({count}) · {open ? "Close" : "Show"}
       </button>

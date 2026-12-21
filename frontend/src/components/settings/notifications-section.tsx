@@ -3,7 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { Field, input, primaryButton, secondaryButton, Section, Switch } from "@/components/settings/fields";
+import { useConfirm } from "@/components/dialog";
+import { Choice, control, dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Section, Switch, textAction } from "@/components/settings/fields";
+import { useToast } from "@/components/toast";
 import { api, type AlertRules, type Channel, type ChannelType } from "@/lib/api";
 
 type FieldSpec = { key: string; label: string; secret?: boolean; placeholder?: string; hint?: string };
@@ -45,10 +47,23 @@ export function NotificationsSection() {
   const data = useQuery({ queryKey: ["notifications"], queryFn: api.notifications });
   const [editing, setEditing] = useState<Channel | "new" | null>(null);
   const set = (next: Awaited<ReturnType<typeof api.notifications>>) => queryClient.setQueryData(["notifications"], next);
-  const remove = useMutation({ mutationFn: api.deleteChannel, onSuccess: set });
+  const confirm = useConfirm();
+  const toast = useToast();
+  const remove = useMutation({
+    mutationFn: api.deleteChannel,
+    onSuccess: (next) => {
+      set(next);
+      toast("Channel removed");
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
   const toggle = useMutation({
     mutationFn: (c: Channel) => api.saveChannel({ id: c.id, name: c.name, type: c.type, enabled: !c.enabled, config: c.config }),
-    onSuccess: set,
+    onSuccess: (next, c) => {
+      set(next);
+      toast(c.enabled ? `${c.name} paused` : `${c.name} resumed`);
+    },
+    onError: (e) => toast.error((e as Error).message),
   });
 
   return (
@@ -61,12 +76,13 @@ export function NotificationsSection() {
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-medium">Channels</h2>
-            {editing === null && (
+            {editing === null && data.data && (
               <button type="button" className={secondaryButton} onClick={() => setEditing("new")}>
                 Add Channel
               </button>
             )}
           </div>
+          <QueryState query={data} rows={5} title="The notification settings did not load" />
           {data.data?.channels.length === 0 && editing === null && (
             <p className="text-sm text-muted">No channels yet. Alerts go nowhere until you add one</p>
           )}
@@ -78,16 +94,19 @@ export function NotificationsSection() {
                   <span className="text-xs text-subtle">{TYPES[c.type].label}</span>
                   <span className="ml-auto flex items-center gap-3">
                     <TestButton id={c.id} />
-                    <button type="button" className="text-subtle hover:text-fg" onClick={() => toggle.mutate(c)}>
+                    <button type="button" className={textAction} disabled={toggle.isPending} onClick={() => toggle.mutate(c)}>
                       {c.enabled ? "Pause" : "Resume"}
                     </button>
-                    <button type="button" className="text-subtle hover:text-fg" onClick={() => setEditing(c)}>
+                    <button type="button" className={textAction} onClick={() => setEditing(c)}>
                       Edit
                     </button>
                     <button
                       type="button"
-                      className="text-subtle hover:text-danger"
-                      onClick={() => window.confirm(`Remove ${c.name}?`) && remove.mutate(c.id)}
+                      className={dangerAction}
+                      disabled={remove.isPending}
+                      onClick={async () => {
+                        if (await confirm({ title: `Remove ${c.name}?`, text: "Alerts stop going to this channel.", action: "Remove" })) remove.mutate(c.id);
+                      }}
                     >
                       Remove
                     </button>
@@ -102,7 +121,10 @@ export function NotificationsSection() {
             <ChannelForm
               channel={editing === "new" ? null : editing}
               onDone={(next) => {
-                if (next) set(next);
+                if (next) {
+                  set(next);
+                  toast("Channel saved");
+                }
                 setEditing(null);
               }}
             />
@@ -115,14 +137,16 @@ export function NotificationsSection() {
 }
 
 function TestButton({ id }: { id: string }) {
-  const test = useMutation({ mutationFn: () => api.testChannel(id) });
+  const toast = useToast();
+  const test = useMutation({
+    mutationFn: () => api.testChannel(id),
+    onSuccess: (result) => (result.ok ? toast("Test message sent") : toast.error(result.message ?? "The test message was not sent")),
+    onError: (e) => toast.error((e as Error).message),
+  });
   return (
-    <span className="flex items-center gap-2">
-      {test.data && <span className={`text-xs ${test.data.ok ? "text-healthy" : "text-danger"}`}>{test.data.ok ? "Sent" : test.data.message}</span>}
-      <button type="button" className="text-subtle hover:text-fg" disabled={test.isPending} onClick={() => test.mutate()}>
-        {test.isPending ? "Sending" : "Send test"}
-      </button>
-    </span>
+    <button type="button" className={textAction} disabled={test.isPending} onClick={() => test.mutate()}>
+      {test.isPending ? "Sending" : "Send Test"}
+    </button>
   );
 }
 
@@ -148,19 +172,16 @@ function ChannelForm({ channel, onDone }: { channel: Channel | null; onDone: (ne
       {!channel && (
         <div role="radiogroup" aria-label="Channel type" className="flex flex-wrap gap-2">
           {(Object.keys(TYPES) as ChannelType[]).map((t) => (
-            <button
+            <Choice
               key={t}
-              type="button"
-              role="radio"
-              aria-checked={type === t}
-              onClick={() => {
+              selected={type === t}
+              onSelect={() => {
                 setType(t);
                 setConfig({});
               }}
-              className={`h-8 rounded-lg border px-3 text-sm ${type === t ? "border-accent font-medium" : "border-control text-muted hover:text-fg"}`}
             >
               {TYPES[t].label}
-            </button>
+            </Choice>
           ))}
         </div>
       )}
@@ -201,13 +222,17 @@ function ChannelForm({ channel, onDone }: { channel: Channel | null; onDone: (ne
 function RulesForm({ rules, available, onSaved }: { rules: AlertRules; available: { id: string; label: string }[]; onSaved: (n: Awaited<ReturnType<typeof api.notifications>>) => void }) {
   const [draft, setDraft] = useState(rules);
   const [reasons, setReasons] = useState(rules.event_reasons.join(", "));
+  const toast = useToast();
   const save = useMutation({
     mutationFn: () =>
       api.saveAlertRules({ ...draft, event_reasons: reasons.split(",").map((r) => r.trim()).filter(Boolean) }),
-    onSuccess: onSaved,
+    onSuccess: (next) => {
+      onSaved(next);
+      toast("Alert rules saved");
+    },
   });
   const hour = (value: number | null, onChange: (v: number | null) => void, label: string) => (
-    <select aria-label={label} value={value ?? ""} onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))} className="h-8 rounded-lg border border-control bg-bg px-2 text-sm">
+    <select aria-label={label} value={value ?? ""} onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))} className={control}>
       <option value="">Off</option>
       {Array.from({ length: 24 }, (_, h) => (
         <option key={h} value={h}>
@@ -218,7 +243,7 @@ function RulesForm({ rules, available, onSaved }: { rules: AlertRules; available
   );
   return (
     <div className="flex flex-col gap-4 border-t border-border pt-6">
-      <h2 className="text-sm font-medium">When to alert</h2>
+      <h2 className="text-sm font-medium">When to Alert</h2>
       <ul className="flex flex-col gap-2.5">
         {available.map((r) => (
           <li key={r.id} className="flex flex-col gap-1.5">
@@ -242,7 +267,7 @@ function RulesForm({ rules, available, onSaved }: { rules: AlertRules; available
                   max={1440}
                   value={draft.failing_minutes}
                   onChange={(e) => setDraft({ ...draft, failing_minutes: Number(e.target.value) || 1 })}
-                  className="h-8 w-16 rounded-lg border border-control bg-bg px-2 text-right tabular-nums"
+                  className={`${control} w-16 text-right tabular-nums`}
                 />
                 minutes
               </label>
@@ -253,7 +278,7 @@ function RulesForm({ rules, available, onSaved }: { rules: AlertRules; available
                 onChange={(e) => setReasons(e.target.value)}
                 aria-label="Event reasons"
                 placeholder="OOMKilling, FailedMount, Evicted"
-                className="ml-7 h-8 max-w-96 rounded-lg border border-control bg-bg px-2.5 font-mono text-[13px]"
+                className={`${control} ml-7 max-w-96 font-mono text-[13px]`}
               />
             )}
           </li>
@@ -267,7 +292,7 @@ function RulesForm({ rules, available, onSaved }: { rules: AlertRules; available
             min={5}
             value={draft.cooldown_minutes}
             onChange={(e) => setDraft({ ...draft, cooldown_minutes: Number(e.target.value) || 60 })}
-            className="h-8 w-20 rounded-lg border border-control bg-bg px-2 text-right tabular-nums"
+            className={`${control} w-20 text-right tabular-nums`}
           />
           minutes while it lasts
         </label>

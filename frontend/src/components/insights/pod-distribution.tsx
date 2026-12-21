@@ -7,10 +7,30 @@ import { useState } from "react";
 import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
 import { NamespacePicker } from "@/components/manager/namespace-picker";
 import { useScopedClusters } from "@/components/shell/status-bar";
+import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
+import { useMe } from "@/hooks/use-me";
 import { api, type NodeLoad, type PodDot } from "@/lib/api";
 import { bytes, cores, DEFAULT_THRESHOLDS, USAGE_BAR, usageTone } from "@/lib/usage";
 
-const DOT: Record<PodDot["tone"], string> = { ok: "bg-healthy", warning: "bg-warning", bad: "bg-danger", done: "bg-subtle" };
+/** A pod square says its status by shape as well as colour: filled, hollow, diamond, small dot. */
+const DOT: Record<PodDot["tone"], string> = {
+  ok: "rounded-[3px] bg-healthy",
+  warning: "rounded-[3px] border-2 border-warning",
+  bad: "rotate-45 scale-[0.8] rounded-[2px] bg-danger",
+  done: "scale-50 rounded-full bg-subtle",
+};
+const LEGEND: [PodDot["tone"], string][] = [["ok", "Running"], ["warning", "Starting or not ready"], ["bad", "Failing"], ["done", "Completed"]];
+
+/** "Starting" is a pod on a node that is not running yet; "not scheduled" is a pod with no node. */
+function podStatus(pod: PodDot): string {
+  if (pod.tone === "done") return "Completed";
+  if (pod.tone === "ok") return "Running";
+  if (pod.phase === "Pending") return "Starting";
+  if (pod.tone === "warning") return "Not ready";
+  return pod.phase === "Running" ? "Failing" : pod.phase;
+}
+
+const takesPods = (n: NodeLoad) => n.ready && !n.unschedulable && !n.taints.some((t) => t.endsWith("NoSchedule"));
 type Sort = "pods" | "cpu" | "memory" | "name";
 
 function share(used: number | null, requested: number, capacity: number) {
@@ -22,7 +42,8 @@ function share(used: number | null, requested: number, capacity: number) {
  * the average marked, node cards with usage, and nodes that look like they could go.
  */
 export function PodDistribution() {
-  const { current } = useScopedClusters();
+  const { current, clusters } = useScopedClusters();
+  const admin = useMe().data?.role === "admin";
   const cluster = current?.id ?? null;
   const [namespace, setNamespace] = useState("");
   const [text, setText] = useState("");
@@ -50,6 +71,8 @@ export function PodDistribution() {
     );
   const most = Math.max(1, ...nodes.map((n) => Math.max(n.pods.length, n.pods_capacity)));
   const candidates = (d?.nodes ?? []).filter((n) => n.candidate);
+  // Balance compares nodes that take new pods, so it needs at least two of them.
+  const comparable = (d?.nodes ?? []).filter(takesPods).length;
   const toggle = (name: string) => {
     const next = new Set(open);
     if (next.has(name)) next.delete(name);
@@ -61,16 +84,16 @@ export function PodDistribution() {
     <div className="flex flex-col gap-6 p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-2xl font-semibold tracking-tight">Pod Distribution</h1>
-        <NamespacePicker value={namespace} namespaces={namespaces.data ?? []} allowAll onChange={setNamespace} />
+        <NamespacePicker value={namespace} namespaces={namespaces.data ?? []} allowAll disabled={!cluster} onChange={setNamespace} />
         <input
           type="search"
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Find a node or pod"
           aria-label="Find a node or pod"
-          className="h-8 w-52 rounded-lg border border-control bg-bg px-2.5 text-sm outline-none focus:border-accent"
+          className="h-8 w-52 rounded-lg border border-control bg-bg px-2.5 text-sm transition-colors placeholder:text-subtle focus:border-accent"
         />
-        <select aria-label="Sort nodes" value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="h-8 rounded-lg border border-control bg-bg px-2 text-sm outline-none focus:border-accent">
+        <select aria-label="Sort nodes" value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="h-8 rounded-lg border border-control bg-bg px-2 text-sm transition-colors focus:border-accent">
           <option value="pods">Sort by pods</option>
           <option value="cpu">Sort by CPU</option>
           <option value="memory">Sort by memory</option>
@@ -78,18 +101,62 @@ export function PodDistribution() {
         </select>
       </div>
 
-      {data.isPending && cluster && <p className="text-sm text-muted">Reading nodes and pods</p>}
-      {data.error && <p className="text-sm text-danger">{data.error.message}</p>}
+      {!cluster ? (
+        clusters.isPending ? (
+          <SkeletonRows rows={6} />
+        ) : clusters.isError ? (
+          <ErrorState title="The clusters did not load" error={clusters.error} onRetry={() => clusters.refetch()} />
+        ) : (
+          <EmptyState
+            title="No cluster to show"
+            text={admin ? "Connect a cluster to see how its pods spread over its nodes" : "Ask an admin to add a cluster to one of your projects"}
+            action={
+              admin && (
+                <Link href="/settings#clusters" className="inline-flex h-9 items-center rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink hover:bg-accent-strong">
+                  Connect a Cluster
+                </Link>
+              )
+            }
+          />
+        )
+      ) : !d ? (
+        data.isError ? (
+          <ErrorState title="The nodes and pods did not load" error={data.error} onRetry={() => data.refetch()} />
+        ) : (
+          <div className="flex flex-col gap-6">
+            <div className="grid gap-4 sm:grid-cols-3">
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} className="h-24 w-full rounded-lg" />
+              ))}
+            </div>
+            <SkeletonRows rows={6} />
+          </div>
+        )
+      ) : null}
+      {d && data.isError && (
+        <p role="alert" className="text-sm text-danger">
+          Could not refresh: {data.error.message}
+        </p>
+      )}
 
       {d && (
         <>
           <div className="grid gap-4 sm:grid-cols-3">
             <Card title="Balance">
-              <span className="flex items-baseline gap-2">
-                <span className="text-3xl font-semibold tabular-nums">{d.score}</span>
-                <span className={d.score >= 80 ? "text-healthy" : d.score >= 50 ? "text-warning" : "text-danger"}>{d.verdict}</span>
-              </span>
-              <span className="text-xs text-subtle">How evenly pods spread over the nodes that take new pods</span>
+              {comparable < 2 ? (
+                <>
+                  <span className="text-base font-medium">{d.nodes.length === 1 ? "One node; balance applies from two" : comparable === 1 ? "One node takes new pods; balance applies from two" : "No node takes new pods"}</span>
+                  <span className="text-xs text-subtle">Balance compares how many pods each node runs</span>
+                </>
+              ) : (
+                <>
+                  <span className="flex items-baseline gap-2">
+                    <span className="text-3xl font-semibold tabular-nums">{d.score}</span>
+                    <span className={d.score >= 80 ? "text-healthy" : d.score >= 50 ? "text-warning" : "text-danger"}>{d.verdict}</span>
+                  </span>
+                  <span className="text-xs text-subtle">Out of 100: how evenly pods spread over the nodes that take new pods</span>
+                </>
+              )}
             </Card>
             <Card title="Average">
               <span className="text-3xl font-semibold tabular-nums">{d.average}</span>
@@ -97,7 +164,7 @@ export function PodDistribution() {
             </Card>
             <Card title="Issues">
               {d.issues.length === 0 ? (
-                <span className="text-sm text-muted">No cordoned or not-ready nodes, nothing pending</span>
+                <span className="text-sm text-muted">Every node is ready and takes pods, and every pod is scheduled</span>
               ) : (
                 <ul className="flex flex-col gap-1 text-sm text-warning">
                   {d.issues.map((i) => (
@@ -110,9 +177,17 @@ export function PodDistribution() {
 
           <section className="flex flex-col rounded-lg border border-border">
             <div className="flex items-center justify-between gap-4 px-4 py-3">
-              <h2 className="font-semibold">Pods per node</h2>
-              <span className="flex items-center gap-1.5 text-xs text-subtle">
-                <span className="h-3 w-px bg-fg" /> average
+              <h2 className="font-semibold">Pods per Node</h2>
+              <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-subtle">
+                {LEGEND.map(([tone, label]) => (
+                  <span key={tone} className="flex items-center gap-1.5">
+                    <span aria-hidden className={`h-2.5 w-2.5 ${DOT[tone]}`} />
+                    {label}
+                  </span>
+                ))}
+                <span className="flex items-center gap-1.5">
+                  <span aria-hidden className="h-3 w-px bg-fg" /> Average
+                </span>
               </span>
             </div>
             <ul className="flex flex-col border-t border-border">
@@ -132,27 +207,39 @@ export function PodDistribution() {
                   {open.has(n.name) && (
                     <div className="flex flex-wrap gap-1 px-4 pb-3 pl-11">
                       {n.pods.map((p) => (
-                        <span key={`${p.namespace}/${p.name}`} title={`${p.namespace}/${p.name} · ${p.phase}`} className={`h-3 w-3 rounded-[3px] ${DOT[p.tone]}`} />
+                        <Link
+                          key={`${p.namespace}/${p.name}`}
+                          href={`/manager?${new URLSearchParams({ cluster: cluster ?? "", namespace: p.namespace, name: p.name, in: p.namespace })}`}
+                          title={`${p.namespace}/${p.name} · ${podStatus(p)}`}
+                          aria-label={`${p.namespace}/${p.name}, ${podStatus(p)}`}
+                          className="flex h-4 w-4 items-center justify-center rounded-[3px] hover:bg-surface-2"
+                        >
+                          <span aria-hidden className={`h-3 w-3 ${DOT[p.tone]}`} />
+                        </Link>
                       ))}
                       {n.pods.length === 0 && <span className="text-sm text-muted">No pods</span>}
                     </div>
                   )}
                 </li>
               ))}
+              {nodes.length === 0 && <li className="px-4 py-6 text-sm text-muted">{q ? `No node or pod matches "${text.trim()}"` : "This cluster has no nodes"}</li>}
             </ul>
           </section>
 
           {d.pending.length > 0 && cluster && (
             <section className="flex flex-col gap-2 rounded-lg border border-border p-4">
-              <h2 className="font-semibold">Pending pods</h2>
-              <p className="text-sm text-muted">No node has taken these yet. Cluster Doctor explains why (resources, taints, affinity, volumes)</p>
+              <h2 className="font-semibold">Not Scheduled</h2>
+              <p className="text-sm text-muted">No node has taken these pods yet. Cluster Doctor explains why (resources, taints, affinity, volumes)</p>
               <ul className="flex flex-col">
                 {d.pending.map((p) => (
                   <li key={`${p.namespace}/${p.name}`} className="flex items-center gap-3 border-t border-border/70 py-2 text-sm first:border-t-0">
-                    <span className="h-2 w-2 rounded-full bg-warning" />
-                    <span className="min-w-0 flex-1 truncate font-mono text-[13px]">
+                    <span aria-hidden className="h-2 w-2 rounded-[2px] bg-warning" />
+                    <Link
+                      href={`/manager?${new URLSearchParams({ cluster, namespace: p.namespace, name: p.name, in: p.namespace })}`}
+                      className="min-w-0 flex-1 truncate font-mono text-[13px] hover:underline"
+                    >
                       {p.namespace}/{p.name}
-                    </span>
+                    </Link>
                     <Link
                       href={`/doctor?${new URLSearchParams({ cluster, namespace: p.namespace, focus: `Pod/${p.namespace}/${p.name}` })}`}
                       className="text-sm font-medium text-accent hover:underline"
@@ -172,7 +259,7 @@ export function PodDistribution() {
           </div>
 
           <section className="flex flex-col gap-2 rounded-lg border border-border p-4">
-            <h2 className="font-semibold">Scale-down candidates</h2>
+            <h2 className="font-semibold">Scale-Down Candidates</h2>
             {namespace ? (
               <p className="text-sm text-muted">Shown for all namespaces only, since every pod counts</p>
             ) : candidates.length === 0 ? (
@@ -258,7 +345,7 @@ function NodeCard({ node, metrics }: { node: NodeLoad; metrics: boolean }) {
             <span className="text-subtle">{node.roles.join(", ")}</span>
           </span>
           <span className="text-xs text-muted">
-            {node.running} running · {node.pending} pending · {node.failed} failed
+            {node.running} running · {node.pending} starting · {node.failed} failed
           </span>
         </div>
       </div>

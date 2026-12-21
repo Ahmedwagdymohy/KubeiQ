@@ -82,6 +82,71 @@ jobs:
           path: ${{ runner.temp }}/e2e-report.json
           if-no-files-found: ignore
 
+  smoke:
+    # The path a new user takes, in a real browser: sign in, Welcome, an investigation, an
+    # issue, the object behind it. Against a kind cluster with the broken examples.
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    env:
+      KUBEIQ_MASTER_KEY: ci-smoke-master-key
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.21"
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: kubeiq-smoke
+      - name: Broken workloads
+        run: |
+          kind get kubeconfig --name kubeiq-smoke > "$RUNNER_TEMP/kubeconfig"
+          kubectl apply -f examples/broken-workloads/00-namespace.yaml
+          kubectl apply -f examples/broken-workloads/crashloop-missing-env.yaml
+          # The root cause is in the log of a crashed container: wait for the first restart.
+          for i in $(seq 1 60); do
+            restarts=$(kubectl get pods -n kubeiq-demo -l app=payment \
+              -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}' 2>/dev/null || true)
+            [ "${restarts:-0}" -ge 1 ] && break
+            sleep 5
+          done
+      - name: Start the API
+        working-directory: backend
+        run: |
+          uv sync --frozen
+          nohup uv run uvicorn kubeiq.main:app --port 8000 > "$RUNNER_TEMP/api.log" 2>&1 &
+        env:
+          KUBEIQ_KUBECONFIG: ${{ runner.temp }}/kubeconfig
+          KUBEIQ_DATA_DIR: ${{ runner.temp }}
+          KUBEIQ_DATABASE_URL: sqlite+aiosqlite:///${{ runner.temp }}/kubeiq.db
+      - name: Start the app
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          # The dev server: the frontend job already proves the production build.
+          nohup pnpm dev > "$RUNNER_TEMP/app.log" 2>&1 &
+          pnpm exec playwright install --with-deps chromium
+          npx --yes wait-on -t 90000 http://localhost:3000/login http-get://localhost:8000/api/v1/auth/providers
+      - working-directory: frontend
+        run: pnpm exec playwright test e2e/smoke.spec.ts
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: smoke-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+            ${{ runner.temp }}/api.log
+            ${{ runner.temp }}/app.log
+          if-no-files-found: ignore
+
   dependencies:
     # Known vulnerabilities in what we ship. Fails the build so they are fixed, not found later.
     runs-on: ubuntu-latest

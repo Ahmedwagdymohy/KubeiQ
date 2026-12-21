@@ -299,7 +299,7 @@ export type GoogleSettingsInput = {
 };
 
 export type Usage = { used: number; max: number };
-export type Plan = { plan: string; users: Usage; projects: Usage; clusters: Usage };
+export type Plan = { plan: string; users: Usage; projects: Usage; clusters: Usage; waitlist_url: string };
 
 export type WorkloadPod = { name: string; status: string; ready: string; restarts: number };
 
@@ -688,6 +688,9 @@ export const api = {
     request<InvestigationSummary[]>(
       `/api/v1/investigations?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
     ),
+  /** The same list for one cluster (or all of them when `clusterId` is null). */
+  investigationHistory: (clusterId: string | null, limit = 20, before?: string) =>
+    request<InvestigationSummary[]>(`/api/v1/investigations?${query({ cluster_id: clusterId, limit, before })}`),
   chat: (investigationId: string, incidentId: string) =>
     request<ChatThread>(
       `/api/v1/investigations/${investigationId}/chat?${query({ incident_id: incidentId })}`,
@@ -764,6 +767,9 @@ export const api = {
     request<PodLogs>(
       `/api/v1/manager/logs?${query({ cluster_id: clusterId, namespace, pod, ...opts })}`,
     ),
+  /** Only the lines after `since`, the timestamp of the last line already shown. */
+  logsSince: (clusterId: string, namespace: string, pod: string, opts: { container?: string; tail: number; since: string }) =>
+    request<PodLogs>(`/api/v1/manager/logs?${query({ cluster_id: clusterId, namespace, pod, ...opts })}`),
   applyYaml: (body: {
     cluster_id: string;
     yaml: string;

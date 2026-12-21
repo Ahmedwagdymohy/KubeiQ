@@ -1,16 +1,16 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 
-import { timeAgo } from "@/components/doctor/history-list";
-import { secondaryButton, Section } from "@/components/settings/fields";
+import { QueryState, secondaryButton, Section } from "@/components/settings/fields";
+import { useToast } from "@/components/toast";
 import { api } from "@/lib/api";
 import { GITHUB_URL } from "@/lib/products";
+import { exactTime, timeAgo } from "@/lib/time";
 
 export function AboutSection() {
   const about = useQuery({ queryKey: ["settings", "about"], queryFn: api.about });
-  const [copied, setCopied] = useState(false);
+  const toast = useToast();
   const a = about.data;
   const rows: [string, string][] = a
     ? [
@@ -18,7 +18,7 @@ export function AboutSection() {
         ...(a.build ? ([["Build", a.build]] as [string, string][]) : []),
         ["Database", a.database],
         ["Secrets", a.secrets],
-        ["Running since", a.started_at ? `${new Date(a.started_at).toLocaleString()} (${timeAgo(a.started_at).replace(" ago", "")})` : "Unknown"],
+        ["Running since", a.started_at ? `${exactTime(a.started_at)} (${timeAgo(a.started_at)})` : "Unknown"],
         ["Clusters", `${a.clusters} connected`],
         ["Users", String(a.users)],
         ["Server kubeconfig", a.local_kubeconfig.error ? a.local_kubeconfig.error : `${a.local_kubeconfig.contexts} contexts`],
@@ -39,6 +39,7 @@ export function AboutSection() {
   return (
     <Section id="about" title="About" description="This KubeiQ installation">
       <div className="flex flex-col gap-5">
+        <QueryState query={about} rows={6} title="The installation details did not load" />
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-10 gap-y-2 text-sm">
           {rows.map(([k, v]) => (
             <div key={k} className="contents">
@@ -67,14 +68,11 @@ export function AboutSection() {
             onClick={() =>
               navigator.clipboard
                 ?.writeText(diagnostics)
-                .then(() => {
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
-                })
-                .catch(() => undefined)
+                .then(() => toast("Diagnostics copied"))
+                .catch(() => toast.error("Could not copy. Your browser blocked the clipboard"))
             }
           >
-            {copied ? "Copied" : "Copy diagnostics"}
+            Copy Diagnostics
           </button>
           <span className="text-[13px] text-subtle">For support. Versions and counts only, no secrets</span>
         </div>

@@ -89,7 +89,7 @@ export function UserMenu({ onNavigate, compact = false }: { onNavigate?: () => v
       </button>
       )}
       {open && (
-        <div className={`absolute bottom-full z-30 mb-1 ${compact ? "left-0 w-48" : "inset-x-0"} flex flex-col rounded-lg border border-border bg-bg p-1 text-sm shadow-lg shadow-black/10`}>
+        <div className={`absolute bottom-full z-30 mb-1 ${compact ? "left-0 w-48" : "inset-x-0"} flex flex-col rounded-lg border border-border bg-bg p-1 text-sm shadow-overlay`}>
           <Link
             href="/settings#account"
             onClick={(event) => {

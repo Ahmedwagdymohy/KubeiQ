@@ -17,6 +17,7 @@ import {
 import { KindIcon } from "@/components/manager/kind-icons";
 import { INVESTIGABLE } from "@/components/manager/kinds";
 import { openAssistant } from "@/components/assistant/assistant-panel";
+import { Dialog } from "@/components/dialog";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { toggleTheme } from "@/components/theme-toggle";
 import { useMe } from "@/hooks/use-me";
@@ -228,6 +229,8 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
   }, [q, base, objects.data, current]);
 
   const active = Math.min(index, Math.max(0, commands.length - 1));
+  // A failed search is not "nothing matches": say so, and keep the pages that did match.
+  const searchFailed = q.length >= 2 && objects.isError && !objects.isFetching;
 
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
@@ -246,8 +249,7 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
   };
 
   const onKey = (event: React.KeyboardEvent) => {
-    if (event.key === "Escape") onClose();
-    else if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown") {
       event.preventDefault();
       setIndex((active + 1) % Math.max(1, commands.length));
     } else if (event.key === "ArrowUp") {
@@ -260,93 +262,100 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex justify-center bg-black/30 px-3 pt-[12vh]" onMouseDown={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Command palette"
-        onMouseDown={(e) => e.stopPropagation()}
-        className="flex h-fit max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-xl border border-border bg-bg shadow-2xl shadow-black/20"
-      >
-        <div className="flex items-center gap-3 border-b border-border px-4">
-          <SearchIcon className="shrink-0 text-subtle" />
-          <input
-            autoFocus
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setIndex(0);
-            }}
-            onKeyDown={onKey}
-            placeholder={current ? `Search pages, settings and objects in ${current.name}` : "Search pages and settings"}
-            aria-label="Search"
-            role="combobox"
-            aria-expanded="true"
-            aria-controls="palette-list"
-            aria-activedescendant={commands[active] ? `palette-${active}` : undefined}
-            className="h-12 min-w-0 flex-1 bg-transparent text-[15px] text-fg outline-none placeholder:text-subtle"
-          />
-          {objects.isFetching && <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />}
-        </div>
-        <ul id="palette-list" ref={listRef} role="listbox" className="min-h-0 flex-1 overflow-y-auto p-1.5">
-          {commands.length === 0 && (
-            <li className="px-3 py-6 text-center text-sm text-muted">
-              {q.length >= 2 && objects.isFetching ? "Searching" : "Nothing matches"}
-            </li>
-          )}
-          {commands.map((c, i) => {
-            const header = i === 0 || commands[i - 1].group !== c.group ? c.group : null;
-            return (
-              <li key={c.id} role="presentation">
-                {header && <p className="px-2.5 pb-1 pt-2.5 text-xs font-medium text-subtle">{header}</p>}
-                <div
-                  id={`palette-${i}`}
-                  data-index={i}
-                  role="option"
-                  aria-selected={i === active}
-                  onMouseMove={() => setIndex(i)}
-                  onClick={() => choose(c)}
-                  className={`flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-sm ${
-                    i === active ? "bg-surface-2" : ""
-                  }`}
-                >
-                  <span className="shrink-0 text-subtle">{c.icon}</span>
-                  <span className="min-w-0 flex-1 truncate">
-                    <span className={c.group === "Objects" ? "font-mono text-[13px]" : ""}>{c.label}</span>
-                    {c.sub && <span className="ml-2 text-xs text-subtle">{c.sub}</span>}
-                  </span>
-                  {c.investigate && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        choose(c, true);
-                      }}
-                      className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-accent hover:bg-bg"
-                    >
-                      Investigate
-                    </button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border px-4 py-2 text-xs text-subtle">
-          <span>
-            <kbd className="font-sans">↑↓</kbd> to move
-          </span>
-          <span>
-            <kbd className="font-sans">Enter</kbd> to open
-          </span>
-          <span>
-            <kbd className="font-sans">Shift Enter</kbd> to investigate
-          </span>
-          <span>
-            <kbd className="font-sans">Esc</kbd> to close
-          </span>
-        </div>
+    <Dialog
+      label="Command palette"
+      placement="top"
+      onClose={onClose}
+      initialFocus="input"
+      className="flex h-fit max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-xl border border-border bg-bg shadow-overlay"
+    >
+      <div className="flex items-center gap-3 border-b border-border px-4">
+        <SearchIcon className="shrink-0 text-subtle" />
+        <input
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setIndex(0);
+          }}
+          onKeyDown={onKey}
+          placeholder={current ? `Search pages, settings and objects in ${current.name}` : "Search pages and settings"}
+          aria-label="Search"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="palette-list"
+          aria-activedescendant={commands[active] ? `palette-${active}` : undefined}
+          className="h-12 min-w-0 flex-1 bg-transparent text-[15px] text-fg placeholder:text-subtle"
+        />
+        {objects.isFetching && <span role="status" aria-label="Searching" className="h-2 w-2 animate-pulse rounded-full bg-accent" />}
       </div>
-    </div>
+      {searchFailed && (
+        <p role="alert" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-3 py-3 text-center text-sm text-danger">
+          <span>
+            The search in {current?.name ?? "this cluster"} did not work{commands.length ? ", so objects are missing below" : ""}
+          </span>
+          <button type="button" onClick={() => objects.refetch()} className="font-medium underline underline-offset-2">
+            Try Again
+          </button>
+        </p>
+      )}
+      <ul id="palette-list" ref={listRef} role="listbox" className="min-h-0 flex-1 overflow-y-auto p-1.5">
+        {commands.length === 0 && !searchFailed && (
+          <li className="px-3 py-6 text-center text-sm text-muted">
+            {q.length >= 2 && (objects.isFetching || debounced.toLowerCase() !== q) ? "Searching" : "Nothing matches"}
+          </li>
+        )}
+        {commands.map((c, i) => {
+          const header = i === 0 || commands[i - 1].group !== c.group ? c.group : null;
+          return (
+            <li key={c.id} role="presentation">
+              {header && <p className="px-2.5 pb-1 pt-2.5 text-xs font-medium text-subtle">{header}</p>}
+              <div
+                id={`palette-${i}`}
+                data-index={i}
+                role="option"
+                aria-selected={i === active}
+                onMouseMove={() => setIndex(i)}
+                onClick={() => choose(c)}
+                className={`flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-sm ${
+                  i === active ? "bg-surface-2" : ""
+                }`}
+              >
+                <span className="shrink-0 text-subtle">{c.icon}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  <span className={c.group === "Objects" ? "font-mono text-[13px]" : ""}>{c.label}</span>
+                  {c.sub && <span className="ml-2 text-xs text-subtle">{c.sub}</span>}
+                </span>
+                {c.investigate && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      choose(c, true);
+                    }}
+                    className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-accent hover:bg-bg"
+                  >
+                    Investigate
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border px-4 py-2 text-xs text-subtle">
+        <span>
+          <kbd className="font-sans">↑↓</kbd> to move
+        </span>
+        <span>
+          <kbd className="font-sans">Enter</kbd> to open
+        </span>
+        <span>
+          <kbd className="font-sans">Shift Enter</kbd> to investigate
+        </span>
+        <span>
+          <kbd className="font-sans">Esc</kbd> to close
+        </span>
+      </div>
+    </Dialog>
   );
 }

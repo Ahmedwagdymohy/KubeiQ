@@ -5,6 +5,28 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 ## Unreleased
 
 ### Added
+
+- **One health verdict everywhere.** The status bar, Overview, the Cluster Map and alerts count
+  failing and degraded workloads the same way, from the detectors Cluster Doctor uses. The
+  status bar shows the connection and the workload health as two separate facts; a reachable
+  cluster is "Connected", not "Healthy".
+- Overview's Needs Attention shows why each workload is failing and what is actually broken
+  (for example the Service in front of a Deployment), and reads one small health call per
+  cluster instead of the whole Cluster Map.
+- Cluster Doctor: the scan header shows the cluster, namespace and time with Re-run; affected
+  resources link to Cluster Manager and the Map; history has paging and a cluster filter;
+  suggested namespaces to investigate; Stop for Ask KubeiQ answers.
+- Cluster Map keeps your zoom and position while it refreshes, puts selection, search and
+  Problems Only in the address, and links each object to Cluster Manager and its logs.
+- Cluster Manager: keyboard-reachable rows, a resizable details panel, the open tab in the
+  address, YAML drafts that survive a tab switch, logs that append instead of reloading, and a
+  terminal that keeps its shell when the font size changes.
+- Timeline groups repeated events per workload with an activity strip; Pod Distribution tells
+  "not scheduled" from "starting" and links each pod.
+- Shared dialogs, confirmations, toasts, loading/empty/error states and a visible focus ring
+  on every screen; friendly error and not-found pages.
+- The assistant keeps its conversation and a running answer when the panel is closed.
+- A browser smoke test (Playwright) for the first-run path, run in CI.
 - **A calmer sidebar.** Products, Insights and System. Pin up to five items to the top (any resource
   kind too, from Cluster Manager's kind list), or collapse the sidebar to an icon rail; both follow
   you to any browser.

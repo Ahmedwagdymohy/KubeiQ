@@ -36,6 +36,9 @@ from kubeiq.settings.service import changes_enabled
 
 router = APIRouter(prefix="/manager", tags=["manager"])
 
+# A log line's timestamp as Kubernetes writes it: RFC 3339, up to nanoseconds.
+SINCE = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)$"
+
 Registry = Annotated[ClusterRegistry, Depends(get_registry)]
 ClusterId = Annotated[str, Query(min_length=1)]
 T = TypeVar("T")
@@ -194,10 +197,12 @@ async def logs(
     container: str | None = None,
     tail: Annotated[int, Query(ge=1, le=resources.MAX_LOG_LINES)] = 500,
     previous: bool = False,
+    since: Annotated[str | None, Query(pattern=SINCE)] = None,
 ) -> PodLogs:
+    """`since`: the timestamp of the last line already shown; only newer lines come back."""
     check(user, "read", cluster_id, namespace)
     api = _client(registry, cluster_id)
-    return await _call(resources.pod_logs, api, namespace, pod, container, tail, previous)
+    return await _call(resources.pod_logs, api, namespace, pod, container, tail, previous, since)
 
 
 @router.get("/pods", response_model=list[WorkloadPod])

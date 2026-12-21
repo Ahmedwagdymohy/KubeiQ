@@ -6,6 +6,7 @@ import { useEffect, type ReactNode } from "react";
 
 import { Logo } from "@/components/logo";
 import { primaryButton, secondaryButton } from "@/components/settings/fields";
+import { ErrorState } from "@/components/states";
 import { Spinner } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { api, ApiError, UNAUTHORIZED_EVENT } from "@/lib/api";
@@ -47,7 +48,25 @@ export function AuthGate({ children }: { children: ReactNode }) {
     <>
       {!ready && (
         <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted">
-          {me.error && !signedOut ? me.error.message : <Spinner />}
+          {me.error && !signedOut ? (
+            // Not a sign-in problem: the server did not answer or failed. Plain words and a way back.
+            <div className="flex flex-col items-center gap-2">
+              <Logo />
+              <ErrorState
+                title="KubeiQ Is Not Responding"
+                error={
+                  me.isFetching
+                    ? "Trying again"
+                    : "The app could not reach its server. Check that KubeiQ is running and that you are connected, then try again"
+                }
+                onRetry={me.isFetching ? undefined : () => me.refetch()}
+              />
+            </div>
+          ) : (
+            <span role="status" aria-label="Signing you in">
+              <Spinner />
+            </span>
+          )}
         </div>
       )}
       <div className={ready ? "contents" : "hidden"}>{children}</div>

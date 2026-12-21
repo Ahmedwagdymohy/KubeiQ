@@ -2,11 +2,13 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { UserMenu } from "@/components/auth/user-menu";
 import { ActivityIcon, DocsIcon, OverviewIcon, PinIcon, SettingsIcon, SidebarIcon } from "@/components/icons";
 import { KindIcon } from "@/components/manager/kind-icons";
+import { useToast } from "@/components/toast";
+import { goToHash, useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
 import { findResource, MAX_PINS } from "@/lib/navigation";
@@ -62,16 +64,16 @@ export function Sidebar({
   const me = useMe();
   const admin = me.data?.role === "admin";
   const [pins, setPins] = usePreference<string[]>("pinned", []);
-  const [notice, setNotice] = useState<string | null>(null);
+  const toast = useToast();
+  const hash = useHash();
   const current = pathname === "/manager" ? findResource(kind) : null;
-
+  // Activity is a Settings area with its own row: only one of the two is the current page.
+  const onActivity = pathname === "/settings" && hash === "#activity";
 
   const togglePin = (href: string) => {
     if (pins.includes(href)) setPins(pins.filter((p) => p !== href));
-    else if (pins.length >= MAX_PINS) {
-      setNotice(`Pin up to ${MAX_PINS} items. Unpin one first`);
-      setTimeout(() => setNotice(null), 3000);
-    } else setPins([...pins, href]);
+    else if (pins.length >= MAX_PINS) toast.error(`Pin up to ${MAX_PINS} items. Unpin one first`);
+    else setPins([...pins, href]);
   };
   const pinned = pins.map(entryFor).filter((e): e is Entry => e !== null);
   const pinActive = (href: string) => {
@@ -178,21 +180,18 @@ export function Sidebar({
           ))}
         </Group>
       </div>
-      {notice && (
-        <p role="status" className="mx-3 mt-2 rounded-lg bg-bg px-3 py-2 text-xs text-muted shadow-sm">
-          {notice}
-        </p>
-      )}
       <div className="flex flex-col gap-0.5 px-3 pt-4">
         <NavRow
           entry={{ href: "/settings", label: "Settings", icon: <SettingsIcon width={16} height={16} /> }}
-          active={isActive(pathname, "/settings")}
+          active={isActive(pathname, "/settings") && !(admin && onActivity)}
           onNavigate={onNavigate}
         />
         {admin && (
           <NavRow
             entry={{ href: "/settings#activity", label: "Activity", icon: <ActivityIcon width={16} height={16} /> }}
-            active={false}
+            active={onActivity}
+            // Already in Settings: the area lives in the hash, which a same-page link does not announce.
+            onClick={pathname === "/settings" ? () => goToHash("activity") : undefined}
             onNavigate={onNavigate}
           />
         )}
@@ -227,19 +226,28 @@ function NavRow({
   active,
   pinned = false,
   onPin,
+  onClick,
   onNavigate,
 }: {
   entry: Entry;
   active: boolean;
   pinned?: boolean;
   onPin?: () => void;
+  /** Replaces the link's own navigation (same-page hash links). */
+  onClick?: () => void;
   onNavigate?: () => void;
 }) {
   return (
     <div className="group relative">
       <Link
         href={entry.href}
-        onClick={onNavigate}
+        onClick={(event) => {
+          if (onClick) {
+            event.preventDefault();
+            onClick();
+          }
+          onNavigate?.();
+        }}
         aria-current={active ? "page" : undefined}
         className={`flex h-9 items-center gap-2.5 rounded-lg pl-2.5 pr-8 text-sm transition-colors lg:h-8 ${active ? "bg-frame-hover font-semibold text-fg" : "font-medium text-muted hover:bg-frame-hover hover:text-fg"}`}
       >
@@ -252,8 +260,9 @@ function NavRow({
           onClick={onPin}
           aria-label={pinned ? `Unpin ${entry.label}` : `Pin ${entry.label}`}
           title={pinned ? "Unpin" : "Pin to the top"}
-          className={`absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md transition-opacity hover:bg-bg focus-visible:opacity-100 ${
-            pinned ? "text-accent opacity-0 group-hover:opacity-100" : "text-subtle opacity-0 group-hover:opacity-100"
+          // Shown on hover, on keyboard focus anywhere in the row, and always where there is no hover (touch).
+          className={`absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md opacity-0 transition-opacity hover:bg-bg focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${
+            pinned ? "text-accent" : "text-subtle"
           }`}
         >
           <PinIcon width={13} height={13} />

@@ -15,7 +15,8 @@
  *
  * Modified by the KubeiQ Authors: adapted from Headlamp's resourceMap/nodes/KubeObjectNode.tsx
  * and GroupNode.tsx. Rewritten with Tailwind and KubeiQ tokens; status comes from KubeiQ's
- * detectors; no hover glance or activity drawer.
+ * detectors; no hover glance or activity drawer. The badge uses the accent-ink token and nodes
+ * show the app's focus ring.
  */
 "use client";
 
@@ -40,7 +41,7 @@ function Badge({ status, count }: { status: MapStatus; count?: number }) {
   if (status === "healthy") return null;
   return (
     <span
-      className={`absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-bg px-1 text-[11px] font-bold leading-none text-white ${
+      className={`absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-bg px-1 text-[11px] font-bold leading-none text-accent-ink ${
         status === "error" ? "bg-danger" : "bg-warning"
       }`}
     >
@@ -86,8 +87,13 @@ export const KubeNode = memo(function KubeNode({ id, data }: NodeProps<Node<Flow
       role="button"
       tabIndex={0}
       onClick={() => select(id)}
-      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && select(id)}
-      className="group relative h-full w-full cursor-pointer outline-none"
+      aria-pressed={selected}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        select(id);
+      }}
+      className="group relative h-full w-full cursor-pointer rounded-[10px]"
     >
       {/* Stacked cards behind a collapsed group, as in Headlamp. */}
       {size > 2 && <span className="absolute inset-0 translate-x-[9px] translate-y-[9px] rounded-[10px] border border-border bg-bg" />}

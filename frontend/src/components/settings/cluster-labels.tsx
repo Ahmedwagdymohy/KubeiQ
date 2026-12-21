@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { CloseIcon } from "@/components/icons";
+import { control } from "@/components/settings/fields";
 import type { ClusterLabel, LabelColor } from "@/lib/api";
 
 export const COLORS: LabelColor[] = ["red", "amber", "blue", "green", "violet", "cyan", "pink", "slate"];
@@ -115,7 +116,7 @@ export function LabelEditor({ value, onChange }: { value: ClusterLabel[]; onChan
           placeholder="Custom label"
           maxLength={24}
           aria-label="Custom label"
-          className="h-8 w-40 rounded-lg border border-control bg-bg px-2.5 text-sm outline-none focus:border-accent"
+          className={`${control} w-40`}
         />
         <div role="radiogroup" aria-label="Colour" className="flex items-center gap-1">
           {COLORS.map((c) => (

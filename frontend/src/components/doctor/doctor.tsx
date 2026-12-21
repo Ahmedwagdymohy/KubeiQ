@@ -11,15 +11,20 @@ import {
   type CSSProperties,
 } from "react";
 
-import { ClusterPanel } from "@/components/doctor/cluster-panel";
+import { NoCluster, ScanPanel, SuggestedScopes } from "@/components/doctor/cluster-panel";
 import { HistoryList } from "@/components/doctor/history-list";
 import { AskKubeiQ } from "@/components/doctor/incident-chat";
 import { IncidentList, initialIncident } from "@/components/doctor/incident-list";
 import { ProgressTimeline } from "@/components/doctor/progress-timeline";
-import { Dot } from "@/components/ui";
-import { useInvestigation } from "@/hooks/use-investigation";
+import { RefreshIcon } from "@/components/icons";
+import { secondaryButton } from "@/components/settings/fields";
+import { ErrorState, Skeleton, SkeletonRows } from "@/components/states";
+import { Dot, TimeAgo } from "@/components/ui";
+import { useClusterName } from "@/hooks/use-cluster-name";
+import { useInvestigation, type ScanScope } from "@/hooks/use-investigation";
 import {
   api,
+  type Cluster,
   type Investigation,
   type InvestigationStatus,
   type ProgressEvent,
@@ -99,7 +104,31 @@ export function Doctor() {
   const { width, startDrag } = useSidebarWidth();
   const linkedId = params.get("id");
   const openedLink = useRef(false);
+  const results = useRef<HTMLDivElement>(null);
   const scoped = useClusterScope();
+
+  // On a phone the results sit below the controls: bring them into view when they change.
+  const showResults = useCallback(() => {
+    requestAnimationFrame(() => {
+      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      results.current?.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
+    });
+  }, []);
+
+  // The controls follow the scan on screen: its cluster and its namespace are the ones selected.
+  const known = clusters.data;
+  const follow = useCallback((opened: Investigation | null) => {
+    if (!opened) return;
+    setNamespace(opened.namespace ?? "");
+    setChosen(opened.cluster_id);
+  }, []);
+
+  // The top bar follows too, as long as that cluster is still connected.
+  const shownCluster = investigation.investigation?.cluster_id ?? null;
+  const shownExists = Boolean(shownCluster && known?.some((c) => c.id === shownCluster));
+  useEffect(() => {
+    if (shownCluster && shownExists) setClusterScope(shownCluster, false);
+  }, [shownCluster, shownExists]);
 
   // A ?cluster= link puts that cluster in scope for the other products too.
   useEffect(() => {
@@ -112,16 +141,17 @@ export function Doctor() {
     if (cluster && !linkedId && !openedLink.current) {
       openedLink.current = true;
       investigation.start(cluster, params.get("namespace") || null);
+      showResults();
     }
-  }, [params, linkedId, investigation]);
+  }, [params, linkedId, investigation, showResults]);
 
   // Open an investigation from a shared link (?id=...) once on load.
   useEffect(() => {
     if (linkedId && !openedLink.current) {
       openedLink.current = true;
-      investigation.open(linkedId);
+      void investigation.open(linkedId).then(follow);
     }
-  }, [linkedId, investigation]);
+  }, [linkedId, investigation, follow]);
 
   // Keep the URL in sync so the current investigation can be shared.
   useEffect(() => {
@@ -131,32 +161,64 @@ export function Doctor() {
     }
   }, [investigation.id, linkedId, router, focus]);
 
-  const selected = chosen ?? resolveCluster(clusters.data, scoped);
+  // The cluster in scope comes from the top bar; a link or an opened scan can name another one.
+  const selected =
+    chosen && (!known || known.some((c) => c.id === chosen)) ? chosen : resolveCluster(known, scoped);
+  const cluster = known?.find((c) => c.id === selected) ?? null;
 
   useClusterPicked((id) => {
     setChosen(id);
     setNamespace("");
   });
 
+  const scan = (clusterId: string, ns: string | null) => {
+    setNamespace(ns ?? "");
+    void investigation.start(clusterId, ns);
+    showResults();
+  };
+  const openPast = (id: string) =>
+    void investigation.open(id).then((opened) => {
+      follow(opened);
+      if (opened) showResults();
+    });
+  const retry = () =>
+    void (investigation.id ? investigation.open(investigation.id) : investigation.retry()).then(follow);
+
   const waitingForLink = linkedId && !investigation.status && !investigation.error;
+  const welcome = (
+    <Welcome
+      loading={clusters.isPending}
+      cluster={cluster}
+      running={investigation.running}
+      onScan={(ns) => cluster && scan(cluster.id, ns || null)}
+    />
+  );
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <div
         style={{ "--sidebar": `${width}px` } as CSSProperties}
-        className="grid w-full flex-1 grid-cols-[minmax(0,1fr)] gap-px bg-border lg:grid-cols-[var(--sidebar)_minmax(0,1fr)]"
+        className="grid w-full flex-1 grid-cols-[minmax(0,1fr)] gap-px bg-border max-lg:grid-rows-[auto_auto_1fr] lg:grid-cols-[var(--sidebar)_minmax(0,1fr)]"
       >
-        <div className="relative flex min-w-0 flex-col gap-px">
-          <ClusterPanel
-            selected={selected}
-            namespace={namespace}
-            running={investigation.running}
-            onSelect={(id) => setClusterScope(id)}
-            onNamespace={setNamespace}
-            onInvestigate={(ns) => selected && investigation.start(selected, ns || null)}
-          />
-          <div className="flex-1 bg-bg">
-            <HistoryList activeId={investigation.id} onOpen={investigation.open} />
+        {/* Below lg this wrapper dissolves, so the results sit right under Investigate and above History. */}
+        <div className="relative flex min-w-0 flex-col gap-px max-lg:contents">
+          <div className="order-1 min-w-0">
+            <ScanPanel
+              clusters={clusters}
+              cluster={cluster}
+              namespace={namespace}
+              running={investigation.running}
+              onNamespace={setNamespace}
+              onInvestigate={(ns) => cluster && scan(cluster.id, ns || null)}
+            />
+          </div>
+          <div className="order-3 min-w-0 flex-1 bg-bg">
+            <HistoryList
+              activeId={investigation.id}
+              loadingId={investigation.loadingId}
+              cluster={cluster?.id ?? null}
+              onOpen={openPast}
+            />
           </div>
           <div
             role="separator"
@@ -168,26 +230,53 @@ export function Doctor() {
         </div>
 
         <div
-          className={`flex min-w-0 flex-col gap-px transition-opacity ${
+          ref={results}
+          aria-busy={investigation.loading || investigation.running}
+          className={`order-2 flex min-w-0 scroll-mt-4 flex-col gap-px transition-opacity ${
             investigation.loading ? "opacity-60" : ""
           }`}
         >
-          {investigation.error && (
-            <div className="bg-bg p-6 text-sm text-danger sm:p-8">{investigation.error}</div>
-          )}
           {waitingForLink ? (
-            <div className="flex-1 bg-bg" />
-          ) : !investigation.status && !investigation.error ? (
-            <EmptyState />
+            <ResultSkeleton />
+          ) : investigation.error ? (
+            <>
+              <ErrorState
+                className="bg-bg"
+                title={
+                  investigation.notFound
+                    ? "Investigation Not Found"
+                    : investigation.id
+                      ? "The result did not load"
+                      : investigation.scope
+                        ? "The scan did not start"
+                        : "This investigation did not load"
+                }
+                error={
+                  investigation.notFound
+                    ? "It may have been removed, or it is on a cluster you cannot see. Start a new scan or open one from the list"
+                    : investigation.error
+                }
+                onRetry={investigation.notFound ? undefined : retry}
+              />
+              {investigation.status ? <div className="flex-1 bg-bg" /> : welcome}
+            </>
+          ) : !investigation.status ? (
+            welcome
           ) : (
             <>
-              {investigation.status && (
-                <Steps
-                  key={investigation.id ?? "new"}
-                  events={investigation.events}
-                  status={investigation.status}
+              {investigation.scope && (
+                <ScanHeader
+                  scope={investigation.scope}
+                  ranAt={investigation.running ? null : (investigation.investigation?.created_at ?? null)}
+                  running={investigation.running}
+                  onRerun={() => investigation.scope && scan(investigation.scope.clusterId, investigation.scope.namespace)}
                 />
               )}
+              <Steps
+                key={investigation.id ?? "new"}
+                events={investigation.events}
+                status={investigation.status}
+              />
               {investigation.investigation && (
                 <Results investigation={investigation.investigation} focus={focus} />
               )}
@@ -196,6 +285,62 @@ export function Doctor() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** What is on screen: which cluster and namespace were scanned, when, and a way to scan again. */
+function ScanHeader({
+  scope,
+  ranAt,
+  running,
+  onRerun,
+}: {
+  scope: ScanScope;
+  ranAt: string | null;
+  running: boolean;
+  onRerun: () => void;
+}) {
+  const nameOf = useClusterName();
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 bg-bg px-6 py-4 sm:px-8">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <h2 className="truncate text-base font-semibold">{nameOf(scope.clusterId)}</h2>
+        <p className="text-sm text-muted">
+          {scope.namespace ? (
+            <>
+              Namespace <span className="font-mono text-[13px] text-fg">{scope.namespace}</span>
+            </>
+          ) : (
+            "All namespaces"
+          )}
+          <span className="text-subtle"> · </span>
+          {ranAt ? <TimeAgo value={ranAt} /> : running ? "Running now" : "Not finished"}
+        </p>
+      </div>
+      <button type="button" onClick={onRerun} disabled={running} className={secondaryButton}>
+        <RefreshIcon width={15} height={15} />
+        Re-run
+      </button>
+    </div>
+  );
+}
+
+/** Stands in for a shared investigation while it loads. */
+function ResultSkeleton() {
+  return (
+    <div role="status" aria-label="Loading investigation" className="flex flex-1 flex-col gap-px">
+      <div className="flex flex-col gap-2 bg-bg px-6 py-5 sm:px-8">
+        <Skeleton className="h-5 w-44" />
+        <Skeleton className="h-4 w-64 max-w-full" />
+      </div>
+      {[0, 1, 2].map((row) => (
+        <div key={row} className="flex flex-col gap-2.5 bg-bg px-6 py-5 sm:px-8">
+          <Skeleton className="h-4 w-48 max-w-full" />
+          <Skeleton className="h-4 w-10/12" />
+        </div>
+      ))}
+      <div className="flex-1 bg-bg" />
     </div>
   );
 }
@@ -214,7 +359,7 @@ function Steps({ events, status }: { events: ProgressEvent[]; status: Investigat
             onClick={() => setExpanded(false)}
             className="mt-4 text-sm text-subtle transition-colors hover:text-accent"
           >
-            Hide steps
+            Hide Steps
           </button>
         )}
       </div>
@@ -223,7 +368,7 @@ function Steps({ events, status }: { events: ProgressEvent[]; status: Investigat
   return (
     <div className="flex items-center justify-between gap-4 bg-bg px-6 py-4 sm:px-8">
       <span className="flex items-center gap-2 text-sm text-muted">
-        <Dot tone={status === "failed" ? "critical" : "healthy"} />
+        <Dot tone={status === "failed" ? "critical" : "healthy"} label={status === "failed" ? "Failed" : "Finished"} />
         {status === "failed" ? "Investigation failed" : "Investigation finished"}
       </span>
       <button
@@ -231,22 +376,41 @@ function Steps({ events, status }: { events: ProgressEvent[]; status: Investigat
         onClick={() => setExpanded(true)}
         className="text-sm text-subtle transition-colors hover:text-accent"
       >
-        Show steps
+        Show Steps
       </button>
     </div>
   );
 }
 
-function EmptyState() {
+/** Nothing open yet: what Cluster Doctor does, and where a scan is worth starting right now. */
+function Welcome({
+  loading,
+  cluster,
+  running,
+  onScan,
+}: {
+  loading: boolean;
+  cluster: Cluster | null;
+  running: boolean;
+  onScan: (namespace: string) => void;
+}) {
+  if (!loading && !cluster) return <NoCluster className="flex-1 bg-bg" />;
   return (
-    <div className="flex flex-1 flex-col items-start justify-center bg-bg px-6 py-24 sm:px-12">
-      <h2 className="text-xl font-semibold tracking-tight">No Investigation Open</h2>
-      <p className="mt-2 max-w-lg text-muted">
-        Pick a cluster and a namespace, then investigate. KubeiQ checks pods, workloads, services,
-        nodes and warning events, and returns each problem as one root cause with the exact
-        commands to fix it
-      </p>
-      <p className="mt-6 text-sm text-subtle">Or open an earlier investigation from the list</p>
+    <div className="flex flex-1 flex-col items-start justify-center gap-8 bg-bg px-6 py-16 sm:px-12">
+      <div className="flex flex-col gap-2">
+        <h2 className="text-xl font-semibold tracking-tight">No Investigation Open</h2>
+        <p className="max-w-lg text-muted">
+          Pick a namespace and investigate. KubeiQ checks pods, workloads, services, nodes and
+          warning events, and returns each problem as one root cause with the exact commands to
+          fix it
+        </p>
+      </div>
+      {cluster ? (
+        <SuggestedScopes cluster={cluster} running={running} onScan={onScan} />
+      ) : (
+        <SkeletonRows rows={3} className="w-full max-w-lg" />
+      )}
+      <p className="text-sm text-subtle">Or open an earlier investigation from the list</p>
     </div>
   );
 }
@@ -331,6 +495,7 @@ function Issues({
     <>
       <IncidentList
         diagnoses={report.diagnoses}
+        clusterId={report.cluster_id}
         focus={focus}
         onOpen={setAsking}
         onAsk={(incidentId) => {
@@ -341,6 +506,7 @@ function Issues({
       {asking && (
         <AskKubeiQ
           investigationId={investigationId}
+          clusterId={report.cluster_id}
           diagnoses={report.diagnoses}
           incidentId={asking}
           onPick={setAsking}

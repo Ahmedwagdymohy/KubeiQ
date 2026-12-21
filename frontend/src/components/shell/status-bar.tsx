@@ -6,20 +6,32 @@ import { useEffect, useRef, useState } from "react";
 
 import { CheckIcon, ChevronDownIcon, PlusIcon } from "@/components/icons";
 import { LabelList } from "@/components/settings/cluster-labels";
+import { clusterHint, useIsMac } from "@/components/shell/shortcuts";
+import { Skeleton } from "@/components/states";
+import { useClusterHealth } from "@/hooks/use-cluster-health";
 import { useMe } from "@/hooks/use-me";
 import { useWorkspace } from "@/hooks/use-workspace";
-import { api, type Cluster, type ClusterHealthState, type Gauge } from "@/lib/api";
-import { byTone, clusterTone, TONE_DOT } from "@/lib/clusters";
+import { api, type Cluster, type ClusterSummary, type Gauge } from "@/lib/api";
+import { byTone, clusterTone, TONE_DOT, type Tone } from "@/lib/clusters";
 import { resolveCluster, setClusterScope, useClusterScope } from "@/lib/scope";
 import { bytes, cores, DEFAULT_THRESHOLDS, percent, USAGE_BAR, usageTone, type Thresholds } from "@/lib/usage";
 
-const HEALTH: Record<ClusterHealthState, { label: string; className: string }> = {
-  healthy: { label: "Healthy", className: "text-healthy" },
-  degraded: { label: "Degraded", className: "text-warning" },
-  unhealthy: { label: "Unhealthy", className: "text-danger" },
+/** The connection, one of the two facts the bar states. Never "Healthy": that is about workloads. */
+type Connection = "connected" | "checking" | "no-access" | "unreachable";
+const CONNECTION: Record<Connection, { label: string; className: string }> = {
+  connected: { label: "Connected", className: "text-muted" },
+  checking: { label: "Checking", className: "text-subtle" },
   "no-access": { label: "No access", className: "text-warning" },
-  offline: { label: "Offline", className: "text-danger" },
+  unreachable: { label: "Unreachable", className: "text-danger" },
 };
+const FROM_TONE: Record<Tone, Connection> = { ok: "connected", checking: "checking", "no-access": "no-access", offline: "unreachable" };
+
+/** The freshest answer wins: the summary probes the cluster again, the list may be minutes old. */
+function connectionOf(cluster: Cluster, summary: ClusterSummary | undefined): Connection {
+  if (summary?.health === "offline") return "unreachable";
+  if (summary?.health === "no-access") return "no-access";
+  return summary ? "connected" : FROM_TONE[clusterTone(cluster)];
+}
 
 /** The cluster in scope and the clusters in order (working first), shared by the shortcuts. */
 export function useScopedClusters() {
@@ -29,13 +41,17 @@ export function useScopedClusters() {
   return { clusters, ordered, current: clusters.data?.find((c) => c.id === id) ?? null };
 }
 
+const BAR = "flex h-10 shrink-0 items-center gap-4 border-b border-border px-3 text-[13px] sm:px-4";
+const retry = "shrink-0 font-medium text-accent underline-offset-2 hover:underline";
+
 /**
- * A slim row under the top bar for the cluster in scope: the switcher, health that links to its
- * fix, version, nodes, namespaces and usage when metrics-server is there. Narrow screens keep the
- * switcher and health only.
+ * A slim row under the top bar for the cluster in scope. It states two separate facts: the
+ * connection ("Connected", "Unreachable", "No access", with a link to the fix) and the health of
+ * the workloads ("9 failing", which opens Cluster Doctor). Then version, nodes, namespaces and
+ * usage when metrics-server is there. Narrow screens keep the switcher and the two facts.
  */
 export function StatusBar() {
-  const { current, ordered } = useScopedClusters();
+  const { clusters, current, ordered } = useScopedClusters();
   const admin = useMe().data?.role === "admin";
   const workspace = useWorkspace();
   const summary = useQuery({
@@ -44,41 +60,89 @@ export function StatusBar() {
     enabled: Boolean(current),
     refetchInterval: 30_000,
   });
-  if (!current) return null;
   const s = summary.data;
-  const health = s ? HEALTH[s.health] : null;
-  const fixHref =
-    s?.health === "no-access" || s?.health === "offline"
-      ? admin
-        ? "/settings#clusters"
-        : null
-      : s?.health === "degraded" || s?.health === "unhealthy"
-        ? `/doctor?cluster=${encodeURIComponent(current.id)}`
-        : null;
+  const connection = current ? connectionOf(current, s) : "checking";
+  const health = useClusterHealth(current?.id, null, connection === "connected");
+
+  if (!current) {
+    if (clusters.isPending)
+      return (
+        <div role="status" aria-label="Loading clusters" className={BAR}>
+          <Skeleton className="h-3 w-40" />
+        </div>
+      );
+    if (clusters.isError)
+      return (
+        <div role="alert" className={BAR}>
+          <span className="truncate text-danger">Your clusters did not load</span>
+          <button type="button" onClick={() => clusters.refetch()} className={retry}>
+            Try Again
+          </button>
+        </div>
+      );
+    // No cluster yet: the page says how to connect one.
+    return null;
+  }
+
+  const state = CONNECTION[connection];
+  const fixHref = (connection === "no-access" || connection === "unreachable") && admin ? "/settings#clusters" : null;
+  const why = s?.reason ?? current.status?.error ?? undefined;
+  const doctor = `/doctor?cluster=${encodeURIComponent(current.id)}`;
+  const h = health.data;
 
   return (
-    <div className="flex h-10 shrink-0 items-center gap-4 border-b border-border px-3 text-[13px] sm:px-4">
+    <div className={BAR}>
       <ClusterSwitcher current={current} ordered={ordered} />
-      {health &&
-        (fixHref ? (
-          <Link
-            href={fixHref}
-            title={s?.reason ?? undefined}
-            className={`shrink-0 font-medium underline-offset-2 hover:underline ${health.className}`}
-          >
-            {health.label}
-          </Link>
+      {fixHref ? (
+        <Link href={fixHref} title={why} className={`shrink-0 font-medium underline-offset-2 hover:underline ${state.className}`}>
+          {state.label}
+        </Link>
+      ) : (
+        <span title={connection === "connected" ? undefined : why} className={`shrink-0 ${connection === "connected" ? "" : "font-medium"} ${state.className}`}>
+          {state.label}
+        </span>
+      )}
+      {connection === "connected" &&
+        (h ? (
+          <span className="flex shrink-0 items-center gap-2 font-medium">
+            {h.failing > 0 && (
+              <Link href={doctor} title={`${h.failing} of ${plural(h.total, "workload")} failing. Open Cluster Doctor`} className="text-danger underline-offset-2 hover:underline">
+                {h.failing} failing
+              </Link>
+            )}
+            {h.degraded > 0 && (
+              <Link href={doctor} title={`${h.degraded} of ${plural(h.total, "workload")} degraded. Open Cluster Doctor`} className="text-warning underline-offset-2 hover:underline">
+                {h.degraded} degraded
+              </Link>
+            )}
+            {h.failing + h.degraded === 0 &&
+              (h.total === 0 ? <span className="font-normal text-muted">No workloads</span> : <span className="text-healthy" title={`${plural(h.total, "workload")} checked`}>All healthy</span>)}
+          </span>
+        ) : health.isError ? (
+          <span className="flex shrink-0 items-center gap-2">
+            <span className="text-muted">Workload health did not load</span>
+            <button type="button" onClick={() => health.refetch()} className={retry}>
+              Try Again
+            </button>
+          </span>
         ) : (
-          <span title={s?.reason ?? undefined} className={`shrink-0 font-medium ${health.className}`}>
-            {health.label}
+          <span role="status" aria-label="Checking workloads">
+            <Skeleton className="h-3 w-16" />
           </span>
         ))}
-      {!s && summary.isPending && <span className="h-3 w-16 rounded bg-surface-2" />}
+      {!s && summary.isError && (
+        <span role="alert" className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-muted">Cluster details did not load</span>
+          <button type="button" onClick={() => summary.refetch()} className={retry}>
+            Try Again
+          </button>
+        </span>
+      )}
       {s && (
         <div className="hidden min-w-0 items-center gap-4 text-muted md:flex">
           {s.version && <span className="shrink-0">Kubernetes {s.version}</span>}
           {s.nodes !== null && (
-            <span className="shrink-0">
+            <span className={`shrink-0 ${s.nodes_ready !== s.nodes ? "text-warning" : ""}`}>
               {s.nodes_ready !== s.nodes ? `${s.nodes_ready} of ${s.nodes} nodes ready` : plural(s.nodes, "node")}
             </span>
           )}
@@ -147,7 +211,7 @@ export function UsageBar({
 const REASON: Record<string, string> = {
   checking: "Checking",
   "no-access": "No access",
-  offline: "Offline",
+  offline: "Unreachable",
 };
 
 /** Every cluster with its status and version; broken ones last with why; Add a cluster. */
@@ -163,24 +227,30 @@ export function ClusterSwitcher({
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const admin = useMe().data?.role === "admin";
+  const mac = useIsMac();
 
   useEffect(() => {
     if (!open) return;
     const close = (event: MouseEvent) => {
       if (!ref.current?.contains(event.target as Node)) setOpen(false);
     };
-    const escape = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
     document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", escape);
-    };
+    return () => document.removeEventListener("mousedown", close);
   }, [open]);
 
   const tone = clusterTone(current);
   return (
-    <div ref={ref} className={`relative ${wide ? "w-full" : "min-w-0"}`}>
+    <div
+      ref={ref}
+      className={`relative ${wide ? "w-full" : "min-w-0"}`}
+      onKeyDown={(event) => {
+        // Escape closes the list only, not the menu or dialog it may sit in.
+        if (event.key !== "Escape" || !open) return;
+        event.stopPropagation();
+        setOpen(false);
+        ref.current?.querySelector("button")?.focus();
+      }}
+    >
       <button
         type="button"
         aria-haspopup="listbox"
@@ -201,7 +271,7 @@ export function ClusterSwitcher({
         <ChevronDownIcon width={14} height={14} className="shrink-0 text-subtle" />
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-40 mt-1 flex w-[320px] max-w-[calc(100vw-24px)] flex-col rounded-lg border border-border bg-bg p-1 text-sm shadow-lg shadow-black/10">
+        <div className="absolute left-0 top-full z-40 mt-1 flex w-[320px] max-w-[calc(100vw-24px)] flex-col rounded-lg border border-border bg-bg p-1 text-sm shadow-overlay">
           <ul role="listbox" aria-label="Clusters" className="flex max-h-[60vh] flex-col overflow-y-auto">
             {ordered.map((c, i) => {
               const t = clusterTone(c);
@@ -231,7 +301,7 @@ export function ClusterSwitcher({
                     {selected ? (
                       <CheckIcon width={14} height={14} className="shrink-0 text-accent" />
                     ) : (
-                      i < 9 && <kbd className="shrink-0 font-sans text-[11px] text-subtle">Ctrl {i + 1}</kbd>
+                      i < 9 && <kbd className="shrink-0 font-sans text-[11px] text-subtle">{clusterHint(mac, i + 1)}</kbd>
                     )}
                   </button>
                 </li>

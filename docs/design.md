@@ -57,6 +57,37 @@ Never hard-code colors; use the Tailwind tokens (`bg-frame`, `bg-surface`, `text
   items and semibold (600) for the active one, so they read clearly on the tinted frame.
 - **Mono (JetBrains Mono) only for things users copy or match exactly**: commands and resource refs.
 
+## Health vocabulary
+
+Every screen answers "is it healthy?" with the same two facts, never mixed:
+
+- **Connection**: can KubeiQ reach the cluster and read it. "Connected", "Unreachable",
+  "No access". A reachable cluster is "Connected", never "Healthy".
+- **Workload health**: of the things that run (Deployments, StatefulSets, DaemonSets, Jobs,
+  CronJobs, bare Pods), how many are **failing** (a critical problem) or **degraded** (a
+  warning). Counted per workload by the same detectors Cluster Doctor uses
+  (`kubeiq/health`, `GET /api/v1/fleet/health`), so "9 failing" is the same nine in the status
+  bar, on Overview, on the Cluster Map and in alerts. Say "9 failing of 14 workloads"; a count of
+  affected objects ("26 objects affected") is secondary and always labelled as such.
+
+Read it with `useClusterHealth` (`hooks/use-cluster-health.ts`); do not count from another source.
+Severity is never colour alone: `Dot` carries a shape and a label, and where severity is the
+main information the word is shown.
+
+## Shared building blocks
+
+- **Dialogs**: `Dialog`, `Modal`, `Sheet` (`components/dialog.tsx`): focus trap and restore,
+  scroll lock, Escape. No component writes its own `role="dialog"`.
+- **Confirmation**: `useConfirm()`, never `window.confirm`. A question as the title
+  ("Remove staging?"), one sentence of consequence, a verb on the button.
+- **Feedback**: `useToast()` for "Saved", "Copied" and the like. Errors that block stay inline.
+- **States**: every pane has a skeleton, an empty state that says what to do next and an error
+  with Try Again (`components/states.tsx`). No blank panes and no lone "Loading".
+- **Time**: `TimeAgo` (relative, exact time on hover).
+- **Focus**: one global `:focus-visible` ring; `outline-none` is not used on anything reachable.
+- **Hydration**: a screen that picks its first render from a query renders the server's version
+  until `useHydrated()` is true.
+
 ## Layout patterns
 
 - **App shell (framed sheet)**: one tinted frame holds a 228px labelled sidebar (logo + KubeiQ,
@@ -148,7 +179,7 @@ Never hard-code colors; use the Tailwind tokens (`bg-frame`, `bg-surface`, `text
   to one line afterwards (no durations shown).
 - **Healthy state**: always state what was checked ("Checked 8 pods, 3 workloads…") so the
   result is clearly real work, not a placeholder.
-- **Cluster Map**: full-height canvas under a toolbar (cluster, namespace, search, Problems only,
+- **Cluster Map**: full-height canvas under a toolbar (cluster, namespace, search, Problems Only,
   Expand all, counts, Live). Overview shows each app as stacked cards; clicking one focuses it.
   Kind icons are coloured by health (cyan healthy, amber warning, red broken) with no tile behind
   them; broken nodes get a red border and a badge. Details panel on the right: status, the one-line
@@ -157,7 +188,7 @@ Never hard-code colors; use the Tailwind tokens (`bg-frame`, `bg-surface`, `text
 - **Cluster Manager**: toolbar (cluster, namespace), kind sidebar grouped by category with a
   filter and an icon per kind (`manager/kind-icons.tsx`, drawn in our stroke style; the active
   kind's icon is cyan), a table from the server's own columns, and an object panel with Overview / YAML / Events /
-  Logs tabs. Actions sit in the panel header next to Investigate and Show on map, only when the
+  Logs tabs. Actions sit in the panel header next to Investigate and Show on Map, only when the
   user may change things. Text that is not a command (YAML, logs) uses the code block, not the
   `$` terminal.
 - **Resource tables**: the header row has the kind, "N" (or "N of M" while filtering), a Live dot

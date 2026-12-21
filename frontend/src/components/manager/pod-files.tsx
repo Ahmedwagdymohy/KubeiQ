@@ -4,11 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { usePodContainers } from "@/components/manager/pod-terminal";
-import { input, primaryButton } from "@/components/settings/fields";
+import { control, input, primaryButton } from "@/components/settings/fields";
+import { SkeletonRows } from "@/components/states";
 import { useProductionConfirm } from "@/hooks/use-production-confirm";
 import { api, fileDownloadUrl } from "@/lib/api";
-
-const control = "h-8 rounded-lg border border-control bg-bg px-2 text-sm text-fg outline-none focus:border-accent";
 
 /** Browse a container's files and download one (same permission as the terminal; audited). */
 export function PodFiles({ cluster, namespace, pod }: { cluster: string; namespace: string; pod: string }) {
@@ -74,8 +73,15 @@ export function PodFiles({ cluster, namespace, pod }: { cluster: string; namespa
           ))}
         </nav>
       </div>
-      {listing.isPending && chosen && <p className="text-sm text-muted">Loading</p>}
-      {listing.error && <p className="break-words rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{listing.error.message}</p>}
+      {listing.isPending && <SkeletonRows rows={6} />}
+      {listing.error && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
+          <span className="min-w-0 flex-1 break-words">{listing.error.message}</span>
+          <button type="button" onClick={() => listing.refetch()} className="shrink-0 font-medium underline">
+            Try Again
+          </button>
+        </div>
+      )}
       {listing.data && (
         <ul className="flex flex-col divide-y divide-border/70 rounded-lg border border-border">
           {path !== "/" && (

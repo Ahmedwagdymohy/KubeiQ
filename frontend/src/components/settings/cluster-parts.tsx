@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 
+import { dangerAction } from "@/components/settings/fields";
 import { Dot, Terminal } from "@/components/ui";
 import { apiOrigin, type Cluster } from "@/lib/api";
 
@@ -36,7 +37,7 @@ export function SourceCard({
             type="button"
             onClick={onRemove}
             disabled={removing}
-            className="shrink-0 text-sm text-subtle transition-colors hover:text-danger"
+            className={`shrink-0 ${dangerAction}`}
           >
             {removing ? "Removing" : "Remove"}
           </button>

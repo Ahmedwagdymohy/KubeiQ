@@ -5,10 +5,15 @@ import "@xterm/xterm/css/xterm.css";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { input, primaryButton, secondaryButton } from "@/components/settings/fields";
+import { control, input, primaryButton, secondaryButton } from "@/components/settings/fields";
+import { useProductionConfirm } from "@/hooks/use-production-confirm";
 import { api, terminalUrl } from "@/lib/api";
 
-const control = "h-8 rounded-lg border border-control bg-bg px-2 text-sm text-fg outline-none focus:border-accent";
+const FONT_MIN = 10;
+const FONT_MAX = 20;
+
+/** The parts of an open terminal that the controls reach: text size changes without a reconnect. */
+type Live = { setFontSize: (size: number) => void };
 
 type State = "idle" | "connecting" | "open" | "closed";
 
@@ -25,6 +30,10 @@ export function usePodContainers(cluster: string, namespace: string, pod: string
 /**
  * A shell in a container (ADR 0009). Opens on request, because every session is recorded:
  * bash, else ash, else sh. Distroless images get the kubectl debug command instead.
+ *
+ * A production cluster asks for its name once per browser session, shared with the Files tab.
+ * Changing the text size keeps the session: the terminal is re-fitted and the shell is told its
+ * new size.
  */
 export function PodTerminal({ cluster, namespace, pod }: { cluster: string; namespace: string; pod: string }) {
   const containers = usePodContainers(cluster, namespace, pod);
@@ -34,11 +43,11 @@ export function PodTerminal({ cluster, namespace, pod }: { cluster: string; name
   const [fontSize, setFontSize] = useState(13);
   const [session, setSession] = useState(0);
   const [typed, setTyped] = useState("");
-  const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters });
-  const info = clusters.data?.find((c) => c.id === cluster);
-  const production = info?.labels?.some((l) => l.name === "production") ? info.name : null;
+  const production = useProductionConfirm(cluster);
+  const mustType = production.name !== null && !production.confirmed;
   const chosen = container ?? containers[0] ?? null;
   const host = useRef<HTMLDivElement>(null);
+  const live = useRef<Live | null>(null);
 
   useEffect(() => {
     if (!session || !chosen || !host.current) return;
@@ -64,7 +73,9 @@ export function PodTerminal({ cluster, namespace, pod }: { cluster: string; name
       term.open(host.current);
       fit.fit();
       setState("connecting");
-      socket = new WebSocket(terminalUrl(cluster, namespace, pod, chosen, production ? typed : undefined));
+      // The name typed just now, or the one remembered from earlier in this session.
+      const confirm = production.name ? (production.confirm ?? typed.trim()) : undefined;
+      socket = new WebSocket(terminalUrl(cluster, namespace, pod, chosen, confirm));
       const send = (msg: object) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(msg));
       socket.onopen = () => {
         setState("open");
@@ -84,7 +95,15 @@ export function PodTerminal({ cluster, namespace, pod }: { cluster: string; name
         send({ type: "resize", cols: term.cols, rows: term.rows });
       });
       resize.observe(host.current);
+      live.current = {
+        setFontSize: (size) => {
+          term.options.fontSize = size;
+          fit.fit();
+          send({ type: "resize", cols: term.cols, rows: term.rows });
+        },
+      };
       cleanup = () => {
+        live.current = null;
         resize.disconnect();
         input.dispose();
         socket?.close();
@@ -95,9 +114,20 @@ export function PodTerminal({ cluster, namespace, pod }: { cluster: string; name
       disposed = true;
       cleanup();
     };
-    // The session restarts only when asked (Open, Reconnect) or the font size changes.
+    // The session restarts only when asked (Open, Reconnect); the text size is applied below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, fontSize]);
+  }, [session]);
+
+  const resizeText = (by: number) => {
+    const next = Math.min(FONT_MAX, Math.max(FONT_MIN, fontSize + by));
+    setFontSize(next);
+    live.current?.setFontSize(next);
+  };
+  const open = () => {
+    if (mustType) production.remember(typed.trim());
+    setError(null);
+    setSession((n) => n + 1);
+  };
 
   return (
     <div className="flex flex-col gap-3 p-6">
@@ -113,42 +143,32 @@ export function PodTerminal({ cluster, namespace, pod }: { cluster: string; name
           <button
             type="button"
             className={primaryButton}
-            disabled={!chosen || (production !== null && typed !== production)}
-            onClick={() => {
-              setError(null);
-              setSession((n) => n + 1);
-            }}
+            disabled={!chosen || production.loading || (mustType && typed.trim() !== production.name)}
+            onClick={open}
           >
-            Open terminal
+            Open Terminal
           </button>
         ) : (
-          <button
-            type="button"
-            className={secondaryButton}
-            onClick={() => {
-              setError(null);
-              setSession((n) => n + 1);
-            }}
-          >
+          <button type="button" className={secondaryButton} onClick={open}>
             Reconnect
           </button>
         )}
         <span className="text-sm text-subtle">{state === "connecting" ? "Connecting" : state === "open" ? "Connected" : state === "closed" ? "Session ended" : ""}</span>
         <div className="ml-auto flex items-center gap-1">
-          <button type="button" aria-label="Smaller text" className={secondaryButton} onClick={() => setFontSize((s) => Math.max(10, s - 1))}>
+          <button type="button" aria-label="Smaller text" className={secondaryButton} disabled={fontSize <= FONT_MIN} onClick={() => resizeText(-1)}>
             A−
           </button>
-          <button type="button" aria-label="Larger text" className={secondaryButton} onClick={() => setFontSize((s) => Math.min(20, s + 1))}>
+          <button type="button" aria-label="Larger text" className={secondaryButton} disabled={fontSize >= FONT_MAX} onClick={() => resizeText(1)}>
             A+
           </button>
         </div>
       </div>
-      {production && state === "idle" && (
+      {mustType && state === "idle" && (
         <label className="flex flex-col gap-1.5 rounded-lg bg-danger-soft p-3 text-sm">
           <span>
-            This is a production cluster. Type <span className="font-mono">{production}</span> to open a terminal
+            This is a production cluster. Type <span className="font-mono">{production.name}</span> to open a terminal
           </span>
-          <input className={input} value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Cluster name" />
+          <input className={input} value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Cluster name" autoComplete="off" spellCheck={false} />
         </label>
       )}
       {error && <p className="break-words rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}

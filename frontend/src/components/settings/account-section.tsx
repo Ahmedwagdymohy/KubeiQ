@@ -3,7 +3,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
-import { Field, input, primaryButton, Section } from "@/components/settings/fields";
+import { Field, input, primaryButton, QueryState, Section } from "@/components/settings/fields";
+import { useToast } from "@/components/toast";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/api";
 
@@ -11,14 +12,21 @@ export function AccountSection() {
   const me = useMe();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const toast = useToast();
   const change = useMutation({
     mutationFn: () => api.changePassword(current, next),
     onSuccess: () => {
       setCurrent("");
       setNext("");
+      toast("Password changed");
     },
   });
-  if (!me.data) return null;
+  if (!me.data)
+    return (
+      <Section id="account" title="Account" description="How you sign in">
+        <QueryState query={me} rows={3} title="Your account did not load" />
+      </Section>
+    );
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -60,10 +68,9 @@ export function AccountSection() {
             />
           </Field>
           {change.error && <p className="text-sm text-danger">{change.error.message}</p>}
-          {change.isSuccess && <p className="text-sm text-accent">Password changed</p>}
           <div>
             <button type="submit" className={primaryButton} disabled={change.isPending}>
-              {change.isPending ? "Saving" : "Change password"}
+              {change.isPending ? "Saving" : "Change Password"}
             </button>
           </div>
         </form>

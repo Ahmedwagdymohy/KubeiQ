@@ -20,6 +20,11 @@ def test_balance_score() -> None:
     assert distribution.verdict(20) == "Imbalanced"
 
 
+def test_unscheduled_pods_are_not_called_pending() -> None:
+    assert distribution.unscheduled_issue(1) == "1 pod not scheduled: no node has taken it yet"
+    assert distribution.unscheduled_issue(3) == "3 pods not scheduled: no node has taken them yet"
+
+
 def test_feeds_merge_newest_first() -> None:
     now = datetime.now(UTC)
     a = timeline.TimelineItem(

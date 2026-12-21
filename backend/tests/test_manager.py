@@ -247,3 +247,55 @@ def test_pods_of_a_service_need_no_group(client: TestClient) -> None:
         },
     )
     assert response.status_code == 404  # the cluster, not a 422 for the missing group
+
+
+def test_logs_since_returns_only_the_lines_after_the_last_one_shown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from typing import Any
+
+    from kubeiq.products.manager import resources
+
+    last = "2026-01-02T03:04:05.200000000Z"
+    text = "\n".join(
+        [
+            "2026-01-02T03:04:05.100000000Z one",
+            f"{last} two",
+            "2026-01-02T03:04:05.300000000Z three",
+            "2026-01-02T03:04:06.000000000Z four",
+        ]
+    )
+    queries: list[Any] = []
+
+    def fake_request(_api: object, _method: str, path: str, *, query: Any = None, **_: Any) -> Any:
+        if path.endswith("/log"):
+            queries.append(query)
+            return text
+        return {"spec": {"containers": [{"name": "app"}]}}
+
+    monkeypatch.setattr(resources, "request", fake_request)
+    logs = resources.pod_logs(None, "shop", "web-1", None, 500, False, last)  # type: ignore[arg-type]
+
+    # Kubernetes filters by the whole second; the lines already shown are dropped here.
+    assert ("sinceTime", "2026-01-02T03:04:05Z") in queries[0]
+    assert [line.split(" ", 1)[1] for line in logs.lines] == ["three", "four"]
+
+    full = resources.pod_logs(None, "shop", "web-1", None, 500, False)  # type: ignore[arg-type]
+    assert len(full.lines) == 4
+    assert all(key != "sinceTime" for key, _ in queries[1])
+
+
+def test_logs_since_keeps_everything_when_the_last_line_is_gone() -> None:
+    from kubeiq.products.manager.resources import lines_after
+
+    lines = ["2026-01-02T03:04:07.000000000Z a", "2026-01-02T03:04:08.000000000Z b"]
+    assert lines_after(lines, "2026-01-02T03:04:05.200000000Z") == lines
+    assert lines_after([], "2026-01-02T03:04:05.200000000Z") == []
+
+
+def test_logs_since_must_be_a_timestamp(client: TestClient) -> None:
+    response = client.get(
+        "/api/v1/manager/logs",
+        params={"cluster_id": "x", "namespace": "shop", "pod": "web-1", "since": "yesterday"},
+    )
+    assert response.status_code == 422

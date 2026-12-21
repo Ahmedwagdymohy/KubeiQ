@@ -3,7 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
 
-import { input, Section, Switch } from "@/components/settings/fields";
+import { Choice, input, QueryState, Section, Switch } from "@/components/settings/fields";
+import { useToast } from "@/components/toast";
+import { Waitlist } from "@/components/settings/plan-usage";
 import { savedTheme, setTheme } from "@/components/theme-toggle";
 import { usePreference } from "@/hooks/use-preferences";
 import { useWorkspace } from "@/hooks/use-workspace";
@@ -52,16 +54,9 @@ export function AppearanceSection() {
   const [compact, setCompact] = usePreference<boolean | null>("table.compact", null);
   const [appearance, setAppearance] = usePreference<{ mono: "jetbrains" | "system" }>("appearance", { mono: "jetbrains" });
   const option = <T extends string>(value: T, current: T, label: string, onPick: (v: T) => void) => (
-    <button
-      key={value}
-      type="button"
-      role="radio"
-      aria-checked={value === current}
-      onClick={() => onPick(value)}
-      className={`h-9 rounded-lg border px-3.5 text-sm transition-colors ${value === current ? "border-accent font-medium text-fg" : "border-control text-muted hover:text-fg"}`}
-    >
+    <Choice key={value} selected={value === current} onSelect={() => onPick(value)}>
       {label}
-    </button>
+    </Choice>
   );
   return (
     <Section id="appearance" title="Appearance" description="How KubeiQ looks for you. Only you see these">
@@ -97,17 +92,16 @@ export function AppearanceSection() {
   );
 }
 
-const ADDS = [
-  "More users, projects and clusters than the Free plan",
-  "Generic SSO: OIDC, LDAP and SAML, with group to role mapping",
-  "Custom roles beyond viewer and editor",
-  "Audit log export and longer retention",
+const TIERS: [string, string][] = [
+  ["Pro", "More users, projects and clusters, and custom roles beyond viewer and editor"],
+  ["Enterprise", "SSO (OIDC, LDAP, SAML), audit export and retention, per-team AI keys, and managed hosting"],
 ];
 
-/** Settings › License: the plan, its limits and usage. */
+/** Settings › License: the plan, its limits and usage, and where to ask for more. */
 export function LicenseSection() {
   const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
   const p = plan.data;
+  const full = Boolean(p && [p.users, p.projects, p.clusters].some((u) => u.used >= u.max));
   const meter = (label: string, used: number, max: number) => (
     <div className="flex flex-col gap-1.5">
       <div className="flex justify-between text-sm">
@@ -116,13 +110,15 @@ export function LicenseSection() {
           {used} of {max}
         </span>
       </div>
-      <span className="h-1.5 overflow-hidden rounded-full bg-surface-2">
+      <span role="img" aria-label={`${label}: ${used} of ${max}${used >= max ? ", limit reached" : ""}`} className="h-1.5 overflow-hidden rounded-full bg-surface-2">
         <span className={`block h-full rounded-full ${used >= max ? "bg-warning" : "bg-accent"}`} style={{ width: `${Math.min(100, (100 * used) / Math.max(1, max))}%` }} />
       </span>
+      {used >= max && <span className="text-xs text-warning">Limit reached</span>}
     </div>
   );
   return (
     <Section id="license" title="License" description="Your plan and what it includes">
+      <QueryState query={plan} rows={5} title="The plan did not load" />
       {p && (
         <div className="flex flex-col gap-6">
           <div className="flex items-baseline gap-3">
@@ -134,14 +130,18 @@ export function LicenseSection() {
             {meter("Projects", p.projects.used, p.projects.max)}
             {meter("Clusters", p.clusters.used, p.clusters.max)}
           </div>
-          <div className="flex flex-col gap-2 border-t border-border pt-5">
-            <span className="text-sm font-medium">What a license adds</span>
-            <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-muted">
-              {ADDS.map((a) => (
-                <li key={a}>{a}</li>
+          <Waitlist url={p.waitlist_url} emphasis={full} />
+          <div className="flex flex-col gap-3 border-t border-border pt-5">
+            <span className="text-sm font-medium">What a License Adds</span>
+            <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
+              {TIERS.map(([tier, text]) => (
+                <div key={tier} className="contents">
+                  <dt className="font-medium">{tier}</dt>
+                  <dd className="text-muted">{text}</dd>
+                </div>
               ))}
-            </ul>
-            <span className="text-[13px] text-subtle">Everything else, including AI investigations and the assistant, is in every plan</span>
+            </dl>
+            <span className="text-[13px] text-subtle">Scans, alerts, the assistant and the activity log are in every plan. Paid plans are not on sale yet</span>
           </div>
         </div>
       )}
@@ -170,6 +170,12 @@ const DANGERS: { action: "clear-activity" | "remove-clusters" | "reset"; title: 
   },
 ];
 
+const DONE: Record<(typeof DANGERS)[number]["action"], string> = {
+  "clear-activity": "Activity log cleared",
+  "remove-clusters": "All clusters removed",
+  reset: "Workspace reset",
+};
+
 /** Settings › Danger Zone: each action asks for a typed phrase and is recorded. */
 export function DangerSection() {
   return (
@@ -186,11 +192,11 @@ export function DangerSection() {
 function DangerCard({ action, title, text, phrase }: (typeof DANGERS)[number]) {
   const queryClient = useQueryClient();
   const [typed, setTyped] = useState("");
-  const [done, setDone] = useState(false);
+  const toast = useToast();
   const run = useMutation({
     mutationFn: () => api.danger(action, typed),
     onSuccess: () => {
-      setDone(true);
+      toast(DONE[action]);
       setTyped("");
       queryClient.invalidateQueries();
     },
@@ -210,11 +216,10 @@ function DangerCard({ action, title, text, phrase }: (typeof DANGERS)[number]) {
           type="button"
           disabled={typed.trim().toLowerCase() !== phrase || run.isPending}
           onClick={() => run.mutate()}
-          className="h-9 rounded-lg bg-danger px-4 text-sm font-semibold text-bg transition-opacity hover:opacity-90 disabled:opacity-40"
+          className="h-9 rounded-lg bg-danger px-4 text-sm font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           {run.isPending ? "Working" : title}
         </button>
-        {done && <span className="text-sm text-accent">Done</span>}
         {run.error && <span className="text-sm text-danger">{(run.error as Error).message}</span>}
       </div>
     </div>

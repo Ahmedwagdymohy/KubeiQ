@@ -7,15 +7,24 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDownIcon } from "@/components/icons";
 import { buildColumns, failing, type Column } from "@/components/manager/columns";
 import { INVESTIGABLE } from "@/components/manager/kinds";
-import { Spinner } from "@/components/ui";
+import { control } from "@/components/settings/fields";
+import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
+import { Spinner, Terminal } from "@/components/ui";
 import { useLiveList } from "@/hooks/use-live-list";
+import { useAllNamespaces } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { api, watchUrl, type KindInfo, type ResourceRow } from "@/lib/api";
 
+const smallButton = "h-9 rounded-lg border border-control px-3.5 text-sm font-medium transition-colors hover:bg-surface";
+
 const POLL_MS = 15_000;
 const VIRTUAL_FROM = 150;
 const OVERSCAN = 12;
+
+/** Columns that need metrics-server. */
+const USAGE = new Set(["CPU", "Memory"]);
+const METRICS_SERVER = "kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml";
 
 type ColumnPrefs = Record<string, { hidden?: string[]; order?: string[] }>;
 type Sort = { id: string; desc: boolean } | null;
@@ -38,6 +47,7 @@ export function ResourceTable({
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<Sort>(null);
   const workspace = useWorkspace();
+  const allNamespaces = useAllNamespaces(cluster);
   const [compactPref, setCompact] = usePreference<boolean | null>("table.compact", null);
   const compact = compactPref ?? workspace.compact_rows;
   const [prefs, setPrefs] = usePreference<ColumnPrefs>("columns", {});
@@ -53,14 +63,19 @@ export function ResourceTable({
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters });
   const settings = clusters.data?.find((c) => c.id === cluster)?.settings;
   const showNamespace = kind.namespaced && !namespace;
+  // Usage needs metrics-server. Without it the CPU and Memory columns would be a column of
+  // dashes: they are left out and the reason is said once, above the table.
+  const summary = useQuery({ queryKey: ["cluster-summary", cluster], queryFn: () => api.clusterSummary(cluster), staleTime: 60_000 });
+  const usageOff = settings?.metrics === false;
+  const noMetrics = !usageOff && summary.data?.metrics === false;
+  const hideUsage = usageOff || noMetrics;
 
-  const all = useMemo(
-    () =>
-      list.data
-        ? buildColumns(kind, list.data, showNamespace, (ns) => onNamespace?.(ns), settings ? { cpu: settings.cpu, memory: settings.memory } : undefined)
-        : [],
-    [list.data, kind, showNamespace, onNamespace, settings],
-  );
+  const all = useMemo(() => {
+    if (!list.data) return [];
+    const columns = buildColumns(kind, list.data, showNamespace, (ns) => onNamespace?.(ns), settings ? { cpu: settings.cpu, memory: settings.memory } : undefined);
+    return hideUsage ? columns.filter((c) => !USAGE.has(c.id)) : columns;
+  }, [list.data, kind, showNamespace, onNamespace, settings, hideUsage]);
+  const hasUsage = kind.group === "" && (kind.resource === "pods" || kind.resource === "nodes");
   const saved = prefs[kindId];
   const ordered = useMemo(() => {
     const order = saved?.order ?? [];
@@ -72,7 +87,7 @@ export function ResourceTable({
   }, [all, saved]);
   // Without saved choices: the column's own default and the workspace settings (General).
   const offByDefault = (c: Column) =>
-    c.hidden || (!workspace.show_usage && (c.id === "CPU" || c.id === "Memory")) || (!workspace.namespace_badges && c.id === "Namespace");
+    c.hidden || (!workspace.show_usage && USAGE.has(c.id)) || (!workspace.namespace_badges && c.id === "Namespace");
   const visibleColumns = ordered.filter((c) => (saved?.hidden ? !saved.hidden.includes(c.id) : !offByDefault(c)));
 
   const q = filter.trim().toLowerCase();
@@ -107,6 +122,30 @@ export function ResourceTable({
   const first = virtual ? Math.max(0, Math.floor(view.top / rowHeight) - OVERSCAN) : 0;
   const last = virtual ? Math.min(rows.length, Math.ceil((view.top + view.height) / rowHeight) + OVERSCAN) : rows.length;
   const investigable = INVESTIGABLE.has(kind.kind) && kind.namespaced;
+
+  // One row is in the tab order (the one last focused, else the open one, else the first);
+  // the arrow keys move between rows.
+  const rowKey = (r: ResourceRow) => `${r.namespace}/${r.name}`;
+  const [cursor, setCursor] = useState<string | null>(null);
+  const drawn = rows.slice(first, last);
+  const openKey = selected ? `${selected.namespace}/${selected.name}` : null;
+  const tabStop =
+    (cursor !== null && drawn.some((r) => rowKey(r) === cursor) ? cursor : null) ??
+    (openKey !== null && drawn.some((r) => rowKey(r) === openKey) ? openKey : null) ??
+    (drawn[0] ? rowKey(drawn[0]) : null);
+  const moveTo = (index: number) => {
+    const el = scroller.current;
+    if (!el || rows.length === 0) return;
+    const to = Math.min(rows.length - 1, Math.max(0, index));
+    setCursor(rowKey(rows[to]));
+    const focusRow = () => el.querySelector<HTMLElement>(`tr[data-row="${to}"]`)?.focus();
+    if (virtual && (to < first || to >= last)) {
+      // The row is not drawn yet: scroll to it, then focus it once it is.
+      el.scrollTop = to * rowHeight;
+      requestAnimationFrame(() => requestAnimationFrame(focusRow));
+    } else focusRow();
+  };
+  const page = Math.max(1, Math.floor(view.height / rowHeight) - 1);
 
   const header = (id: string, label: string, title?: string, numeric?: boolean, first = false) => {
     const active = sort?.id === id;
@@ -163,15 +202,40 @@ export function ResourceTable({
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter by name"
             aria-label="Filter by name"
-            className="h-8 w-44 rounded-lg border border-control bg-bg px-2.5 text-sm outline-none transition-colors focus:border-accent sm:w-56"
+            className={`${control} w-44 sm:w-56`}
           />
         </div>
       </div>
+      {noMetrics && hasUsage && workspace.show_usage && (
+        <details className="border-b border-border px-4 py-2 text-sm text-muted sm:px-5">
+          <summary className="cursor-pointer rounded">
+            CPU and memory are not shown: this cluster has no metrics-server. <span className="font-medium text-accent">How to Add It</span>
+          </summary>
+          <div className="flex max-w-3xl flex-col gap-2 pb-1 pt-2">
+            <p>Run this against the cluster. Usage appears here a minute or two later</p>
+            <Terminal commands={[METRICS_SERVER]} />
+          </div>
+        </details>
+      )}
       <div ref={scroller} onScroll={(e) => virtual && setView({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })} className="min-h-0 flex-1 overflow-auto">
-        {list.error && <p className="p-6 text-sm text-danger">{list.error.message}</p>}
-        {list.isPending && <p className="p-6 text-sm text-muted">Loading</p>}
+        {list.error && !list.data && <ErrorState title={`${kind.label} did not load`} error={list.error} onRetry={() => list.refetch()} />}
+        {list.isPending && <SkeletonRows rows={10} className="p-6" />}
         {list.data && rows.length === 0 && (
-          <p className="p-6 text-sm text-muted">{q ? "Nothing matches" : `No ${kind.label.toLowerCase()} here`}</p>
+          <EmptyState
+            title={q ? "Nothing Matches" : `No ${kind.label} Here`}
+            text={q ? `No ${kind.label.toLowerCase()} here has "${filter.trim()}" in its name` : namespace ? `The namespace ${namespace} has none` : "This cluster has none"}
+            action={
+              q ? (
+                <button type="button" className={smallButton} onClick={() => setFilter("")}>
+                  Clear the Filter
+                </button>
+              ) : namespace && onNamespace && allNamespaces ? (
+                <button type="button" className={smallButton} onClick={() => onNamespace("")}>
+                  Show All Namespaces
+                </button>
+              ) : undefined
+            }
+          />
         )}
         {list.data && rows.length > 0 && (
           <table className="w-full text-left text-sm">
@@ -184,9 +248,14 @@ export function ResourceTable({
             </thead>
             <tbody className="divide-y divide-border/70">
               {virtual && first > 0 && <tr style={{ height: first * rowHeight }} aria-hidden="true" />}
-              {rows.slice(first, last).map((row) => (
+              {drawn.map((row, i) => (
                 <TableRow
-                  key={`${row.namespace}/${row.name}`}
+                  key={rowKey(row)}
+                  index={first + i}
+                  tabbable={rowKey(row) === tabStop}
+                  onFocus={() => setCursor(rowKey(row))}
+                  onMove={moveTo}
+                  page={page}
                   row={row}
                   columns={visibleColumns}
                   compact={compact}
@@ -215,6 +284,11 @@ export function ResourceTable({
 }
 
 function TableRow({
+  index,
+  tabbable,
+  onFocus,
+  onMove,
+  page,
   row,
   columns,
   compact,
@@ -223,6 +297,13 @@ function TableRow({
   investigate,
   showActions,
 }: {
+  /** Position in the whole (filtered, sorted) list, not only among the rows drawn. */
+  index: number;
+  tabbable: boolean;
+  onFocus: () => void;
+  onMove: (index: number) => void;
+  /** Rows a Page Up or Page Down moves. */
+  page: number;
   row: ResourceRow;
   columns: Column[];
   compact: boolean;
@@ -232,8 +313,42 @@ function TableRow({
   showActions: boolean;
 }) {
   const pad = compact ? "py-1.5" : "py-2.5";
+  // Enter or Space opens the row; the arrow keys, Page Up/Down, Home and End move between rows.
+  // Keys pressed on a link or button inside the row are left to it.
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTableRowElement>) => {
+    if (e.target !== e.currentTarget) return;
+    const to =
+      e.key === "ArrowDown"
+        ? index + 1
+        : e.key === "ArrowUp"
+          ? index - 1
+          : e.key === "PageDown"
+            ? index + page
+            : e.key === "PageUp"
+              ? index - page
+              : e.key === "Home"
+                ? 0
+                : e.key === "End"
+                  ? Number.MAX_SAFE_INTEGER
+                  : null;
+    if (to !== null) {
+      e.preventDefault();
+      onMove(to);
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onSelect();
+    }
+  };
   return (
-    <tr onClick={onSelect} className={`group cursor-pointer transition-colors ${active ? "bg-surface-2" : "hover:bg-surface"}`}>
+    <tr
+      data-row={index}
+      tabIndex={tabbable ? 0 : -1}
+      aria-selected={active}
+      onClick={onSelect}
+      onFocus={(e) => e.target === e.currentTarget && onFocus()}
+      onKeyDown={onKeyDown}
+      className={`group cursor-pointer scroll-mt-9 transition-colors focus-visible:bg-surface-2 focus-visible:[outline-offset:-2px] ${active ? "bg-surface-2" : "hover:bg-surface"}`}
+    >
       <td className={`max-w-[360px] truncate px-4 ${pad} font-medium sm:px-5`} title={row.name}>
         {row.name}
       </td>
@@ -248,7 +363,7 @@ function TableRow({
             <Link
               href={investigate}
               onClick={(e) => e.stopPropagation()}
-              className="text-sm font-medium text-accent opacity-0 transition-opacity hover:underline focus-visible:opacity-100 group-hover:opacity-100"
+              className="text-sm font-medium text-accent opacity-0 transition-opacity hover:underline focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
             >
               Investigate
             </Link>
@@ -310,7 +425,7 @@ function ColumnMenu({
         Columns
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-30 mt-1 flex w-64 flex-col rounded-lg border border-border bg-bg p-1.5 text-sm shadow-lg shadow-black/10">
+        <div className="absolute right-0 top-full z-30 mt-1 flex w-64 flex-col rounded-lg border border-border bg-bg p-1.5 text-sm shadow-overlay">
           <ul className="flex max-h-80 flex-col overflow-y-auto">
             {columns.map((c, i) => {
               const on = visible.includes(c.id);

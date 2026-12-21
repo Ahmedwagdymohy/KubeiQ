@@ -3,16 +3,19 @@
 import { useState } from "react";
 
 import { CheckIcon, CopyIcon } from "@/components/icons";
+import { useToast } from "@/components/toast";
 
 /** A generated password, shown once with a copy button. */
 export function SecretOnce({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
+  const toast = useToast();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
+      toast("Password copied");
     } catch {
-      // clipboard unavailable; the value is still visible
+      toast.error("Could not copy. Select the password and copy it by hand");
     }
   };
   return (
@@ -23,7 +26,7 @@ export function SecretOnce({ label, value }: { label: string; value: string }) {
         <button
           type="button"
           onClick={copy}
-          aria-label="Copy"
+          aria-label="Copy password"
           className="rounded p-1 text-muted transition-colors hover:bg-surface-2 hover:text-fg"
         >
           {copied ? <CheckIcon className="text-accent" /> : <CopyIcon />}

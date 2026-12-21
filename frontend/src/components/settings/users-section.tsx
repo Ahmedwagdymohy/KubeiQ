@@ -3,18 +3,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
-import { PlanUsage } from "@/components/settings/plan-usage";
-import { Field, input, primaryButton, Section } from "@/components/settings/fields";
+import { useConfirm } from "@/components/dialog";
+import { PlanUsage, Waitlist } from "@/components/settings/plan-usage";
+import { dangerAction, Field, input, primaryButton, QueryState, Section, textAction } from "@/components/settings/fields";
 import { SecretOnce } from "@/components/settings/secret-once";
-import { timeAgo } from "@/components/doctor/history-list";
+import { useToast } from "@/components/toast";
+import { TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { api, type InviteRole, type Role, type User } from "@/lib/api";
 
 export function UsersSection() {
   const queryClient = useQueryClient();
   const users = useQuery({ queryKey: ["users"], queryFn: api.users });
+  const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
   const [secret, setSecret] = useState<{ username: string; password: string } | null>(null);
-  const [allowed, setAllowed] = useState<string | null>(null);
+  const toast = useToast();
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["users"] });
@@ -43,25 +46,30 @@ export function UsersSection() {
         {secret && (
           <SecretOnce label={`Password for ${secret.username}`} value={secret.password} />
         )}
-        {allowed && <p className="text-sm text-fg">{allowed} can now sign in with Google.</p>}
-        <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-bg">
-          {data?.users.map((user) => (
-            <UserRow key={user.id} user={user} onChanged={showPassword} />
-          ))}
-        </div>
-        {users.error && <p className="text-sm text-danger">{users.error.message}</p>}
+        <QueryState query={users} rows={4} title="The users did not load" />
+        {data && (
+          <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-bg">
+            {data.users.map((user) => (
+              <UserRow key={user.id} user={user} onChanged={showPassword} />
+            ))}
+          </div>
+        )}
         {full ? (
-          <p className="text-sm text-muted">
-            The {data.plan} plan includes up to {data.max_users} users. Upgrade to Pro to add
-            more.
-          </p>
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-muted">
+              The {data.plan} plan includes up to {data.max_users} users.
+            </p>
+            {plan.data && <Waitlist url={plan.data.waitlist_url} emphasis />}
+          </div>
         ) : (
-          <AllowUser
-            onAdded={(user) => {
-              setAllowed(user.password ? null : user.username);
-              showPassword(user);
-            }}
-          />
+          data && (
+            <AllowUser
+              onAdded={(user) => {
+                if (!user.password) toast(`${user.username} can now sign in with Google`);
+                showPassword(user);
+              }}
+            />
+          )
         )}
       </div>
     </Section>
@@ -71,14 +79,20 @@ export function UsersSection() {
 function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => void }) {
   const me = useMe();
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
   const update = useMutation({
     mutationFn: (body: { role?: Role; reset_password?: boolean }) => api.updateUser(user.id, body),
     onSuccess: onChanged,
   });
   const remove = useMutation({
     mutationFn: () => api.deleteUser(user.id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["users"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+      toast(user.status === "invited" ? `Invitation for ${user.username} revoked` : `Removed ${user.username}`);
+    },
   });
+  const invited = user.status === "invited";
   const isMe = me.data?.username === user.username;
   const access = user.builtin
     ? "Signs in with the master key"
@@ -97,64 +111,92 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
             {user.role === "admin" ? "Admin" : "User"}
             {user.auth_provider === "google" && " · Google"}
           </span>
-          {user.status === "invited" && (
+          {invited && (
             <span className="ml-2 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">Invited</span>
           )}
         </span>
         <span className="text-xs text-subtle">
           {access}
-          {user.last_sign_in ? ` · Last signed in ${timeAgo(user.last_sign_in)}` : user.status === "invited" ? " · Has not signed in yet" : ""}
+          {user.last_sign_in ? (
+            <>
+              {" · Last signed in "}
+              <TimeAgo value={user.last_sign_in} />
+            </>
+          ) : invited ? (
+            " · Has not signed in yet"
+          ) : (
+            ""
+          )}
         </span>
       </div>
       {!user.builtin && (
         <div className="flex items-center gap-4 text-sm">
           <button
             type="button"
-            className="text-subtle transition-colors hover:text-fg"
+            className={textAction}
             disabled={update.isPending}
             onClick={() => update.mutate({ role: user.role === "admin" ? "user" : "admin" })}
           >
-            {user.role === "admin" ? "Make user" : "Make admin"}
+            {user.role === "admin" ? "Make User" : "Make Admin"}
           </button>
-          {user.status === "invited" && user.auth_provider === "google" ? (
+          {invited && user.auth_provider === "google" ? (
             <button
               type="button"
-              className="text-subtle transition-colors hover:text-fg"
-              onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/login`).catch(() => undefined)}
+              className={textAction}
+              onClick={() =>
+                navigator.clipboard
+                  ?.writeText(`${window.location.origin}/login`)
+                  .then(() => toast("Sign-in link copied"))
+                  .catch(() => toast.error("Could not copy. Your browser blocked the clipboard"))
+              }
               title="They sign in with Google at this address"
             >
-              Copy sign-in link
+              Copy Sign-In Link
             </button>
           ) : (
             <button
               type="button"
-              className="text-subtle transition-colors hover:text-fg"
+              className={textAction}
               disabled={update.isPending}
-              onClick={() => {
-                if (window.confirm(`${user.status === "invited" ? "Send a new password to" : "Reset the password for"} ${user.username}? ${user.status === "invited" ? "The old one stops working." : "They will be signed out."}`))
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: invited ? `Create a new password for ${user.username}?` : `Reset the password for ${user.username}?`,
+                    text: invited ? "The old one stops working. The new one is shown once, for you to share." : "They are signed out. The new password is shown once, for you to share.",
+                    action: invited ? "Create Password" : "Reset Password",
+                  })
+                )
                   update.mutate({ reset_password: true });
               }}
             >
-              {user.status === "invited" ? "New password" : "Reset password"}
+              {invited ? "New Password" : "Reset Password"}
             </button>
           )}
           {!isMe && (
             <button
               type="button"
-              className="text-subtle transition-colors hover:text-danger"
+              className={dangerAction}
               disabled={remove.isPending}
-              onClick={() => {
-                if (window.confirm(`Remove ${user.username}? They will lose access right away.`))
+              onClick={async () => {
+                if (
+                  await confirm(
+                    invited
+                      ? { title: `Revoke the invitation for ${user.username}?`, text: "They can no longer sign in.", action: "Revoke" }
+                      : { title: `Remove ${user.username}?`, text: "They lose access right away and are signed out.", action: "Remove" },
+                  )
+                )
                   remove.mutate();
               }}
             >
-              {user.status === "invited" ? "Revoke invitation" : "Remove"}
+              {invited ? "Revoke Invitation" : "Remove"}
             </button>
           )}
         </div>
       )}
       {(update.error || remove.error) && (
-        <p className="w-full text-xs text-danger">{(update.error ?? remove.error)?.message}</p>
+        <p role="alert" className="w-full text-xs text-danger">
+          {(update.error ?? remove.error)?.message}
+        </p>
       )}
     </div>
   );

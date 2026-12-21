@@ -1,7 +1,16 @@
 import type { ReactNode } from "react";
 
+import { ErrorState, SkeletonRows } from "@/components/states";
+
 export const input =
-  "h-10 w-full rounded-lg border border-control bg-bg px-3 text-sm text-fg outline-none transition-colors placeholder:text-subtle focus:border-accent";
+  "h-10 w-full rounded-lg border border-control bg-bg px-3 text-sm text-fg transition-colors placeholder:text-subtle focus:border-accent";
+/** A compact control for filter rows and inline numbers; add a width where it needs one. */
+export const control =
+  "h-8 rounded-lg border border-control bg-bg px-2.5 text-sm text-fg transition-colors placeholder:text-subtle focus:border-accent";
+/** A quiet text action at the end of a row: Edit, Test, Hide. */
+export const textAction = "text-sm text-subtle transition-colors hover:text-fg disabled:opacity-50";
+/** The same, for an action that removes something. */
+export const dangerAction = "text-sm text-subtle transition-colors hover:text-danger disabled:opacity-50";
 
 export function Field({
   label,
@@ -22,8 +31,8 @@ export function Field({
 }
 
 /**
- * One settings area: the title and description in a label column beside the panel that holds
- * the controls. On a narrow screen the label stacks above the panel.
+ * One settings area: the title and description above the panel that holds the controls, in one
+ * centred column. On very wide screens the label moves into a column beside the panel.
  */
 export function Section({
   id,
@@ -41,15 +50,49 @@ export function Section({
   return (
     <section
       id={id}
-      className="grid scroll-mt-6 gap-x-10 gap-y-4 border-t border-border py-8 first:border-t-0 first:pt-0 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]"
+      className="mx-auto grid max-w-[800px] scroll-mt-6 gap-x-10 gap-y-4 border-t border-border py-8 first:border-t-0 first:pt-0 2xl:max-w-[1152px] 2xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)]"
     >
-      <div className="flex flex-col gap-1.5 lg:pt-2">
+      <div className="flex flex-col gap-1.5 2xl:pt-2">
         <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
         <p className="text-sm text-muted">{description}</p>
         {aside && <div className="mt-3 text-sm text-muted">{aside}</div>}
       </div>
       <div className="min-w-0 rounded-2xl bg-surface p-4 sm:p-5">{children}</div>
     </section>
+  );
+}
+
+/**
+ * What a section shows before its data is there: skeleton rows while it loads, the error with
+ * Try Again when it failed. Renders nothing once the query has data.
+ */
+export function QueryState({
+  query,
+  rows = 4,
+  title,
+}: {
+  query: { isPending: boolean; isError: boolean; error: unknown; data: unknown; refetch: () => unknown };
+  rows?: number;
+  title?: string;
+}) {
+  if (query.data !== undefined) return null;
+  if (query.isError) return <ErrorState title={title} error={query.error} onRetry={() => query.refetch()} className="py-8" />;
+  if (query.isPending) return <SkeletonRows rows={rows} />;
+  return null;
+}
+
+/** One choice in a row of choices (`role="radiogroup"` on the parent). */
+export function Choice({ selected, onSelect, children }: { selected: boolean; onSelect: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      onClick={onSelect}
+      className={`h-9 rounded-lg border bg-bg px-3.5 text-sm transition-colors ${selected ? "border-accent font-medium text-fg" : "border-control text-muted hover:text-fg"}`}
+    >
+      {children}
+    </button>
   );
 }
 

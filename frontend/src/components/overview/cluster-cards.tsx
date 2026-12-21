@@ -4,19 +4,19 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
-import { timeAgo } from "@/components/doctor/history-list";
+import { Modal } from "@/components/dialog";
 import { KindIcon } from "@/components/manager/kind-icons";
-import { Modal } from "@/components/modal";
 import type { ClusterHealth } from "@/components/overview/use-fleet";
 import { LabelChip, LabelList } from "@/components/settings/cluster-labels";
 import { METHOD_LABEL } from "@/components/settings/cluster-dialog";
 import { secondaryButton } from "@/components/settings/fields";
 import { Sparkline } from "@/components/sparkline";
-import { Dot } from "@/components/ui";
+import { ErrorState, SkeletonRows } from "@/components/states";
+import { Dot, Terminal, TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { useWorkspace } from "@/hooks/use-workspace";
-import { api, type ClusterHealthState, type ClusterSummary, type Gauge, type Thresholds } from "@/lib/api";
-import { investigateHref, managerHref } from "@/lib/fleet";
+import { api, type ClusterSummary, type Gauge, type Thresholds } from "@/lib/api";
+import { brokenObject, investigateHref, managerHref } from "@/lib/fleet";
 import { bytes, cores, DEFAULT_THRESHOLDS, percent, USAGE_BAR, usageTone } from "@/lib/usage";
 
 export type CardSize = "glance" | "standard" | "detailed" | "full";
@@ -28,14 +28,30 @@ export const SIZES: [CardSize, string][] = [
   ["full", "Full"],
 ];
 
-const HEALTH: Record<ClusterHealthState, { label: string; tone: string; text: string }> = {
-  healthy: { label: "Healthy", tone: "healthy", text: "text-healthy" },
-  degraded: { label: "Degraded", tone: "warning", text: "text-warning" },
-  unhealthy: { label: "Unhealthy", tone: "critical", text: "text-danger" },
-  "no-access": { label: "No access", tone: "warning", text: "text-warning" },
-  offline: { label: "Offline", tone: "critical", text: "text-danger" },
-};
-const RANK: ClusterHealthState[] = ["offline", "unhealthy", "no-access", "degraded", "healthy"];
+type Verdict = { label: string; tone: string; text: string };
+
+/**
+ * One line for a card: the connection when it is the problem ("Unreachable", "No access"),
+ * otherwise the health of the workloads. A cluster is never "Healthy" just for being reachable.
+ */
+function verdict(h: ClusterHealth): Verdict | null {
+  if (h.state === "offline") return { label: "Unreachable", tone: "critical", text: "text-danger" };
+  if (h.state === "no-access") return { label: "No access", tone: "warning", text: "text-warning" };
+  if (h.state === "error") return { label: "Health unknown", tone: "info", text: "text-muted" };
+  if (h.state !== "ready") return null;
+  const { failing, degraded } = h.counts;
+  if (failing) return { label: degraded ? `${failing} failing, ${degraded} degraded` : `${failing} failing`, tone: "critical", text: "text-danger" };
+  if (degraded) return { label: `${degraded} degraded`, tone: "warning", text: "text-warning" };
+  if (h.total === 0) return { label: "No workloads", tone: "info", text: "text-muted" };
+  return { label: "All healthy", tone: "healthy", text: "text-healthy" };
+}
+
+/** Sort by health: clusters KubeiQ cannot check first, then the most failing. */
+function urgency(h: ClusterHealth): number {
+  if (h.state === "offline") return -3e6;
+  if (h.state === "no-access" || h.state === "error") return -2e6;
+  return -(h.counts.failing * 1000 + h.counts.degraded);
+}
 const GRID: Record<CardSize, string> = {
   glance: "sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4",
   standard: "md:grid-cols-2 2xl:grid-cols-3",
@@ -71,13 +87,13 @@ export function ClusterCards({
   const summaries = useQuery({
     queryKey: ["cluster-summaries", health.map((h) => h.cluster.id).join(",")],
     queryFn: () => Promise.all(health.map((h) => api.clusterSummary(h.cluster.id).catch(() => null))),
-    enabled: sort !== "name" && health.length > 0,
+    enabled: (sort === "cpu" || sort === "memory") && health.length > 0,
     refetchInterval: 60_000,
   });
   const byId = new Map(health.map((h, i) => [h.cluster.id, summaries.data?.[i] ?? null]));
   const key = (h: ClusterHealth) => {
     const s = byId.get(h.cluster.id);
-    if (sort === "health") return RANK.indexOf(s?.health ?? "healthy");
+    if (sort === "health") return urgency(h);
     if (sort === "cpu") return -(s?.cpu ? percent(s.cpu) : -1);
     if (sort === "memory") return -(s?.memory ? percent(s.memory) : -1);
     return 0;
@@ -106,8 +122,7 @@ export function ClusterCards({
 
 function ClusterCard({ health, size, dim, onOpen }: { health: ClusterHealth; size: CardSize; dim: boolean; onOpen: () => void }) {
   const { cluster } = health;
-  const summary = useSummary(cluster.id, true);
-  const state = summary.data ? HEALTH[summary.data.health] : null;
+  const state = verdict(health);
   return (
     <section
       className={`flex flex-col gap-4 rounded-lg border border-border bg-bg p-4 transition-opacity ${dim ? "opacity-40" : ""}`}
@@ -115,7 +130,7 @@ function ClusterCard({ health, size, dim, onOpen }: { health: ClusterHealth; siz
     >
       <header className="flex items-start gap-3">
         <span className="mt-1.5">
-          <Dot tone={state?.tone ?? "info"} pulse={summary.isPending} />
+          <Dot tone={state?.tone ?? "info"} pulse={!state} label={state?.label ?? "Checking"} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <button type="button" onClick={onOpen} className="min-w-0 truncate text-left font-mono text-[14px] font-medium hover:underline">
@@ -157,7 +172,12 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
     enabled: size === "full" && s?.health !== "offline" && s?.health !== "no-access",
     refetchInterval: 30_000,
   });
-  if (!s) return <div className="h-16 rounded-md bg-surface" />;
+  if (!s)
+    return summary.isError ? (
+      <ErrorState title="This cluster's details did not load" error={summary.error} onRetry={() => summary.refetch()} className="!py-6" />
+    ) : (
+      <SkeletonRows rows={3} />
+    );
 
   if (s.health === "offline" || s.health === "no-access")
     return (
@@ -173,7 +193,7 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
 
   const metricsOff = cluster.settings?.metrics === false || !workspace.show_usage;
   const thresholds = cluster.settings ?? { cpu: DEFAULT_THRESHOLDS, memory: DEFAULT_THRESHOLDS };
-  const failing = health.workloads.filter((w) => w.status !== "healthy");
+  const attention = health.workloads;
 
   return (
     <div className="flex flex-col gap-4">
@@ -181,7 +201,7 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
         <Stat label="Nodes" value={s.nodes_ready === s.nodes ? `${s.nodes}` : `${s.nodes_ready} of ${s.nodes} ready`} warn={s.nodes_ready !== s.nodes} />
         <Stat label="Pods running" value={`${s.pods_running} of ${s.pods}`} />
         {size !== "glance" && <Stat label="Namespaces" value={`${s.namespaces}`} />}
-        {size !== "glance" && <Stat label="Workloads" value={health.state === "ready" ? `${health.workloads.length}` : "-"} />}
+        {size !== "glance" && <Stat label="Workloads" value={health.state === "ready" ? `${health.total}` : "-"} />}
         {size === "glance" && !metricsOff && s.cpu && <Stat label="CPU" value={`${Math.round(percent(s.cpu))}%`} />}
         {size === "glance" && !metricsOff && s.memory && <Stat label="Memory" value={`${Math.round(percent(s.memory))}%`} />}
       </dl>
@@ -194,7 +214,7 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
           {!s.metrics && <MetricsMissing summary={s} />}
         </div>
       )}
-      {size === "glance" && !metricsOff && !s.metrics && <MetricsMissing summary={s} />}
+      {size === "glance" && !metricsOff && !s.metrics && <MetricsMissing summary={s} brief />}
 
       {detailed && !metricsOff && s.metrics && (
         <div className={`grid gap-4 ${large ? "" : "sm:grid-cols-2"}`}>
@@ -206,26 +226,31 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
       {detailed && (
         <div className="flex flex-col gap-1.5">
           <p className="text-xs font-medium text-subtle">
-            {failing.length ? `Failing workloads (${failing.length})` : "Workloads"}
+            {attention.length ? `Needs attention (${attention.length})` : "Workloads"}
           </p>
-          {health.state !== "ready" ? (
-            <p className="text-sm text-muted">Reading workloads</p>
-          ) : failing.length === 0 ? (
-            <p className="text-sm text-muted">All {health.workloads.length} workloads are healthy</p>
+          {health.state === "loading" ? (
+            <SkeletonRows rows={2} />
+          ) : health.state !== "ready" ? (
+            <p className="text-sm text-muted">{health.error ?? "KubeiQ could not read the workloads"}</p>
+          ) : attention.length === 0 ? (
+            <p className="text-sm text-muted">{health.total === 0 ? "No workloads here yet" : `All ${health.total} workloads are healthy`}</p>
           ) : (
             <ul className="flex flex-col">
-              {failing.slice(0, large ? 10 : 3).map((w) => (
-                <li key={w.ref} className="flex items-center gap-2 border-t border-border/70 py-2 text-sm first:border-t-0">
-                  <Dot tone={w.status === "error" ? "critical" : "warning"} />
-                  <Link href={managerHref(cluster.id, w)} className="min-w-0 flex-1 truncate hover:underline">
-                    <span className="font-medium">{w.name}</span>
-                    <span className="ml-2 text-xs text-subtle">{w.reason ?? `${w.kind} in ${w.namespace}`}</span>
-                  </Link>
-                  <Link href={investigateHref(cluster.id, w)} className="shrink-0 text-sm font-medium text-accent hover:underline">
-                    Investigate
-                  </Link>
-                </li>
-              ))}
+              {attention.slice(0, large ? 10 : 3).map((w) => {
+                const broken = brokenObject(w);
+                return (
+                  <li key={`${w.ref}|${w.broken ?? ""}`} className="flex items-center gap-2 border-t border-border/70 py-2 text-sm first:border-t-0">
+                    <Dot tone={w.status === "failing" ? "critical" : "warning"} label={w.status === "failing" ? "Failing" : "Degraded"} />
+                    <Link href={managerHref(cluster.id, broken)} className="min-w-0 flex-1 truncate hover:underline">
+                      <span className="font-medium">{broken.name}</span>
+                      <span className="ml-2 text-xs text-subtle">{w.problem || w.reason || `${broken.kind} in ${broken.namespace}`}</span>
+                    </Link>
+                    <Link href={investigateHref(cluster.id, w)} className="shrink-0 text-sm font-medium text-accent hover:underline">
+                      Investigate
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -234,6 +259,8 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
       {size === "full" && (
         <div className="flex flex-col gap-1.5">
           <p className="text-xs font-medium text-subtle">Latest warnings</p>
+          {events.isPending && <SkeletonRows rows={2} />}
+          {events.isError && <p className="text-sm text-muted">The latest warnings did not load</p>}
           {events.data?.length === 0 && <p className="text-sm text-muted">No warning events</p>}
           <ul className="flex flex-col">
             {events.data?.map((e, i) => (
@@ -250,7 +277,7 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
                   </span>
                   <span className="line-clamp-2 text-xs text-muted">{e.message}</span>
                 </span>
-                <span className="shrink-0 text-xs text-subtle">{e.last_seen ? timeAgo(e.last_seen) : ""}</span>
+                <TimeAgo value={e.last_seen} className="shrink-0 text-xs text-subtle" />
               </li>
             ))}
           </ul>
@@ -295,11 +322,21 @@ function Meter({ label, gauge, t, detail }: { label: string; gauge: Gauge; t: Th
   );
 }
 
-function MetricsMissing({ summary }: { summary: ClusterSummary }) {
+const METRICS_SERVER = "kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml";
+
+/** Why usage is missing and, when metrics-server is what is missing, the command that adds it. */
+function MetricsMissing({ summary, brief = false }: { summary: ClusterSummary; brief?: boolean }) {
+  const reason = summary.metrics_error ?? "Usage needs metrics-server";
+  // The smallest card keeps the reason only; the command is one click away under Open.
+  const installable = !brief && /metrics-server/i.test(reason);
   return (
-    <p className="text-xs text-subtle" title="kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml">
-      {summary.metrics_error ?? "Usage needs metrics-server"}
-    </p>
+    <div className="flex flex-col gap-2">
+      <p className="text-xs text-subtle">
+        {reason}
+        {installable && ". Install it with"}
+      </p>
+      {installable && <Terminal commands={[METRICS_SERVER]} />}
+    </div>
   );
 }
 

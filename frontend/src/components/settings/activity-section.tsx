@@ -1,11 +1,17 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { CloseIcon } from "@/components/icons";
-import { Section } from "@/components/settings/fields";
+import { Sheet } from "@/components/dialog";
+import { CloseIcon, RefreshIcon } from "@/components/icons";
+import { control, QueryState, secondaryButton, Section } from "@/components/settings/fields";
+import { useMediaQuery } from "@/components/shared/use-media-query";
+import { EmptyState } from "@/components/states";
+import { TimeAgo } from "@/components/ui";
+import { useClusterName } from "@/hooks/use-cluster-name";
 import { api, type AuditEvent } from "@/lib/api";
+import { exactTime } from "@/lib/time";
 
 const ACTIONS: Record<string, string> = {
   "auth.login": "Signed in",
@@ -50,6 +56,8 @@ const ACTIONS: Record<string, string> = {
   "k8s.create": "Created",
   "k8s.exec": "Opened a terminal in",
   "k8s.download": "Downloaded",
+  "k8s.files": "Browsed files in",
+  "k8s.logs": "Read logs of",
 };
 
 const GROUPS: [string, string][] = [
@@ -71,36 +79,68 @@ function tone(e: AuditEvent): string {
   return "text-accent bg-accent/10";
 }
 
-function describe(event: AuditEvent) {
-  if (event.action === "auth.login" && !event.ok) return "Failed sign-in";
-  if (event.action === "settings.changes") return `Turned cluster changes ${event.detail}`;
-  return ACTIONS[event.action] ?? event.action;
+const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project" };
+
+/** An action nobody named yet, in words: "k8s.port-forward" reads "Cluster: port forward". */
+function humanise(action: string): string {
+  const [area, ...rest] = action.split(".");
+  const words = rest.join(" ").replace(/[-_]/g, " ").trim();
+  const label = AREAS[area] ?? area.charAt(0).toUpperCase() + area.slice(1);
+  return words ? `${label}: ${words}` : label;
 }
 
-/** Settings › Activity: who did what, filterable, paged, with details. Refreshes on its own. */
+function describe(event: AuditEvent) {
+  if (event.action === "auth.login" && !event.ok) return "Failed sign-in";
+  if (event.action === "settings.changes" && event.detail) return `Turned cluster changes ${event.detail}`;
+  return ACTIONS[event.action] ?? humanise(event.action);
+}
+
+/** An attempt KubeiQ or the cluster turned down. A wrong password already says so in its name. */
+const refused = (event: AuditEvent) => !event.ok && event.action !== "auth.login";
+
+/** Settings › Activity: who did what, filterable, paged, with details. Refreshed on demand. */
 export function ActivitySection() {
   const [action, setAction] = useState("");
   const [username, setUsername] = useState("");
   const [cluster, setCluster] = useState("");
   const [text, setText] = useState("");
+  // What is searched: the typed text once typing pauses, not every keystroke.
+  const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
   const [open, setOpen] = useState<AuditEvent | null>(null);
+  const beside = useMediaQuery("(min-width: 1280px)");
+  const nameOf = useClusterName();
   const users = useQuery({ queryKey: ["users"], queryFn: api.users });
   const clusters = useQuery({ queryKey: ["clusters", "connected"], queryFn: api.connectedClusters });
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQ(text.trim());
+      setPage(0);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [text]);
   const search = useQuery({
-    queryKey: ["audit", action, username, cluster, text, page],
-    queryFn: () => api.searchAudit({ action: action || undefined, username: username || undefined, cluster_id: cluster || undefined, q: text || undefined, offset: page * PAGE, limit: PAGE }),
+    queryKey: ["audit", action, username, cluster, q, page],
+    queryFn: () => api.searchAudit({ action: action || undefined, username: username || undefined, cluster_id: cluster || undefined, q: q || undefined, offset: page * PAGE, limit: PAGE }),
     placeholderData: keepPreviousData,
-    refetchInterval: 10_000,
   });
   const total = search.data?.total ?? 0;
   const from = total ? page * PAGE + 1 : 0;
   const to = Math.min(total, (page + 1) * PAGE);
+  const filtered = Boolean(action || username || cluster || q);
   const reset = (fn: () => void) => {
     fn();
     setPage(0);
   };
-  const control = "h-8 rounded-lg border border-control bg-bg px-2 text-sm outline-none focus:border-accent";
+  const clear = () => {
+    setAction("");
+    setUsername("");
+    setCluster("");
+    setText("");
+    setQ("");
+    setPage(0);
+  };
+  const where = (e: AuditEvent) => [e.cluster_id ? nameOf(e.cluster_id) : "", e.namespace ?? ""].filter(Boolean).join(" / ");
 
   return (
     <Section id="activity" title="Activity" description="Sign-ins, settings and access changes, and every change made to a cluster, newest first">
@@ -132,81 +172,120 @@ export function ActivitySection() {
           <input
             type="search"
             value={text}
-            onChange={(e) => reset(() => setText(e.target.value))}
+            onChange={(e) => setText(e.target.value)}
             placeholder="Search target or detail"
             aria-label="Search activity"
-            className={`${control} w-56 px-2.5`}
+            className={`${control} w-56`}
           />
+          <button type="button" className={`${secondaryButton} ml-auto h-8 px-3`} onClick={() => search.refetch()} disabled={search.isFetching}>
+            <RefreshIcon width={14} height={14} className={search.isFetching ? "animate-spin" : ""} />
+            Refresh
+          </button>
         </div>
-        {search.error && <p className="text-sm text-danger">{(search.error as Error).message}</p>}
-        <div className="flex gap-4">
-          <ul className="flex min-w-0 flex-1 flex-col divide-y divide-border/70 rounded-lg border border-border bg-bg">
-            {search.data?.items.length === 0 && <li className="px-4 py-6 text-sm text-muted">Nothing matches</li>}
-            {search.data?.items.map((e) => (
-              <li key={e.id}>
-                <button
-                  type="button"
-                  onClick={() => setOpen(e)}
-                  className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2.5 text-left text-sm transition-colors ${open?.id === e.id ? "bg-surface-2" : "hover:bg-surface"}`}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${tone(e)}`}>{describe(e)}</span>
-                    <span className="truncate font-mono text-[13px]">{e.target ?? ""}</span>
-                  </span>
-                  <span className="text-xs tabular-nums text-subtle">{new Date(e.created_at).toLocaleString()}</span>
-                  <span className="truncate text-xs text-muted">
-                    {e.username}
-                    {e.cluster_id ? ` · ${e.cluster_id.split(":").pop()}` : ""}
-                    {e.namespace ? `/${e.namespace}` : ""}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {open && (
-            <aside className="hidden w-72 shrink-0 flex-col gap-3 rounded-lg border border-border bg-bg p-4 text-sm xl:flex">
+        <div className="flex items-start gap-4">
+          <div className="min-w-0 flex-1 rounded-lg border border-border bg-bg">
+            {!search.data && (
+              <div className="p-4">
+                <QueryState query={search} rows={8} title="Activity did not load" />
+              </div>
+            )}
+            {search.data && search.isError && (
+              <p role="alert" className="border-b border-border/70 px-4 py-2.5 text-sm text-danger">
+                Could not refresh: {(search.error as Error).message}
+              </p>
+            )}
+            {search.data?.items.length === 0 && (
+              <EmptyState
+                title={filtered ? "Nothing matches these filters" : "No activity yet"}
+                text={filtered ? undefined : "Sign-ins, settings changes and cluster changes appear here as they happen"}
+                action={
+                  filtered ? (
+                    <button type="button" className={secondaryButton} onClick={clear}>
+                      Clear Filters
+                    </button>
+                  ) : (
+                    <button type="button" className={secondaryButton} onClick={() => search.refetch()}>
+                      Refresh
+                    </button>
+                  )
+                }
+              />
+            )}
+            <ul className="flex flex-col divide-y divide-border/70">
+              {search.data?.items.map((e) => (
+                <li key={e.id}>
+                  <button
+                    type="button"
+                    onClick={() => setOpen(e)}
+                    className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-2.5 text-left text-sm transition-colors ${open?.id === e.id ? "bg-surface-2" : "hover:bg-surface"}`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${tone(e)}`}>{describe(e)}</span>
+                      {refused(e) && <span className="shrink-0 rounded-full border border-danger/40 px-2 py-0.5 text-[11px] font-semibold text-danger">Refused</span>}
+                      <span className="truncate font-mono text-[13px]">{e.target ?? ""}</span>
+                    </span>
+                    <TimeAgo value={e.created_at} className="text-xs tabular-nums text-subtle" />
+                    <span className="truncate text-xs text-muted">{[e.username, where(e)].filter(Boolean).join(" · ")}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {open && beside && (
+            <aside className="flex w-72 shrink-0 flex-col gap-3 rounded-lg border border-border bg-bg p-4 text-sm">
               <div className="flex items-start gap-2">
                 <span className="flex-1 font-medium">{describe(open)}</span>
-                <button type="button" onClick={() => setOpen(null)} aria-label="Close details" className="text-subtle hover:text-fg">
+                <button type="button" onClick={() => setOpen(null)} aria-label="Close details" className="rounded text-subtle hover:text-fg">
                   <CloseIcon width={16} height={16} />
                 </button>
               </div>
-              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
-                {(
-                  [
-                    ["When", new Date(open.created_at).toLocaleString()],
-                    ["Who", open.username],
-                    ["Action", open.action],
-                    ["Target", open.target],
-                    ["Cluster", open.cluster_id],
-                    ["Namespace", open.namespace],
-                    ["Result", open.ok ? "Succeeded" : "Failed"],
-                    ["Detail", open.detail],
-                  ] as [string, string | null][]
-                )
-                  .filter(([, v]) => v)
-                  .map(([k, v]) => (
-                    <div key={k} className="contents">
-                      <dt className="text-subtle">{k}</dt>
-                      <dd className={`break-words ${k === "Result" && !open.ok ? "text-danger" : ""}`}>{v}</dd>
-                    </div>
-                  ))}
-              </dl>
+              <EventDetails event={open} cluster={nameOf(open.cluster_id)} />
             </aside>
           )}
         </div>
+        {open && !beside && (
+          <Sheet title={describe(open)} onClose={() => setOpen(null)}>
+            <div className="p-4 text-sm">
+              <EventDetails event={open} cluster={nameOf(open.cluster_id)} />
+            </div>
+          </Sheet>
+        )}
         <div className="flex items-center justify-between text-sm text-muted">
           <span>{total ? `Showing ${from} to ${to} of ${total}` : ""}</span>
           <span className="flex gap-2">
-            <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className="rounded-lg border border-control px-3 py-1 disabled:opacity-40">
+            <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className={`${secondaryButton} h-8 px-3`}>
               Previous
             </button>
-            <button type="button" disabled={to >= total} onClick={() => setPage(page + 1)} className="rounded-lg border border-control px-3 py-1 disabled:opacity-40">
+            <button type="button" disabled={to >= total} onClick={() => setPage(page + 1)} className={`${secondaryButton} h-8 px-3`}>
               Next
             </button>
           </span>
         </div>
       </div>
     </Section>
+  );
+}
+
+function EventDetails({ event, cluster }: { event: AuditEvent; cluster: string }) {
+  const rows: [string, string | null][] = [
+    ["When", exactTime(event.created_at)],
+    ["Who", event.username],
+    ["Target", event.target],
+    ["Cluster", cluster || null],
+    ["Namespace", event.namespace],
+    ["Result", event.ok ? "Succeeded" : event.action === "auth.login" ? "Failed" : "Refused"],
+    ["Detail", event.detail],
+  ];
+  return (
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
+      {rows
+        .filter(([, v]) => v)
+        .map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-subtle">{k}</dt>
+            <dd className={`break-words ${k === "Result" && !event.ok ? "font-medium text-danger" : ""}`}>{v}</dd>
+          </div>
+        ))}
+    </dl>
   );
 }

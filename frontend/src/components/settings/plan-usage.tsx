@@ -28,3 +28,16 @@ export function PlanUsage({
     </div>
   );
 }
+
+/** Paid plans are not on sale yet: the way to more seats, projects or clusters is the waitlist. */
+export function Waitlist({ url, emphasis = false }: { url: string; emphasis?: boolean }) {
+  if (!url) return null;
+  return (
+    <p className={`text-sm ${emphasis ? "rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-fg" : "text-muted"}`}>
+      Need more users, projects or clusters?{" "}
+      <a href={url} target="_blank" rel="noreferrer" className="font-medium text-accent hover:underline">
+        Join the Waitlist
+      </a>
+    </p>
+  );
+}

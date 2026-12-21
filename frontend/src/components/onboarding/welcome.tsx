@@ -4,9 +4,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
+import { CheckIcon } from "@/components/icons";
 import { Logo } from "@/components/logo";
 import { AddCluster } from "@/components/settings/add-cluster";
 import { Field, input, primaryButton } from "@/components/settings/fields";
+import { ErrorState, Skeleton, SkeletonRows } from "@/components/states";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { useToast } from "@/components/toast";
 import { Dot } from "@/components/ui";
 import { api, type Cluster, type Project } from "@/lib/api";
 
@@ -15,23 +19,70 @@ import { api, type Cluster, type Project } from "@/lib/api";
  * (ADR 0012). Reloading resumes at the right step.
  */
 export function Welcome() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const project = projects.data?.[0];
   const step = project ? 2 : 1;
+  const signOut = useMutation({
+    mutationFn: api.logout,
+    onSettled: () => {
+      queryClient.clear();
+      router.replace("/login");
+    },
+  });
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-bg">
-      <header className="flex items-center justify-between px-6 py-5">
+      <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-5 sm:px-6">
         <Logo />
-        <ol className="flex items-center gap-3 text-sm" aria-label="Setup steps">
-          <StepDot n={1} label="Project" state={step === 1 ? "current" : "done"} />
-          <span className="h-px w-8 bg-border" />
-          <StepDot n={2} label="Clusters" state={step === 2 ? "current" : "todo"} />
-        </ol>
+        <div className="flex items-center gap-4">
+          <ol className="flex items-center gap-3 text-sm" aria-label="Setup steps">
+            <StepDot n={1} label="Project" state={step === 1 ? "current" : "done"} />
+            <li aria-hidden="true" className="h-px w-8 bg-border" />
+            <StepDot n={2} label="Clusters" state={step === 2 ? "current" : "todo"} />
+          </ol>
+          <span className="flex items-center gap-1 border-l border-border pl-3">
+            <ThemeToggle />
+            <button
+              type="button"
+              onClick={() => signOut.mutate()}
+              disabled={signOut.isPending}
+              className="rounded-md px-2 py-1.5 text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+            >
+              Sign Out
+            </button>
+          </span>
+        </div>
       </header>
       <main className="mx-auto flex w-full max-w-[720px] flex-col gap-8 px-4 pb-16 pt-6 sm:px-6">
-        {projects.isPending ? null : project ? <AddClusters project={project} /> : <CreateProject />}
+        {projects.isPending ? (
+          <WelcomeSkeleton />
+        ) : projects.isError ? (
+          // Never fall through to Create Project: a project may already exist.
+          <ErrorState title="Your setup did not load" error={projects.error} onRetry={() => projects.refetch()} />
+        ) : project ? (
+          <AddClusters project={project} />
+        ) : (
+          <CreateProject />
+        )}
       </main>
+    </div>
+  );
+}
+
+function WelcomeSkeleton() {
+  return (
+    <div role="status" aria-label="Loading" className="flex flex-col gap-8">
+      <div className="flex flex-col gap-3">
+        <Skeleton className="h-7 w-64" />
+        <Skeleton className="h-4 w-full max-w-[520px]" />
+      </div>
+      <div className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 sm:p-6">
+        <Skeleton className="h-4 w-28" />
+        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-9 w-36" />
+      </div>
     </div>
   );
 }
@@ -44,7 +95,7 @@ function StepDot({ n, label, state }: { n: number; label: string; state: "done" 
           state === "todo" ? "bg-surface-2 text-muted" : "bg-accent text-accent-ink"
         }`}
       >
-        {state === "done" ? "✓" : n}
+        {state === "done" ? <CheckIcon width={14} height={14} aria-label="Done" /> : n}
       </span>
       <span className={state === "todo" ? "text-muted" : "text-fg"}>{label}</span>
     </li>
@@ -62,12 +113,15 @@ function Heading({ title, text }: { title: string; text: string }) {
 
 function CreateProject() {
   const queryClient = useQueryClient();
-  const [name, setName] = useState("");
+  const toast = useToast();
+  // A name that works as it is, so the first step is one click; it can be renamed in Settings.
+  const [name, setName] = useState("My Project");
   const [description, setDescription] = useState("");
   const create = useMutation({
     mutationFn: () =>
       api.createProject({ name: name.trim(), description: description.trim() || null, scopes: [], members: [] }),
-    onSuccess: () => {
+    onSuccess: (project) => {
+      toast(`${project.name} created`);
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       queryClient.invalidateQueries({ queryKey: ["plan"] });
       queryClient.invalidateQueries({ queryKey: ["me"] });
@@ -82,7 +136,7 @@ function CreateProject() {
     <>
       <Heading
         title="Welcome to KubeiQ"
-        text="Start with a project. It holds the clusters KubeiQ works with, and later the people who can use them."
+        text="Start with a project. It holds the clusters KubeiQ works with, and later the people who can use them. Keep the name or change it; you can rename it any time."
       />
       <form onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 sm:p-6">
         <Field label="Project Name" hint="For example the team or the environment: Platform, Payments, Production">
@@ -90,9 +144,9 @@ function CreateProject() {
             className={input}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Platform"
+            onFocus={(e) => e.target.select()}
+            placeholder="My Project"
             maxLength={80}
-            autoFocus
           />
         </Field>
         <Field label="Description" hint="Optional">
@@ -105,7 +159,7 @@ function CreateProject() {
           />
         </Field>
         <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" className={primaryButton} disabled={create.isPending || !name.trim()}>
+          <button type="submit" autoFocus className={primaryButton} disabled={create.isPending || !name.trim()}>
             {create.isPending ? "Creating" : "Create Project"}
           </button>
           {create.error && <span className="text-sm text-danger">{(create.error as Error).message}</span>}
@@ -175,7 +229,9 @@ function AddClusters({ project }: { project: Project }) {
           )}
         </div>
         {all.isPending ? (
-          <p className="text-sm text-muted">Looking for clusters</p>
+          <SkeletonRows rows={3} />
+        ) : all.isError ? (
+          <ErrorState title="Your clusters did not load" error={all.error} onRetry={() => all.refetch()} className="!py-6" />
         ) : (all.data ?? []).length === 0 ? (
           <p className="text-sm text-muted">No clusters connected yet. Connect one below.</p>
         ) : (
@@ -194,8 +250,18 @@ function AddClusters({ project }: { project: Project }) {
         {save.error && <p className="text-sm text-danger">{(save.error as Error).message}</p>}
         {used >= max && (
           <p className="text-[13px] text-subtle">
-            The {plan.data?.plan} plan includes {max} clusters. Remove one to pick another, or upgrade
-            to Pro for more.
+            The {plan.data?.plan} plan includes {max} clusters. Remove one to pick another
+            {plan.data?.waitlist_url ? (
+              <>
+                , or{" "}
+                <a href={plan.data.waitlist_url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                  join the waitlist
+                </a>{" "}
+                for more.
+              </>
+            ) : (
+              "."
+            )}
           </p>
         )}
       </section>

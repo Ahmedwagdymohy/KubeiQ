@@ -3,12 +3,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
-import { Modal, Tabs } from "@/components/modal";
+import { Modal } from "@/components/dialog";
+import { Tabs } from "@/components/modal";
 import { LabelEditor } from "@/components/settings/cluster-labels";
 import { connectUrl } from "@/components/settings/cluster-parts";
 import { ConnectPanel, FixPanel, PasteKubeconfig } from "@/components/settings/connect-panel";
-import { Field, input, primaryButton, secondaryButton, Switch } from "@/components/settings/fields";
+import { control, Field, input, primaryButton, QueryState, secondaryButton, Switch } from "@/components/settings/fields";
 import { GkePanel } from "@/components/settings/gke-connect";
+import { useToast } from "@/components/toast";
 import { Terminal } from "@/components/ui";
 import {
   api,
@@ -60,12 +62,14 @@ export function EditClusterDialog({
   onClose: () => void;
 }) {
   const refresh = useRefresh();
+  const toast = useToast();
   const [tab, setTab] = useState<EditTab>(initialTab);
   const [meta, setMeta] = useState<ClusterMeta>(cluster.settings ?? DEFAULT_META);
   const save = useMutation({
     mutationFn: () => api.saveClusterMeta(cluster.id, meta),
     onSuccess: () => {
       refresh();
+      toast("Cluster saved");
       onClose();
     },
   });
@@ -233,7 +237,7 @@ function ConnectionTab({ cluster, onFixed }: { cluster: Cluster; onFixed: () => 
       </dl>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className={secondaryButton} disabled={test.isPending} onClick={() => test.mutate()}>
-          {test.isPending ? "Testing" : "Test connection"}
+          {test.isPending ? "Testing" : "Test Connection"}
         </button>
         {test.data?.status && <ProbeLine probe={test.data.status} />}
         {test.error && <span className="text-sm text-danger">{(test.error as Error).message}</span>}
@@ -252,7 +256,7 @@ function ConnectionTab({ cluster, onFixed }: { cluster: Cluster; onFixed: () => 
             <FixPanel clusterId={cluster.id} context={context} onDone={onFixed} />
           ) : (
             <button type="button" className={`${secondaryButton} self-start`} onClick={() => setFixing(true)}>
-              Replace credentials
+              Replace Credentials
             </button>
           )}
         </div>
@@ -279,8 +283,16 @@ function AlertsTab({ cluster, onSaved }: { cluster: Cluster; onSaved: () => void
   const current = useQuery({ queryKey: ["cluster-alerts", cluster.id], queryFn: () => api.clusterAlerts(cluster.id) });
   const [draft, setDraft] = useState<{ channels: string[] | null; events: string[] | null } | null>(null);
   const value = draft ?? current.data ?? { channels: null, events: null };
-  const save = useMutation({ mutationFn: () => api.saveClusterAlerts(cluster.id, value), onSuccess: onSaved });
-  if (!notifications.data || !current.data) return <p className="text-sm text-muted">Loading</p>;
+  const toast = useToast();
+  const save = useMutation({
+    mutationFn: () => api.saveClusterAlerts(cluster.id, value),
+    onSuccess: () => {
+      toast("Alerts saved");
+      onSaved();
+    },
+  });
+  if (!notifications.data) return <QueryState query={notifications} rows={4} title="The notification channels did not load" />;
+  if (!current.data) return <QueryState query={current} rows={4} title="This cluster's alerts did not load" />;
   const { channels, rules, available } = notifications.data;
   const pick = (list: string[] | null, all: string[], id: string, on: boolean) => {
     const base = list ?? all;
@@ -327,7 +339,7 @@ function AlertsTab({ cluster, onSaved }: { cluster: Cluster; onSaved: () => void
       </div>
       {save.error && <p className="text-sm text-danger">{(save.error as Error).message}</p>}
       <button type="button" className={`${primaryButton} self-start`} disabled={save.isPending} onClick={() => save.mutate()}>
-        {save.isPending ? "Saving" : "Save alerts"}
+        {save.isPending ? "Saving" : "Save Alerts"}
       </button>
     </>
   );
@@ -359,7 +371,7 @@ function ThresholdField({ label, value, onChange }: { label: string; value: Thre
         max={100}
         value={value[key]}
         onChange={(e) => onChange({ ...value, [key]: Math.max(1, Math.min(100, Number(e.target.value) || 0)) })}
-        className="h-8 w-16 rounded-lg border border-control bg-bg px-2 text-right text-sm tabular-nums outline-none focus:border-accent"
+        className={`${control} w-16 text-right tabular-nums`}
       />
       <span className="text-subtle">%</span>
     </label>
@@ -399,10 +411,14 @@ export function TokenForm({ existing, onDone }: { existing?: Cluster; onDone: ()
     token: null,
     ca: null,
   });
+  const toast = useToast();
   const test = useMutation({ mutationFn: () => api.testTokenCluster(form) });
   const save = useMutation({
     mutationFn: () => (existing ? api.updateTokenCluster(form) : api.addTokenCluster(form)),
-    onSuccess: onDone,
+    onSuccess: () => {
+      toast(existing ? "Connection saved" : `Added ${form.name}`);
+      onDone();
+    },
   });
   const origin = apiOrigin();
   const ready = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(form.name) && form.server.startsWith("https://") && (existing || form.token);
@@ -473,7 +489,7 @@ export function TokenForm({ existing, onDone }: { existing?: Cluster; onDone: ()
       </Field>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className={secondaryButton} disabled={!ready || test.isPending} onClick={() => test.mutate()}>
-          {test.isPending ? "Testing" : "Test connection"}
+          {test.isPending ? "Testing" : "Test Connection"}
         </button>
         <button type="button" className={primaryButton} disabled={!ready || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? "Testing and saving" : existing ? "Save" : "Add Cluster"}

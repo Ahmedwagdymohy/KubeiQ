@@ -2,8 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 
-import { age } from "@/components/manager/kinds";
-import { Dot } from "@/components/ui";
+import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
+import { Dot, TimeAgo } from "@/components/ui";
 import { api } from "@/lib/api";
 
 export function ObjectEvents({
@@ -22,10 +22,9 @@ export function ObjectEvents({
     queryFn: () => api.events(cluster, kind, namespace, name),
     refetchInterval: 15_000,
   });
-  if (events.error) return <p className="p-6 text-sm text-danger">{events.error.message}</p>;
-  if (events.isPending) return <p className="p-6 text-sm text-muted">Loading</p>;
-  if (events.data.length === 0)
-    return <p className="p-6 text-sm text-muted">No recent events. Kubernetes keeps them for about an hour</p>;
+  if (events.error && !events.data) return <ErrorState title="The events did not load" error={events.error} onRetry={() => events.refetch()} />;
+  if (events.isPending) return <SkeletonRows rows={5} className="p-6" />;
+  if (events.data.length === 0) return <EmptyState title="No Recent Events" text="Kubernetes keeps events for about an hour. Nothing has happened to this object since" />;
   return (
     <ul className="flex flex-col divide-y divide-border">
       {events.data.map((e, i) => (
@@ -35,7 +34,7 @@ export function ObjectEvents({
             <span className="font-medium">{e.reason}</span>
             <span className="ml-auto text-xs text-subtle">
               {e.count > 1 ? `${e.count}x · ` : ""}
-              {age(e.last_seen)} ago
+              <TimeAgo value={e.last_seen} />
             </span>
           </span>
           <span className="break-words text-muted">{e.message}</span>

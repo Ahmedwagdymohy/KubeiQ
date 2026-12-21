@@ -72,3 +72,28 @@ Running notes for the `release/0.4.0` branch, newest at the bottom. The summary 
   the line the app died on (and points at the ConfigMap it mounts), and a failed Job quotes its
   error and offers a re-run command. The gate found that `readiness-probe-failure.yaml` had a
   second fault (a `/healthz` path nginx does not serve); the example now has only the port fault.
+
+## Phase 1: One Coherent App
+
+- Foundation first (`7de5742`): shared `Dialog`/`Modal`/`Sheet`, `useConfirm`, toasts, states,
+  `TimeAgo`, a global focus ring, error pages, and the health vocabulary: `kubeiq/health` and
+  `GET /api/v1/fleet/health` count failing and degraded workloads from the detectors.
+- The per-screen work ran as four parallel agents with disjoint files (shell and Overview;
+  Doctor and Assistant; Map and Manager; Settings and Insights), each checked with `tsc` and
+  ESLint, then verified together here.
+- Verification: `tsc --noEmit`, `pnpm lint` and `pnpm build` pass. The Playwright smoke test
+  (`frontend/e2e/smoke.spec.ts`: sign in, Welcome, scan, open an issue, open the object) passes
+  locally against a kind cluster. A screenshot tour of ten screens in light and dark at 1440px
+  and 500px was reviewed by eye and runs with no uncaught or hydration errors.
+- The tour found the `/map` hydration mismatch from the plan: the shell had the clusters cached
+  before the Map hydrated, so the client skipped the skeleton the server sent. Fixed with
+  `useHydrated()`.
+- Found by eye and fixed: Needs Attention showed the symptom ("FailedScheduling") instead of
+  the root cause; the narrow breadcrumb began with a stray "/"; Welcome still said "upgrade to
+  Pro" (now the waitlist link).
+- Not done in Phase 1: the ELK layout in a web worker (could not be confirmed under Turbopack
+  without risk; layout stays on the main thread); the Demo Cluster choice on Welcome (stretch);
+  a per-namespace healthy count in the Overview ledger (the health endpoint returns unhealthy
+  workloads and cluster totals only); cluster switching moved to Alt+1..9, which can still
+  collide with browser tab shortcuts on Linux.
+- CI: new `smoke` job (kind, API, app, Playwright). Not run in GitHub Actions (nothing pushed).

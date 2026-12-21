@@ -198,7 +198,7 @@ function FollowUp({ data, cluster }: { data: AnalyzedLogs; cluster: string }) {
           onChange={(e) => setText(e.target.value)}
           placeholder="Ask about these logs"
           aria-label="Ask about these logs"
-          className="h-9 min-w-0 flex-1 rounded-lg border border-control bg-bg px-3 text-sm outline-none focus:border-accent"
+          className="h-9 min-w-0 flex-1 rounded-lg border border-control bg-bg px-3 text-sm focus:border-accent"
         />
         <button type="submit" disabled={!text.trim() || ask.isPending} className="h-9 rounded-lg border border-control px-3 text-sm font-medium disabled:opacity-50">
           Ask
