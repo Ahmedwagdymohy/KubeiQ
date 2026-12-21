@@ -743,8 +743,8 @@ export const api = {
     dry_run: boolean;
     confirm?: string;
   }) => request<ApplyResult>("/api/v1/manager/apply", json("POST", body)),
-  files: (clusterId: string, namespace: string, pod: string, container: string, path: string) =>
-    request<FileListing>(`/api/v1/manager/files?${query({ cluster_id: clusterId, namespace, pod, container, path })}`),
+  files: (clusterId: string, namespace: string, pod: string, container: string, path: string, confirm?: string) =>
+    request<FileListing>(`/api/v1/manager/files?${query({ cluster_id: clusterId, namespace, pod, container, path, confirm })}`),
   runAction: (body: ClusterAction) =>
     request<{ ok: boolean; message: string }>("/api/v1/manager/actions", json("POST", body)),
   changesSetting: () => request<{ enabled: boolean }>("/api/v1/settings/changes"),
@@ -768,8 +768,8 @@ export function watchUrl(clusterId: string, kind: KindInfo, namespace: string | 
   })}`;
 }
 
-export function fileDownloadUrl(clusterId: string, namespace: string, pod: string, container: string, path: string) {
-  return `${API_BASE_URL}/api/v1/manager/files/download?${query({ cluster_id: clusterId, namespace, pod, container, path })}`;
+export function fileDownloadUrl(clusterId: string, namespace: string, pod: string, container: string, path: string, confirm?: string) {
+  return `${API_BASE_URL}/api/v1/manager/files/download?${query({ cluster_id: clusterId, namespace, pod, container, path, confirm })}`;
 }
 
 /** The terminal's WebSocket address (same host as the API, ws or wss). */

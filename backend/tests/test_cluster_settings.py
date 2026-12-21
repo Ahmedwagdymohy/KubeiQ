@@ -160,3 +160,57 @@ def test_token_clients_verify_tls_with_the_given_ca() -> None:
         "certificate-authority-data"
         not in kubeconfig_for("e", "https://x", "t", None)["clusters"][0]["cluster"]
     )
+
+
+def test_refused_changes_are_recorded(client: TestClient) -> None:
+    """ADR 0009 says every attempt: the refused ones too."""
+    _add_staging(client)
+    body = {
+        "cluster_id": CLUSTER,
+        "action": "delete",
+        "version": "v1",
+        "resource": "pods",
+        "namespace": "shop",
+        "name": "web-1",
+    }
+    assert client.post("/api/v1/manager/actions", json=body).status_code == 403  # changes are off
+    client.put("/api/v1/settings/changes", json={"enabled": True})
+    client.put(
+        "/api/v1/settings/clusters/meta",
+        json={"cluster_id": CLUSTER, "labels": [{"name": "production", "color": "red"}]},
+    )
+    assert client.post("/api/v1/manager/actions", json=body).status_code == 422  # name not typed
+    files = {"cluster_id": CLUSTER, "namespace": "shop", "pod": "web-1", "container": "app"}
+    assert client.get("/api/v1/manager/files", params=files).status_code == 422
+
+    refused = [e for e in client.get("/api/v1/audit").json() if not e["ok"]]
+    assert [(e["action"], e["target"]) for e in reversed(refused)] == [
+        ("k8s.delete", "pods/web-1"),
+        ("k8s.delete", "pods/web-1"),
+        ("k8s.files", "pods/web-1:/"),
+    ]
+    assert refused[-1]["detail"].startswith("Refused: Cluster changes are turned off")
+    assert all(e["username"] == "admin" for e in refused)
+
+
+def test_files_work_on_a_production_cluster_once_its_name_is_given(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kubeiq.products.manager import shell
+
+    _add_staging(client)
+    client.put("/api/v1/settings/changes", json={"enabled": True})
+    client.put(
+        "/api/v1/settings/clusters/meta",
+        json={"cluster_id": CLUSTER, "labels": [{"name": "production", "color": "red"}]},
+    )
+    monkeypatch.setattr(
+        shell, "list_dir", lambda *a: shell.Listing(path="/", entries=[], truncated=False)
+    )
+    monkeypatch.setattr(shell, "read_file", lambda *a: b"hello")
+    files = {"cluster_id": CLUSTER, "namespace": "shop", "pod": "web-1", "container": "app"}
+    assert client.get("/api/v1/manager/files", params=files).status_code == 422
+    named = {**files, "confirm": "staging"}
+    assert client.get("/api/v1/manager/files", params=named).status_code == 200
+    download = client.get("/api/v1/manager/files/download", params={**named, "path": "/etc/hosts"})
+    assert download.status_code == 200 and download.content == b"hello"

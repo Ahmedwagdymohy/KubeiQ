@@ -4,6 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { usePodContainers } from "@/components/manager/pod-terminal";
+import { input, primaryButton } from "@/components/settings/fields";
+import { useProductionConfirm } from "@/hooks/use-production-confirm";
 import { api, fileDownloadUrl } from "@/lib/api";
 
 const control = "h-8 rounded-lg border border-control bg-bg px-2 text-sm text-fg outline-none focus:border-accent";
@@ -13,15 +15,40 @@ export function PodFiles({ cluster, namespace, pod }: { cluster: string; namespa
   const containers = usePodContainers(cluster, namespace, pod);
   const [container, setContainer] = useState<string | null>(null);
   const [path, setPath] = useState("/");
+  const [typed, setTyped] = useState("");
+  const production = useProductionConfirm(cluster);
   const chosen = container ?? containers[0] ?? null;
   const listing = useQuery({
     queryKey: ["manager", "files", cluster, namespace, pod, chosen, path],
-    queryFn: () => api.files(cluster, namespace, pod, chosen!, path),
-    enabled: Boolean(chosen),
+    queryFn: () => api.files(cluster, namespace, pod, chosen!, path, production.confirm),
+    enabled: Boolean(chosen) && !production.loading && production.confirmed,
     retry: false,
   });
   const parts = path.split("/").filter(Boolean);
   const join = (name: string) => `${path.replace(/\/$/, "")}/${name}`;
+
+  if (production.name && !production.confirmed) {
+    // Asked once per session; the terminal and later file requests reuse the answer.
+    return (
+      <form
+        className="flex flex-col gap-3 p-6"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (typed.trim() === production.name) production.remember(typed.trim());
+        }}
+      >
+        <p className="text-sm">
+          <span className="font-medium">{production.name}</span> is a production cluster. Type its name to browse files
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <input aria-label="Cluster name" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={production.name} autoComplete="off" className={`${input} max-w-xs`} />
+          <button type="submit" disabled={typed.trim() !== production.name} className={primaryButton}>
+            Browse Files
+          </button>
+        </div>
+      </form>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3 p-6">
@@ -68,7 +95,7 @@ export function PodFiles({ cluster, namespace, pod }: { cluster: string; namespa
               ) : (
                 <>
                   <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-muted">{e.name}</span>
-                  <a href={fileDownloadUrl(cluster, namespace, pod, chosen!, join(e.name))} className="shrink-0 text-sm font-medium text-accent hover:underline">
+                  <a href={fileDownloadUrl(cluster, namespace, pod, chosen!, join(e.name), production.confirm)} className="shrink-0 text-sm font-medium text-accent hover:underline">
                     Download
                   </a>
                 </>

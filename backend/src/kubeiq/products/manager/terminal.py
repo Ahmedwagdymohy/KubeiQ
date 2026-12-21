@@ -64,7 +64,16 @@ async def terminal(
         principal = await principal_for(session, user)
         try:
             resource_path("", "v1", "pods", namespace, pod)
-            await allow_change(session, registry, principal, cluster_id, namespace, confirm)
+            await allow_change(
+                session,
+                registry,
+                principal,
+                cluster_id,
+                namespace,
+                confirm,
+                "k8s.exec",
+                f"pods/{pod}:{container}",
+            )
             api = registry.api_client(cluster_id)
         except HTTPException as exc:
             await _send(ws, "error", message=str(exc.detail))

@@ -224,25 +224,44 @@ async def allow_change(
     cluster_id: str,
     namespace: str | None,
     confirm: str | None,
+    action: str = "k8s.change",
+    target: str | None = None,
 ) -> None:
-    """ADR 0009: changes are on, the user may edit here, and production names are typed."""
-    if not await changes_enabled(session):
-        raise HTTPException(
-            status_code=403,
-            detail="Cluster changes are turned off. An admin can turn them on in Settings",
-        )
-    check(user, "edit", cluster_id, namespace)
-    settings = await meta.get(session, cluster_id)
-    if settings.production:
-        try:
-            name = settings.display_name or registry.get_cluster(cluster_id).name
-        except ClusterNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        if (confirm or "").strip() != name:
+    """ADR 0009: changes are on, the user may edit here, and production names are typed.
+
+    A refused attempt is recorded before the refusal is raised: "every attempt" includes the
+    ones that were not allowed.
+    """
+    try:
+        if not await changes_enabled(session):
             raise HTTPException(
-                status_code=422,
-                detail=f"{name} is a production cluster. Type its name to confirm this change",
+                status_code=403,
+                detail="Cluster changes are turned off. An admin can turn them on in Settings",
             )
+        check(user, "edit", cluster_id, namespace)
+        settings = await meta.get(session, cluster_id)
+        if settings.production:
+            try:
+                name = settings.display_name or registry.get_cluster(cluster_id).name
+            except ClusterNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            if (confirm or "").strip() != name:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{name} is a production cluster. Type its name to confirm this change",
+                )
+    except HTTPException as exc:
+        await audit.record(
+            session,
+            user.username,
+            action,
+            target=target,
+            cluster_id=cluster_id,
+            namespace=namespace,
+            detail=f"Refused: {exc.detail}",
+            ok=False,
+        )
+        raise
 
 
 class ApplyIn(BaseModel):
@@ -268,7 +287,17 @@ async def apply_yaml(
     except edit.EditError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     namespace = (obj.get("metadata") or {}).get("namespace") or body.namespace
-    await allow_change(session, registry, user, body.cluster_id, namespace, body.confirm)
+    name = (obj.get("metadata") or {}).get("name") or "?"
+    await allow_change(
+        session,
+        registry,
+        user,
+        body.cluster_id,
+        namespace,
+        body.confirm,
+        "k8s.edit" if body.existing else "k8s.create",
+        f"{str(obj.get('kind', 'object')).lower()}/{name}",
+    )
     api = _client(registry, body.cluster_id)
     try:
         kinds = [k for c in await discover(body.cluster_id, api) for k in c.kinds]
@@ -322,9 +351,12 @@ async def list_files(
     pod: str,
     container: str,
     path: str = "/",
+    confirm: str | None = None,
 ) -> shell.Listing:
     """Browse a container's files: the same permission as the terminal."""
-    await allow_change(session, registry, user, cluster_id, namespace, None)
+    await allow_change(
+        session, registry, user, cluster_id, namespace, confirm, "k8s.files", f"pods/{pod}:{path}"
+    )
     api = _client(registry, cluster_id)
     try:
         return await _call(shell.list_dir, api, namespace, pod, container, path)
@@ -342,10 +374,13 @@ async def download_file(
     pod: str,
     container: str,
     path: str,
+    confirm: str | None = None,
 ) -> Response:
-    await allow_change(session, registry, user, cluster_id, namespace, None)
-    api = _client(registry, cluster_id)
     target = f"pods/{pod}:{path}"
+    await allow_change(
+        session, registry, user, cluster_id, namespace, confirm, "k8s.download", target
+    )
+    api = _client(registry, cluster_id)
     try:
         data = await _call(shell.read_file, api, namespace, pod, container, path)
     except shell.ShellError as exc:
@@ -383,7 +418,16 @@ async def run_action(
     user: CurrentUser,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ActionResult:
-    await allow_change(session, registry, user, body.cluster_id, body.namespace, body.confirm)
+    await allow_change(
+        session,
+        registry,
+        user,
+        body.cluster_id,
+        body.namespace,
+        body.confirm,
+        f"k8s.{body.action}",
+        f"{body.resource}/{body.name}",
+    )
     try:
         actions.validate(body)
     except actions.UnsupportedActionError as exc:
