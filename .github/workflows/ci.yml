@@ -12,6 +12,25 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    services:
+      postgres:
+        # Started for both runs (a service cannot depend on the matrix); only one uses it.
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: kubeiq
+          POSTGRES_PASSWORD: kubeiq
+          POSTGRES_DB: kubeiq_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kubeiq"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: backend
@@ -22,9 +41,72 @@ jobs:
           version: "0.11.21"
       - run: uv sync --frozen
       - run: uv run ruff format --check .
+        if: matrix.database == 'sqlite'
       - run: uv run ruff check .
+        if: matrix.database == 'sqlite'
       - run: uv run mypy src
+        if: matrix.database == 'sqlite'
       - run: uv run pytest
+        if: matrix.database == 'sqlite'
+      - name: Tests on Postgres
+        if: matrix.database == 'postgres'
+        run: uv run pytest
+        env:
+          KUBEIQ_TEST_DATABASE_URL: postgresql+asyncpg://kubeiq:kubeiq@localhost:5432/kubeiq_test
+
+  e2e:
+    # The release gate: every workload in examples/ gets the right root cause and a working
+    # fix with no AI model, on a real (kind) cluster.
+    runs-on: ubuntu-latest
+    needs: [backend]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.21"
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: kubeiq-e2e
+      - run: kind get kubeconfig --name kubeiq-e2e > "$RUNNER_TEMP/kubeconfig"
+      - working-directory: backend
+        run: uv sync --frozen
+      - working-directory: backend
+        run: uv run pytest tests/e2e -v
+        env:
+          KUBEIQ_E2E_KUBECONFIG: ${{ runner.temp }}/kubeconfig
+          KUBEIQ_E2E_REPORT: ${{ runner.temp }}/e2e-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-report
+          path: ${{ runner.temp }}/e2e-report.json
+          if-no-files-found: ignore
+
+  dependencies:
+    # Known vulnerabilities in what we ship. Fails the build so they are fixed, not found later.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.21"
+      - name: Python packages
+        working-directory: backend
+        run: |
+          uv export --frozen --no-emit-project --no-dev > "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --disable-pip --require-hashes
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: App packages
+        working-directory: frontend
+        run: pnpm audit --prod --audit-level moderate
+      - name: Website packages
+        working-directory: website
+        run: pnpm audit --prod --audit-level moderate
 
   frontend:
     runs-on: ubuntu-latest
@@ -77,3 +159,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: docker compose build
+      - name: Scan the images
+        # Fixable critical findings fail the build; high ones are listed in the log.
+        run: |
+          for image in backend frontend; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest \
+              image --quiet --ignore-unfixed --severity HIGH --exit-code 0 \
+              "ghcr.io/ahmedwagdymohy/kubeiq-$image:main"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest \
+              image --quiet --ignore-unfixed --severity CRITICAL --exit-code 1 \
+              "ghcr.io/ahmedwagdymohy/kubeiq-$image:main"
+          done

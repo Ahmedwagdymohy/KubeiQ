@@ -21,6 +21,7 @@ from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import EventOut
 from kubeiq.main import create_app
 from tests.conftest import AUTH
+from tests.database import database_url
 from tests.test_clusters_api import FakeRegistry, FakeSource
 
 REPORT = DiagnosisReport(
@@ -57,7 +58,7 @@ def _clear_caches() -> None:
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setenv("KUBEIQ_DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+    monkeypatch.setenv("KUBEIQ_DATABASE_URL", database_url(tmp_path / "test.db"))
     monkeypatch.setenv("KUBEIQ_LLM_MODEL", "")
     _clear_caches()
 
@@ -200,7 +201,7 @@ async def test_interrupted_runs_are_marked_failed(
 ) -> None:
     from kubeiq.db.migrate import upgrade_database
 
-    monkeypatch.setenv("KUBEIQ_DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'restart.db'}")
+    monkeypatch.setenv("KUBEIQ_DATABASE_URL", database_url(tmp_path / "restart.db"))
     _clear_caches()
     await upgrade_database()
     async with db_session.get_sessionmaker()() as session:
@@ -232,7 +233,7 @@ async def test_stream_keeps_out_of_order_live_events(
     from kubeiq.api.v1.investigations import _events
     from kubeiq.db.migrate import upgrade_database
 
-    monkeypatch.setenv("KUBEIQ_DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'order.db'}")
+    monkeypatch.setenv("KUBEIQ_DATABASE_URL", database_url(tmp_path / "order.db"))
     _clear_caches()
     await upgrade_database()
     async with db_session.get_sessionmaker()() as session:
