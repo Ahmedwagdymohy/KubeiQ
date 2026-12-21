@@ -133,7 +133,8 @@ incident but leaves no room for a rolling update.
 | 7 | Upgrades cleanly | **Partly** | Real 0.3.0 SQLite database migrates; Postgres tested with a synthetic 0.3.0 schema only; steps are in the changelog |
 | 8 | The website shows what ships | **Partly** | Copy and pricing match the product; the screenshots are old |
 
-Three of eight pass outright. The release gate is not met.
+Two of eight pass outright (1 and 4); 3 and 6 pass locally but not in the way the plan asks. The
+release gate is not met.
 
 ## For Ahmed to Decide
 
