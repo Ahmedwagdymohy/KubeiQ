@@ -15,8 +15,11 @@ licensing. Never ship a product as a separate download. Paid tiers gate organiza
 features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 
 - **Core (OSS, Apache-2.0):** everything outside `ee/`.
-- **Pro / Enterprise (commercial, `ee/`):** RBAC, SSO (generic OIDC/LDAP/SAML), audit logs,
-  managed hosting. Sign in with Google is core (ADR 0013).
+- **Pro / Enterprise (commercial, `ee/`):** more users, projects and clusters, custom roles, SSO
+  (generic OIDC/LDAP/SAML), audit export, retention and the live audit stream, per-team AI keys,
+  managed hosting. Sign in with Google is core (ADR 0013). The activity log itself (viewing and
+  search) is core: it is the safety record for ADR 0009. Scheduled scans, alerts and reports are
+  core too.
   Enabled at runtime by a license key. Core must never import from `ee/`; `ee/` plugs into core
   through explicit extension points.
 
@@ -98,7 +101,9 @@ docs/               Architecture, roadmap, ADRs, agent.md (planned in-cluster ag
 # Backend
 cd backend && uv sync                 # install
 uv run uvicorn kubeiq.main:app --reload
-uv run pytest                         # tests
+uv run pytest                         # tests (SQLite)
+KUBEIQ_TEST_DATABASE_URL=postgresql+asyncpg://user:pass@localhost:5432/scratch uv run pytest   # same suite on Postgres (the database is emptied)
+KUBEIQ_E2E_KUBECONFIG=/tmp/kubeiq-e2e.kubeconfig uv run pytest tests/e2e -v   # the release gate, on a kind cluster only
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src
 
@@ -165,6 +170,11 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
   false hydration errors).
 - Keep `.gitignore` patterns narrow. A broad glob (`kubeconfig*`) once hid `kubeconfig.py` from git
   *and* from ruff. For risky changes, verify on a fresh clone: `git clone . /tmp/k && make -C /tmp/k check-backend`.
+- **The gate.** Every workload in `examples/broken-workloads` must get the right root cause and
+  a working fix with no AI model (`backend/tests/e2e`, expectations in `expected.yaml`). A new
+  detector adds its broken example and its expectation in the same change.
+- A kubeconfig from outside (upload, connect) never reaches the Kubernetes client with `exec`,
+  `auth-provider` or file references: `settings/kubeconfigs.py` refuses and strips them.
 - Keep code simple and modular; match surrounding style; add tests with every feature.
 
 ## Git workflow

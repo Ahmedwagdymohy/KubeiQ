@@ -96,6 +96,33 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - The optional changes role adds what the new actions need (update and create on common kinds,
   pod eviction, pod exec). Apply it again where cluster changes are on.
 
+### Security
+- **An uploaded kubeconfig can no longer run a command on the KubeiQ server.** Files that log in
+  through a plugin (`exec`, `auth-provider`) or point at files on disk are refused at upload and at
+  connect, and those fields are removed before any stored file is used. Use the connect command.
+- **Cluster Manager paths cannot leave their namespace.** `.` and `..` are refused in every part
+  of a request.
+- **The incident chat and AI investigations stay inside the namespaces you may read.**
+- **Redaction catches more**: `DB_PASS`, `ENCRYPTION_KEY`, `AccountKey`, Stripe, Google and GitLab
+  keys, quoted and multi-word values, and long random strings with no name. Every message is
+  redacted once more just before it goes to the model. Event and container status messages are
+  redacted too. Names of Secrets and ConfigMaps are no longer masked: a diagnosis needs them.
+- Refused cluster changes are recorded in Activity, like the ones that went through.
+- Notification webhooks cannot reach loopback or cloud metadata addresses, or private networks
+  unless `KUBEIQ_ALLOW_PRIVATE_WEBHOOKS=true`, and do not follow redirects.
+- Next.js 16.4.6, LiteLLM 1.114 and four other packages, for published advisories.
+
+### Fixed
+- One malformed AI reply no longer fails a whole scan: that issue keeps its rule-based result.
+- Alerts survive a restart: nothing is sent twice and "Resolved" is not lost. A cluster KubeiQ
+  cannot reach no longer marks its workload alerts as resolved.
+- The plan-limit alert is sent once, not on every reminder.
+- Sign-in with an email longer than 64 characters failed on Postgres.
+- The Files tab works on production clusters: it asks for the cluster name once per session.
+- Three more failures are explained without an AI model: a hostname that points at a Service that
+  does not exist, a crash with an error KubeiQ has no rule for (the line the app died on is
+  quoted, and the ConfigMap it reads is named), and a failed Job (with a command to run it again).
+
 ## 0.3.0 — 2026-10-30
 
 ### Added
