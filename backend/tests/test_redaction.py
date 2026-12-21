@@ -2,7 +2,6 @@ import pytest
 
 from kubeiq.security.redaction import MASK, is_sensitive_name, redact, redact_env_value
 
-
 # Test secrets are built from parts so the literal key patterns never
 # appear in this file: GitHub push protection blocks any commit that
 # contains a realistic-looking live key.

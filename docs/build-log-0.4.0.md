@@ -178,3 +178,18 @@ Running notes for the `release/0.4.0` branch, newest at the bottom. The summary 
 - Final checks on `release/0.4.0`: backend format, lint, types and 370 tests; frontend lint and
   build; website lint and build. `make check` itself stops at the frontend step on this machine
   because `pnpm` is not on the PATH; the same commands were run through `corepack pnpm`.
+
+## CI on PR #1
+
+- Run 50874716103 was not green. `backend (sqlite)` failed on ruff `I001` in
+  `backend/tests/test_redaction.py`: the test key constants added after the imports left two
+  blank lines before their comment, and the import rule wants one. Fixed by removing the extra
+  line; the constants still build the keys from parts. Ruff check, format check and the 49
+  redaction tests pass locally.
+- `Workers Builds: kubeiq` is a Cloudflare Git integration, separate from the Actions website
+  job (which passes and deploys Pages only from `main`). It fails on `main` and `staging` too,
+  since 2026-10-30, so the release branch did not cause it. The repository has no wrangler
+  config and no root `package.json`, so there is nothing for a Workers build to deploy. The
+  build log is only in the Cloudflare dashboard and was not read. Nothing was changed for it:
+  the fix is to disconnect the repository from the `kubeiq` Worker in the dashboard (or point
+  that build at `website/` on purpose).
