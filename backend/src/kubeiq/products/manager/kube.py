@@ -30,7 +30,7 @@ class InvalidPathError(ValueError):
 
 
 def _check(pattern: re.Pattern[str], value: str, what: str) -> str:
-    if not pattern.fullmatch(value) or not value.strip(".") and value or len(value) > 253:
+    if not pattern.fullmatch(value) or (not value.strip(".") and value) or len(value) > 253:
         raise InvalidPathError(f"Invalid {what}: {value!r}")
     return value
 

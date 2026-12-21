@@ -11,6 +11,7 @@ from loguru import logger
 from kubeiq.agent.agent import AgentFailedError, investigate
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport, from_agent, from_rules
 from kubeiq.agent.llm import LLMClient, LLMError
+from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
 from kubeiq.collectors.models import EvidenceBundle, ProgressEvent, Scope
 from kubeiq.collectors.runner import ProgressCallback, collect_evidence
@@ -50,7 +51,8 @@ async def diagnose(
         f"{found} problem{'' if found == 1 else 's'} found" if found else "No problems found",
     )
 
-    tools = AgentTools(api)
+    # The model reads only what the scan covers: a scan of one namespace never leaves it.
+    tools = ScopedTools(AgentTools(api), {scope.namespace} if scope.namespace else None, nodes=True)
     diagnoses: list[Diagnosis | None] = [None] * len(incidents)
     ai_jobs: list[tuple[int, Incident]] = []
     for index, incident in enumerate(incidents):
@@ -99,7 +101,7 @@ async def _investigate_one(
     incident: Incident,
     bundle: EvidenceBundle,
     llm: LLMClient,
-    tools: AgentTools,
+    tools: ScopedTools,
     settings: Settings,
     emit: _Emit,
     on_progress: ProgressCallback | None,
@@ -114,5 +116,11 @@ async def _investigate_one(
         logger.warning("AI investigation failed for {}: {}", incident.id, exc)
         await emit("agent", "failed", f"{name}: {exc}")
         return from_rules(incident, bundle, note=f"AI investigation failed: {exc}")
+    except Exception:  # one broken reply must not fail the scan: keep the rule result
+        logger.exception("AI investigation crashed for {}", incident.id)
+        await emit("agent", "failed", f"{name}: the AI reply could not be used")
+        return from_rules(
+            incident, bundle, note="AI investigation failed: the AI reply could not be used"
+        )
     await emit("agent", "completed", f"{name}: {answer.root_cause}")
     return from_agent(incident, bundle, answer, steps)

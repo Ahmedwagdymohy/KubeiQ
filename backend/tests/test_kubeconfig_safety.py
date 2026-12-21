@@ -41,7 +41,7 @@ def test_loading_a_kubeconfig_never_runs_its_login_command(tmp_path: Path) -> No
     marker = tmp_path / "ran"
     config, _, _ = kubeconfigs.inspect(with_user(exec_user(marker)))
     client = UploadedKubeconfigSource().client_for(config, "staging")
-    with pytest.raises(Exception):  # noqa: B017, PT011 - nothing listens on the address
+    with pytest.raises(Exception):  # noqa: B017 - nothing listens on the address
         k8s.VersionApi(client).get_code(_request_timeout=1)
     assert not marker.exists()
 

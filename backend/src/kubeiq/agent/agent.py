@@ -2,7 +2,7 @@
 
 import json
 import re
-from typing import Any
+from typing import Any, Protocol
 
 from loguru import logger
 from pydantic import ValidationError
@@ -15,7 +15,7 @@ from kubeiq.agent.prompts import (
     SYSTEM_PROMPT,
     build_incident_context,
 )
-from kubeiq.agent.tools import TOOL_SPECS, AgentTools
+from kubeiq.agent.tools import TOOL_SPECS
 from kubeiq.collectors.models import EvidenceBundle, ProgressEvent
 from kubeiq.collectors.runner import ProgressCallback
 from kubeiq.detectors.models import Incident
@@ -23,6 +23,10 @@ from kubeiq.detectors.models import Incident
 
 class AgentFailedError(RuntimeError):
     pass
+
+
+class Tools(Protocol):
+    async def run(self, name: str, arguments: dict[str, Any]) -> str: ...
 
 
 def parse_answer(text: str | None) -> AgentAnswer:
@@ -34,7 +38,13 @@ def parse_answer(text: str | None) -> AgentAnswer:
     if start == -1 or end <= start:
         raise ValueError("no JSON object in reply")
     data = json.loads(cleaned[start : end + 1])
-    data["confidence"] = max(0, min(100, int(data.get("confidence", 50))))
+    if not isinstance(data, dict) or cleaned.lstrip().startswith("["):
+        raise ValueError("no JSON object in reply")
+    try:
+        confidence = int(float(data.get("confidence", 50)))
+    except (TypeError, ValueError):  # null, a word, a list: models do all three
+        confidence = 50
+    data["confidence"] = max(0, min(100, confidence))
     answer = AgentAnswer.model_validate(data)
     answer.root_cause = concise(answer.root_cause)
     return answer
@@ -51,7 +61,7 @@ async def investigate(
     incident: Incident,
     bundle: EvidenceBundle,
     llm: LLMClient,
-    tools: AgentTools,
+    tools: Tools,
     max_steps: int,
     on_progress: ProgressCallback | None = None,
 ) -> tuple[AgentAnswer, list[ToolStep]]:
