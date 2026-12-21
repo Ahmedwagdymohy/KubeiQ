@@ -2,9 +2,9 @@
 the read-only tools let the model check the live cluster."""
 
 from collections.abc import Awaitable, Callable
-from typing import Any, Protocol
+from typing import Any
 
-from kubeiq.agent.agent import AgentFailedError, describe_call
+from kubeiq.agent.agent import AgentFailedError, Tools, describe_call
 from kubeiq.agent.diagnosis import Diagnosis
 from kubeiq.agent.llm import LLMClient
 from kubeiq.agent.prompts import CHAT_SYSTEM_PROMPT, build_chat_context
@@ -16,10 +16,6 @@ MAX_ANSWER_CHARS = 8000
 StepCallback = Callable[[str], Awaitable[None]]
 
 WRAP_UP_PROMPT = "Stop using tools. Answer the question now with what you have."
-
-
-class Tools(Protocol):
-    async def run(self, name: str, arguments: dict[str, Any]) -> str: ...
 
 
 async def answer(

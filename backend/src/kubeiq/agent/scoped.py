@@ -44,9 +44,10 @@ MAX_PROBLEMS = 40
 class ScopedTools:
     """Runs a tool only inside ``namespaces`` (None: the whole cluster)."""
 
-    def __init__(self, tools: AgentTools, namespaces: set[str] | None) -> None:
+    def __init__(self, tools: AgentTools, namespaces: set[str] | None, nodes: bool = False) -> None:
         self.tools = tools
         self.namespaces = namespaces
+        self.nodes = nodes  # node details also for a limited scope (a scan already collects them)
         self._extra: dict[str, Callable[..., Any]] = {
             "list_namespaces": self.list_namespaces,
             "find_problem_pods": self.find_problem_pods,
@@ -63,7 +64,7 @@ class ScopedTools:
             return (
                 "error: you may not read that namespace. Use list_namespaces to see which you may"
             )
-        if name == "describe_node" and self.namespaces is not None:
+        if name == "describe_node" and self.namespaces is not None and not self.nodes:
             return "error: nodes are cluster-wide, and your access covers some namespaces only"
         if name in self._extra:
             if namespace and not self._allowed(namespace):

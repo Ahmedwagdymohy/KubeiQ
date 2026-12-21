@@ -16,6 +16,7 @@ from kubeiq.agent import chat
 from kubeiq.agent.agent import AgentFailedError
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.agent.llm import LLMClient, LLMError, get_llm
+from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
 from kubeiq.auth.deps import CurrentUser, Principal, check
 from kubeiq.clusters.base import ClusterNotFoundError
@@ -134,7 +135,11 @@ async def ask(
     if llm is None:
         raise HTTPException(status_code=409, detail="Connect an AI model in Settings first")
     try:
-        tools: AgentTools | None = AgentTools(registry.api_client(investigation.cluster_id))
+        # The asker's own access, not the scan's: a viewer of one namespace stays inside it.
+        tools: ScopedTools | None = ScopedTools(
+            AgentTools(registry.api_client(investigation.cluster_id)),
+            user.access.namespaces(investigation.cluster_id),
+        )
     except Exception:  # cluster gone or unreachable: answer from the diagnosis alone
         tools = None
     history = [
@@ -162,7 +167,7 @@ class _Ask:
         self.author = author
 
     async def stream(
-        self, llm: LLMClient, tools: AgentTools | None, max_steps: int
+        self, llm: LLMClient, tools: ScopedTools | None, max_steps: int
     ) -> AsyncIterator[dict[str, Any]]:
         steps: asyncio.Queue[str | None] = asyncio.Queue()
 
