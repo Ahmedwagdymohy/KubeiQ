@@ -81,6 +81,8 @@ class Rules(BaseModel):
     cooldown_minutes: int = Field(default=60, ge=5, le=10080)
     quiet_start: int | None = Field(default=None, ge=0, le=23)  # hour, UTC
     quiet_end: int | None = Field(default=None, ge=0, le=23)
+    # Off by default: it costs model calls with nobody watching (notifications/sentence.py).
+    ai_summary: bool = False
 
 
 class NotificationsOut(BaseModel):
@@ -105,6 +107,17 @@ class Alert(BaseModel):
     text: str
     link: str | None = None
     resolved: bool = False
+    ai_summary: str | None = None  # one sentence from the model, when an admin turned it on
+    ai_model: str | None = None  # which model wrote it
+    ai_fell_back: bool = False  # in place of the one chosen for this
+
+    @property
+    def body(self) -> str:
+        """The text with the AI sentence, which always says that it is one."""
+        if not self.ai_summary:
+            return self.text
+        who = f"AI ({self.ai_model})" if self.ai_fell_back else "AI"
+        return f"{self.text}\n{who}: {self.ai_summary}"
 
 
 def new_id() -> str:

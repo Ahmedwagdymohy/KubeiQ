@@ -127,18 +127,23 @@ async def deliver(channel: dict[str, Any], alert: Alert) -> str | None:
     return None
 
 
-async def dispatch(session: AsyncSession, alert: Alert, now: datetime | None = None) -> int:
-    """Send an alert to its channels unless it is quiet time. Returns how many got it."""
+async def receivers(session: AsyncSession, alert: Alert, now: datetime) -> list[dict[str, Any]]:
+    """The channels an alert goes to now: none in quiet time."""
     doc = await load(session)
-    if quiet(Rules(**doc["rules"]), now or datetime.now(UTC)):
-        return 0
+    if quiet(Rules(**doc["rules"]), now):
+        return []
     row = (
         await session.get(ClusterSetting, (DEFAULT_ORG, alert.cluster_id))
         if alert.cluster_id
         else None
     )
+    return targets(doc, alert, row)
+
+
+async def dispatch(session: AsyncSession, alert: Alert, now: datetime | None = None) -> int:
+    """Send an alert to its channels unless it is quiet time. Returns how many got it."""
     sent = 0
-    for channel in targets(doc, alert, row):
+    for channel in await receivers(session, alert, now or datetime.now(UTC)):
         if await deliver(channel, alert) is None:
             sent += 1
     return sent

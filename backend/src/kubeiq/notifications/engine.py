@@ -19,7 +19,7 @@ from kubeiq.core.config import get_settings
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.db.models import DEFAULT_ORG, AlertState
 from kubeiq.db.session import get_sessionmaker
-from kubeiq.notifications import service
+from kubeiq.notifications import sentence, service
 from kubeiq.notifications.models import Alert, Rules
 from kubeiq.security.redaction import redact
 from kubeiq.watch import service as watch
@@ -250,13 +250,22 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
             )
 
     cooldown = timedelta(minutes=rules.cooldown_minutes)
+
+    def due(alert: Alert) -> bool:
+        last = STATE.firing[alert.key][1] if alert.key in STATE.firing else None
+        return last is None or (now - last >= cooldown and alert.rule not in ONCE)
+
+    if rules.ai_summary:
+        for alert in current:
+            _keep_sentence(alert, STATE.firing.get(alert.key))
+        await _explain([a for a in current if due(a)], now)
     sent: list[Alert] = []
     async with get_sessionmaker()() as session:
         live = {a.key for a in current}
         for alert in current:
             previous = STATE.firing.get(alert.key)
             last = previous[1] if previous else None
-            if last is None or (now - last >= cooldown and alert.rule not in ONCE):
+            if due(alert):
                 count = await service.dispatch(session, alert, now)
                 STATE.firing[alert.key] = (alert, now if count else last)
                 if count:
@@ -278,12 +287,31 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
                     "resolved": True,
                     "title": f"Resolved: {alert.title}",
                     "text": "It is back to normal.",
+                    "ai_summary": None,
+                    "ai_model": None,
+                    "ai_fell_back": False,
                 }
             )
             if await service.dispatch(session, resolved, now):
                 sent.append(resolved)
         await STATE.save(session, now)
     return sent
+
+
+def _keep_sentence(alert: Alert, previous: tuple[Alert, datetime | None] | None) -> None:
+    """A reminder of the same problem says the same thing: no second model call."""
+    if previous and previous[0].title == alert.title:
+        # The first line is the cause; the others change by themselves ("Failing since ...").
+        if previous[0].text.split("\n")[0] == alert.text.split("\n")[0]:
+            alert.ai_summary = previous[0].ai_summary
+            alert.ai_model, alert.ai_fell_back = previous[0].ai_model, previous[0].ai_fell_back
+
+
+async def _explain(alerts: list[Alert], now: datetime) -> None:
+    """Add AI sentences to the alerts that go somewhere now."""
+    async with get_sessionmaker()() as session:
+        going = [a for a in alerts if await service.receivers(session, a, now)]
+    await sentence.add_sentences(going)
 
 
 async def investigation_finished(cluster_id: str, investigation_id: str, report: Any) -> None:
@@ -304,6 +332,10 @@ async def investigation_finished(cluster_id: str, investigation_id: str, report:
         link=link(f"/doctor?id={investigation_id}"),
     )
     try:
+        async with get_sessionmaker()() as session:
+            rules = Rules(**(await service.load(session))["rules"])
+        if rules.ai_summary:
+            await _explain([alert], datetime.now(UTC))
         async with get_sessionmaker()() as session:
             await service.dispatch(session, alert)
     except Exception:
