@@ -21,6 +21,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | [Users and Projects](users-and-projects.md) | The master key admin, users, viewer and editor roles, two-factor sign-in, projects, the free plan, license keys |
 | [Sign In with Google](google-sign-in.md) | The OAuth client, the redirect URI, allowing people by email |
 | [Cluster Changes](cluster-changes.md) | The admin switch, the changes role, applying a fix from Cluster Doctor, confirmations, production clusters, the terminal and files |
+| [Activity Log](activity-log.md) | What is recorded, exporting it, how long it is kept, sending each event to your own collector |
 | [Overview, Map and Tables](map-and-manager.md) | Arranging the Overview, grouping the Cluster Map, large clusters, columns, the namespace overview |
 | [API Tokens and MCP](mcp.md) | Personal tokens, connecting Claude Code, Cursor and other AI tools, what they can read |
 | [Backup and Upgrade](backup-and-upgrade.md) | What to back up, how to upgrade, upgrading from 0.3.0 |

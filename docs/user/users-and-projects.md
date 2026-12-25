@@ -153,8 +153,8 @@ When a limit is reached:
 
 Watch, alerts, the assistant and the activity log are in every plan. Paid plans are not on sale
 yet and have no prices. Pro is planned to raise the limits and add custom roles; Enterprise is
-planned to add SSO (OIDC, LDAP, SAML), audit export and retention, per-team AI keys and managed
-hosting. To ask for more, use **Join the Waitlist**, which opens
+planned to add SSO (OIDC, LDAP, SAML), [audit export, retention and a live stream](activity-log.md),
+per-team AI keys and managed hosting. To ask for more, use **Join the Waitlist**, which opens
 <https://kubeiq.pages.dev/pricing#waitlist>.
 
 ## License Key
