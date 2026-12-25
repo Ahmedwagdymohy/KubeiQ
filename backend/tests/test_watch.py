@@ -9,6 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kubeiq.agent import budget
+from kubeiq.agent.budget import Spend
+from kubeiq.agent.connection import Connection, Task
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.collectors.models import Gap
 from kubeiq.core.config import Settings
@@ -175,7 +177,12 @@ def test_a_scan_runs_rules_only_unless_the_model_is_turned_on(
         return report(diagnosis())
 
     monkeypatch.setattr(engine, "diagnose", fake_diagnose)
-    monkeypatch.setattr(engine, "get_llm", lambda settings: "the-model")
+
+    async def get_llm(session: Any, base: Any, task: str) -> str:
+        assert task == "watch"
+        return "the-model"
+
+    monkeypatch.setattr(engine, "get_llm", get_llm)
 
     assert asyncio.run(engine.scan_once(registry, NOW)) == 1  # type: ignore[arg-type]
     assert seen == [(None, set())]  # no model unless an admin asks for it
@@ -199,18 +206,19 @@ def test_the_daily_model_budget(client: TestClient) -> None:
         capped = Settings(llm_daily_tokens=1000)
         async with get_sessionmaker()() as session:
             before = await budget.exhausted(session, capped)
-        await budget.add(700, 200)
-        await budget.add(80, 40)
+        connection = Connection("c1", "Main", "openai/gpt-4.1")
+        for prompt, completion in ((700, 200), (80, 40)):
+            await budget.settle(None, Spend(connection, Task.WATCH, prompt, completion, None))
         async with get_sessionmaker()() as session:
             return (
                 before,
                 await budget.exhausted(session, capped),
                 await budget.exhausted(session, Settings(llm_daily_tokens=0)),
-                await budget.used_today(session),
+                (await budget.day_total(session)).tokens,
             )
 
     assert asyncio.run(run()) == (False, True, False, 1020)
     ai = client.get("/api/v1/settings/ai").json()
     assert ai["tokens_today"] == 1020 and ai["daily_tokens"] == 0
-    body = {"provider": "openai", "model": "gpt-4.1", "daily_tokens": 500000}
+    body = {"daily_tokens": 500000}
     assert client.put("/api/v1/settings/ai", json=body).json()["daily_tokens"] == 500000

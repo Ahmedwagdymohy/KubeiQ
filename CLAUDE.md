@@ -51,6 +51,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0023 | Apply Fix: typed changes from the rules only (never a command or a model's), dry-run review bound to uid + resourceVersion, ADR 0009 gate, rules re-check the result, undo for 24 h |
 | 0024 | Alert Intake: other tools' alerts start one bounded, focused investigation; a secret per source (not an API token), untrusted text, rules only by default, posting is opt-in |
 | 0025 | Team Memory: signature from the rules, "fixed by" only with evidence, filtered by the reader's access in one place (memory/service.py), notes are untrusted text, rule candidates for admins |
+| 0026 | Several AI connections; one place picks the model by kind of task (`settings/ai.py`), optional fallback that is always named; daily budget in tokens or money, reserved before each call; private AI endpoints allowed, metadata and redirects refused |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -60,7 +61,8 @@ Do not reverse an ADR silently — write a new ADR that supersedes it.
 backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kubeiq
   src/kubeiq/
     api/            HTTP routes (versioned under /api/v1)
-    core/           config, logging, shared utilities; extensions.py = the extension point ee/ registers into
+    core/           config, logging, shared utilities; extensions.py = the extension point ee/ registers into;
+                    addresses.py = resolve and classify addresses the server calls
     clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE (cloud identity), token;
                     meta.py = per-cluster settings (display name, labels, default namespace, thresholds);
                     kube.py = raw Kubernetes requests with path validation, shared by products
@@ -70,7 +72,8 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     collectors/     read-only evidence collectors (pods, events, logs, deployments, network)
     detectors/      deterministic rule engine (CrashLoopBackOff, ImagePull, OOM, ...)
     agent/          LLM agent: tools, prompts, structured output; chat.converse = the shared tool-calling chat loop,
-                    scoped.py = assistant tools limited to the user's namespaces, log_analysis.py
+                    scoped.py = assistant tools limited to the user's namespaces, log_analysis.py;
+                    routing.py (get the client for a Task), llm.py (the only model call), budget.py, prices.py, usage.py
     fixes/          Apply Fix: plan (typed change to JSON patch), review, apply, undo, check with the detectors
     memory/         Team Memory: signature (pinned by tests), what ended an incident, recall filtered by access, rule candidates
     relations/      what depends on what between objects (ported from Headlamp), shared by the map and
@@ -82,7 +85,8 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     watch/          Watch: scheduled scans, incident history (watch_incidents); alerts are built from it
     security/       redaction of secrets/PII before anything reaches an LLM
     notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine
-    settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env
+    settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env;
+                    ai.py = AI connections and choices
     auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit;
                     plan.py = limits and feature flags (plan.has_feature, plan.reached); two_factor.py;
                     changes.py = the gate every cluster change passes (switch, access, production name, audit)
@@ -175,6 +179,8 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
   detector's cause must keep its signature (`tests/test_memory_signature.py`).
 - **Redact before LLM.** All logs/evidence pass through `security/` redaction before being sent
   to any model.
+- **One way to a model.** New AI features add a `Task` in `agent/connection.py` and call
+  `agent.routing.get_llm`; never call LiteLLM directly.
 - **Multi-tenant ready.** Every persisted entity carries `org_id`, even in single-tenant mode.
 - **Structured everything.** Pydantic models at every boundary; LLM output is schema-validated.
 - **Bounded evidence.** Collectors cap log lines/bytes; never dump an entire cluster into a prompt.

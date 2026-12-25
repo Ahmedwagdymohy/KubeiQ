@@ -1,42 +1,77 @@
 """Settings API models. Secrets are write-only: responses only say whether one is saved."""
 
 from datetime import datetime
-from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from kubeiq.clusters.gke import GkeIdentity, GkeProject, GkeProjectStatus
 
 
-class AISettingsIn(BaseModel):
-    enabled: bool = True
-    provider: str = "openai"
-    model: str = ""
-    api_base: str | None = None
-    api_version: str | None = None
+class ConnectionIn(BaseModel):
+    """One AI model connection. Unknown fields are refused, never ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=60, pattern=r"\S")
+    provider: str = Field(max_length=32)
+    model: str = Field(min_length=1, max_length=200, pattern=r"\S")
+    api_base: str | None = Field(default=None, max_length=500)
+    api_version: str | None = Field(default=None, max_length=64)
     # None keeps the saved key, "" removes it, any other value replaces it.
-    api_key: str | None = None
-    max_incidents: int = Field(default=3, ge=0, le=20)
-    max_steps: int = Field(default=6, ge=1, le=20)
-    # Model tokens per day (UTC) across investigations, chat and Watch. 0 = no cap.
-    daily_tokens: int = Field(default=0, ge=0, le=1_000_000_000)
+    api_key: SecretStr | None = Field(default=None, max_length=8192)
 
 
-class AISettingsOut(BaseModel):
-    enabled: bool
-    provider: str
+class ConnectionTestIn(ConnectionIn):
+    id: str | None = None  # the saved connection these values are an edit of
+
+
+class ConnectionOut(BaseModel):
+    id: str  # "environment" for the model set on the server, which is not edited here
+    name: str
+    provider: str | None  # None for the environment's
     model: str
+    litellm_model: str
     api_base: str | None
     api_version: str | None
     api_key_set: bool
     api_key_hint: str | None  # last 4 characters
+    price_known: bool  # whether its calls can be counted in money
+    problem: str | None = None
+
+
+class AISettingsIn(BaseModel):
+    """Which connection does what, and the limits."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    default_id: str | None = None
+    investigation_id: str | None = None  # None: the default
+    simple_id: str | None = None  # log analysis, security summary, alert sentences
+    fallback: bool = False  # ask the default when the chosen one fails
+    max_incidents: int = Field(default=3, ge=0, le=20)
+    max_steps: int = Field(default=6, ge=1, le=20)
+    # Per day (UTC) across everything that calls a model, Watch included. 0 = no cap.
+    daily_tokens: int = Field(default=0, ge=0, le=1_000_000_000)
+    daily_cost: float = Field(default=0, ge=0, le=1_000_000, allow_inf_nan=False)
+
+
+class AISettingsOut(BaseModel):
+    enabled: bool
+    connections: list[ConnectionOut]
+    default_id: str | None
+    investigation_id: str | None
+    simple_id: str | None
+    fallback: bool
     max_incidents: int
     max_steps: int
-    daily_tokens: int = 0
+    daily_tokens: int
+    daily_cost: float
     tokens_today: int = 0
-    # Where the model in use comes from, so users understand env vs saved settings.
-    active_source: Literal["settings", "environment", "none"]
-    active_model: str | None
+    cost_today: float = 0  # US dollars, of the tokens whose price is known
+    unpriced_today: int = 0  # tokens whose price is not known
+    active_model: str | None  # what investigates now, None when AI is off
+    simple_model: str | None
 
 
 class TestResult(BaseModel):

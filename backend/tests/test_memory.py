@@ -5,6 +5,7 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 from fastapi.testclient import TestClient
@@ -88,7 +89,7 @@ def remembered(
         "pattern": SIGNED.pattern,
         "type": SIGNED.type,
         "reason": "",
-        "incident_id": f"i-{workload}-{days}-{kw.get('cluster_id', '')}",
+        "incident_id": str(uuid5(NAMESPACE_URL, f"{workload}-{days}-{kw.get('cluster_id', '')}")),
         "started_at": ended - timedelta(hours=1),
         "resolved_at": ended,
         "outcome": outcome,

@@ -107,19 +107,21 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Clusters screen: one row per cluster, labels and environments, add/edit dialog with tabs, thresholds (02). The Agent method waits for the KubeiQ Agent (Phase 5)
 - [x] Settings regrouped; General, Appearance, License, About, danger zone; user status (03)
 - [x] Two-factor sign-in: TOTP and backup codes, admin reset and an optional rule for everyone with a password (03, ADR 0022)
-- [ ] Several AI providers with a default (03)
+- [x] Several AI providers with a default (03)
 - [x] Multi-cluster dashboard cards with real usage history (04). Drag-and-resize layouts are still open
 - [x] Resource tables with status and usage columns, live watches, YAML edit with diff, log viewer, terminal (05). Bottom drawers stay a side panel; column resize is open
 - [x] Pod Distribution and Timeline; health-first map (06). Pod dots per app in the map overview are open
-- [x] AI log analysis and a cluster assistant (07). Several AI providers with a default is still open (03)
+- [x] AI log analysis and a cluster assistant (07)
 - [x] A filterable audit log, notifications to Slack, Teams, Discord, Telegram, email and webhooks, viewer limits tested (08)
+- [x] Several AI providers, model routing with optional fallback, usage and cost, daily budget in tokens or money (ADR 0026)
+- [x] AI summaries in alerts (opt-in)
 - [x] Team Memory: remember what fixed an incident and show it the next time (ADR 0025)
 - [x] Alert Intake: Alertmanager, PagerDuty and Opsgenie webhooks start focused investigations (ADR 0024)
 - [ ] Alert Intake: check a real delivery from Alertmanager, PagerDuty and Opsgenie
 - [x] Apply Fix: reviewed, checked and reversible fixes from Cluster Doctor (ADR 0023)
 - [x] What Changed: changes before each incident, with who made them and the undo command (ADR 0019)
 - [x] Personal API tokens and a read-only MCP server (ADR 0018)
-- [ ] Permissions as verbs and custom roles (`ee/`); AI summaries in alerts; a live audit stream
+- [ ] Permissions as verbs and custom roles (`ee/`); a live audit stream
 - [x] Cluster Security phase 1: Trivy and Kubescape through a read-only proxy, merged and ranked findings, image CVEs, NSA/MITRE/CIS compliance, AI summary and fixes (09, ADR 0016)
 - [ ] Cluster Security phase 2: manifest and IaC scans (KubeLinter, Checkov), network policy and mTLS coverage, Gatekeeper, private registries (09)
 - [ ] Cluster Security phase 3: kube-bench and node CIS checks, Falco runtime alerts, scheduled scans (09)
@@ -135,7 +137,7 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Provider picker in the UI (model, endpoint, key) instead of env vars only
 - [x] Daily token budget: tokens used per day and a cap in Settings, AI Model (`agent/budget.py`)
 - [ ] Per-organization LLM keys and model settings (Enterprise)
-- [ ] Model routing: a cheaper/faster model for simple tasks (summaries, explanations), the strong model for investigations
+- [x] Model routing: a cheaper/faster model for simple tasks (summaries, explanations), the strong model for investigations
 
 ## Later — Learning loop
 - [x] Record which incidents go to the AI and its conclusions; promote frequent conclusions to new rules

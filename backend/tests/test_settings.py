@@ -1,11 +1,9 @@
-"""Settings: AI model overrides the environment, secrets stay write-only, kubeconfigs work."""
+"""Settings: secrets are encrypted at rest, kubeconfigs work. The AI model: test_ai_connections."""
 
 from fastapi.testclient import TestClient
 
-from kubeiq.core import config
 from kubeiq.settings import crypto, kubeconfigs
 from kubeiq.settings.providers import litellm_model
-from kubeiq.settings.service import apply_ai
 
 KUBECONFIG = """
 apiVersion: v1
@@ -21,39 +19,6 @@ users:
   - name: admin
     user: {token: "abc"}
 """
-
-
-def test_environment_model_is_used_until_settings_are_saved(client: TestClient) -> None:
-    ai = client.get("/api/v1/settings/ai").json()
-    assert ai["active_source"] == "environment"
-    assert ai["active_model"] == "openai/env-model"
-
-    saved = client.put(
-        "/api/v1/settings/ai",
-        json={"provider": "anthropic", "model": "claude-sonnet-5-5", "api_key": "sk-secret-1234"},
-    ).json()
-    assert saved["active_source"] == "settings"
-    assert saved["active_model"] == "anthropic/claude-sonnet-5-5"
-    assert saved["api_key_set"] is True
-    assert saved["api_key_hint"] == "1234"
-    assert "sk-secret" not in client.get("/api/v1/settings/ai").text
-
-
-def test_key_is_kept_when_omitted_and_removed_when_empty(client: TestClient) -> None:
-    body = {"provider": "openai", "model": "gpt-4.1", "api_key": "sk-first"}
-    client.put("/api/v1/settings/ai", json=body)
-    kept = client.put("/api/v1/settings/ai", json={"provider": "openai", "model": "gpt-4.1"}).json()
-    assert kept["api_key_set"] is True
-    cleared = client.put(
-        "/api/v1/settings/ai", json={"provider": "openai", "model": "gpt-4.1", "api_key": ""}
-    ).json()
-    assert cleared["api_key_set"] is False
-
-
-def test_disabling_ai_turns_off_the_model(client: TestClient) -> None:
-    off = client.put("/api/v1/settings/ai", json={"enabled": False}).json()
-    assert off["active_source"] == "none"
-    assert off["active_model"] is None
 
 
 def test_secrets_are_encrypted_at_rest(client: TestClient) -> None:
@@ -102,20 +67,3 @@ def test_provider_model_names() -> None:
     assert litellm_model("openrouter", "anthropic/claude") == "openrouter/anthropic/claude"
     assert litellm_model("custom", "my-alias") == "openai/my-alias"
     assert litellm_model("openai", "openai/gpt-4.1") == "openai/gpt-4.1"
-
-
-def test_saved_limits_apply_to_investigations() -> None:
-    base = config.Settings(llm_model=None)
-    ai = {
-        "enabled": True,
-        "provider": "openai",
-        "model": "",
-        "api_base": None,
-        "api_version": None,
-        "api_key": None,
-        "max_incidents": 7,
-        "max_steps": 4,
-    }
-    applied = apply_ai(base, ai)
-    assert (applied.agent_max_incidents, applied.agent_max_steps) == (7, 4)
-    assert applied.llm_model is None

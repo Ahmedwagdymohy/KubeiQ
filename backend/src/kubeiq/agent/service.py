@@ -11,7 +11,7 @@ from loguru import logger
 
 from kubeiq.agent.agent import AgentFailedError, investigate
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport, from_agent, from_rules
-from kubeiq.agent.llm import LLMClient, LLMError
+from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
 from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
 from kubeiq.changes.models import Change
@@ -137,13 +137,19 @@ async def diagnose(
             "events": len(bundle.events),
             "logs": len(bundle.logs),
         },
-        llm_model=llm.model if llm else None,
+        llm_model=_models(diagnoses) or (llm.model if llm else None),
         duration_seconds=round(time.monotonic() - started, 2),
     )
 
 
 def _wanted(incident: Incident, brief: Brief) -> bool:
     return any(about(target, incident.workload, incident.affected) for target in brief.targets)
+
+
+def _models(diagnoses: list[Diagnosis | None]) -> str:
+    """The models that answered: more than one when a fallback stepped in."""
+    names = dict.fromkeys(d.model for d in diagnoses if d is not None and d.model)
+    return ", ".join(names)[:255]
 
 
 async def _investigate_one(
@@ -160,11 +166,12 @@ async def _investigate_one(
 ) -> Diagnosis:
     name = incident.workload.split("/")[-1]
     await emit("agent", "started", f"{name}: investigating")
+    by = AnsweredBy(llm)
     try:
         answer, steps = await investigate(
             incident,
             bundle,
-            llm,
+            by,
             tools,
             settings.agent_max_steps,
             on_progress,
@@ -183,4 +190,4 @@ async def _investigate_one(
             incident, bundle, note="AI investigation failed: the AI reply could not be used"
         )
     await emit("agent", "completed", f"{name}: {answer.root_cause}")
-    return from_agent(incident, bundle, answer, steps)
+    return from_agent(incident, bundle, answer, steps, by.model, by.fell_back)

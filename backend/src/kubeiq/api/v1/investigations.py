@@ -14,8 +14,10 @@ from sse_starlette.sse import EventSourceResponse
 
 from kubeiq.agent import chat
 from kubeiq.agent.agent import AgentFailedError
+from kubeiq.agent.connection import Task
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
-from kubeiq.agent.llm import LLMClient, LLMError, get_llm
+from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
+from kubeiq.agent.routing import get_llm
 from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
 from kubeiq.auth.access import Access
@@ -42,7 +44,7 @@ from kubeiq.investigations.runner import InvestigationRunner, get_broker, get_ru
 from kubeiq.memory import service as memory
 from kubeiq.memory.models import Recall
 from kubeiq.security.redaction import redact
-from kubeiq.settings.service import effective_settings
+from kubeiq.settings.ai import effective_settings
 from kubeiq.watch import service as watch
 
 router = APIRouter(prefix="/investigations", tags=["investigations"])
@@ -191,7 +193,7 @@ async def ask(
     investigation = await readable(session, user, investigation_id)
     diagnosis = find_diagnosis(investigation, question.incident_id)
     settings = await effective_settings(session, get_settings())
-    llm = get_llm(settings)
+    llm = await get_llm(session, get_settings(), Task.CHAT)
     if llm is None:
         raise HTTPException(status_code=409, detail="Connect an AI model in Settings first")
     try:
@@ -237,6 +239,7 @@ class _Ask:
         self, llm: LLMClient, tools: ScopedTools | None, max_steps: int
     ) -> AsyncIterator[dict[str, Any]]:
         steps: asyncio.Queue[str | None] = asyncio.Queue()
+        by = AnsweredBy(llm)
 
         async def on_step(detail: str) -> None:
             await steps.put(detail)
@@ -247,7 +250,7 @@ class _Ask:
                 self.cluster_id,
                 self.history,
                 self.question,
-                llm,
+                by,
                 tools,
                 max_steps,
                 on_step,
@@ -275,6 +278,8 @@ class _Ask:
                     self.author,
                     self.question,
                     reply,
+                    model=by.model,
+                    fell_back=by.fell_back,
                 )
                 data = [ChatMessageOut.model_validate(row).model_dump(mode="json") for row in rows]
             yield {"event": "messages", "data": json.dumps(data)}

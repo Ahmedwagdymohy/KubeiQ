@@ -707,7 +707,10 @@ def test_the_model_only_when_allowed_and_within_the_budget(
     class Model:
         model = "the-model"
 
-    monkeypatch.setattr(runner, "get_llm", lambda settings: Model())
+    async def get_llm(session: Any, base: Any, task: str) -> Any:
+        return Model()
+
+    monkeypatch.setattr(runner, "get_llm", get_llm)
     plain, smart = kit.source(), kit.source(name="Smart", use_model=True)
     kit.send(plain, group(firing()))
     kit.settled(plain)

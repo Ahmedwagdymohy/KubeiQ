@@ -180,7 +180,7 @@ export type Diagnosis = {
   note: string | null;
   /** The first command as a change KubeiQ can make itself; missing when it cannot. */
   change?: { type: string; target: { kind: string; namespace: string; name: string } } | null;
-};
+} & AnsweredBy;
 
 /** One applied (or attempted) fix of an incident, and whether it worked. */
 export type Fix = {
@@ -316,7 +316,7 @@ export type ChatMessage = {
   author: string | null;
   content: string;
   created_at: string;
-};
+} & AnsweredBy;
 
 export type ChatThread = { ai_enabled: boolean; messages: ChatMessage[] };
 
@@ -392,33 +392,72 @@ export type Provider = {
   help: string | null;
 };
 
-export type AISettings = {
-  enabled: boolean;
-  provider: string;
+/** Which model gave an AI answer, and whether it stood in for the one chosen for the work. */
+export type AnsweredBy = { model?: string | null; fell_back?: boolean };
+
+/** One way to reach an AI model. "environment" is the one set on the server, not edited here. */
+export type AIConnection = {
+  id: string;
+  name: string;
+  provider: string | null;
   model: string;
+  litellm_model: string;
   api_base: string | null;
   api_version: string | null;
   api_key_set: boolean;
   api_key_hint: string | null;
+  price_known: boolean;
+  problem: string | null;
+};
+
+/** Which connection does what, and the limits. A null id means the default. */
+export type AIChoices = {
+  enabled: boolean;
+  default_id: string | null;
+  investigation_id: string | null;
+  simple_id: string | null;
+  fallback: boolean;
   max_incidents: number;
   max_steps: number;
-  daily_tokens: number; // model tokens per day (UTC); 0 = no cap
+  daily_tokens: number; // per day (UTC); 0 = no cap
+  daily_cost: number; // US dollars per day; 0 = no cap
+};
+
+export type AISettings = AIChoices & {
+  connections: AIConnection[];
   tokens_today: number;
-  active_source: "settings" | "environment" | "none";
+  cost_today: number;
+  unpriced_today: number;
   active_model: string | null;
+  simple_model: string | null;
 };
 
 /** What the form sends. api_key: undefined keeps the saved key, "" removes it. */
-export type AISettingsInput = {
-  enabled: boolean;
+export type AIConnectionInput = {
+  name: string;
   provider: string;
   model: string;
   api_base: string | null;
   api_version: string | null;
   api_key?: string;
-  max_incidents: number;
-  max_steps: number;
-  daily_tokens: number;
+};
+
+/** `cost` is in US dollars and covers only tokens whose price is known. */
+export type Used = { calls: number; tokens: number; cost: number; unpriced_tokens: number };
+export type AIUsage = {
+  today: Used;
+  days: (Used & { day: string })[];
+  connections: (Used & { id: string; name: string; model: string; fallbacks: number })[];
+  tasks: (Used & { task: string })[];
+  investigations: {
+    id: string;
+    cluster_id: string;
+    namespace: string | null;
+    created_at: string;
+    model: string | null;
+    tokens: number;
+    cost: number | null;
+  }[];
 };
 
 /** A problem Watch found and follows: open while scans keep seeing it, then resolved. */
@@ -835,9 +874,9 @@ export type LogAnalysis = {
   commands: string[];
   watch: string[];
 };
-export type AnalyzedLogs = { pod: string; namespace: string; container: string; previous: boolean; lines: string[]; analysis: LogAnalysis };
+export type AnalyzedLogs = { pod: string; namespace: string; container: string; previous: boolean; lines: string[]; analysis: LogAnalysis } & AnsweredBy;
 export type Conversation = { id: string; cluster_id: string; title: string; created_at: string; updated_at: string };
-export type AssistantMessage = { id: number; role: "user" | "assistant"; content: string; steps: string[]; created_at: string };
+export type AssistantMessage = { id: number; role: "user" | "assistant"; content: string; steps: string[]; created_at: string } & AnsweredBy;
 
 export type TimelineItem = {
   id: string;
@@ -894,6 +933,7 @@ export type AlertRules = {
   cooldown_minutes: number;
   quiet_start: number | null;
   quiet_end: number | null;
+  ai_summary: boolean; // one AI sentence in each alert
 };
 export type Notifications = { channels: Channel[]; rules: AlertRules; available: { id: string; label: string }[] };
 export type ClusterAlerts = { channels: string[] | null; events: string[] | null };
@@ -990,7 +1030,7 @@ export type PostureSummary = {
   summary: string;
   priorities: { title: string; why: string; target: string | null }[];
   quick_wins: string[];
-};
+} & AnsweredBy;
 export type SecurityOverview = {
   scan: SecurityScan;
   cluster_wide: boolean;
@@ -1011,7 +1051,7 @@ export type FindingFix = {
   command: string | null;
   steps: string[];
   caution: string | null;
-};
+} & AnsweredBy;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
@@ -1206,10 +1246,15 @@ export const api = {
     ),
   providers: () => request<Provider[]>("/api/v1/settings/providers"),
   aiSettings: () => request<AISettings>("/api/v1/settings/ai"),
-  saveAISettings: (body: AISettingsInput) =>
-    request<AISettings>("/api/v1/settings/ai", { method: "PUT", body: JSON.stringify(body) }),
-  testAISettings: (body: AISettingsInput) =>
-    request<TestResult>("/api/v1/settings/ai/test", { method: "POST", body: JSON.stringify(body) }),
+  saveAISettings: (body: AIChoices) => request<AISettings>("/api/v1/settings/ai", json("PUT", body)),
+  addAIConnection: (body: AIConnectionInput) => request<AISettings>("/api/v1/settings/ai/connections", json("POST", body)),
+  updateAIConnection: (id: string, body: AIConnectionInput) =>
+    request<AISettings>(`/api/v1/settings/ai/connections/${id}`, json("PUT", body)),
+  removeAIConnection: (id: string) => request<AISettings>(`/api/v1/settings/ai/connections/${id}`, json("DELETE")),
+  testAIConnection: (id: string) => request<TestResult>(`/api/v1/settings/ai/connections/${id}/test`, json("POST")),
+  testAIValues: (body: AIConnectionInput & { id?: string }) =>
+    request<TestResult>("/api/v1/settings/ai/connections/test", json("POST", body)),
+  aiUsage: (days: number) => request<AIUsage>(`/api/v1/settings/ai/usage?days=${days}`),
   kubeconfigs: () => request<StoredKubeconfig[]>("/api/v1/settings/kubeconfigs"),
   addKubeconfig: (name: string, content: string) =>
     request<StoredKubeconfig>("/api/v1/settings/kubeconfigs", {

@@ -40,6 +40,8 @@ class PostureSummary(BaseModel):
     summary: str
     priorities: list[Priority] = Field(default_factory=list)
     quick_wins: list[str] = Field(default_factory=list)
+    model: str | None = None  # which model answered
+    fell_back: bool = False  # in place of the one chosen for this
 
 
 class FindingFix(BaseModel):
@@ -48,6 +50,8 @@ class FindingFix(BaseModel):
     command: str | None = None  # built by KubeiQ from the patch, complete
     steps: list[str] = Field(default_factory=list)  # when no patch can do it (RBAC, images)
     caution: str | None = None  # what the change could break
+    model: str | None = None  # which model answered
+    fell_back: bool = False  # in place of the one chosen for this
 
 
 SUMMARY_PROMPT = """\

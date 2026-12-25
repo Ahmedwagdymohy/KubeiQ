@@ -65,7 +65,11 @@ def _with_model(monkeypatch: pytest.MonkeyPatch, llm: FakeLLM) -> FakeTools:
 
     inner = FakeTools()
     monkeypatch.setattr(ai_api, "effective_settings", settings_with_model)
-    monkeypatch.setattr(ai_api, "get_llm", lambda settings: llm)
+
+    async def get_llm(session: Any, base: Settings, task: Any) -> FakeLLM:
+        return llm
+
+    monkeypatch.setattr(ai_api, "get_llm", get_llm)
     monkeypatch.setattr(
         ai_api, "_tools", lambda registry, cluster, namespaces: ScopedTools(inner, namespaces)
     )  # type: ignore[arg-type]
@@ -150,5 +154,10 @@ def test_log_follow_up_streams_an_answer(
     )
     assert events[-1] == (
         "messages",
-        {"answer": "Restart it after fixing the env var.", "steps": []},
+        {
+            "answer": "Restart it after fixing the env var.",
+            "steps": [],
+            "model": "fake/model",
+            "fell_back": False,
+        },
     )

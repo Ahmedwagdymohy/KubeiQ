@@ -63,6 +63,8 @@ class ChatMessageOut(BaseModel):
     role: Literal["user", "assistant"]
     author: str | None
     content: str
+    model: str | None = None  # which model answered
+    fell_back: bool = False  # in place of the one chosen for this
     created_at: UtcDatetime
 
 

@@ -14,8 +14,10 @@ from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent import budget
+from kubeiq.agent.connection import Task
 from kubeiq.agent.diagnosis import DiagnosisReport
-from kubeiq.agent.llm import get_llm
+from kubeiq.agent.llm import LLMClient
+from kubeiq.agent.routing import get_llm
 from kubeiq.agent.service import NO_LLM_NOTE, diagnose
 from kubeiq.changes.service import ChangeFinder
 from kubeiq.clusters.base import ClusterNotFoundError
@@ -29,7 +31,7 @@ from kubeiq.intake import service as intake
 from kubeiq.investigations import repository
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import EventOut
-from kubeiq.settings.service import effective_settings
+from kubeiq.settings.ai import effective_settings
 
 NOT_FOR_ALERTS = (
     "Rules could not pin down the cause, and this alert source does not use the AI model. "
@@ -79,7 +81,7 @@ class InvestigationRunner:
                 return
             # Saved Settings (AI model, limits) apply from the next investigation on.
             settings = await effective_settings(session, self.settings)
-            llm = get_llm(settings)
+            llm: LLMClient | None = await get_llm(session, self.settings, Task.INVESTIGATION)
             note = NO_LLM_NOTE
             brief = None
             if investigation.origin:
@@ -106,12 +108,15 @@ class InvestigationRunner:
                     memory=True,
                 )
             except asyncio.CancelledError:
+                _count(investigation, llm)
                 await repository.mark_failed(session, investigation, "Cancelled during shutdown")
                 raise
             except ClusterNotFoundError as exc:
+                _count(investigation, llm)
                 await self._fail(session, investigation, str(exc))
             except Exception as exc:
                 logger.exception("Investigation {} failed", investigation_id)
+                _count(investigation, llm)
                 await self._fail(session, investigation, describe_error(exc))
             else:
                 count = len(report.diagnoses)
@@ -123,8 +128,8 @@ class InvestigationRunner:
                 # Final event first, then status: anyone who sees a finished status
                 # is guaranteed to find the complete timeline.
                 await progress(ProgressEvent(step="done", status="completed", detail=detail))
-                usage = getattr(llm, "usage", None)
-                investigation.tokens = usage.tokens if usage else None
+                _count(investigation, llm)
+                investigation.llm_model = report.llm_model or investigation.llm_model
                 await repository.mark_completed(session, investigation, report)
                 await _keep_conclusions(session, investigation, report)
                 # Alert Intake says what it found itself, once, tied to the alert.
@@ -168,6 +173,13 @@ async def _keep_conclusions(
         occasion = incident.id if incident else investigation.id
         concluded.append(Concluded(diagnosis, investigation.id, occasion))
     await try_record(session, cluster_id, concluded, datetime.now(UTC))
+
+
+def _count(investigation: Investigation, llm: LLMClient | None) -> None:
+    """Keep what the run used, however it ended."""
+    usage = getattr(llm, "usage", None)
+    investigation.tokens = usage.tokens if usage else None
+    investigation.cost = usage.cost if usage else None
 
 
 _background: set[asyncio.Task[None]] = set()  # alert tasks, kept until they finish

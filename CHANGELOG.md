@@ -19,6 +19,13 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **Several AI connections**: add, test, edit and remove them in Settings, and choose which one does
+  investigations and which one simple work. An optional fallback asks the default model when the chosen
+  one does not answer, and the result says which model answered. The saved model and environment
+  variables keep working (ADR 0026).
+- **AI usage and cost** per day, connection, kind of work and investigation, and a daily budget in US
+  dollars (`KUBEIQ_LLM_DAILY_COST`) next to the one in tokens.
+- An optional AI sentence in alerts, off by default.
 - **Team Memory**: when a problem comes back, the diagnosis and the incident open with how it ended
   before, for example "Seen 3 times before. Last fixed on 12 Nov by raising the memory limit to 512Mi".
   Editors can add a note, and people see only what they may read. It is also in incident reports,
@@ -68,6 +75,10 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ### Fixed
 
+- AI work running at the same moment could pass the daily token budget together.
+- AI endpoints on cloud metadata addresses are refused, redirects are not followed, and refused forms are
+  no longer repeated in error answers.
+- The server log no longer contains the questions sent to the AI model, its answers and parts of its key.
 - The first scan that used the AI model could freeze KubeiQ for everyone for several seconds.
 - Pages no longer flash and redraw on a slow connection, when their code arrives after the app's
   first requests are answered (a hydration error on six of the eight main pages).

@@ -169,7 +169,7 @@ kubectl apply -f https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/de
 
 ### Worth a Look After Upgrading
 
-- **Settings › AI Model**: set a **Daily token budget** if you use a paid model.
+- **Settings › AI Model**: set a daily token or cost budget if you use a paid model.
 - **Settings › Notifications**: add a channel and review **When to Alert**.
 - **Settings › Clusters**: label production clusters `production`, so changes there ask for the
   cluster's name. See [Cluster Changes](cluster-changes.md).

@@ -8,8 +8,10 @@ from datetime import UTC, datetime, timedelta
 from loguru import logger
 
 from kubeiq.agent import budget
+from kubeiq.agent.connection import Task
 from kubeiq.agent.diagnosis import DiagnosisReport
-from kubeiq.agent.llm import LLMClient, get_llm
+from kubeiq.agent.llm import LLMClient
+from kubeiq.agent.routing import get_llm
 from kubeiq.agent.service import diagnose
 from kubeiq.auth import membership
 from kubeiq.auth import repository as auth_repository
@@ -24,7 +26,7 @@ from kubeiq.db.session import get_sessionmaker
 from kubeiq.memory import service as memory
 from kubeiq.memory.conclusions import Concluded
 from kubeiq.memory.conclusions import record as record_conclusions
-from kubeiq.settings.service import effective_settings
+from kubeiq.settings.ai import effective_settings
 from kubeiq.watch import service
 
 SCAN_TIMEOUT = 120
@@ -49,7 +51,7 @@ async def scan_cluster(
             i.workload: problem(i.title) for i in open_now if service.changes_of(i) is not None
         }
         if use_model and not await budget.exhausted(session, settings):
-            llm = get_llm(settings)
+            llm = await get_llm(session, get_settings(), Task.WATCH)
             # The model looks at an incident once, when it is new.
             known = {i.workload for i in open_now}
     finder = ChangeFinder(cluster_id, record=True, known=looked)

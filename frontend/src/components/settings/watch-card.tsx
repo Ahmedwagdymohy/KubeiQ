@@ -82,7 +82,7 @@ export function WatchCard() {
                 />
                 <p className="pl-12 text-[13px] text-subtle">
                   {data.model_available
-                    ? "Off by default: scans run all day. When on, the model looks once at each new incident, within the daily token budget set under AI Model"
+                    ? "Off by default: scans run all day. When on, the model looks once at each new incident, within the daily budget set under AI Model"
                     : "Needs an AI model (Settings, AI Model). Without one, incidents get the root cause the rules find"}
                 </p>
               </div>
