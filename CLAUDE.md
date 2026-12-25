@@ -57,6 +57,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0030 | Registry tag lookup: off by default, an evidence step before the rules, anonymous and public HTTPS only, connects to the checked address; a suggestion a person confirms |
 | 0031 | Company sign-in (`ee/`): OIDC, SAML, LDAP; matched on the provider's lasting id, never email; group access stored apart from hand-set; tables in core |
 | 0032 | Network coverage read from cluster state (`network/`, "not known" is an answer); uploads checked by Trivy confined by the kernel, no Checkov or Git source; registry logins only to their own host |
+| 0033 | Activity export, retention and live stream (`ee/`): one masked shape for everything that leaves; retention pauses when the license ends and waits for the stream; at-least-once by event number, never in the request |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -66,7 +67,8 @@ Do not reverse an ADR silently — write a new ADR that supersedes it.
 backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kubeiq
   src/kubeiq/
     api/            HTTP routes (versioned under /api/v1)
-    core/           config, logging, shared utilities; extensions.py = the extension point ee/ registers into;
+    core/           config, logging, shared utilities; extensions.py = the extension point ee/ registers into
+                    (plan, routes, sign-in, background tasks);
                     addresses.py = resolve and classify addresses the server calls
     clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE, EKS and AKS (cloud identity;
                     shared base cloud.py, commands in cloud_commands.py), token;
@@ -131,7 +133,8 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
   src/lib/columns.ts  column choices per kind; overview-layout.ts = the user's arrangement of Overview (a new
                       card goes in CARDS in components/overview/overview.tsx)
 website/            Marketing site (live at kubeiq.pages.dev): landing, product pages, pricing, install. Static export
-ee/                 Commercial features (separate license): src/kubeiq_ee (license keys, sso/ company sign-in), tools/license_tool.py;
+ee/                 Commercial features (separate license): src/kubeiq_ee (license keys, sso/ company sign-in,
+                    audit/ activity export, retention, live stream), tools/license_tool.py;
                     its packages are the "ee" dependency group
                     (vendor signing tool), tests/
 deploy/             install.sh (the one-line installer), uninstall.sh (removes only what it set up), connect.sh (read-only cluster access; edit here, then

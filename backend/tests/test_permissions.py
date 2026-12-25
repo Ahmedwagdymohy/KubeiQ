@@ -744,10 +744,10 @@ def test_group_memberships_survive_the_upgrade(tmp_path: Path) -> None:
         assert members == 0
         return await memberships(connection)
 
-    asyncio.run(migrate(True, "0028", seed))
+    asyncio.run(migrate(True, "0030", seed))
     before = [("u1", "viewer"), ("u2", "editor")]
     assert asyncio.run(migrate(True, "0032", add_custom)) == before
-    assert asyncio.run(migrate(False, "0028", after_downgrade)) == [
+    assert asyncio.run(migrate(False, "0030", after_downgrade)) == [
         ("u1", "editor"),
         ("u2", "editor"),
     ]

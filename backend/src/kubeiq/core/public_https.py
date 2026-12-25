@@ -1,9 +1,12 @@
-"""An HTTPS GET to a host that somebody else named: small public answers only.
+"""An HTTPS request to a host that somebody else named: small answers, bounded in time.
 
 The host comes from a cluster or from another server's answer, so it is not trusted. It must be a
 public address, and the connection goes to the very address that was checked: looking the name up
 again to connect would let its owner answer differently the second time. Redirects are returned,
 never followed. Blocks: call it from a thread.
+
+``get`` checks the address itself. ``post`` takes one that its caller checked, because a receiver
+an admin typed may be on a private network (``notifications/channels.check_address``).
 """
 
 import http.client
@@ -13,6 +16,8 @@ import socket
 import ssl
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from email.message import Message
 from urllib.parse import urlsplit
@@ -90,14 +95,14 @@ def _connect(address: str, port: int, timeout: float) -> socket.socket:
 class _Pinned(http.client.HTTPSConnection):
     """Connects to one address and still asks the certificate to be for the name."""
 
-    def __init__(self, host: str, address: str, timeout: float) -> None:
+    def __init__(self, host: str, port: int, address: str, timeout: float) -> None:
         self._tls = ssl.create_default_context()
-        super().__init__(host, PORT, timeout=timeout, context=self._tls)
+        super().__init__(host, port, timeout=timeout, context=self._tls)
         self._address = address
         self._over = False
 
     def connect(self) -> None:
-        raw = _connect(self._address, PORT, float(self.timeout or 1))
+        raw = _connect(self._address, self.port, float(self.timeout or 1))
         self.sock = self._tls.wrap_socket(
             raw, server_hostname=self.host, do_handshake_on_connect=False
         )
@@ -115,20 +120,41 @@ class _Pinned(http.client.HTTPSConnection):
                 pass
 
 
-def get(url: str, headers: dict[str, str], *, deadline: float, max_bytes: int) -> Answer:
-    """``deadline`` is a ``time.monotonic()`` value for all of it. A socket timeout alone would
-    let a server send one byte at a time for ever."""
-    host, path, address = _checked(url)
+@contextmanager
+def _exchange(
+    method: str,
+    host: str,
+    port: int,
+    path: str,
+    address: addresses.IPAddress,
+    headers: dict[str, str],
+    body: bytes | None = None,
+    *,
+    deadline: float,
+) -> Iterator[http.client.HTTPResponse]:
+    """One request, cut off at ``deadline``, a ``time.monotonic()`` value for all of it. A socket
+    timeout alone would let a server send one byte at a time for ever."""
     left = deadline - time.monotonic()
     if left <= 0:
         raise FetchError("it took too long")
-    connection = _Pinned(host, str(address), left)
+    connection = _Pinned(host, port, str(address), left)
     timer = threading.Timer(left, connection.cut)
     timer.daemon = True
     timer.start()
     try:
-        connection.request("GET", path, headers={"User-Agent": "KubeiQ", **headers})
-        response = connection.getresponse()
+        connection.request(method, path, body, headers={"User-Agent": "KubeiQ", **headers})
+        yield connection.getresponse()
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        late = time.monotonic() >= deadline or isinstance(exc, TimeoutError)
+        raise FetchError("it took too long" if late else "it could not be reached") from exc
+    finally:
+        timer.cancel()
+        connection.close()
+
+
+def get(url: str, headers: dict[str, str], *, deadline: float, max_bytes: int) -> Answer:
+    host, path, address = _checked(url)
+    with _exchange("GET", host, PORT, path, address, headers, deadline=deadline) as response:
         body = bytearray()
         while chunk := response.read1(_CHUNK):
             body += chunk
@@ -137,9 +163,24 @@ def get(url: str, headers: dict[str, str], *, deadline: float, max_bytes: int) -
         if time.monotonic() >= deadline:
             raise FetchError("it took too long")
         return Answer(response.status, response.headers, bytes(body))
-    except (OSError, http.client.HTTPException, ValueError) as exc:
-        late = time.monotonic() >= deadline or isinstance(exc, TimeoutError)
-        raise FetchError("it took too long" if late else "it could not be reached") from exc
-    finally:
-        timer.cancel()
-        connection.close()
+
+
+def post(
+    url: str,
+    address: addresses.IPAddress,
+    headers: dict[str, str],
+    body: bytes,
+    *,
+    deadline: float,
+) -> int:
+    """The status of the answer; its body is not read. ``address`` is where ``url`` leads, checked
+    by the caller."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        raise NotPublicError("not an HTTPS address")
+    path = f"{parts.path or '/'}?{parts.query}" if parts.query else parts.path or "/"
+    port = parts.port or PORT
+    with _exchange(
+        "POST", parts.hostname, port, path, address, headers, body, deadline=deadline
+    ) as response:
+        return response.status

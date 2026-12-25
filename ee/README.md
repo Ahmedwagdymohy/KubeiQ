@@ -10,10 +10,11 @@ extension point ([ADR 0020](../docs/adr/0020-license-keys.md)), and the core wor
 | `src/kubeiq_ee/__init__.py` | `register(extensions)`, called by the core at startup |
 | `src/kubeiq_ee/licensing/` | License keys: format, trusted public keys, the plan they give, the API |
 | `src/kubeiq_ee/sso/` | Company sign-in: OpenID Connect, SAML, LDAP, groups to roles ([ADR 0031](../docs/adr/0031-company-sign-in.md)) |
+| `src/kubeiq_ee/audit/` | Activity export, retention and the live stream ([ADR 0033](../docs/adr/0033-activity-outside-kubeiq.md)) |
 | `tools/license_tool.py` | For the vendor: make the signing key pair, sign and read license keys |
 | `tests/` | Run with the backend's environment |
 
-Planned: custom roles, audit export and retention, per-team AI keys.
+Planned: custom roles, per-team AI keys.
 
 ## Checks
 

@@ -6,7 +6,7 @@ The core calls ``register`` at startup when this package is present.
 from collections.abc import Mapping
 
 from kubeiq.core.extensions import Extensions
-from kubeiq_ee import roles, sso
+from kubeiq_ee import audit, roles, sso
 from kubeiq_ee.licensing.api import build_router
 from kubeiq_ee.licensing.keys import TRUSTED_KEYS
 from kubeiq_ee.licensing.manager import LicenseManager
@@ -19,4 +19,5 @@ def register(extensions: Extensions, trusted: Mapping[str, str] = TRUSTED_KEYS) 
     extensions.plan_source = manager
     extensions.routers.append(build_router(manager))
     sso.register(extensions)
+    audit.register(extensions)
     roles.register(extensions)

@@ -155,9 +155,10 @@ When a limit is reached:
   Removing or hiding a cluster frees its place.
 
 Watch, alerts, the assistant and the activity log are in every plan. Paid plans are not on sale
-yet and have no prices. Pro is planned to raise the limits and add custom roles; Enterprise
-adds [company sign-in](company-sign-in.md) (OpenID Connect, SAML, LDAP) and is planned to add audit
-export and retention, per-team AI keys and managed hosting. To ask for more, use **Join the Waitlist**, which opens
+yet and have no prices. Pro is planned to raise the limits and add custom roles; Enterprise adds
+[company sign-in](company-sign-in.md) (OpenID Connect, SAML, LDAP) and
+[activity export, retention and a live stream](activity-log.md), and is planned to add per-team AI
+keys and managed hosting. To ask for more, use **Join the Waitlist**, which opens
 <https://kubeiq.pages.dev/pricing#waitlist>.
 
 ## License Key

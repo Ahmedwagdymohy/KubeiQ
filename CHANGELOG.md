@@ -21,6 +21,9 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
 - **Company sign-in** (Enterprise license): OpenID Connect, SAML and LDAP / Active Directory, with groups mapped
   to roles and projects. People can connect the account they already have under Settings › Account (ADR 0031).
+- **Activity export, retention and live stream** (Enterprise license): download Activity as CSV or JSON Lines,
+  choose how long it is kept, and send every new event to an HTTPS receiver (signed, retried until it
+  arrives) or to KubeiQ's log. Without a license Activity is still kept until you clear it (ADR 0033).
 - **Cluster Security, network coverage**: which workloads network policies and Istio mutual TLS cover, also as a
   Network layer on the Cluster Map. It says "not known" where it cannot tell. OPA Gatekeeper's rules and
   violations are listed too (ADR 0032).
@@ -102,6 +105,7 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 ### Fixed
 
 - Codes in sign-in addresses are no longer written to the server log.
+- On SQLite, event numbers are no longer reused after the activity log is cleared.
 - A sign-in name with control characters is refused instead of causing a server error on Postgres.
 - Quick changes to a saved preference could reach the server out of order.
 - AI work running at the same moment could pass the daily token budget together.

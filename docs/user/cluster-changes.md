@@ -160,8 +160,8 @@ with the reason. Filter by action (**Cluster changes**, **Terminals**, **Sign-in
 **Settings**, **Users**, **Projects**), user, cluster and text, and open an entry for its
 details.
 
-Viewing and searching the log is in the free core. Export and retention settings are planned
-Enterprise features.
+Viewing and searching the log is in the free core. For export, retention and the live stream, see
+[Activity Log](activity-log.md).
 
 ## What Can Go Wrong
 
