@@ -75,6 +75,49 @@ journal off and deletes it.
 For StatefulSets and DaemonSets, clusters connected before this version need the read-only role
 applied again: see [The Read-Only Role](connect-clusters.md#the-read-only-role).
 
+### Team Memory
+
+When an incident is resolved, KubeiQ keeps how it ended. The next time the same problem appears on the
+same workload, the diagnosis in Cluster Doctor and the incident on **Overview** open with one sentence,
+for example:
+
+> Seen 3 times before. Last fixed on 12 Nov by raising the memory limit to 512Mi
+
+Open it for each earlier time: what was changed, when, by whom when it was done in KubeiQ, and the
+note somebody left. The same sentence is in alerts, in [incident reports](incident-reports.md) and in
+the [MCP tools](mcp.md).
+
+| It says | When |
+|---------|------|
+| **Fixed by ...** | One change can be singled out: it can cure this problem, the healthy pods run or read it, and the problem was gone soon after |
+| **Resolved after ...** | Things changed before it was over, and none can be singled out |
+| **Ended when ...** | The workload was removed or scaled to 0. Nothing was fixed |
+| **Resolved with no change that explains it** | No change was seen. The fix may have been outside the cluster |
+
+- **It is a hint, not proof.** Check that the cause is the same. The confidence does not change.
+- A problem that comes back within the hour was not fixed: the claim is taken back.
+- **Elsewhere, ...** is a weaker hint: the same problem on a workload of the same name in another
+  namespace or cluster.
+- **You see only what you may read.** Earlier times in other namespaces are not counted or mentioned,
+  and a fix made outside your namespaces is left out.
+
+**Add a note.** Editors of the namespace and admins can select **Add Note** on an earlier time, or
+under **Resolved Recently** right after it is over, and write down what helped in up to 500 characters.
+Everyone who may read the namespace sees it, and it is sent to the AI model as a hint. What looks like
+a secret is masked, but leave passwords and keys out.
+
+**How long it is kept** is under **Settings › Team Memory**: one year by default. A shorter period
+deletes older ones at once, and **Off** deletes everything. Removing a cluster deletes what was
+remembered about it. Team Memory needs Watch.
+
+### Rule Candidates
+
+**Settings › Team Memory** also lists what the AI model concluded in at least 3 separate incidents of
+the same problem. Such a problem may deserve a rule, which would find it at once and without a model.
+Open **What Supports It** to judge it, **Copy as Markdown** to propose it, for example as a GitHub
+issue, or **Dismiss** it. Nothing becomes a rule by itself. Read the text before you share it: it holds
+names from your cluster.
+
 ### The Model Opt-In
 
 Scans run all day, so the model is off for Watch even when one is configured. When you turn it

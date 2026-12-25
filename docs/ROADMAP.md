@@ -113,6 +113,7 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Pod Distribution and Timeline; health-first map (06). Pod dots per app in the map overview are open
 - [x] AI log analysis and a cluster assistant (07). Several AI providers with a default is still open (03)
 - [x] A filterable audit log, notifications to Slack, Teams, Discord, Telegram, email and webhooks, viewer limits tested (08)
+- [x] Team Memory: remember what fixed an incident and show it the next time (ADR 0025)
 - [x] Alert Intake: Alertmanager, PagerDuty and Opsgenie webhooks start focused investigations (ADR 0024)
 - [ ] Alert Intake: check a real delivery from Alertmanager, PagerDuty and Opsgenie
 - [x] Apply Fix: reviewed, checked and reversible fixes from Cluster Doctor (ADR 0023)
@@ -137,7 +138,7 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [ ] Model routing: a cheaper/faster model for simple tasks (summaries, explanations), the strong model for investigations
 
 ## Later — Learning loop
-- [ ] Record which incidents go to the AI and its conclusions; promote frequent conclusions to new rules
+- [x] Record which incidents go to the AI and its conclusions; promote frequent conclusions to new rules
 
 ## Later — Pro / Enterprise (`ee/`)
 - [x] License key validation & feature flags (ADR 0020)

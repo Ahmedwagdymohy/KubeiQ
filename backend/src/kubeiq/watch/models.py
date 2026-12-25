@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from kubeiq.changes.models import Change
 from kubeiq.investigations.models import UtcDatetime
+from kubeiq.memory.models import Episode, Recall
 
 
 class WatchSettings(BaseModel):
@@ -41,3 +42,6 @@ class IncidentOut(BaseModel):
     recurrence: int
     # What changed before it started, most likely first: only what the reader may see.
     changes: list[Change] = Field(default_factory=list)
+    # Team Memory: earlier times of the same problem, and how this one ended once it is resolved.
+    memory: Recall | None = None
+    resolution: Episode | None = None

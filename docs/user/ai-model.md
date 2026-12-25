@@ -68,6 +68,8 @@ Only what one investigation needs, never the whole cluster:
   per container run and 500 characters per line
 - What changed shortly before the incident, as [What Changed](watch-and-alerts.md#what-changed)
   shows it: fields and masked values, ConfigMap keys without their values
+- How earlier times of the same problem ended, with their notes, as [Team
+  Memory](watch-and-alerts.md#team-memory) keeps them, and only from the incident's own namespace
 - What the model asks for through its read-only tools: pod logs, a pod, events, a workload, a
   Service, a node, the pods of a namespace, and the keys and values of a ConfigMap (each value
   capped and masked)

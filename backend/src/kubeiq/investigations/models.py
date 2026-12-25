@@ -1,19 +1,12 @@
 """API-facing investigation schemas."""
 
-from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from kubeiq.agent.diagnosis import DiagnosisReport
-
-
-def _as_utc(value: datetime) -> datetime:
-    # SQLite returns naive datetimes; everything KubeiQ stores is UTC.
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
-
-
-UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
+from kubeiq.core.times import UtcDatetime as UtcDatetime
+from kubeiq.memory.models import Recall
 
 
 class InvestigationRequest(BaseModel):
@@ -54,6 +47,8 @@ class InvestigationSummary(BaseModel):
 class InvestigationDetail(InvestigationSummary):
     report: DiagnosisReport | None = None
     events: list[EventOut] = []
+    # Earlier times of the same problems, by incident, as far as this reader may see them.
+    memory: dict[str, Recall] = {}
 
 
 class ChatQuestion(BaseModel):

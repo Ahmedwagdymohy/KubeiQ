@@ -7,10 +7,11 @@ import { ApplyFix } from "@/components/doctor/apply-fix";
 import { Evidence } from "@/components/doctor/evidence";
 import { ShareReport } from "@/components/doctor/report";
 import { managerHref, mapHref, parseRef } from "@/components/doctor/resource-links";
+import { SeenBefore } from "@/components/shared/seen-before";
 import { WhatChanged } from "@/components/shared/what-changed";
 import { ChevronIcon, SparkleIcon } from "@/components/icons";
 import { Dot, hasPlaceholder, RichText, Terminal } from "@/components/ui";
-import type { Diagnosis, Severity } from "@/lib/api";
+import type { Diagnosis, Recall, Severity } from "@/lib/api";
 
 /** Severity as a word beside the dot, so it never rests on colour alone. */
 const SEVERITY: Record<Severity, { label: string; className: string }> = {
@@ -33,6 +34,7 @@ export function initialIncident(diagnoses: Diagnosis[], focus: string | null): s
 export function IncidentList({
   investigationId,
   diagnoses,
+  memory,
   clusterId,
   focus = null,
   onOpen,
@@ -40,6 +42,8 @@ export function IncidentList({
 }: {
   investigationId: string;
   diagnoses: Diagnosis[];
+  /** Earlier times of the same problems, by incident. */
+  memory: Record<string, Recall>;
   /** The cluster that was scanned; Affected Resources link to it in Cluster Manager and the Map. */
   clusterId: string;
   focus?: string | null;
@@ -55,6 +59,7 @@ export function IncidentList({
           key={diagnosis.incident_id}
           investigationId={investigationId}
           diagnosis={diagnosis}
+          memory={memory[diagnosis.incident_id]}
           clusterId={clusterId}
           focused={diagnosis === focused}
           expanded={open === diagnosis.incident_id}
@@ -73,6 +78,7 @@ export function IncidentList({
 function IncidentRow({
   investigationId,
   diagnosis,
+  memory,
   clusterId,
   focused,
   expanded,
@@ -81,6 +87,7 @@ function IncidentRow({
 }: {
   investigationId: string;
   diagnosis: Diagnosis;
+  memory?: Recall;
   clusterId: string;
   focused: boolean;
   expanded: boolean;
@@ -134,6 +141,8 @@ function IncidentRow({
 
       {expanded && (
         <div className="flex flex-col gap-6 px-6 pb-8 pl-[3.25rem] sm:px-8 sm:pl-[3.75rem]">
+          <SeenBefore memory={memory} />
+
           {diagnosis.fix_steps.length > 0 && (
             <Block title="How to Fix">
               <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-fg/90">

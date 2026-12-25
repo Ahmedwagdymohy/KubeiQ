@@ -96,6 +96,67 @@ export type Change = {
   rollback_note: string | null;
 };
 
+/** A change made while an earlier incident was open. */
+export type MemoryStep = {
+  ref: string;
+  namespace: string | null;
+  at: string;
+  since: string | null;
+  title: string;
+  how: string; // "raising the memory limit of app to 512Mi"
+  details: ChangeDetail[];
+  by: string | null;
+  via: string | null;
+  fixed_it: boolean;
+};
+
+/** One earlier time a problem was seen, and how it ended. */
+export type Episode = {
+  id: string;
+  cluster_id: string;
+  namespace: string | null;
+  workload: string;
+  started_at: string;
+  resolved_at: string;
+  outcome: "fixed" | "changed" | "removed" | "unknown";
+  came_back: boolean;
+  summary: string; // "Fixed by raising the memory limit of app to 512Mi"
+  steps: MemoryStep[];
+  note: string | null; // typed by a person: plain text, never markup
+  note_by: string | null;
+  note_at: string | null;
+  can_edit: boolean;
+};
+
+/** What earlier times of a problem say, as far as the reader may see them. */
+export type Recall = {
+  times: number;
+  text: string | null; // "Seen 3 times before. Last fixed on 12 Nov by ..."
+  episodes: Episode[];
+  elsewhere: { text: string; episode: Episode }[];
+};
+
+/** An AI conclusion that keeps coming back for the same problem. */
+export type RuleCandidate = {
+  cluster_id: string;
+  cluster: string;
+  workload: string;
+  signature: string;
+  type: string;
+  reason: string;
+  conclusion: string;
+  times: number;
+  asked: number;
+  first_at: string;
+  last_at: string;
+  confidence: number;
+  fix: string[];
+  evidence: string[];
+  others: string[];
+  resolved: string | null;
+  text: string; // Markdown to paste into an issue
+};
+
 export type Diagnosis = {
   incident_id: string;
   title: string;
@@ -201,6 +262,7 @@ export type InvestigationSummary = {
 export type Investigation = InvestigationSummary & {
   report: Report | null;
   events: ProgressEvent[];
+  memory: Record<string, Recall>; // by incident id
 };
 
 /** One diagnosis in a report; the times come from Watch and are null when it has no record. */
@@ -216,6 +278,9 @@ export type IssueReport = {
   recurrence: string | null;
   resolved: string | null;
   state: string | null;
+  history: string | null; // "Seen 3 times before. ..."
+  note: string | null;
+  note_by: string | null;
   root_cause: string;
   explanation: string;
   evidence: EvidenceItem[];
@@ -374,6 +439,8 @@ export type WatchIncident = {
   resolved_at: string | null;
   recurrence: number; // times in the last 7 days, this one included
   changes: Change[]; // what changed before it started, only what the reader may see
+  memory: Recall | null; // earlier times of the same problem
+  resolution: Episode | null; // how this one ended, once resolved
 };
 
 export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie";
@@ -1045,6 +1112,15 @@ export const api = {
   removeLicense: () => request<void>("/api/v1/settings/license", json("DELETE")),
   /** Open incidents and the ones resolved in the last `hours`, within the caller's access. */
   incidents: (hours = 24) => request<WatchIncident[]>(`/api/v1/incidents?hours=${hours}`),
+  /** An empty note removes it. */
+  saveNote: (id: string, note: string) =>
+    request<Episode>(`/api/v1/memory/${encodeURIComponent(id)}/note`, json("PUT", { note })),
+  memorySettings: () => request<{ days: number }>("/api/v1/memory/settings"),
+  saveMemorySettings: (days: number) =>
+    request<{ days: number }>("/api/v1/memory/settings", json("PUT", { days })),
+  ruleCandidates: () => request<RuleCandidate[]>("/api/v1/memory/candidates"),
+  dismissCandidate: (cluster_id: string, signature: string) =>
+    request<void>("/api/v1/memory/candidates/dismiss", json("POST", { cluster_id, signature })),
   watch: () => request<WatchStatus>("/api/v1/watch"),
   saveWatch: (body: WatchSettings) => request<WatchStatus>("/api/v1/watch", json("PUT", body)),
   clusterSummary: (clusterId: string) =>

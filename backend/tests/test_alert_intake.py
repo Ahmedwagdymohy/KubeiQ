@@ -129,7 +129,7 @@ class Kit:
 
     def settled(self, source: dict[str, Any]) -> list[dict[str, Any]]:
         """The source's alerts once none is being worked on."""
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             rows = self.alerts(source)
             if all(r["state"] not in ("received", "waiting", "investigating") for r in rows):

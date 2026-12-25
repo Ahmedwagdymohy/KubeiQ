@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from loguru import logger
 
 from kubeiq.agent import budget
+from kubeiq.agent.diagnosis import DiagnosisReport
 from kubeiq.agent.llm import LLMClient, get_llm
 from kubeiq.agent.service import diagnose
 from kubeiq.auth import membership
@@ -18,7 +19,11 @@ from kubeiq.changes.service import ChangeFinder
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.collectors.models import Scope
 from kubeiq.core.config import Settings, get_settings
+from kubeiq.db.models import WatchIncident
 from kubeiq.db.session import get_sessionmaker
+from kubeiq.memory import service as memory
+from kubeiq.memory.conclusions import Concluded
+from kubeiq.memory.conclusions import record as record_conclusions
 from kubeiq.settings.service import effective_settings
 from kubeiq.watch import service
 
@@ -47,6 +52,7 @@ async def scan_cluster(
             llm = get_llm(settings)
             # The model looks at an incident once, when it is new.
             known = {i.workload for i in open_now}
+    finder = ChangeFinder(cluster_id, record=True, known=looked)
     report = await asyncio.wait_for(
         diagnose(
             api,
@@ -54,12 +60,14 @@ async def scan_cluster(
             settings,
             llm,
             skip_ai=known,
-            changes=ChangeFinder(cluster_id, record=True, known=looked),
+            changes=finder,
+            memory=True,
         ),
         SCAN_TIMEOUT,
     )
     async with get_sessionmaker()() as session:
         opened, resolved = await service.sync(session, report, now)
+    await _remember(report, opened, resolved, finder, now)
     if opened or resolved:
         logger.info(
             "Watch {}: {} new, {} resolved, {} open",
@@ -69,6 +77,40 @@ async def scan_cluster(
             len(report.diagnoses),
         )
     return True
+
+
+async def _remember(
+    report: DiagnosisReport,
+    opened: list[WatchIncident],
+    resolved: list[WatchIncident],
+    finder: ChangeFinder,
+    now: datetime,
+) -> None:
+    """Team Memory: how the resolved ones ended, and what the AI concluded. Never raises: Watch
+    goes on without it."""
+    cluster_id = report.cluster_id
+    try:
+        async with get_sessionmaker()() as session:
+            back = {s.id for i in opened if (s := service.signature_of(i))}
+            await memory.reopened(session, cluster_id, back, now)
+            ended = [
+                memory.Ended(i, signature, service.began(i), i.last_seen)
+                for i in resolved
+                if (signature := service.signature_of(i))
+            ]
+            interval = timedelta(minutes=(await service.load(session)).interval_minutes)
+            await memory.remember(session, ended, finder, interval, now)
+            concluded = [d for d in report.diagnoses if d.source == "ai"]
+            if concluded:
+                ids = {i.workload: i.id for i in await service.open_incidents(session, cluster_id)}
+                found = [
+                    Concluded(d, ids[d.workload], ids[d.workload])
+                    for d in concluded
+                    if d.workload in ids
+                ]
+                await record_conclusions(session, cluster_id, found, now)
+    except Exception as exc:
+        logger.warning("Watch {}: endings not kept: {}", cluster_id, type(exc).__name__)
 
 
 async def scan_once(registry: ClusterRegistry, now: datetime | None = None) -> int:
@@ -92,6 +134,7 @@ async def scan_once(registry: ClusterRegistry, now: datetime | None = None) -> i
     async with get_sessionmaker()() as session:
         await service.drop_cluster(session, set(clusters))
         await service.forget_old(session, now)
+        await memory.prune(session, now, {c.id for c in registry.list_clusters()})
         await journal.prune(session, set(clusters), settings.change_journal_days, now)
     last_scan = now
     return scanned

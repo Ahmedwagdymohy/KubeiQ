@@ -87,6 +87,11 @@ def _slack_issue(issue: "IssueReport", report: "IncidentReport") -> list[str]:
         ", ".join(facts),
         f"*Root cause:* {slack_text(clip(issue.root_cause, SLACK_CAUSE))}",
     ]
+    if issue.history:
+        lines.append(f"*Before:* {slack_text(clip(issue.history, SLACK_CAUSE))}")
+    if issue.note:
+        note = slack_text(clip(issue.note, SLACK_CAUSE))
+        lines.append(f"*Note from {slack_text(issue.note_by or 'the team')}:* {note}")
     if issue.commands:
         label = "Fix" if issue.fixes else "Look next"
         lines += [f"*{label}:*", slack_code("\n".join(issue.commands[:SLACK_COMMANDS]))]
@@ -169,6 +174,11 @@ def _markdown_issue(issue: "IssueReport") -> list[str]:
     parts = [_bullets(facts), f"**Root cause:** {markdown_text(issue.root_cause)}"]
     if issue.explanation:
         parts.append(markdown_text(issue.explanation))
+    if issue.history:
+        parts += ["#### Seen Before", markdown_text(issue.history)]
+    if issue.note:
+        who = markdown_text(issue.note_by or "the team")
+        parts.append(f"Note from {who}: {markdown_text(issue.note)}")
     parts.append("#### Evidence")
     for item in issue.evidence:
         parts += [

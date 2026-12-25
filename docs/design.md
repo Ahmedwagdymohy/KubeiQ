@@ -191,6 +191,12 @@ main information the word is shown.
   shows one sentence, amber boxes for Helm, Argo CD or Flux, the diff, the production name field and
   the primary "Apply Fix". Afterwards a bordered block takes the button's place: a dot and a plain
   result ("Fixed: the problem is gone"), who and when, Check Again and Undo.
+- **Seen Before** (`components/shared/seen-before.tsx`): the same fold, first in an expanded issue and
+  under each row of Needs Attention, always closed. Its summary line is one plain sentence, no label.
+  Inside, per earlier time: how it ended, the changes with when and by whom, the note. A hint from
+  another place is muted and headed "Elsewhere, <namespace> on <cluster>". Notes are plain text, never
+  `RichText`. "Add Note" is a quiet text action that opens a textarea in place. Nothing to tell renders
+  nothing.
 - **Share** (Cluster Doctor): an outlined "Share" menu beside Re-run for the whole investigation, and
   "Share this issue" at the end of each expanded issue: Copy for Slack, Copy as Markdown, Download
   Markdown, Print or Save as PDF. **On paper** (`report-sheet.tsx`, `.print-report`) the report stands

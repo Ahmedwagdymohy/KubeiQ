@@ -20,6 +20,7 @@ from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.db.models import DEFAULT_ORG, AlertState
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.intake import service as intake
+from kubeiq.memory import service as memory
 from kubeiq.notifications import service
 from kubeiq.notifications.models import Alert, Rules, failing_key
 from kubeiq.security.redaction import redact
@@ -80,18 +81,32 @@ def link(path: str) -> str | None:
     return f"{base.rstrip('/')}{path}" if base else None
 
 
+async def _seen_before(session: AsyncSession, incident: Any, now: datetime) -> str | None:
+    """Team Memory in one sentence. A channel is read by people KubeiQ does not know, so only
+    what comes from the namespace the alert is about, and never the text of a note."""
+    readers = memory.within(incident.cluster_id, incident.namespace)
+    ask = memory.Ask(
+        incident.id, incident.cluster_id, watch.signature_of(incident), watch.began(incident)
+    )
+    recalled = (await memory.recall(session, readers, [ask], now)).get(incident.id)
+    return recalled.text if recalled else None
+
+
 async def incident_alerts(
     session: AsyncSession, clusters: dict[str, str], rules: Rules, now: datetime
 ) -> list[Alert]:
     """What Watch has open: each failing workload with its root cause and the fix. An incident
     waits ``failing_minutes`` before it alerts, so a rollout that settles says nothing."""
-    alerts = []
+    alerts: list[Alert] = []
+    ready = []
     for incident in await watch.open_incidents(session):
         name = clusters.get(incident.cluster_id)
         if name is None or incident.severity != "critical":
             continue
         if now - _aware(incident.first_seen) < timedelta(minutes=rules.failing_minutes):
             continue
+        ready.append((name, incident))
+    for name, incident in ready:
         parts = incident.workload.split("/")
         kind, what = parts[0], parts[-1]
         namespace = incident.namespace or ""
@@ -100,6 +115,8 @@ async def incident_alerts(
         if incident.command:
             lines.append(f"Fix: {incident.command}")
         times = watch.times_text(incident.recurrence)
+        if before := await _seen_before(session, incident, now):
+            lines.append(before)
         lines.append(f"Failing {watch.since_text(incident, now)}" + (f". {times}" if times else ""))
         alerts.append(
             Alert(

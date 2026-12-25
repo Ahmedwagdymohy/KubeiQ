@@ -19,6 +19,11 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **Team Memory**: when a problem comes back, the diagnosis and the incident open with how it ended
+  before, for example "Seen 3 times before. Last fixed on 12 Nov by raising the memory limit to 512Mi".
+  Editors can add a note, and people see only what they may read. It is also in incident reports,
+  alerts and MCP. **Rule Candidates** (Settings › Team Memory) lists AI conclusions that keep coming
+  back for the same problem, for admins to copy or dismiss (ADR 0025).
 - **Alert Intake**: Alertmanager, PagerDuty and Opsgenie can send their alerts to KubeiQ. Each alert
   starts one focused investigation of the workload it names, and the root cause shows on Overview, in
   Cluster Doctor and, if turned on, in your notification channels. Admins add sources under
@@ -63,6 +68,7 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ### Fixed
 
+- The first scan that used the AI model could freeze KubeiQ for everyone for several seconds.
 - Pages no longer flash and redraw on a slow connection, when their code arrives after the app's
   first requests are answered (a hydration error on six of the eight main pages).
 - Times in Users, Activity and other lists were off by your time zone on installs that use SQLite.

@@ -9,6 +9,7 @@ import { CheckIcon, RefreshIcon } from "@/components/icons";
 import { ClusterCards, SIZES, type CardSize, type CardSort } from "@/components/overview/cluster-cards";
 import { type ClusterHealth, useFleet } from "@/components/overview/use-fleet";
 import { primaryButton, secondaryButton } from "@/components/settings/fields";
+import { Ending, SeenBefore } from "@/components/shared/seen-before";
 import { WhatChanged } from "@/components/shared/what-changed";
 import { EmptyState, ErrorState, Skeleton } from "@/components/states";
 import { Dot, TimeAgo } from "@/components/ui";
@@ -732,7 +733,7 @@ function NeedsAttention({
           return (
             <li
               key={`${cluster}|${w.ref}|${w.broken ?? ""}`}
-              className="flex min-h-[70px] items-center gap-3 border-t border-border/70 px-4 py-2.5 first:border-t-0"
+              className="flex min-h-[70px] flex-wrap items-center gap-x-3 border-t border-border/70 px-4 py-2.5 first:border-t-0"
             >
               <Dot tone={w.status === "failing" ? "critical" : "warning"} label={w.status === "failing" ? "Failing" : "Degraded"} />
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -780,6 +781,8 @@ function NeedsAttention({
               <Link href={investigateHref(cluster, w)} className={`${secondaryButton} shrink-0`}>
                 Investigate
               </Link>
+              {/* On its own line, so opening it does not move the buttons. */}
+              {incident && <SeenBefore memory={incident.memory} className="ml-5 mt-2 w-[calc(100%-1.25rem)]" />}
             </li>
           );
         })}
@@ -848,6 +851,19 @@ function ResolvedRecently() {
                   <TimeAgo value={i.resolved_at} />
                 </span>
                 <WhatChanged changes={i.changes} clusterId={i.cluster_id} resolved className="mt-1.5" />
+                {i.resolution && (
+                  <details className="group mt-1.5 rounded-lg border border-border bg-bg">
+                    <summary className="flex cursor-pointer select-none items-baseline gap-2 rounded-lg px-4 py-2.5 text-sm text-fg">
+                      <span aria-hidden="true" className="text-subtle transition-transform group-open:rotate-90">
+                        ›
+                      </span>
+                      <span className="min-w-0 break-words">{i.resolution.summary}</span>
+                    </summary>
+                    <div className="border-t border-border px-4 py-4">
+                      <Ending episode={i.resolution} showSummary={false} />
+                    </div>
+                  </details>
+                )}
               </div>
             </li>
           );

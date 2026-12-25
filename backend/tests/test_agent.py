@@ -1,10 +1,13 @@
+import asyncio
 import json
+import time
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
-from kubeiq.agent import service
+from kubeiq.agent import budget, service
+from kubeiq.agent import llm as llm_module
 from kubeiq.agent.agent import AgentFailedError, investigate, parse_answer
 from kubeiq.agent.diagnosis import AgentAnswer, score_confidence
 from kubeiq.agent.llm import LLMError, LLMReply, ToolCall
@@ -372,3 +375,28 @@ async def test_one_broken_ai_incident_falls_back_to_rules(
     [diagnosis] = report.diagnoses
     assert diagnosis.source == "rules"
     assert diagnosis.note is not None and diagnosis.note.startswith("AI investigation failed")
+
+
+async def test_the_server_answers_while_the_model_library_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Loading LiteLLM takes seconds: nobody else may wait for it."""
+
+    def slow(model: str, api_base: str | None) -> str:
+        time.sleep(0.5)
+        raise LLMError("loaded")
+
+    async def in_budget(_: Settings) -> bool:
+        return False
+
+    monkeypatch.setattr(budget, "over", in_budget)
+    monkeypatch.setattr(llm_module, "resolve_model", slow)
+    client = llm_module.LiteLLMClient(Settings(llm_model="openai/any"))
+    asking = asyncio.create_task(client.complete([{"role": "user", "content": "hi"}]))
+    beats = 0
+    while not asking.done():
+        await asyncio.sleep(0.02)
+        beats += 1
+    with pytest.raises(LLMError, match="loaded"):
+        await asking
+    assert beats > 5

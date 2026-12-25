@@ -21,6 +21,7 @@ from kubeiq.api.v1 import (
     investigations,
     mcp,
     me,
+    memory,
     projects,
     settings,
     tokens,
@@ -63,6 +64,7 @@ protected.include_router(projects.router)
 protected.include_router(watch.router)
 protected.include_router(alerts.router)
 protected.include_router(alerts.admin)
+protected.include_router(memory.router)
 protected.include_router(map_api.router)
 protected.include_router(manager_api.router)
 protected.include_router(insights_api.router)

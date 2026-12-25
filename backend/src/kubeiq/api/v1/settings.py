@@ -50,6 +50,7 @@ from kubeiq.db.models import (
     ClusterSetting,
 )
 from kubeiq.db.session import get_session
+from kubeiq.memory import service as memory
 from kubeiq.notifications import service as notify
 from kubeiq.notifications.models import Alert, ChannelIn, ClusterAlerts, NotificationsOut, Rules
 from kubeiq.settings import kubeconfigs, repository, service
@@ -149,9 +150,12 @@ async def add_kubeconfig(
 
 @router.delete("/kubeconfigs/{kubeconfig_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_kubeconfig(kubeconfig_id: str, session: SessionDep, admin: AdminUser) -> None:
+    before = {c.id for c in get_uploaded_source().list_clusters()}
     if not await repository.delete_kubeconfig(session, kubeconfig_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Kubeconfig not found")
     await service.sync_uploaded_clusters(session)
+    left = {c.id for c in get_uploaded_source().list_clusters()}
+    await memory.forget_clusters(session, before - left)
     await audit.record(session, admin.username, "settings.kubeconfig.delete", target=kubeconfig_id)
 
 
@@ -281,6 +285,7 @@ async def delete_token_cluster(name: str, session: SessionDep, admin: AdminUser)
     cluster_id = get_token_source().make_id(name)
     await membership.remove(session, cluster_id)
     await meta.forget(session, cluster_id)
+    await memory.forget_clusters(session, [cluster_id])
     await audit.record(session, admin.username, "settings.cluster.remove", cluster_id=cluster_id)
 
 
@@ -322,6 +327,10 @@ async def put_gke(
     known = {c.id for c in gke.list_clusters()}
     gke.set_projects(unique)
     await asyncio.to_thread(gke.discover)
+    # Only clusters of a project taken out: one that is missing because Google did not answer
+    # is still there.
+    kept = tuple(gke.make_id(f"{p.project_id}/") for p in unique)
+    await memory.forget_clusters(session, [cid for cid in known if not cid.startswith(kept)])
     found = [c.id for c in gke.list_clusters() if c.id not in known]
     await membership.add_to_project(session, None, found)
     await audit.record(
@@ -564,6 +573,7 @@ async def _remove_clusters(session: AsyncSession) -> int:
         project.scopes = []
     await session.execute(delete(ClusterSetting).where(ClusterSetting.org_id == DEFAULT_ORG))
     await session.commit()
+    await memory.forget_unlisted(session, {c.id for c in get_registry().list_clusters()})
     return removed
 
 

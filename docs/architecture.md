@@ -173,6 +173,10 @@ The same collect, detect and correlate steps run outside an investigation:
   last seen, resolved, and how often the same problem came back within 7 days. A model looks at a
   new unexplained incident only when an admin opts in, and within the daily token budget
   (`agent/budget.py`, checked and recorded in `LiteLLMClient.complete`).
+- **Team Memory** (`memory/`, ADR 0025): when Watch resolves an incident, its signature
+  (`memory/signature.py`) and what most likely ended it (`memory/fixes.py`, from What Changed and the
+  activity log) go to `incident_memories`. `memory/service.py` is the only reader and filters every
+  answer by who asks. `ai_conclusions` holds what the model concluded, for the rule candidates.
 - **Alerts** (`notifications/`): once a minute the engine takes Watch's open incidents (the
   "workload keeps failing" rule, with root cause and fix command) plus one look per cluster for
   its connection, NotReady nodes and chosen warning events. It sends an alert when it starts,

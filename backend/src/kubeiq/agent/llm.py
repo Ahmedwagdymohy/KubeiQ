@@ -4,6 +4,7 @@ The agent depends on the small ``LLMClient`` protocol, so tests can use a script
 Messages and tools use the OpenAI chat format; LiteLLM translates for each provider.
 """
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -69,22 +70,23 @@ class LiteLLMClient:
     def __init__(self, settings: Settings) -> None:
         if not settings.llm_model:
             raise ValueError("KUBEIQ_LLM_MODEL is not set")
-        self.model = resolve_model(settings.llm_model, settings.llm_api_base)
+        self.model = settings.llm_model  # resolved with the first question
         self._settings = settings
         self.usage = Usage()
 
     async def complete(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None
     ) -> LLMReply:
-        import litellm  # heavy import; only load when an LLM is actually used
-
         from kubeiq.agent import budget
 
         if await budget.over(self._settings):
             raise LLMError(budget.BUDGET_REACHED)
 
-        litellm.suppress_debug_info = True
         s = self._settings
+        # Loading LiteLLM takes seconds the first time: in a thread, so the server keeps answering.
+        self.model = await asyncio.to_thread(resolve_model, self.model, s.llm_api_base)
+        import litellm
+
         kwargs: dict[str, Any] = {
             "model": self.model,
             # The one place every prompt passes: redact again, whatever built the message.

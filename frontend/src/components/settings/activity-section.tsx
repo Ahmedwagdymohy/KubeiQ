@@ -61,6 +61,9 @@ const ACTIONS: Record<string, string> = {
   "alerts.source.secret": "Replaced the secret of alert source",
   "alerts.source.delete": "Removed alert source",
   "alerts.refused": "Alert delivery",
+  "settings.memory": "Changed how long Team Memory is kept",
+  "memory.note": "Edited a note on",
+  "memory.dismiss": "Dismissed a rule candidate",
   "k8s.scale": "Scaled",
   "k8s.restart": "Restarted",
   "k8s.delete": "Deleted",
@@ -102,7 +105,7 @@ function tone(e: AuditEvent): string {
   return "text-accent bg-accent/10";
 }
 
-const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP", alerts: "Alert intake" };
+const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP", alerts: "Alert intake", memory: "Team Memory" };
 
 /** An action nobody named yet, in words: "k8s.port-forward" reads "Cluster: port forward". */
 function humanise(action: string): string {

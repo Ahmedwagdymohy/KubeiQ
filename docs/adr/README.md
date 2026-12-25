@@ -27,3 +27,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0022](0022-two-factor-sign-in.md) | Two-factor sign-in with authenticator and backup codes | Accepted |
 | [0023](0023-apply-fix.md) | Apply Fix: reviewed, checked and reversible fixes from the rules | Accepted |
 | [0024](0024-alert-intake.md) | Alert Intake: other tools' alerts start one bounded, focused investigation | Accepted |
+| [0025](0025-team-memory.md) | Team Memory: what ended an incident, told the next time to whoever may know | Accepted |

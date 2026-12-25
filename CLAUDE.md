@@ -50,6 +50,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0022 | Two-factor sign-in is core: TOTP + backup codes for password users, attempts counted in the DB, never for the master key or API tokens; admins can require it (setup-only sessions) |
 | 0023 | Apply Fix: typed changes from the rules only (never a command or a model's), dry-run review bound to uid + resourceVersion, ADR 0009 gate, rules re-check the result, undo for 24 h |
 | 0024 | Alert Intake: other tools' alerts start one bounded, focused investigation; a secret per source (not an API token), untrusted text, rules only by default, posting is opt-in |
+| 0025 | Team Memory: signature from the rules, "fixed by" only with evidence, filtered by the reader's access in one place (memory/service.py), notes are untrusted text, rule candidates for admins |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -71,6 +72,7 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     agent/          LLM agent: tools, prompts, structured output; chat.converse = the shared tool-calling chat loop,
                     scoped.py = assistant tools limited to the user's namespaces, log_analysis.py
     fixes/          Apply Fix: plan (typed change to JSON patch), review, apply, undo, check with the detectors
+    memory/         Team Memory: signature (pinned by tests), what ended an incident, recall filtered by access, rule candidates
     relations/      what depends on what between objects (ported from Headlamp), shared by the map and
                     Cluster Manager
     changes/        What Changed: cluster memory + change journal, correlation with incidents, undo commands
@@ -169,6 +171,8 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
   A session that must set up two-factor first reaches only routes marked `@before_two_factor`.
 - **API tokens only read.** A personal token may call GET routes only. A POST that only reads the
   cluster needs `@reads` (`auth/deps.py`) to be open to them; list it in `tests/test_api_tokens.py`.
+- **Memories go through `memory/service.py`.** It filters them by the reader's access. Rewording a
+  detector's cause must keep its signature (`tests/test_memory_signature.py`).
 - **Redact before LLM.** All logs/evidence pass through `security/` redaction before being sent
   to any model.
 - **Multi-tenant ready.** Every persisted entity carries `org_id`, even in single-tenant mode.
