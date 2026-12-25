@@ -126,6 +126,13 @@ def test_bombs(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert (result.files, result.large) == (["a.yaml"], ["big.yaml"])
 
 
+def test_many_large_files_in_a_zip(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(uploads, "MAX_UNPACKED", 3 * 1024 * 1024)
+    data = _zip(*[(f"{i}.yaml", bytes(2 * 1024 * 1024)) for i in range(5)])
+    with pytest.raises(UploadError, match="far more than its size"):
+        unpack("x.zip", data, folder)
+
+
 def test_limits_on_all_files(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     files = [(f"{i}.yaml", bytes(1000)) for i in range(20)]
     monkeypatch.setattr(uploads, "MAX_TOTAL", 5000)

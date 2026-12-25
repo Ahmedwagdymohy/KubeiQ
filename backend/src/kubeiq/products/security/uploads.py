@@ -64,6 +64,7 @@ class _Writer:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self.result = Unpacked()
+        self.unpacked = 0
         self.written = 0
         self.seen: set[str] = set()
 
@@ -85,6 +86,9 @@ class _Writer:
             raise UploadError(f"The archive holds {path} twice")
         self.seen.add(path.lower())
         content = data.read(MAX_FILE + 1)  # never what the archive says its size is
+        self.unpacked += len(content)
+        if self.unpacked > MAX_UNPACKED:  # many files that are each too large
+            raise UploadError("The archive unpacks to far more than its size. It was refused")
         if len(content) > MAX_FILE:
             self.result.large.append(path)
             return
