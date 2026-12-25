@@ -6,9 +6,9 @@ from fastapi.testclient import TestClient
 
 from kubeiq.agent import chat
 from kubeiq.agent.llm import LLMError, LLMReply, ToolCall
-from kubeiq.api.v1 import investigations as investigations_api
 from kubeiq.core.config import Settings
 from kubeiq.investigations import runner
+from kubeiq.products.doctor import investigations as investigations_api
 from tests.test_agent import FakeLLM, FakeTools
 from tests.test_investigations import REPORT, client, fake_diagnose, wait_finished
 

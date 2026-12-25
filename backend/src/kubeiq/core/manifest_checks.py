@@ -1,7 +1,7 @@
 """Security checks of YAML that is about to be applied, for any product that applies some.
 
 Products do not import each other. Cluster Security brings the check and ``main.py`` hands it over
-here; Cluster Manager asks here and knows nothing of the scanners.
+here, unless it is off; Cluster Manager asks here and knows nothing of the scanners.
 """
 
 from collections.abc import Awaitable, Callable

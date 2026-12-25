@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.auth import membership, plan
 from kubeiq.auth import repository as auth_repository
 from kubeiq.clusters.registry import ClusterRegistry
+from kubeiq.core import products
 from kubeiq.core.config import get_settings
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.db.models import DEFAULT_ORG, AlertState
@@ -77,8 +78,9 @@ STATE = State()
 
 
 def link(path: str) -> str | None:
+    """Overview instead, when the page belongs to a product that is off."""
     base = get_settings().app_url
-    return f"{base.rstrip('/')}{path}" if base else None
+    return f"{base.rstrip('/')}{products.page(path)}" if base else None
 
 
 async def _seen_before(session: AsyncSession, incident: Any, now: datetime) -> str | None:

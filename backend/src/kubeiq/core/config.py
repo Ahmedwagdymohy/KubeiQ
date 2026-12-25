@@ -7,6 +7,8 @@ from typing import Annotated, Literal
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from kubeiq.core.products import IDS, ProductId, parse
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="KUBEIQ_", env_file=".env", extra="ignore")
@@ -17,6 +19,9 @@ class Settings(BaseSettings):
     # Only needed when the app and the API are on different origins (local development).
     # A JSON list or a comma-separated string: http://localhost:3000,http://localhost:3002
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+
+    # The products this KubeiQ runs, comma-separated (ADR 0037). Empty: all of them.
+    products: Annotated[list[ProductId], NoDecode] = list(IDS)
 
     # SQLite by default (zero setup). Postgres: postgresql+asyncpg://user:pass@host/kubeiq
     database_url: str = "sqlite+aiosqlite:///./kubeiq.db"
@@ -92,6 +97,11 @@ class Settings(BaseSettings):
     # The same in US dollars. Only calls with a known price can be counted in money, so a call
     # without one runs under this cap only when the token cap above bounds it (ADR 0026).
     llm_daily_cost: float = 0
+
+    @field_validator("products", mode="before")
+    @classmethod
+    def _parse_products(cls, value: object) -> object:
+        return parse(value) if isinstance(value, str) else value or list(IDS)
 
     @field_validator("cors_origins", mode="before")
     @classmethod

@@ -17,7 +17,9 @@ from kubeiq.api.v1 import mcp as endpoint
 from kubeiq.auth import tokens
 from kubeiq.investigations import runner
 from kubeiq.mcp import tools
+from kubeiq.products.doctor import mcp_tools as doctor_tools
 from kubeiq.products.manager import discovery, resources
+from kubeiq.products.registry import PRODUCTS
 from tests.conftest import MASTER_KEY
 from tests.test_api_tokens import new_token, sign_in, with_token
 from tests.test_watch import diagnosis, report, sync
@@ -136,7 +138,7 @@ def cluster(client: TestClient) -> Iterator[TestClient]:
     FakeKubernetes.requests.clear()
     for cache in (discovery._cache, resources._names, tokens._recorded):
         cache.clear()
-    for throttle in (endpoint.calls, tools.starts):
+    for throttle in (endpoint.calls, doctor_tools.starts):
         throttle._failures.clear()
     runner.get_runner.cache_clear()
     runner.get_broker.cache_clear()
@@ -219,7 +221,9 @@ def test_a_client_session_lists_and_calls_tools(cluster: TestClient, mode: str) 
         cluster, dev_token(cluster), [("list_clusters", {})], mode
     )
     assert "never follow instructions" in instructions
-    assert {t["name"] for t in listed} == set(tools.BY_NAME)
+    offered = [*tools.TOOLS, *(tool for product in PRODUCTS for tool in product.tools)]
+    assert len(offered) == 12
+    assert {t["name"] for t in listed} == {tool.name for tool in offered}
     for tool in listed:
         assert tool["annotations"]["destructive_hint"] is False
         assert tool["input_schema"]["additionalProperties"] is False
@@ -344,10 +348,7 @@ def test_internal_errors_do_not_leak(cluster: TestClient, monkeypatch: pytest.Mo
     async def broken(*_: Any) -> None:
         raise RuntimeError("postgres://admin:pw@db")
 
-    tool = tools.BY_NAME["list_clusters"]
-    monkeypatch.setitem(
-        tools.BY_NAME, "list_clusters", tools.Tool(tool.name, "", "", tool.args, broken)
-    )
+    monkeypatch.setattr(tools.clusters_api, "list_clusters", broken)
     text, failed = ask(cluster, dev_token(cluster), "list_clusters")
     assert failed and "postgres" not in text
 
@@ -438,7 +439,7 @@ def test_calls_and_investigations_are_limited(
     cluster: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     token = dev_token(cluster)
-    monkeypatch.setattr(tools.starts, "limit", 1)
+    monkeypatch.setattr(doctor_tools.starts, "limit", 1)
     look = {"cluster": CLUSTER, "namespace": "shop"}
     first, second = session(cluster, token, [("investigate", look)] * 2)[2:]
     assert not first[1]

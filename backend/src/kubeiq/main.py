@@ -12,12 +12,12 @@ from loguru import logger
 
 from kubeiq import __version__
 from kubeiq.api import health
-from kubeiq.api.v1.router import router as v1_router
+from kubeiq.api.v1.router import create_router
 from kubeiq.auth import plan, providers
 from kubeiq.auth.deps import current_principal
 from kubeiq.auth.master import master_key
 from kubeiq.clusters.registry import get_registry
-from kubeiq.core import manifest_checks
+from kubeiq.core import manifest_checks, products
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.core.extensions import Extensions, load_extensions
 from kubeiq.core.logging import setup_logging
@@ -29,10 +29,10 @@ from kubeiq.intake.engine import Intake
 from kubeiq.investigations import repository
 from kubeiq.investigations.runner import get_runner
 from kubeiq.mcp.server import create_manager
+from kubeiq.mcp.tools import TOOLS
 from kubeiq.notifications import engine as alerts
+from kubeiq.products import registry as product_registry
 from kubeiq.products.security import manifests
-from kubeiq.products.security import schedule as security_schedule
-from kubeiq.products.security import service as security
 from kubeiq.settings.service import (
     refresh_clouds_forever,
     sync_clouds,
@@ -57,20 +57,31 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
     settings = settings or get_settings()
     extensions = load_extensions() if extensions is None else extensions
     plan.use(extensions.plan_source)
-    manifest_checks.use(manifests.check_edit)
+    on = product_registry.select(settings.products)
+    products.use(
+        [p.id for p in on],
+        [p.forget_clusters for p in product_registry.PRODUCTS if p.forget_clusters],
+    )
+    manifest_checks.use(manifests.check_edit if products.is_on("security") else None)
     providers.use(extensions.sign_in)
     setup_logging(settings.log_level, settings.log_json)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.info("KubeiQ {} starting (env={})", __version__, settings.env)
+        if len(on) < len(product_registry.PRODUCTS):
+            logger.info("Products turned on: {}", ", ".join(p.name for p in on))
+        doctor = products.is_on("doctor")
         await upgrade_database()
         master_key()  # created and announced on first start
         async with get_sessionmaker()() as session:
             await plan.load(session)
-            interrupted = await repository.fail_interrupted(session)
-            resumed = await repository.requeue_interrupted(session)
-            await security.sweep(session)
+            # Without Cluster Doctor nobody could open the result of one that starts again.
+            interrupted = await repository.fail_interrupted(session, resume=doctor)
+            resumed = await repository.requeue_interrupted(session) if doctor else []
+            for product in on:
+                if product.prepare:
+                    await product.prepare(session)
             await fixes.fail_interrupted(session)
             await sharing.forget_expired(session)
             await sync_uploaded_clusters(session)
@@ -92,19 +103,21 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             )
         if settings.watch:
             tasks.append(asyncio.create_task(watch.run_forever(get_registry())))
-        if settings.security_schedule:
-            tasks.append(asyncio.create_task(security_schedule.run_forever(get_registry())))
+        for product in on:
+            tasks += [asyncio.create_task(loop) for loop in product.background(settings)]
         extra = [asyncio.create_task(run()) for run in extensions.tasks]
         # Before the resumed investigations end, so none of them ends unheard.
         app.state.intake = Intake(get_registry(), get_runner())
         await app.state.intake.start()
-        app.state.mcp = create_manager()
+        app.state.mcp = create_manager([*TOOLS, *(tool for p in on for tool in p.tools)])
         async with app.state.mcp.run():
             yield
         logger.info("KubeiQ shutting down")
         for task in tasks + extra:
             task.cancel()
-        await security.shutdown()
+        for product in on:
+            if product.shutdown:
+                await product.shutdown()
         if extra:  # they may finish what they are in the middle of
             await asyncio.wait(extra, timeout=EXTENSION_STOP_SECONDS)
         await checker.shutdown()
@@ -121,7 +134,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
     )
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health.router)
-    app.include_router(v1_router)
+    app.include_router(create_router(on))
     for router in extensions.public_routers:
         app.include_router(router, prefix="/api/v1")
     for router in extensions.routers:

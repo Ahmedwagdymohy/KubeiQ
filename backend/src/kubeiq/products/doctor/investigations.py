@@ -20,15 +20,14 @@ from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
 from kubeiq.agent.routing import get_llm
 from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
-from kubeiq.auth.access import Access
-from kubeiq.auth.deps import CurrentUser, Principal, check, reads
+from kubeiq.auth.deps import CurrentUser, check, reads
 from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import Investigation, InvestigationStatus
 from kubeiq.db.session import get_session, get_sessionmaker
-from kubeiq.investigations import report, repository
+from kubeiq.investigations import reading, report, repository
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import (
     ChatMessageOut,
@@ -39,10 +38,10 @@ from kubeiq.investigations.models import (
     InvestigationRequest,
     InvestigationSummary,
 )
+from kubeiq.investigations.reading import find_diagnosis, readable, visible
 from kubeiq.investigations.report import IncidentReport
 from kubeiq.investigations.runner import InvestigationRunner, get_broker, get_runner
 from kubeiq.memory import service as memory
-from kubeiq.memory.models import Recall
 from kubeiq.security.redaction import redact
 from kubeiq.settings.ai import effective_settings
 from kubeiq.watch import service as watch
@@ -91,22 +90,7 @@ async def list_investigations(
 async def get_investigation(
     investigation_id: str, session: Session, user: CurrentUser
 ) -> InvestigationDetail:
-    investigation = await repository.get(session, investigation_id, with_events=True)
-    if investigation is None or not _visible(user, investigation):
-        raise HTTPException(status_code=404, detail="Investigation not found")
-    detail = InvestigationDetail.model_validate(investigation)
-    if detail.report:
-        detail.memory = await _earlier(session, user.access, investigation, detail.report.diagnoses)
-    return detail
-
-
-async def _earlier(
-    session: AsyncSession, access: Access, investigation: Investigation, found: list[Diagnosis]
-) -> dict[str, Recall]:
-    """Team Memory: the times these problems were seen before the scan, by incident."""
-    at = report.scan_time(investigation)
-    asks = [memory.Ask(d.incident_id, investigation.cluster_id, d.signature, at) for d in found]
-    return await memory.recall(session, access, asks)
+    return await reading.detail(session, user, investigation_id)
 
 
 @router.get("/{investigation_id}/events")
@@ -119,7 +103,7 @@ async def stream_events(
     """Server-Sent Events: replays stored progress, then streams live until the run finishes."""
     async with get_sessionmaker()() as session:
         investigation = await repository.get(session, investigation_id)
-        if investigation is None or not _visible(user, investigation):
+        if investigation is None or not visible(user, investigation):
             raise HTTPException(status_code=404, detail="Investigation not found")
     return EventSourceResponse(_events(investigation_id, request, broker), ping=15)
 
@@ -153,7 +137,7 @@ async def get_report(
         if user.access.can("investigate", cluster_id, incident.namespace)
     }
     name = (await meta.get(session, cluster_id)).display_name or _cluster_name(registry, cluster_id)
-    earlier = await _earlier(session, user.access, investigation, found.diagnoses)
+    earlier = await reading.earlier(session, user.access, investigation, found.diagnoses)
     now = datetime.now(UTC)
     return report.build(investigation, found, name, visible, now, incident_id, earlier)
 
@@ -212,7 +196,7 @@ async def ask(
     # from the incident's own namespace.
     parts = diagnosis.workload.split("/")
     readers = memory.within(investigation.cluster_id, parts[1] if len(parts) == 3 else None)
-    earlier = await _earlier(session, readers, investigation, [diagnosis])
+    earlier = await reading.earlier(session, readers, investigation, [diagnosis])
     run = _Ask(investigation, diagnosis, history, redact(question.message.strip()), user.username)
     run.earlier = memory.for_model(earlier.get(diagnosis.incident_id))
     return EventSourceResponse(run.stream(llm, tools, settings.agent_max_steps), ping=15)
@@ -285,26 +269,6 @@ class _Ask:
             yield {"event": "messages", "data": json.dumps(data)}
         finally:
             task.cancel()
-
-
-async def readable(session: AsyncSession, user: Principal, investigation_id: str) -> Investigation:
-    investigation = await repository.get(session, investigation_id)
-    if investigation is None or not _visible(user, investigation):
-        raise HTTPException(status_code=404, detail="Investigation not found")
-    return investigation
-
-
-def find_diagnosis(investigation: Investigation, incident_id: str) -> Diagnosis:
-    if investigation.report:
-        report = DiagnosisReport.model_validate(investigation.report)
-        for diagnosis in report.diagnoses:
-            if diagnosis.incident_id == incident_id:
-                return diagnosis
-    raise HTTPException(status_code=404, detail="Incident not found")
-
-
-def _visible(user: Principal, investigation: Investigation) -> bool:
-    return user.access.can("investigate", investigation.cluster_id, investigation.namespace)
 
 
 def _message(event: EventOut) -> dict[str, Any]:

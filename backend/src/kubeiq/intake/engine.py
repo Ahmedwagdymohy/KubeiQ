@@ -24,6 +24,7 @@ from kubeiq.auth import repository as auth_repository
 from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.registry import ClusterRegistry
+from kubeiq.core import products
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import (
     DEFAULT_ORG,
@@ -53,10 +54,10 @@ BATCH = 200
 LOOK_BACK = timedelta(hours=1)  # runtime alerts older than this are only shown
 ASKED_TOO_LONG = timedelta(minutes=10)
 MAX_POSTS = 10  # runtime alerts sent to the channels in an hour
-RECORDED = (
-    "A security event, not a broken workload, so Cluster Doctor does not look for a cause. It is "
-    "in Cluster Security, under Runtime"
-)
+RECORDED = "A security event, not a broken workload, so KubeiQ does not look for a cause. "
+SEE_SECURITY = "It is in Cluster Security, under Runtime"
+NO_SECURITY = "Cluster Security is not turned on, so it is only listed here"
+NO_DOCTOR = "Cluster Doctor is not turned on, so KubeiQ does not look into alerts"
 _ESSENTIAL = {"pods", "workloads"}  # without these a scan cannot say that all is well
 _OWN_KEY = re.compile(rf"^(?:{'|'.join(re.escape(rule) for rule, _ in RULES)}):")
 
@@ -205,8 +206,9 @@ class Intake:
 
     async def _runtime(self, session: AsyncSession) -> None:
         """Falco's alerts: post the critical ones if an admin asked for that, and let the model
-        say what they mean if the source allows it. No scan: a scan of workloads that finds nothing
-        wrong would seem to answer an alert about an intruder."""
+        say what they mean if the source allows it and Cluster Security is on to show it. No scan:
+        a scan of workloads that finds nothing wrong would seem to answer an alert about an
+        intruder."""
         now = datetime.now(UTC)
         fresh = (
             IntakeAlert.runtime.is_(True),
@@ -235,6 +237,8 @@ class Intake:
             .execution_options(synchronize_session=False)
         )
         await session.commit()
+        if not products.is_on("security"):
+            return  # what the model says is shown there, so nobody would read it
         waiting = await session.scalars(
             select(IntakeAlert)
             .join(AlertSource, AlertSource.id == IntakeAlert.source_id)
@@ -261,6 +265,7 @@ class Intake:
             return
         from kubeiq.notifications.engine import link  # it reads this package
 
+        where_to = "Cluster Security" if products.is_on("security") else "Falco"
         room = MAX_POSTS - await outbox.recent(session, "runtime.alert", now - timedelta(hours=1))
         for alert in alerts:
             if room <= 0 or not alert.cluster_id:
@@ -275,7 +280,7 @@ class Intake:
                 cluster_id=alert.cluster_id,
                 cluster=cluster,
                 title=f"Falco: {plain_name(alert.title)}: {what}{where} on {cluster}",
-                text=f"Priority {alert.severity}, seen {times}. Look at it in Cluster Security",
+                text=f"Priority {alert.severity}, seen {times}. Look at it in {where_to}",
                 link=link(f"/security?cluster={alert.cluster_id}#runtime"),
             )
             try:
@@ -337,7 +342,11 @@ class Intake:
             .execution_options(populate_existing=True)
         )
         groups: dict[tuple[str, str], list[IntakeAlert]] = defaultdict(list)
-        for alert in found.all():
+        waiting = found.all()
+        if waiting and not products.is_on("doctor"):
+            await _set(session, list(waiting), state="skipped", reason=NO_DOCTOR)
+            return
+        for alert in waiting:
             groups[(alert.cluster_id or "", alert.namespace or "")].append(alert)
         problems: dict[str, str | None] = {}  # cluster -> why it cannot be read, asked once
         for (cluster_id, namespace), alerts in groups.items():
@@ -625,12 +634,16 @@ def _outcome(
         return nothing | {"state": "unmatched", "reason": str(exc)}
     return {
         "state": "recorded" if alert.runtime else "waiting",
-        "reason": RECORDED if alert.runtime else None,
+        "reason": _recorded() if alert.runtime else None,
         "cluster_id": target.cluster_id,
         "namespace": target.namespace,
         "target": target.name,
         "target_kind": target.kind,
     }
+
+
+def _recorded() -> str:
+    return RECORDED + (SEE_SECURITY if products.is_on("security") else NO_SECURITY)
 
 
 def _diagnosis(report: DiagnosisReport, alert: IntakeAlert) -> Diagnosis | None:

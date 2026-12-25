@@ -8,7 +8,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.api.v1.investigations import find_diagnosis, readable
 from kubeiq.auth.changes import production_name
 from kubeiq.auth.deps import CurrentUser, Principal, SignedInUser
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
@@ -18,6 +17,7 @@ from kubeiq.fixes import plan, service
 from kubeiq.fixes.models import ConfirmIn, FixOut, Offer, Review, ReviewIn
 from kubeiq.fixes.verify import checker
 from kubeiq.investigations import repository
+from kubeiq.investigations.reading import find_diagnosis, readable
 
 router = APIRouter(tags=["fixes"])
 

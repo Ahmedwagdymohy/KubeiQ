@@ -27,6 +27,7 @@ from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.kube import InvalidPathError
 from kubeiq.clusters.registry import ClusterRegistry
+from kubeiq.core import products
 from kubeiq.db.models import DEFAULT_ORG, AuditEvent, Fix, Investigation
 from kubeiq.detectors.changes import WORKLOADS, Target
 from kubeiq.fixes import live, plan
@@ -314,9 +315,10 @@ async def apply(caller: Caller, fix: Fix, confirm: str | None) -> Fix:
 
     data.written_at = live.written_at(result)
     if note is None and live.tidy(result) != data.expected:
+        where = "Cluster Manager" if products.is_on("manager") else "the cluster"
         note = (
             "The cluster stored something other than the review showed (an admission webhook). "
-            "Look at the object in Cluster Manager"
+            f"Look at the object in {where}"
         )
     fix.status, fix.verdict, fix.detail = "applied", "checking", note
     fix.applied_at = datetime.now(UTC)
