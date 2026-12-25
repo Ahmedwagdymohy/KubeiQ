@@ -15,6 +15,7 @@ A change goes through only when all of these hold:
 |-------|-----------------|
 | Cluster changes are on | **Settings › Cluster Changes** |
 | The user is an admin, or an editor of a project that covers that cluster and namespace | **Settings › Projects** |
+| For nodes and other cluster-wide objects: that project covers every namespace | **Settings › Projects** |
 | The user confirmed it in the app | Asked on every change |
 | On a production cluster, the user typed the cluster's name | The `production` label on the cluster |
 | The credentials KubeiQ uses in the cluster allow it | The changes role, below |

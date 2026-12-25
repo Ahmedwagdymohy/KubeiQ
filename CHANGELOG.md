@@ -4,6 +4,24 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+## 0.4.1 — 2026-12-25
+
+A security release. Upgrade if you turned cluster changes on and have editors who are limited to
+some namespaces. Nothing else changes, and there is no database migration.
+
+### Security
+- **An editor limited to some namespaces could drain any node of that cluster**, by naming one of
+  their namespaces in the request. Draining also evicts the pods of other namespaces. Cordon,
+  uncordon and drain now need a project that covers the whole cluster.
+- **The same editor could apply a cluster-wide object as YAML** when KubeiQ's own access to the
+  cluster allows it. That is the case with an uploaded admin kubeconfig, and not with the changes
+  role KubeiQ ships. This needs a project that covers the whole cluster too.
+
+Only 0.4.0 is affected. To see whether it was used, look in Activity for `k8s.drain`, and for
+`k8s.create` and `k8s.edit` of cluster-wide kinds.
+
+## 0.4.0 — 2026-12-21
+
 ### Upgrading from 0.3.0
 
 Nothing has to be done before the upgrade; database migrations run when the API starts. After

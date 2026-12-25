@@ -13,6 +13,8 @@ from kubeiq.products.manager.models import Action
 SCALABLE = {("apps", "deployments"), ("apps", "statefulsets"), ("apps", "replicasets")}
 RESTARTABLE = {("apps", "deployments"), ("apps", "statefulsets"), ("apps", "daemonsets")}
 SUSPENDABLE = {("batch", "cronjobs"), ("batch", "jobs")}
+# Nodes are cluster-wide, whatever namespace a request names.
+ON_NODES = {"cordon", "uncordon", "drain"}
 MERGE = "application/merge-patch+json"
 STRATEGIC = "application/strategic-merge-patch+json"
 
@@ -30,7 +32,7 @@ def validate(action: Action) -> None:
             raise UnsupportedActionError("Choose how many replicas to run")
     if action.action == "restart" and key not in RESTARTABLE:
         raise UnsupportedActionError("Only Deployments, StatefulSets and DaemonSets can restart")
-    if action.action in {"cordon", "uncordon", "drain"} and key != ("", "nodes"):
+    if action.action in ON_NODES and key != ("", "nodes"):
         raise UnsupportedActionError("Only nodes can be cordoned or drained")
     if action.action == "trigger" and key != ("batch", "cronjobs"):
         raise UnsupportedActionError("Only CronJobs can be triggered")
