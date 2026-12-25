@@ -2,6 +2,11 @@
 # KUBEIQ_SITE comes from docker-compose.yml: ":80" (plain HTTP, published as KUBEIQ_PORT) or
 # KUBEIQ_DOMAIN, served over HTTPS with a Let's Encrypt certificate (ports 80 and 443 public).
 {$KUBEIQ_SITE} {
+	# The map of a large cluster is megabytes of repetitive JSON. Exact path: its answer is not a stream.
+	handle /api/v1/map {
+		encode zstd gzip
+		reverse_proxy backend:8000
+	}
 	handle /api/* {
 		# Investigation progress is streamed over SSE; flush every event immediately.
 		reverse_proxy backend:8000 {

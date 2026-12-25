@@ -16,6 +16,12 @@ const ICONS: Record<string, string> = {
   PersistentVolumeClaim: "pvc",
   HorizontalPodAutoscaler: "hpa",
   Namespace: "ns",
+  NetworkPolicy: "netpol",
+  // Drawn by KubeiQ in the same frame: the community set has no icon for these.
+  Node: "node",
+  Gateway: "gateway",
+  HTTPRoute: "route",
+  GRPCRoute: "route",
 };
 
 export function KubeIcon({ kind, size = 32, className = "" }: { kind: string; size?: number; className?: string }) {
@@ -41,6 +47,9 @@ export function kindLabel(kind: string): string {
     {
       PersistentVolumeClaim: "Volume Claim",
       HorizontalPodAutoscaler: "Autoscaler",
+      NetworkPolicy: "Network Policy",
+      HTTPRoute: "HTTP Route",
+      GRPCRoute: "gRPC Route",
     } as Record<string, string>
   )[kind] ?? kind;
 }
