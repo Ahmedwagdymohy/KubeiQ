@@ -23,7 +23,8 @@ formatting** on it, or turn on **Format messages with markup** in Slack's prefer
 - The cluster, the scope, the time of the scan, what was checked and what KubeiQ could not read
 - A summary, and a timeline: when each problem was first seen, when Cluster Doctor scanned, when it
   was resolved
-- For each issue: the root cause, the evidence behind it, the fix, how to check that it worked, the
+- For each issue: the root cause, how it ended the last time when [Team
+  Memory](watch-and-alerts.md#team-memory) knows, with the note on it, the evidence behind it, the fix, how to check that it worked, the
   impact and the affected resources
 
 All times are in UTC. First seen and resolved come from [Watch](watch-and-alerts.md). When Watch is

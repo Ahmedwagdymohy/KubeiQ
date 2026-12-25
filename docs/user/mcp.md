@@ -65,7 +65,7 @@ Then ask, for example: "Use kubeiq to find out why payment keeps restarting."
 | `investigate` | What is broken in a cluster, namespace or workload, and why. Runs a scan and waits up to 45 seconds |
 | `get_investigation` | The result of a scan that took longer |
 | `list_incidents` | What Watch found: open incidents and recently resolved ones |
-| `get_diagnosis` | One incident in full: root cause, evidence, fix commands |
+| `get_diagnosis` | One incident in full: root cause, evidence, fix commands, and how earlier times ended |
 | `find_problem_pods`, `list_workloads`, `get_events` | Pods in trouble, workloads and events |
 | `get_pod_logs` | Recent log lines: errors and the tail |
 | `search_objects`, `get_object` | Objects by name, and one object in full |

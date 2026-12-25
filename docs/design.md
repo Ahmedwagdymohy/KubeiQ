@@ -180,6 +180,12 @@ main information the word is shown.
   sentence, link, when and by whom, the fields as "before → after" in mono, then Undo This Change
   as a terminal block. Nothing found renders nothing. Resolved incidents keep it folded, without
   the commands.
+- **Seen Before** (`components/shared/seen-before.tsx`): the same fold, first in an expanded issue and
+  under each row of Needs Attention, always closed. Its summary line is one plain sentence, no label.
+  Inside, per earlier time: how it ended, the changes with when and by whom, the note. A hint from
+  another place is muted and headed "Elsewhere, <namespace> on <cluster>". Notes are plain text, never
+  `RichText`. "Add Note" is a quiet text action that opens a textarea in place. Nothing to tell renders
+  nothing.
 - **Share** (Cluster Doctor): an outlined "Share" menu beside Re-run for the whole investigation, and
   "Share this issue" at the end of each expanded issue: Copy for Slack, Copy as Markdown, Download
   Markdown, Print or Save as PDF. **On paper** (`report-sheet.tsx`, `.print-report`) the report stands
