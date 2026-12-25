@@ -91,6 +91,10 @@ A short summary of what KubeiQ does to stay safe to run. The user guide in
 - **Sessions.** Passwords are stored as scrypt hashes. Sessions last 7 days, in an HttpOnly
   cookie that is marked Secure over HTTPS. Failed sign-ins are limited per user name and
   recorded.
+- **API tokens only read.** A personal token acts as its user within their projects, is stored as
+  a hash, and cannot change a cluster, settings, users or tokens. The MCP server accepts nothing
+  else, masks secrets in its answers and marks them as untrusted data. See
+  [API Tokens and MCP](docs/user/mcp.md).
 - **Encrypted settings.** Model keys, uploaded kubeconfigs, cluster tokens, channel credentials
   and the Google client secret are encrypted at rest and are write-only: the API returns only
   whether a value is set (for keys, with their last four characters). See

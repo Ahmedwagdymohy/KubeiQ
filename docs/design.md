@@ -135,6 +135,10 @@ main information the word is shown.
   type chips and the type's fields (secrets show "Configured"); "When to alert" as checkboxes with
   inline parameters, cooldown and quiet hours, one Save. Edit Cluster has an Alerts tab (channels and
   rules for that cluster; all checked means all).
+- **API Tokens** (Settings, every user): the user's tokens as rows (name, mono hint, expiry, last
+  use, Revoke), the new token shown once, the create form with expiry choices; below it, Connect an
+  AI Tool: a choice of tool and its command or config with this KubeiQ's address and the new token
+  filled in.
 - **Activity** (Settings): filter selects and search above a list of entries, each with a coloured
   action pill (red deletes and failures, amber cluster changes, grey sign-ins, cyan settings), the
   target in mono, time, who and where; a details panel on wide screens; "Showing 1 to 25 of 259" with

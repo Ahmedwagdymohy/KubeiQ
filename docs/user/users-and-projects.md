@@ -9,7 +9,8 @@ Every install has a built-in admin: user name `admin`, password the master key. 
 removed and has no password to change in the app. **Settings › Account** says so for this user.
 
 - Where the key is: see "Where the Master Key Is" in [Install](install.md).
-- API clients can send it as `Authorization: Bearer <master-key>` and act as this admin.
+- API clients can send it as `Authorization: Bearer <master-key>` and act as this admin. For
+  anything that only reads, use a [personal API token](mcp.md) instead.
 - To change it, set `KUBEIQ_MASTER_KEY` in `~/kubeiq/backend/.env` and recreate the API
   container.
 
@@ -31,7 +32,7 @@ A user shows as **Invited** until the first sign-in, then with the time of the l
 | Action on a user | Effect |
 |------------------|--------|
 | **Make Admin** / **Make User** | Changes between full access and project access |
-| **Reset Password** (or **New Password** for an invited user) | Signs them out and shows a new password once |
+| **Reset Password** (or **New Password** for an invited user) | Signs them out, revokes their API tokens and shows a new password once |
 | **Copy Sign-In Link** | For Google users: the address to sign in at |
 | **Revoke Invitation** | For someone who has not signed in yet |
 | **Remove** | They lose access right away and are signed out |
@@ -46,7 +47,7 @@ There are two account types, and two roles inside a project:
 | **Editor** (in a project) | The project's clusters and namespaces | Cluster changes in that scope, when an admin has turned them on |
 | **Viewer** (in a project) | The project's clusters and namespaces | Nothing in the cluster. Can run investigations |
 
-A user who is not an admin sees only **Appearance** and **Account** in Settings.
+A user who is not an admin sees only **Appearance**, **Account** and **API Tokens** in Settings.
 
 Custom roles beyond viewer and editor are a planned paid feature.
 
