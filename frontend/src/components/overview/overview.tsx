@@ -665,6 +665,13 @@ function NeedsAttention({
   const history = new Map(
     (incidents.data ?? []).filter((i) => i.status === "open").map((i) => [`${i.cluster_id}|${i.workload}`, i]),
   );
+  // Alerts other tools sent about the same workloads, with the diagnosis they got.
+  const alerts = useQuery({ queryKey: ["alerts"], queryFn: () => api.alerts(), refetchInterval: 60_000 });
+  const alerted = new Map(
+    (alerts.data ?? [])
+      .filter((a) => a.status === "firing" && a.investigation_id && a.workload)
+      .map((a) => [`${a.cluster_id}|${a.workload}`, a]),
+  );
   const several = new Set(problems.map((p) => p.cluster)).size > 1;
   const shown = all ? problems : problems.slice(0, ATTENTION_ROWS);
   return (
@@ -721,6 +728,7 @@ function NeedsAttention({
           // The workload runs; something it depends on is what is broken.
           const indirect = Boolean(w.broken) && (broken.kind !== w.kind || broken.name !== w.name);
           const incident = history.get(`${cluster}|${w.ref}`);
+          const alert = alerted.get(`${cluster}|${w.ref}`);
           return (
             <li
               key={`${cluster}|${w.ref}|${w.broken ?? ""}`}
@@ -747,6 +755,19 @@ function NeedsAttention({
                       <span className="text-warning"> · {timesText(incident.recurrence)}</span>
                     )}
                     {incident.changes[0]?.headline && ` · ${incident.changes[0].headline}`}
+                  </span>
+                )}
+                {alert && (
+                  <span className="flex min-w-0 flex-wrap gap-x-2 text-[13px] text-subtle">
+                    <span className="min-w-0 truncate" title={alert.title}>
+                      Alert from {alert.source}: {alert.title}
+                    </span>
+                    <Link
+                      href={`/doctor?id=${alert.investigation_id}&focus=${encodeURIComponent(alert.workload ?? "")}`}
+                      className="shrink-0 text-accent hover:underline"
+                    >
+                      Open Diagnosis
+                    </Link>
                   </span>
                 )}
               </div>

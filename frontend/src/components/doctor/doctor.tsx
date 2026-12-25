@@ -275,6 +275,7 @@ export function Doctor() {
                   shareId={finished?.id ?? null}
                 />
               )}
+              {investigation.investigation?.from_alert && <AnsweredAlerts investigationId={investigation.investigation.id} />}
               <Steps
                 key={investigation.id ?? "new"}
                 events={investigation.events}
@@ -331,6 +332,28 @@ function ScanHeader({
           Re-run
         </button>
       </div>
+    </div>
+  );
+}
+
+/** The alerts an investigation was started for, and those that joined it. */
+function AnsweredAlerts({ investigationId }: { investigationId: string }) {
+  const alerts = useQuery({ queryKey: ["alerts", investigationId], queryFn: () => api.alerts(investigationId) });
+  const shown = alerts.data?.slice(0, 3) ?? [];
+  if (shown.length === 0) return null;
+  const more = (alerts.data?.length ?? 0) - shown.length;
+  return (
+    <div className="flex flex-col gap-1.5 bg-bg px-6 py-4 text-sm sm:px-8 print:hidden">
+      <h3 className="font-medium">Answers {alerts.data?.length === 1 ? "an Alert" : "These Alerts"}</h3>
+      <ul className="flex flex-col gap-1 text-muted">
+        {shown.map((alert) => (
+          <li key={alert.id} className="break-words">
+            <span className="text-fg">{alert.title}</span> from {alert.source} · <TimeAgo value={alert.first_seen} />
+            {alert.status === "resolved" ? " · resolved" : ""}
+          </li>
+        ))}
+        {more > 0 && <li className="text-subtle">and {more} more</li>}
+      </ul>
     </div>
   );
 }
