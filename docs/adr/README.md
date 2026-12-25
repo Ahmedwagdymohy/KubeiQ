@@ -23,4 +23,5 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0018](0018-api-tokens-and-mcp.md) | Personal API tokens and a read-only MCP server | Accepted |
 | [0019](0019-change-journal.md) | What Changed: cluster memory plus a change journal without values | Accepted |
 | [0020](0020-license-keys.md) | Offline license keys and the extension point for ee/ | Accepted |
+| [0021](0021-shared-relations.md) | Relations between objects are shared platform code | Accepted |
 | [0022](0022-two-factor-sign-in.md) | Two-factor sign-in with authenticator and backup codes | Accepted |

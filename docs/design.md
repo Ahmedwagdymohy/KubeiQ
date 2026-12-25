@@ -204,6 +204,10 @@ main information the word is shown.
   Kind icons are coloured by health (cyan healthy, amber warning, red broken) with no tile behind
   them; broken nodes get a red border and a badge. Details panel on the right: status, the one-line
   reason, **Investigate with Cluster Doctor**, facts, connected resources, labels.
+  **Group by** (App, Namespace, Node, App label) changes what a card is; above 1,000 objects a whole
+  cluster opens by namespace. A level draws at most 300 cards, the ones with problems first, and a
+  small note says "Showing 300 of 548". The path at the top left leads back up ("All Resources /
+  shop / web").
 
 - **Cluster Manager**: toolbar (cluster, namespace), kind sidebar grouped by category with a
   filter and an icon per kind (`manager/kind-icons.tsx`, drawn in our stroke style; the active
@@ -242,8 +246,13 @@ main information the word is shown.
   Issues), "Pods per node" bars against the largest allocatable with a 1px average marker, rows that
   expand into pod squares coloured by state, Pending pods with Investigate, node cards (a ring of pods
   against allocatable, counts, CPU and memory bars, taints in mono), Scale-down candidates with why.
+- **Namespace Overview** (first entry of the kind list): workload health in the shared vocabulary with
+  Investigate per row, CPU and memory against limits, quota bars, default limits, recent warnings,
+  links to the kinds. Missing metrics are said, never drawn as zero. With All namespaces it is a
+  list to pick from, problems first.
 - **Dialogs** for changes: title as a question ("Restart checkout?"), one sentence on the effect,
-  Cancel and the action. Deleting requires typing the name; the delete button uses `bg-danger`.
+  a quiet box with what the change affects (`manager/change-impact.tsx`: a dot, one line, the objects
+  in mono; it informs and never disables the button), Cancel and the action. Deleting requires typing the name; the delete button uses `bg-danger`.
 - **Sign-in**: one centered white card on the frame tint with the logo; the hint says the admin uses the master key.
   Generated passwords are shown once in a box with a copy button and "It will not be shown again".
   With two-factor on, the same card turns into "Enter Your Code" (one field, "Use a backup code",

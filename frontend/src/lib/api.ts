@@ -611,6 +611,57 @@ export type ClusterAction = ObjectRef & {
   confirm?: string;
 };
 
+/** What a change would affect, shown in its confirmation. Never a reason to block the change. */
+export type ImpactEffect = {
+  tone: "danger" | "warning" | "info";
+  text: string;
+  objects: { kind: string; name: string; namespace: string | null; detail: string | null }[];
+  /** Further objects, not listed. */
+  more: number;
+  /** Objects in namespaces this user may not see: counted, never named. */
+  hidden: number;
+};
+export type Impact = {
+  checked: boolean;
+  error: string | null;
+  /** False: KubeiQ has no rules for what depends on this kind. */
+  known: boolean;
+  effects: ImpactEffect[];
+  unchecked: string[];
+};
+
+export type Measure = {
+  /** Null without metrics-server. */
+  used: number | null;
+  requested: number;
+  limit: number;
+  /** Containers that set no limit. */
+  unlimited: number;
+};
+export type QuotaItem = { resource: string; used: number; hard: number; unit: "cores" | "bytes" | "count" };
+export type LimitRule = {
+  name: string;
+  type: string;
+  resource: string;
+  default: string | null;
+  default_request: string | null;
+  min: string | null;
+  max: string | null;
+};
+export type NamespaceOverview = {
+  namespace: string;
+  created: string | null;
+  terminating: boolean;
+  pods: number;
+  containers: number;
+  cpu: Measure;
+  memory: Measure;
+  metrics_error: string | null;
+  quotas: { name: string; items: QuotaItem[] }[];
+  limits: LimitRule[];
+  unchecked: string[];
+};
+
 export type ApplyResult = { yaml: string; object: Record<string, unknown>; name: string; namespace: string | null; created: boolean; dry_run: boolean };
 export type FileListing = { path: string; entries: { name: string; directory: boolean }[]; truncated: boolean };
 
@@ -1062,6 +1113,10 @@ export const api = {
     request<FileListing>(`/api/v1/manager/files?${query({ cluster_id: clusterId, namespace, pod, container, path, confirm })}`),
   runAction: (body: ClusterAction) =>
     request<{ ok: boolean; message: string }>("/api/v1/manager/actions", json("POST", body)),
+  impact: (clusterId: string, ref: ObjectRef, action: "delete" | "drain" | "scale" | "restart", replicas?: number, signal?: AbortSignal) =>
+    request<Impact>(`/api/v1/manager/impact?${query({ cluster_id: clusterId, action, ...ref, replicas })}`, { signal }),
+  namespaceOverview: (clusterId: string, namespace: string) =>
+    request<NamespaceOverview>(`/api/v1/manager/namespace?${query({ cluster_id: clusterId, namespace })}`),
   changesSetting: () => request<{ enabled: boolean }>("/api/v1/settings/changes"),
   saveChangesSetting: (enabled: boolean) =>
     request<{ enabled: boolean }>("/api/v1/settings/changes", json("PUT", { enabled })),

@@ -15,7 +15,7 @@
  *
  * Modified by the KubeiQ Authors: adapted from Headlamp's resourceMap/nodes/KubeObjectNode.tsx
  * and GroupNode.tsx. Rewritten with Tailwind and KubeiQ tokens; status comes from KubeiQ's
- * detectors; no hover glance or activity drawer. The badge uses the accent-ink token and nodes
+ * detectors; no hover glance or activity drawer. Groups by namespace, node and app label have their own card. The badge uses the accent-ink token and nodes
  * show the app's focus ring.
  */
 "use client";
@@ -26,7 +26,7 @@ import { memo } from "react";
 import { KubeIcon, kindLabel } from "@/components/map/kube-icon";
 import { useMapSelection } from "@/components/map/map-context";
 import type { MapStatus } from "@/lib/api";
-import { getMainNode, leafCount, statusOf } from "@/lib/map/graph";
+import { countsOf, getMainNode, statusOf, type GraphNode } from "@/lib/map/graph";
 import type { FlowNodeData } from "@/lib/map/layout";
 
 const TONE: Record<MapStatus, string> = {
@@ -50,6 +50,21 @@ function Badge({ status, count }: { status: MapStatus; count?: number }) {
   );
 }
 
+/** The icon kind and the name of a card: its resource, its main resource, or what its group stands for. */
+function titleOf(node: GraphNode): { kind: string; name: string } | null {
+  const main = node.resource ?? getMainNode(node.nodes ?? [])?.resource ?? getMainNode(node.nodes?.[0]?.nodes ?? [])?.resource;
+  if (!node.group) return main ? { kind: main.kind, name: main.name } : null;
+  const kind = { namespace: "Namespace", node: "Node", instance: main?.kind ?? "Deployment" }[node.group.by];
+  return { kind, name: node.group.label };
+}
+
+/** The line under the name: the kind, and how much a group holds. */
+function subtitleOf(node: GraphNode, kind: string | undefined, objects: number): string {
+  if (node.group?.by === "node") return `${objects} ${objects === 1 ? "pod" : "pods"}`;
+  if (node.group) return `${objects} objects${node.group.namespace ? ` in ${node.group.namespace}` : ""}`;
+  return `${kind ? kindLabel(kind) : ""}${objects > 1 ? ` and ${objects - 1} more` : ""}`;
+}
+
 export const KubeNode = memo(function KubeNode({ id, data }: NodeProps<Node<FlowNodeData>>) {
   const { selectedId, select } = useMapSelection();
   const node = data.node;
@@ -57,7 +72,7 @@ export const KubeNode = memo(function KubeNode({ id, data }: NodeProps<Node<Flow
 
   // Expanded group: a frame around its children, labelled with its main resource.
   if (node.nodes && !node.collapsed) {
-    const main = getMainNode(node.nodes)?.resource;
+    const title = titleOf(node);
     if (node.id === "root") return null;
     return (
       <div className="h-full w-full rounded-xl border border-border bg-surface/50">
@@ -66,21 +81,19 @@ export const KubeNode = memo(function KubeNode({ id, data }: NodeProps<Node<Flow
           onClick={() => select(id)}
           className="flex items-center gap-2 px-3 py-2.5 text-sm font-medium text-muted hover:text-fg"
         >
-          {main && <KubeIcon kind={main.kind} size={18} className={TONE[statusOf(node)]} />}
-          {main?.name}
+          {title && <KubeIcon kind={title.kind} size={18} className={TONE[statusOf(node)]} />}
+          {title?.name}
+          {node.group?.namespace && <span className="font-normal text-subtle">in {node.group.namespace}</span>}
         </button>
       </div>
     );
   }
 
-  const main = node.resource ?? getMainNode(node.nodes ?? [])?.resource;
+  const title = titleOf(node);
   const status = statusOf(node);
-  const size = node.nodes ? leafCount(node) : 1;
-  let problems = 0;
-  node.nodes?.forEach(function count(n) {
-    if (n.resource && n.resource.status !== "healthy") problems++;
-    n.nodes?.forEach(count);
-  });
+  const { objects: size, problems } = countsOf(node);
+  // An app's icon has its main object's colour; a namespace or a node has no state of its own.
+  const tone = node.group ? status : (node.resource ?? getMainNode(node.nodes ?? [])?.resource)?.status;
 
   return (
     <div
@@ -108,14 +121,13 @@ export const KubeNode = memo(function KubeNode({ id, data }: NodeProps<Node<Flow
         }`}
       >
         <Handle type="target" position={Position.Left} style={hidden} isConnectable={false} />
-        {main && <KubeIcon kind={main.kind} size={34} className={TONE[main.status]} />}
+        {title && <KubeIcon kind={title.kind} size={34} className={TONE[tone ?? "healthy"]} />}
         <span className="flex min-w-0 flex-col">
-          <span className="line-clamp-2 break-all text-sm font-medium leading-tight text-fg" title={main?.name}>
-            {main?.name}
+          <span className="line-clamp-2 break-all text-sm font-medium leading-tight text-fg" title={title?.name}>
+            {title?.name}
           </span>
           <span className="truncate text-xs text-subtle">
-            {main ? kindLabel(main.kind) : ""}
-            {size > 1 ? ` and ${size - 1} more` : ""}
+            {subtitleOf(node, title?.kind, size)}
           </span>
         </span>
         <Handle type="source" position={Position.Right} style={hidden} isConnectable={false} />

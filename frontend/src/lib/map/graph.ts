@@ -15,9 +15,12 @@
  *
  * Modified by the KubeiQ Authors: merged Headlamp's resourceMap/graph/graphModel.tsx,
  * graphLookup.ts and graphGrouping.tsx. Nodes carry KubeiQ map data (kind, status, reason)
- * instead of KubeObjects; namespace/node grouping, plugin hooks and performance metrics were
- * removed; a problems-only and search filter works on whole connected components, and the
- * overview sorts groups health first.
+ * instead of KubeObjects; plugin hooks and performance metrics were removed; a problems-only and
+ * search filter works on whole connected components, and the overview sorts groups health first.
+ * Grouping by node draws pods on the node each one runs on (Headlamp puts a whole component on
+ * the node of its first pod), and groups by app label are kept apart per namespace. Instead of
+ * dropping the least important nodes (Headlamp's graphSimplification.ts), a large map folds into
+ * groups and draws a limited number of cards per level, the ones with problems first.
  */
 
 import type { MapEdge, MapNode, MapStatus } from "@/lib/api";
@@ -26,13 +29,18 @@ export type GraphNode = {
   id: string;
   /** Set on leaf nodes: the resource this node shows. */
   resource?: MapNode;
-  label?: string;
-  subtitle?: string;
+  /** Set on groups that stand for something: a namespace, a node, an app label. */
+  group?: { by: Exclude<GroupBy, "app">; label: string; namespace?: string };
+  /** Child nodes left out of the drawing because there are too many (see `collapseGraph`). */
+  omitted?: number;
   /** Group nodes contain child nodes and the edges between them. */
   nodes?: GraphNode[];
   edges?: GraphEdge[];
   collapsed?: boolean;
 };
+
+/** What the overview's groups are: connected apps, or those apps (or pods) gathered further. */
+export type GroupBy = "app" | "namespace" | "node" | "instance";
 
 export type GraphEdge = {
   id: string;
@@ -53,10 +61,14 @@ const WEIGHTS: Record<string, number> = {
   Job: 920,
   Pod: 800,
   Service: 790,
+  HTTPRoute: 785,
+  GRPCRoute: 785,
   PersistentVolumeClaim: 790,
   ConfigMap: 790,
   Secret: 790,
   Ingress: 780,
+  Gateway: 770,
+  NetworkPolicy: 760,
 };
 
 export function nodeWeight(node: GraphNode): number {
@@ -93,9 +105,14 @@ function makeGraphLookup(nodes: GraphNode[], edges: GraphEdge[]) {
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const outgoing = new Map<string, GraphEdge[]>();
   const incoming = new Map<string, GraphEdge[]>();
+  const add = (index: Map<string, GraphEdge[]>, id: string, edge: GraphEdge) => {
+    const known = index.get(id);
+    if (known) known.push(edge);
+    else index.set(id, [edge]);
+  };
   edges.forEach((edge) => {
-    outgoing.set(edge.source, [...(outgoing.get(edge.source) ?? []), edge]);
-    incoming.set(edge.target, [...(incoming.get(edge.target) ?? []), edge]);
+    add(outgoing, edge.source, edge);
+    add(incoming, edge.target, edge);
   });
   return {
     getOutgoingEdges: (id: string) => outgoing.get(id),
@@ -186,6 +203,7 @@ function getComponentsWithSharedNodesCloned(
   nodes: GraphNode[],
   edges: GraphEdge[],
   sharedIds: Set<string>,
+  lookup: Lookup,
 ): GraphNode[] {
   const baseNodes = nodes.filter((n) => !sharedIds.has(n.id));
   const baseEdges = edges.filter((e) => !sharedIds.has(e.source) && !sharedIds.has(e.target));
@@ -195,16 +213,16 @@ function getComponentsWithSharedNodesCloned(
   components.forEach((c) => c.nodes?.forEach((n) => componentOf.set(n.id, c)));
 
   sharedIds.forEach((sharedId) => {
-    const shared = nodes.find((n) => n.id === sharedId);
+    const shared = lookup.getNode(sharedId);
     if (!shared) return;
     const byComponent = new Map<GraphNode, GraphEdge[]>();
-    edges
-      .filter((e) => e.source === sharedId || e.target === sharedId)
-      .forEach((edge) => {
-        const other = edge.source === sharedId ? edge.target : edge.source;
-        const component = componentOf.get(other);
-        if (component) byComponent.set(component, [...(byComponent.get(component) ?? []), edge]);
-      });
+    [...(lookup.getOutgoingEdges(sharedId) ?? []), ...(lookup.getIncomingEdges(sharedId) ?? [])].forEach((edge) => {
+      const component = componentOf.get(edge.source === sharedId ? edge.target : edge.source);
+      if (!component) return;
+      const known = byComponent.get(component);
+      if (known) known.push(edge);
+      else byComponent.set(component, [edge]);
+    });
 
     if (byComponent.size === 1) {
       const [[component, componentEdges]] = byComponent;
@@ -234,7 +252,7 @@ function getConnectedComponents(nodes: GraphNode[], edges: GraphEdge[]): GraphNo
   const sharedIds = findSharedNodeIds(nodes, lookup);
   const components =
     sharedIds.size > 0
-      ? getComponentsWithSharedNodesCloned(nodes, edges, sharedIds)
+      ? getComponentsWithSharedNodesCloned(nodes, edges, sharedIds, lookup)
       : getConnectedComponentGroups(nodes, lookup);
   return components.map((c) => (c.nodes?.length === 1 ? c.nodes[0] : c));
 }
@@ -262,13 +280,82 @@ function componentMatches(component: GraphNode, { problemsOnly, query }: MapFilt
   return problem && found;
 }
 
-/** Build the root graph: connected components as groups, sorted by importance. */
-export function groupGraph(mapNodes: MapNode[], mapEdges: MapEdge[], filter: MapFilter): GraphNode {
-  const nodes: GraphNode[] = mapNodes.map((resource) => ({ id: resource.id, resource }));
-  const edges: GraphEdge[] = mapEdges.map((e) => ({ ...e }));
-  const components = getConnectedComponents(nodes, edges).filter((c) => componentMatches(c, filter));
+/** Gather nodes under what `keyOf` says, keeping the ones it has no answer for as they are. */
+function gather(
+  nodes: GraphNode[],
+  keyOf: (node: GraphNode) => GraphNode["group"] | undefined,
+  { keepSingles }: { keepSingles: boolean },
+): GraphNode[] {
+  const groups = new Map<string, GraphNode>();
+  const loose: GraphNode[] = [];
+  nodes.forEach((node) => {
+    const group = keyOf(node);
+    if (!group) {
+      loose.push(node);
+      return;
+    }
+    const id = [group.by, group.namespace, group.label].filter(Boolean).join(":");
+    const known = groups.get(id);
+    if (known) known.nodes!.push(node);
+    else groups.set(id, { id, group, nodes: [node], edges: [] });
+  });
+  return [...groups.values()].map((g) => (!keepSingles && g.nodes!.length === 1 ? g.nodes![0] : g)).concat(loose);
+}
 
-  const root: GraphNode = { id: "root", label: "root", nodes: components, edges: [] };
+const INSTANCE = "app.kubernetes.io/instance";
+/** The group of pods no node has taken yet. */
+export const UNSCHEDULED = "Not scheduled";
+
+/** The first answer among a component's resources, its main one first. */
+function firstOf<T>(component: GraphNode, read: (resource: MapNode) => T | undefined): T | undefined {
+  const main = component.resource ?? getMainNode(component.nodes ?? [])?.resource;
+  const own = main && read(main);
+  if (own !== undefined) return own;
+  for (const n of component.nodes ?? []) {
+    const value = n.resource && read(n.resource);
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+function byNamespace(components: GraphNode[]): GraphNode[] {
+  return gather(
+    components,
+    (c) => {
+      const label = firstOf(c, (r) => r.namespace ?? undefined);
+      return label ? { by: "namespace", label } : undefined;
+    },
+    { keepSingles: true },
+  );
+}
+
+/** Helm and most charts name a release in this label. The same name in two namespaces is two releases. */
+function byInstance(components: GraphNode[]): GraphNode[] {
+  return gather(
+    components,
+    (c) => firstOf(c, (r) => (r.labels[INSTANCE] ? { by: "instance" as const, label: r.labels[INSTANCE], namespace: r.namespace ?? undefined } : undefined)),
+    { keepSingles: false },
+  );
+}
+
+/** Build the root graph: groups of what is connected, or gathered further, by importance. */
+export function groupGraph(mapNodes: MapNode[], mapEdges: MapEdge[], filter: MapFilter, groupBy: GroupBy = "app"): GraphNode {
+  let groups: GraphNode[];
+  if (groupBy === "node") {
+    // Only pods run on nodes, and one app's pods run on several, so the pods are what is drawn.
+    const pods = mapNodes.filter((n) => n.kind === "Pod").map((resource) => ({ id: resource.id, resource }));
+    groups = gather(
+      pods.filter((p) => componentMatches(p, filter)),
+      (p) => ({ by: "node", label: p.resource!.facts.Node ?? UNSCHEDULED }),
+      { keepSingles: true },
+    );
+  } else {
+    const nodes: GraphNode[] = mapNodes.map((resource) => ({ id: resource.id, resource }));
+    const components = getConnectedComponents(nodes, mapEdges).filter((c) => componentMatches(c, filter));
+    groups = groupBy === "namespace" ? byNamespace(components) : groupBy === "instance" ? byInstance(components) : components;
+  }
+
+  const root: GraphNode = { id: "root", nodes: groups, edges: [] };
 
   // Groups with connections first, then bigger groups, then by kind weight.
   const sortWeight = (n: GraphNode) => {
@@ -279,41 +366,132 @@ export function groupGraph(mapNodes: MapNode[], mapEdges: MapEdge[], filter: Map
     }
     return weight;
   };
-  forEachNode(root, (node) => node.nodes?.sort((a, b) => sortWeight(b) - sortWeight(a)));
-  // The overview puts problems first: failing apps, then degraded, then healthy (stable within).
-  root.nodes?.sort((a, b) => RANK[statusOf(b)] - RANK[statusOf(a)]);
+  forEachNode(root, (node) => {
+    if (!node.nodes || node.nodes.length < 2) return;
+    const weight = new Map(node.nodes.map((n) => [n, sortWeight(n)]));
+    node.nodes.sort((a, b) => weight.get(b)! - weight.get(a)!);
+    // Problems first wherever cards stand side by side: failing, then degraded, then healthy
+    // (stable within). Inside an app the layout follows its connections instead.
+    if (node.edges && node.edges.length > 0) return;
+    const rank = new Map(node.nodes.map((n) => [n, RANK[statusOf(n)]]));
+    node.nodes.sort((a, b) => rank.get(b)! - rank.get(a)!);
+  });
   return root;
 }
 
-/** The group that directly contains `id`, or the group itself when `id` is a group. */
-export function findGroupContaining(graph: GraphNode, id: string): GraphNode | undefined {
-  if (graph.id === id) return graph;
-  if (graph.nodes?.some((n) => n.id === id && !n.nodes)) return graph;
+const isIt = (node: GraphNode, id: string) => node.id === id || (!node.nodes && node.resource?.id === id);
+
+/**
+ * The groups that lead to `id`, outermost first, without the root: [namespace, app]. The last one
+ * is the group itself when `id` is a group. An object shared by several apps (a network policy)
+ * is found in the first one.
+ */
+export function pathTo(graph: GraphNode, id: string): GraphNode[] {
   for (const child of graph.nodes ?? []) {
-    const found = child.nodes ? findGroupContaining(child, id) : undefined;
-    if (found) return found;
+    if (!child.nodes) {
+      if (isIt(child, id)) return graph.id === "root" ? [] : [graph];
+      continue;
+    }
+    if (child.id === id) return graph.id === "root" ? [child] : [graph, child];
+    const found = pathTo(child, id);
+    if (found.length > 0) return graph.id === "root" ? found : [graph, ...found];
   }
-  return undefined;
+  return [];
+}
+
+/** The resource a drawn node shows, also when it is one of the copies of a shared object. */
+export function resourceAt(graph: GraphNode, id: string): MapNode | undefined {
+  let found: MapNode | undefined;
+  forEachNode(graph, (n) => {
+    if (!found && n.id === id) found = n.resource;
+  });
+  return found;
+}
+
+/** The most cards one level of the map draws. More than this is neither readable nor fast. */
+export const MAX_CARDS = 300;
+/** "Expand All" draws every object, so it is offered up to this many. */
+export const MAX_EXPANDED = 600;
+/** Labelled groups open side by side while they hold this many cards together. */
+const MAX_OPEN = 80;
+
+/** The first `max` children, problems first, always with the one that is selected. */
+function limited(group: GraphNode, selectedId: string | null, max: number): GraphNode {
+  const nodes = group.nodes ?? [];
+  if (nodes.length <= max) return group;
+  const kept = new Set([...nodes].sort((a, b) => RANK[statusOf(b)] - RANK[statusOf(a)]).slice(0, max));
+  const selected = selectedId ? nodes.find((n) => isIt(n, selectedId)) : undefined;
+  if (selected) kept.add(selected);
+  return { ...group, nodes: nodes.filter((n) => kept.has(n)), omitted: nodes.length - kept.size };
 }
 
 /**
- * Collapse big groups to a stacked preview, except the selected one. When a group is selected,
- * only that group is shown (Headlamp's focus behaviour).
+ * Collapse groups to a stacked preview, except the selected one. When a group is selected, only
+ * that group is shown (Headlamp's focus behaviour). Every level draws at most `MAX_CARDS`, so a
+ * cluster of thousands of objects stays as quick as a small one.
  */
 export function collapseGraph(
   graph: GraphNode,
   { selectedId, expandAll }: { selectedId: string | null; expandAll: boolean },
 ): GraphNode {
-  const selectedGroup = selectedId ? findGroupContaining(graph, selectedId) : undefined;
+  const selectedGroup = selectedId ? pathTo(graph, selectedId).at(-1) : undefined;
+  const root: GraphNode = selectedGroup ? { ...graph, nodes: [selectedGroup] } : graph;
+
+  const labelled = (root.nodes ?? []).filter((n) => n.group && n.nodes);
+  const openLabelled = labelled.reduce((sum, n) => sum + n.nodes!.length, 0) <= MAX_OPEN;
+  const expand = expandAll && canExpand(root);
 
   const collapse = (group: GraphNode): GraphNode => {
-    const big = (group.nodes?.length ?? 0) > 10 || (group.edges?.length ?? 0) > 0;
-    const collapsed =
-      !expandAll && group.id !== "root" && selectedGroup?.id !== group.id && big;
-    return { ...group, nodes: group.nodes?.map(collapse), collapsed };
+    if (!group.nodes) return group;
+    const open =
+      group.id === "root" ||
+      expand ||
+      group === selectedGroup ||
+      (group.group ? openLabelled : group.nodes.length <= 10 && (group.edges?.length ?? 0) === 0);
+    // A collapsed group is one card: what is inside is only counted, never drawn.
+    if (!open) return { ...group, collapsed: true };
+    const shown = expand ? group : limited(group, selectedId, MAX_CARDS);
+    return { ...shown, nodes: shown.nodes!.map(collapse), collapsed: false };
   };
-
-  const root = { ...graph };
-  if (selectedGroup && selectedGroup.id !== "root") root.nodes = [selectedGroup];
   return collapse(root);
+}
+
+/** Whether every object of this graph can be drawn at once. */
+export function canExpand(graph: GraphNode): boolean {
+  return leafCount(graph) <= MAX_EXPANDED;
+}
+
+/** Objects or groups the drawing leaves out, and how many it could have shown at those levels. */
+export function omittedFrom(graph: GraphNode): { omitted: number; of: number } {
+  const total = { omitted: 0, of: 0 };
+  forEachNode(graph, (n) => {
+    if (n.collapsed || !n.omitted) return;
+    total.omitted += n.omitted;
+    total.of += n.omitted + (n.nodes?.length ?? 0);
+  });
+  return total;
+}
+
+export type CardCounts = { objects: number; problems: number };
+
+/** What a group card says: how many objects it holds and how many of them have a problem. */
+export function countsOf(node: GraphNode): CardCounts {
+  // A shared object has a copy in every app it touches; it counts once.
+  const seen = new Map<string, boolean>();
+  forEachNode(node, (n) => {
+    if (n.resource) seen.set(n.resource.id, n.resource.status !== "healthy");
+  });
+  return { objects: seen.size, problems: [...seen.values()].filter(Boolean).length };
+}
+
+/** Changes when what is drawn changes: a card, its status or its counts. */
+export function drawingKey(graph: GraphNode): string {
+  const parts: string[] = [];
+  const visit = (n: GraphNode) => {
+    const { objects, problems } = n.collapsed ? countsOf(n) : { objects: 1, problems: 0 };
+    parts.push(`${n.id}:${statusOf(n)}:${objects}:${problems}:${n.nodes && !n.collapsed ? (n.edges?.length ?? 0) : ""}`);
+    if (!n.collapsed) n.nodes?.forEach(visit);
+  };
+  visit(graph);
+  return parts.join("|");
 }

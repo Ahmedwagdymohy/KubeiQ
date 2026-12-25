@@ -60,6 +60,7 @@ def request(
     body: Any = None,
     content_type: str | None = None,
     raw: bool = False,
+    timeout: tuple[float, float] = REQUEST_TIMEOUT,
 ) -> Any:
     headers = {"Accept": accept}
     if content_type:
@@ -73,7 +74,7 @@ def request(
         auth_settings=["BearerToken"],
     )
     response = api.call_api(
-        method, url, header_params=headers, body=payload, _request_timeout=REQUEST_TIMEOUT
+        method, url, header_params=headers, body=payload, _request_timeout=timeout
     )
     data: bytes = response.read() or b""
     if not 200 <= response.status < 300:

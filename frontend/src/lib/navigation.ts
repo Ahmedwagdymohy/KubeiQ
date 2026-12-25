@@ -90,6 +90,9 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
   },
 ];
 
+/** Cluster Manager's namespace overview: a page of its own, where the others show a kind. */
+export const NAMESPACE_OVERVIEW = "overview";
+
 export const resourceHref = (kind: string) => `/manager?kind=${kind}`;
 
 /** The group and item a Cluster Manager kind key belongs to. Versions may differ by cluster. */

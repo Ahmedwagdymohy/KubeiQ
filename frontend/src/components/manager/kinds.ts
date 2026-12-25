@@ -35,6 +35,10 @@ export const ON_MAP = new Set([
   "ConfigMap",
   "Secret",
   "HorizontalPodAutoscaler",
+  "NetworkPolicy",
+  "Gateway",
+  "HTTPRoute",
+  "GRPCRoute",
 ]);
 
 export const SCALABLE = new Set(["apps/deployments", "apps/statefulsets", "apps/replicasets"]);

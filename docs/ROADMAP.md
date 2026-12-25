@@ -72,9 +72,9 @@ Update this file in the same commit that completes a task.
 - [x] Investigate: unhealthy node opens Cluster Doctor scoped to it, incident expanded
 - [x] Live refresh, problems-only filter, search
 - [x] Website product page for Cluster Map
-- [ ] Group by node and by app label (`app.kubernetes.io/instance`), like Headlamp
-- [ ] More kinds: NetworkPolicies, Gateway API routes, StatefulSet volume claims
-- [ ] All-namespaces overview that stays fast on large clusters (Headlamp's graph simplification)
+- [x] Group by node and by app label (`app.kubernetes.io/instance`), like Headlamp
+- [x] More kinds: NetworkPolicies, Gateway API routes, StatefulSet volume claims
+- [x] All-namespaces overview that stays fast on large clusters (Headlamp's graph simplification)
 
 ## Phase 4.7 — Cluster Manager (ADR 0009)
 - [x] Phase A, read-only: kind discovery grouped into categories (custom resources included), lists via the Table API, YAML, events, live pod logs
@@ -86,8 +86,9 @@ Update this file in the same commit that completes a task.
 - [x] Phase C: exec into containers, edit YAML with a diff, files, drain, trigger and suspend jobs (behind the switch, audited)
 - [ ] Port-forward; Helm releases (Helm keeps releases in Secrets, which KubeiQ never reads: needs a design)
 - [x] Node view with usage (metrics-server)
-- [ ] Namespace overview page
+- [x] Namespace overview page
 - [x] Watch-based live updates instead of polling
+- [x] Blast Radius: what a change affects, shown in its confirmation (ADR 0021)
 
 ## Phase 5 — Production & distribution
 - [ ] Helm chart

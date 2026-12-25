@@ -46,6 +46,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0018 | Personal API tokens (read-only, act as their user, enforced in `auth/deps.py`) and a stateless MCP server at `/api/v1/mcp` on the official SDK |
 | 0019 | What Changed: the cluster's own memory plus a journal of keyed fingerprints on Watch's schedule; "broke after" only when time, relation and earlier health support it |
 | 0020 | License keys: Ed25519-signed, checked offline against public keys in the code only (no setting can change them); `ee/` registers through `core/extensions.py`; after expiry and 14 days of grace only adding more is refused |
+| 0021 | Relations between objects are platform code (`relations/`), used by Cluster Map and by the impact check before a change |
 | 0022 | Two-factor sign-in is core: TOTP + backup codes for password users, attempts counted in the DB, never for the master key or API tokens; admins can require it (setup-only sessions) |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
@@ -66,6 +67,8 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     detectors/      deterministic rule engine (CrashLoopBackOff, ImagePull, OOM, ...)
     agent/          LLM agent: tools, prompts, structured output; chat.converse = the shared tool-calling chat loop,
                     scoped.py = assistant tools limited to the user's namespaces, log_analysis.py
+    relations/      what depends on what between objects (ported from Headlamp), shared by the map and
+                    Cluster Manager
     changes/        What Changed: cluster memory + change journal, correlation with incidents, undo commands
     investigations/ orchestration, async jobs, progress events, reports to share (report.py facts,
                     report_text.py Slack and Markdown; cluster text is always escaped there)
@@ -77,8 +80,9 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
                     plan.py = limits and feature flags (plan.has_feature, plan.reached); two_factor.py
     db/             persistence models, sessions, Alembic migrations (applied at startup)
     mcp/            MCP server: protocol (server.py) and read-only tools (tools.py) for other AI clients
-    products/map/   Cluster Map: extra collectors, relations (ported from Headlamp), health, /api/v1/map
-    products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions
+    products/map/   Cluster Map: what the map reads, health, /api/v1/map
+    products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions,
+                    impact/ (what a change affects), namespace overview
     products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights
     products/security/ Cluster Security (ADR 0016): scanner installs (tools.py), the read-only scan proxy,
                     Trivy/Kubescape parsers, merge + risk ranking, AI summary and fixes, /api/v1/security

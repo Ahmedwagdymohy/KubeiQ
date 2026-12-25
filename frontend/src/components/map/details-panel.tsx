@@ -16,6 +16,9 @@ const STATUS = {
   error: { tone: "critical", label: "Broken" },
 } as const;
 
+/** A policy can cover every pod of a namespace; the panel names this many. */
+const MAX_RELATED = 50;
+
 export function DetailsPanel({
   node,
   map,
@@ -35,6 +38,7 @@ export function DetailsPanel({
     .filter((e) => e.source === node.id || e.target === node.id)
     .map((e) => byId.get(e.source === node.id ? e.target : e.source))
     .filter((n): n is MapNode => Boolean(n));
+  const listed = related.slice(0, MAX_RELATED);
   const status = STATUS[node.status];
   const investigate =
     node.investigate &&
@@ -125,7 +129,7 @@ export function DetailsPanel({
           <div className="flex flex-col gap-2">
             <p className="text-sm font-medium text-muted">Connected</p>
             <ul className="flex flex-col">
-              {related.map((r) => (
+              {listed.map((r) => (
                 <li key={r.id}>
                   <button
                     type="button"
@@ -139,6 +143,7 @@ export function DetailsPanel({
                 </li>
               ))}
             </ul>
+            {related.length > listed.length && <p className="px-2 text-sm text-subtle">and {related.length - listed.length} more</p>}
           </div>
         )}
 

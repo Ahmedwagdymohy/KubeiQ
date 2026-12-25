@@ -20,21 +20,44 @@ import { healthLabel } from "@/hooks/use-cluster-health";
 import { useAllNamespaces, useMe } from "@/hooks/use-me";
 import { api, type ClusterMap } from "@/lib/api";
 import { resolveCluster, setClusterScope, useClusterPicked, useClusterScope } from "@/lib/scope";
-import { collapseGraph, findGroupContaining, getMainNode, groupGraph } from "@/lib/map/graph";
+import {
+  canExpand,
+  collapseGraph,
+  drawingKey,
+  getMainNode,
+  groupGraph,
+  omittedFrom,
+  pathTo,
+  resourceAt,
+  type GraphNode,
+  type GroupBy,
+} from "@/lib/map/graph";
 import { mapUrl, type MapView } from "@/lib/map/links";
 import { exactTime } from "@/lib/time";
 
 const REFRESH_MS = 10_000;
+/** From this many objects the map opens grouped by namespace and refreshes less often. */
+const LARGE = 1000;
+const LARGE_REFRESH_MS = 30_000;
 /** The address follows the view a moment later, so typing in the search box is not a navigation per key. */
 const URL_DELAY_MS = 250;
 
-function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; children: string }) {
+const GROUPS: { by: GroupBy; label: string }[] = [
+  { by: "app", label: "App" },
+  { by: "namespace", label: "Namespace" },
+  { by: "node", label: "Node" },
+  { by: "instance", label: "App label" },
+];
+
+function Toggle({ on, onClick, disabled, title, children }: { on: boolean; onClick: () => void; disabled?: boolean; title?: string; children: string }) {
   return (
     <button
       type="button"
       aria-pressed={on}
+      disabled={disabled}
+      title={title}
       onClick={onClick}
-      className={`h-8 rounded-lg border px-3 text-sm transition-colors ${
+      className={`h-8 rounded-lg border px-3 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
         on
           ? "border-control bg-surface-2 font-medium text-fg"
           : "border-control bg-bg text-muted hover:bg-surface hover:text-fg"
@@ -104,8 +127,13 @@ function MapSkeleton() {
   );
 }
 
+/** What a group on the path is called: its label, or its main object's name. */
+const nameOf = (group: GraphNode) => group.group?.label ?? getMainNode(group.nodes ?? [])?.resource?.name ?? group.id;
+
 function viewOf(params: URLSearchParams): MapView {
+  const group = GROUPS.find((g) => g.by === params.get("group"))?.by ?? null;
   return {
+    group,
     cluster: params.get("cluster"),
     namespace: params.get("namespace") ?? "",
     // `focus` is accepted too: other products use it for "this object".
@@ -128,6 +156,7 @@ export function ClusterMapView() {
   const [problemsOnly, setProblemsOnly] = useState(linked.problems);
   const [expandAll, setExpandAll] = useState(linked.expand);
   const [query, setQuery] = useState(linked.q);
+  const [chosenGroup, setChosenGroup] = useState<GroupBy | null>(linked.group);
   // A link that names an object (Cluster Manager's "Show on Map") selects and centres it.
   const [centre, setCentre] = useState<Centre | null>(linked.select ? { id: linked.select, n: 1 } : null);
   const wide = useMediaQuery("(min-width: 768px)");
@@ -151,6 +180,7 @@ export function ClusterMapView() {
       setQuery(linked.q);
       setProblemsOnly(linked.problems);
       setExpandAll(linked.expand);
+      setChosenGroup(linked.group);
       setSelectedId(linked.select);
       if (linked.select) setCentre((c) => ({ id: linked.select!, n: (c?.n ?? 0) + 1 }));
     }
@@ -177,12 +207,12 @@ export function ClusterMapView() {
     queryKey: ["map", cluster, scope],
     queryFn: () => api.map(cluster!, scope || null),
     enabled: Boolean(cluster) && canLoad,
-    refetchInterval: REFRESH_MS,
+    refetchInterval: (q) => ((q.state.data?.nodes.length ?? 0) > LARGE ? LARGE_REFRESH_MS : REFRESH_MS),
     placeholderData: keepPreviousData,
   });
 
   // The address carries the whole view: cluster, namespace, selection, search and the filters.
-  const url = mapUrl({ cluster, namespace: scope, select: selectedId, q: query, problems: problemsOnly, expand: expandAll });
+  const url = mapUrl({ cluster, namespace: scope, select: selectedId, q: query, problems: problemsOnly, expand: expandAll, group: chosenGroup });
   useEffect(() => {
     if (!cluster || url === linkedUrl) return;
     const timer = setTimeout(() => {
@@ -203,32 +233,44 @@ export function ClusterMapView() {
     setSelectedId(null);
   };
 
+  const pickGroup = (by: GroupBy) => {
+    setChosenGroup(by);
+    setSelectedId(null);
+  };
+
+  // A whole large cluster opens as its namespaces; one namespace, or a small cluster, as its apps.
+  const everywhere = Boolean(map.data && !map.data.namespace);
+  const large = (map.data?.nodes.length ?? 0) > LARGE;
+  const wanted = chosenGroup ?? (everywhere && large ? "namespace" : "app");
+  const groupBy = wanted === "namespace" && !everywhere ? "app" : wanted;
+
   const grouped = useMemo(
-    () => (map.data ? groupGraph(map.data.nodes, map.data.edges, { problemsOnly, query }) : null),
-    [map.data, problemsOnly, query],
+    () => (map.data ? groupGraph(map.data.nodes, map.data.edges, { problemsOnly, query }, groupBy) : null),
+    [map.data, problemsOnly, query, groupBy],
   );
   const graph = useMemo(
     () => (grouped ? collapseGraph(grouped, { selectedId, expandAll }) : null),
     [grouped, selectedId, expandAll],
   );
-  const focusGroup = grouped && selectedId ? findGroupContaining(grouped, selectedId) : undefined;
-  const focusName =
-    focusGroup && focusGroup.id !== "root" ? getMainNode(focusGroup.nodes ?? [])?.resource?.name : null;
+  const path = useMemo(() => (grouped && selectedId ? pathTo(grouped, selectedId) : []), [grouped, selectedId]);
+  const focusGroup = path.at(-1);
+  const omitted = useMemo(() => (graph ? omittedFrom(graph) : { omitted: 0, of: 0 }), [graph]);
+  const expandable = grouped ? canExpand(focusGroup ?? grouped) : true;
 
   // The view is fitted only when the set of things on the map changes: another cluster or
   // namespace (of the data drawn, not of the pickers, which change before the data arrives), a
   // filter, or stepping into a group. A refresh keeps zoom and pan.
   const fitKey = map.data
-    ? [map.data.cluster_id, map.data.namespace ?? "", problemsOnly, query.trim().toLowerCase(), expandAll, focusGroup?.id ?? ""].join("#")
+    ? [map.data.cluster_id, map.data.namespace ?? "", problemsOnly, query.trim().toLowerCase(), expandAll, groupBy, focusGroup?.id ?? ""].join("#")
     : "";
   // Layout only re-runs when what is drawn changes, not on every identical refresh.
-  const layoutKey = useMemo(() => {
-    if (!map.data || !graph) return "";
-    const nodes = map.data.nodes.map((n) => `${n.id}:${n.status}`).join("|");
-    return [fitKey, nodes, map.data.edges.length].join("#");
-  }, [map.data, graph, fitKey]);
+  const layoutKey = useMemo(() => (graph ? `${fitKey}#${drawingKey(graph)}` : ""), [graph, fitKey]);
 
-  const selected = map.data?.nodes.find((n) => n.id === selectedId) ?? null;
+  // An object shared by several apps (a network policy) is drawn in each: its copies open it too.
+  const selected = useMemo(() => {
+    if (!selectedId || !map.data) return null;
+    return map.data.nodes.find((n) => n.id === selectedId) ?? (grouped && resourceAt(grouped, selectedId)) ?? null;
+  }, [selectedId, map.data, grouped]);
   const missing = Boolean(selectedId && map.data && !map.isPlaceholderData && !selected && !focusGroup);
   const admin = me.data?.role === "admin";
   const filtered = problemsOnly || Boolean(query.trim());
@@ -268,26 +310,56 @@ export function ClusterMapView() {
         <Toggle on={problemsOnly} onClick={() => setProblemsOnly((v) => !v)}>
           Problems Only
         </Toggle>
-        <Toggle on={expandAll} onClick={() => setExpandAll((v) => !v)}>
+        <Toggle
+          on={expandAll && expandable}
+          disabled={!expandable}
+          title={expandable ? undefined : "Too many objects to draw at once. Open a group first"}
+          onClick={() => setExpandAll((v) => !v)}
+        >
           Expand All
         </Toggle>
+        <label className="flex items-center gap-2 text-sm text-muted">
+          Group by
+          <select value={groupBy} onChange={(e) => pickGroup(e.target.value as GroupBy)} className={`${control} h-8 py-0`}>
+            {GROUPS.filter((g) => g.by !== "namespace" || everywhere).map((g) => (
+              <option key={g.by} value={g.by}>
+                {g.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
           {map.data && !map.isPlaceholderData && <Verdict map={map.data} />}
           <UpdatedAgo at={map.dataUpdatedAt} fetching={map.isFetching} failed={map.isRefetchError} />
         </div>
       </div>
+      {omitted.omitted > 0 && (
+        <p role="status" className="border-b border-border px-5 py-2 text-sm text-muted">
+          Showing {(omitted.of - omitted.omitted).toLocaleString()} of {omitted.of.toLocaleString()}, the ones with problems first. Search or open a group to see the rest
+        </p>
+      )}
 
       <div className="relative flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           <div className="absolute left-4 top-4 z-10 flex max-w-[calc(100%-2rem)] flex-col items-start gap-2">
-            {focusName && (
-              <button
-                type="button"
-                onClick={close}
-                className="rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-muted shadow-sm transition-colors hover:text-fg"
-              >
-                ← All Resources <span className="text-subtle">/</span> <span className="text-fg">{focusName}</span>
-              </button>
+            {path.length > 0 && (
+              <nav aria-label="Where you are on the map" className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-muted shadow-sm">
+                <button type="button" onClick={close} className="transition-colors hover:text-fg">
+                  ← All Resources
+                </button>
+                {path.map((group, i) => (
+                  <span key={group.id} className="flex min-w-0 items-center gap-1.5">
+                    <span className="text-subtle">/</span>
+                    {i === path.length - 1 ? (
+                      <span className="break-all text-fg">{nameOf(group)}</span>
+                    ) : (
+                      <button type="button" onClick={() => setSelectedId(group.id)} className="break-all transition-colors hover:text-fg">
+                        {nameOf(group)}
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </nav>
             )}
             {missing && (
               <p role="status" className="flex items-center gap-3 rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-muted shadow-sm">

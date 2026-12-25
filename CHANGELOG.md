@@ -19,6 +19,14 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **Blast Radius**: Cluster Manager shows what a delete, drain, scale or restart affects before you
+  confirm it: Services and routes, disruption budgets, pods that stop or move, autoscalers and volume
+  claims (ADR 0021).
+- **Namespace Overview** in Cluster Manager: workload health, usage against limits, quotas, default
+  limits and recent warnings.
+- Cluster Map groups by app, namespace, node or app label, and shows NetworkPolicies, Gateway API
+  routes and StatefulSet volume claims. It stays fast on clusters with thousands of objects: it opens
+  by namespace and draws the problems first.
 - **Two-factor sign-in** for users with a password: codes from an authenticator app and ten one-time
   backup codes, under Settings, Account. Admins can require it for everyone with a password (Settings,
   Sign-In) and reset it for someone who lost their phone (Settings, Users). The master key never asks
@@ -40,8 +48,8 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - `POST /api/v1/auth/login` answers 202 when a user has two-factor sign-in on; send the code to
   `POST /api/v1/auth/login/code`.
 - Resetting a user's password also revokes their API tokens.
-- The read-only role adds `controllerrevisions`. Apply it again on connected clusters to see changes
-  of StatefulSets and DaemonSets from the first scan.
+- The read-only role adds `controllerrevisions` and `grpcroutes`. Apply it again on connected clusters
+  to see changes of StatefulSets and DaemonSets from the first scan, and GRPCRoutes on the map.
 
 ### Fixed
 

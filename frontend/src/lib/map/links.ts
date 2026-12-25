@@ -1,5 +1,6 @@
 import type { MapNode } from "@/lib/api";
 import { managerHref } from "@/lib/fleet";
+import type { GroupBy } from "@/lib/map/graph";
 
 /** Kinds on the map that are not workloads, and the list Cluster Manager shows them in. */
 const MANAGER_KIND: Record<string, string> = {
@@ -10,6 +11,10 @@ const MANAGER_KIND: Record<string, string> = {
   Secret: "core/v1/secrets",
   PersistentVolumeClaim: "core/v1/persistentvolumeclaims",
   HorizontalPodAutoscaler: "autoscaling/v2/horizontalpodautoscalers",
+  NetworkPolicy: "networking.k8s.io/v1/networkpolicies",
+  Gateway: "gateway.networking.k8s.io/v1/gateways",
+  HTTPRoute: "gateway.networking.k8s.io/v1/httproutes",
+  GRPCRoute: "gateway.networking.k8s.io/v1/grpcroutes",
 };
 
 const WORKLOADS = new Set(["Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod"]);
@@ -43,6 +48,8 @@ export type MapView = {
   q: string;
   problems: boolean;
   expand: boolean;
+  /** Null: not chosen, so the map picks what suits its size. */
+  group: GroupBy | null;
 };
 
 /** The Map's address for a view, so what is on screen can be shared. */
@@ -54,6 +61,7 @@ export function mapUrl(view: MapView): string {
   if (view.q.trim()) q.set("q", view.q.trim());
   if (view.problems) q.set("problems", "1");
   if (view.expand) q.set("expand", "1");
+  if (view.group) q.set("group", view.group);
   const text = q.toString();
   return text ? `/map?${text}` : "/map";
 }

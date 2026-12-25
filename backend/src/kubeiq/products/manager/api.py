@@ -18,7 +18,8 @@ from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.db.session import get_session
-from kubeiq.products.manager import actions, edit, resources, shell, watch
+from kubeiq.products.manager import actions, edit, impact, resources, shell, watch
+from kubeiq.products.manager import namespace as namespaces
 from kubeiq.products.manager.discovery import discover
 from kubeiq.products.manager.kube import InvalidPathError, resource_path
 from kubeiq.products.manager.models import (
@@ -187,6 +188,19 @@ async def event_feed(
     return await _call(resources.recent_events, api, scope, warnings, limit)
 
 
+@router.get("/namespace", response_model=namespaces.NamespaceOverview)
+async def namespace_overview(
+    registry: Registry,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    namespace: Annotated[str, Query(min_length=1)],
+) -> namespaces.NamespaceOverview:
+    """Usage, quotas and default limits of one namespace. Its health is ``/fleet/health``."""
+    check(user, "read", cluster_id, namespace)
+    api = _client(registry, cluster_id)
+    return await _call(namespaces.overview, api, namespace)
+
+
 @router.get("/logs", response_model=PodLogs)
 async def logs(
     registry: Registry,
@@ -220,6 +234,38 @@ async def pods_of(
     check(user, "read", cluster_id, namespace)
     api = _client(registry, cluster_id)
     return await _call(resources.workload_pods, api, group, version, resource, namespace, name)
+
+
+# Longer than one slow read, shorter than anyone waits in front of a confirmation.
+IMPACT_SECONDS = 8.0
+
+
+@router.get("/impact", response_model=impact.Impact)
+async def change_impact(
+    registry: Registry,
+    user: CurrentUser,
+    query: Annotated[impact.ImpactQuery, Query()],
+) -> impact.Impact:
+    """What depends on an object, for the confirmation of a change to it. It changes nothing, and
+    a check that fails answers `checked: false` instead of an error, so it never blocks anyone."""
+    cluster_wide = query.key in impact.CLUSTER_WIDE
+    if cluster_wide and query.namespace:
+        raise HTTPException(status_code=422, detail="This kind has no namespace")
+    check(user, "read", query.cluster_id, query.namespace or None)
+    try:
+        resource_path(query.group, query.version, query.resource, query.namespace, query.name)
+    except InvalidPathError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    api = _client(registry, query.cluster_id)
+
+    def readable(namespace: str | None) -> bool:
+        return user.access.can("read", query.cluster_id, namespace)
+
+    work = asyncio.to_thread(impact.analyse, api, query, readable)
+    try:
+        return await asyncio.wait_for(work, IMPACT_SECONDS)
+    except TimeoutError:
+        return impact.Impact(checked=False, error="The cluster took too long to answer")
 
 
 async def allow_change(

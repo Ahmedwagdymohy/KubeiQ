@@ -16,6 +16,7 @@ import { Tabs } from "@/components/modal";
 import { ErrorState, SkeletonRows } from "@/components/states";
 import { useCanEdit } from "@/hooks/use-can-edit";
 import { api, type KindInfo } from "@/lib/api";
+import { NAMESPACE_OVERVIEW } from "@/lib/navigation";
 
 export type PanelTab = "overview" | "yaml" | "events" | "logs" | "terminal" | "files";
 
@@ -108,6 +109,14 @@ export function ObjectPanel({
             className="rounded-md border border-border px-3 py-1.5 text-sm text-fg transition-colors hover:bg-surface-2"
           >
             Show on Map
+          </Link>
+        )}
+        {kind.kind === "Namespace" && kind.group === "" && (
+          <Link
+            href={`/manager?cluster=${encodeURIComponent(cluster)}&namespace=${encodeURIComponent(name)}&kind=${NAMESPACE_OVERVIEW}`}
+            className="rounded-md border border-border px-3 py-1.5 text-sm text-fg transition-colors hover:bg-surface-2"
+          >
+            Open Overview
           </Link>
         )}
         <ObjectActions

@@ -9,7 +9,7 @@ import { SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { usePreference } from "@/hooks/use-preferences";
 import type { KindCategory } from "@/lib/api";
-import { MAX_PINS, resourceHref } from "@/lib/navigation";
+import { MAX_PINS, NAMESPACE_OVERVIEW, resourceHref } from "@/lib/navigation";
 
 const COLLAPSED = new Set(["Other"]);
 
@@ -62,6 +62,18 @@ export function KindSidebar({
       {loading && <SkeletonRows rows={10} className="p-4" />}
       {error && <p role="alert" className="break-words p-4 text-sm text-danger">{error}</p>}
       <div className="flex flex-col py-2">
+        {(!q || "namespace overview".includes(q)) && (
+          <button
+            type="button"
+            onClick={() => onSelect(NAMESPACE_OVERVIEW)}
+            className={`mx-2 flex items-center gap-2.5 rounded-lg py-1.5 pl-4 pr-8 text-left text-sm transition-colors ${
+              activeKey === NAMESPACE_OVERVIEW ? "bg-surface-2 font-semibold text-fg" : "font-medium text-muted hover:bg-surface hover:text-fg"
+            }`}
+          >
+            <KindIcon resource="namespaces" className={`shrink-0 ${activeKey === NAMESPACE_OVERVIEW ? "text-accent" : "text-subtle"}`} />
+            Namespace Overview
+          </button>
+        )}
         {categories.map((category) => {
           // Users limited to some namespaces cannot list cluster-wide kinds.
           const kinds = category.kinds.filter(
