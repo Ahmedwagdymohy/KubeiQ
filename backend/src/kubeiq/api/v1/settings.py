@@ -3,6 +3,7 @@
 import asyncio
 import os
 import platform
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any
@@ -82,10 +83,12 @@ from kubeiq.settings.models import (
     KubeconfigOut,
     LocalKubeconfig,
     RegistrySettings,
+    SharingSettings,
     TestResult,
     WorkspaceSettings,
 )
 from kubeiq.settings.providers import PROVIDERS, Provider
+from kubeiq.sharing import service as sharing
 
 STARTED_AT = datetime.now(UTC)
 
@@ -228,6 +231,13 @@ async def ai_usage(
     return await usage.report(session, days)
 
 
+async def _forget_clusters(session: AsyncSession, cluster_ids: Iterable[str]) -> None:
+    """These clusters were removed: what KubeiQ remembers or shares of them goes too."""
+    ids = set(cluster_ids)
+    await memory.forget_clusters(session, ids)
+    await sharing.forget_clusters(session, ids)
+
+
 def _kubeconfig_out(row: repository.StoredKubeconfig) -> KubeconfigOut:
     _, contexts, warnings = kubeconfigs.inspect(decrypt(row.content))
     return KubeconfigOut(
@@ -267,7 +277,7 @@ async def delete_kubeconfig(kubeconfig_id: str, session: SessionDep, admin: Admi
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Kubeconfig not found")
     await service.sync_uploaded_clusters(session)
     left = {c.id for c in get_uploaded_source().list_clusters()}
-    await memory.forget_clusters(session, before - left)
+    await _forget_clusters(session, before - left)
     await audit.record(session, admin.username, "settings.kubeconfig.delete", target=kubeconfig_id)
 
 
@@ -397,7 +407,7 @@ async def delete_token_cluster(name: str, session: SessionDep, admin: AdminUser)
     cluster_id = get_token_source().make_id(name)
     await membership.remove(session, cluster_id)
     await meta.forget(session, cluster_id)
-    await memory.forget_clusters(session, [cluster_id])
+    await _forget_clusters(session, [cluster_id])
     await audit.record(session, admin.username, "settings.cluster.remove", cluster_id=cluster_id)
 
 
@@ -437,6 +447,28 @@ async def put_registry_lookup(
     return body
 
 
+@router.get("/sharing", response_model=SharingSettings)
+async def get_sharing(session: SessionDep) -> SharingSettings:
+    return SharingSettings(enabled=await service.sharing_enabled(session))
+
+
+@router.put("/sharing", response_model=SharingSettings)
+async def put_sharing(
+    body: SharingSettings, session: SessionDep, admin: AdminUser
+) -> SharingSettings:
+    """Whether people may make public links to reports (ADR 0029). Turning it off ends every link
+    at once and for good: turning it on again does not bring them back."""
+    was = await service.sharing_enabled(session)
+    await repository.put_value(session, repository.SHARING_KEY, body.model_dump())
+    # Also when it goes on: one made in the moment it went off must not come alive now.
+    ended = 0 if was and body.enabled else await sharing.forget_all(session)
+    detail = "on"
+    if not body.enabled:
+        detail = f"off, {ended} link{'' if ended == 1 else 's'} ended" if ended else "off"
+    await audit.record(session, admin.username, "settings.sharing", detail=detail)
+    return body
+
+
 async def _gke_view(gke: GkeSource) -> GkeSettingsOut:
     identity = await asyncio.to_thread(gke.identity)
     return GkeSettingsOut(identity=identity, projects=gke.status())
@@ -462,7 +494,7 @@ async def put_gke(
     # Only clusters of a project taken out: one that is missing because Google did not answer
     # is still there.
     kept = tuple(gke.make_id(f"{p.project_id}/") for p in unique)
-    await memory.forget_clusters(session, [cid for cid in known if not cid.startswith(kept)])
+    await _forget_clusters(session, [cid for cid in known if not cid.startswith(kept)])
     found = [c.id for c in gke.list_clusters() if c.id not in known]
     await membership.add_to_project(session, None, found)
     await audit.record(
@@ -512,7 +544,7 @@ async def _save_cloud[S: BaseModel, C: CloudCluster](
     dropped = known - {c.id for c in source.list_clusters()}
     await asyncio.to_thread(source.discover)
     now = {c.id for c in source.list_clusters()}
-    await memory.forget_clusters(session, dropped - now)
+    await _forget_clusters(session, dropped - now)
     await membership.add_to_project(session, None, sorted(now - known))
     await audit.record(
         session,
@@ -824,7 +856,9 @@ async def _remove_clusters(session: AsyncSession) -> int:
         project.scopes = []
     await session.execute(delete(ClusterSetting).where(ClusterSetting.org_id == DEFAULT_ORG))
     await session.commit()
-    await memory.forget_unlisted(session, {c.id for c in get_registry().list_clusters()})
+    listed = {c.id for c in get_registry().list_clusters()}
+    await memory.forget_unlisted(session, listed)
+    await sharing.forget_unlisted(session, listed)
     return removed
 
 

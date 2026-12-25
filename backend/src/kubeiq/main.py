@@ -36,6 +36,7 @@ from kubeiq.settings.service import (
     sync_token_clusters,
     sync_uploaded_clusters,
 )
+from kubeiq.sharing import service as sharing
 from kubeiq.usage.history import sample_forever
 from kubeiq.watch import engine as watch
 
@@ -64,6 +65,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             resumed = await repository.requeue_interrupted(session)
             await security.fail_interrupted(session)
             await fixes.fail_interrupted(session)
+            await sharing.forget_expired(session)
             await sync_uploaded_clusters(session)
             await sync_clouds(session)
             await sync_token_clusters(session)
