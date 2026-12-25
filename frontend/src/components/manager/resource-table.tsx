@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ChevronDownIcon } from "@/components/icons";
+import { cellWidth, ColumnResizer, widthVariables } from "@/components/manager/column-resizer";
 import { buildColumns, failing, type Column } from "@/components/manager/columns";
 import { INVESTIGABLE } from "@/components/manager/kinds";
 import { control } from "@/components/settings/fields";
@@ -15,6 +16,7 @@ import { useAllNamespaces } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { api, watchUrl, type KindInfo, type ResourceRow } from "@/lib/api";
+import { savedWidths, withChoices, type ColumnPrefs } from "@/lib/columns";
 
 const smallButton = "h-9 rounded-lg border border-control px-3.5 text-sm font-medium transition-colors hover:bg-surface";
 
@@ -26,7 +28,6 @@ const OVERSCAN = 12;
 const USAGE = new Set(["CPU", "Memory"]);
 const METRICS_SERVER = "kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml";
 
-type ColumnPrefs = Record<string, { hidden?: string[]; order?: string[] }>;
 type Sort = { id: string; desc: boolean } | null;
 
 export function ResourceTable({
@@ -90,6 +91,10 @@ export function ResourceTable({
     c.hidden || (!workspace.show_usage && USAGE.has(c.id)) || (!workspace.namespace_badges && c.id === "Namespace");
   const visibleColumns = ordered.filter((c) => (saved?.hidden ? !saved.hidden.includes(c.id) : !offByDefault(c)));
 
+  // Name is always first and always shown.
+  const columnIds = ["Name", ...visibleColumns.map((c) => c.id)];
+  const widths = savedWidths(saved);
+
   const q = filter.trim().toLowerCase();
   const total = list.data?.rows.length ?? 0;
   const rows = useMemo(() => {
@@ -147,23 +152,32 @@ export function ResourceTable({
   };
   const page = Math.max(1, Math.floor(view.height / rowHeight) - 1);
 
-  const header = (id: string, label: string, title?: string, numeric?: boolean, first = false) => {
+  const header = (id: string, label: string, title?: string, numeric?: boolean) => {
+    const index = columnIds.indexOf(id);
     const active = sort?.id === id;
     return (
       <th
         key={id}
         aria-sort={active ? (sort.desc ? "descending" : "ascending") : "none"}
-        className={`whitespace-nowrap px-4 py-2 font-medium ${first ? "sm:px-5" : ""} ${numeric ? "text-right" : ""}`}
+        className={`relative overflow-hidden whitespace-nowrap px-4 py-2 font-medium ${index === 0 ? "sm:px-5" : ""} ${numeric ? "text-right" : ""}`}
+        style={cellWidth(index)}
         title={title}
       >
         <button
           type="button"
           onClick={() => setSort(active ? (sort.desc ? null : { id, desc: true }) : { id, desc: false })}
-          className={`inline-flex items-center gap-1 hover:text-fg ${active ? "text-fg" : ""}`}
+          className={`inline-flex max-w-full items-center gap-1 hover:text-fg ${active ? "text-fg" : ""}`}
         >
-          {label}
-          {active && <ChevronDownIcon width={12} height={12} className={sort.desc ? "" : "rotate-180"} />}
+          <span className="truncate">{label}</span>
+          {active && <ChevronDownIcon width={12} height={12} className={`shrink-0 ${sort.desc ? "" : "rotate-180"}`} />}
         </button>
+        <ColumnResizer
+          index={index}
+          ids={columnIds}
+          label={label}
+          widths={widths}
+          onChange={(next) => setPrefs(withChoices(prefs, kindId, { widths: next }))}
+        />
       </th>
     );
   };
@@ -189,12 +203,8 @@ export function ResourceTable({
             visible={visibleColumns.map((c) => c.id)}
             compact={compact}
             onCompact={setCompact}
-            onChange={(hidden, order) => setPrefs({ ...prefs, [kindId]: { hidden, order } })}
-            onReset={() => {
-              const next = { ...prefs };
-              delete next[kindId];
-              setPrefs(next);
-            }}
+            onChange={(hidden, order) => setPrefs(withChoices(prefs, kindId, { hidden, order }))}
+            onReset={() => setPrefs(withChoices(prefs, kindId, { hidden: null, order: null, widths: null }))}
           />
           <input
             type="search"
@@ -238,11 +248,12 @@ export function ResourceTable({
           />
         )}
         {list.data && rows.length > 0 && (
-          <table className="w-full text-left text-sm">
-            <thead className="sticky top-0 z-10 border-b border-border bg-bg text-xs text-subtle">
+          <table className="w-full text-left text-sm" style={widthVariables(columnIds, widths)}>
+            <thead className="group/head sticky top-0 z-10 border-b border-border bg-bg text-xs text-subtle">
               <tr>
-                {header("Name", list.data.columns[0]?.name ?? "Name", list.data.columns[0]?.description, false, true)}
+                {header("Name", list.data.columns[0]?.name ?? "Name", list.data.columns[0]?.description)}
                 {visibleColumns.map((c) => header(c.id, c.label, c.title, c.numeric))}
+                <Spare head />
                 {investigable && <th className="w-24 px-4 py-2"><span className="sr-only">Actions</span></th>}
               </tr>
             </thead>
@@ -280,6 +291,19 @@ export function ResourceTable({
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * An empty column of a pixel. When every other column has a width of its own it takes the room
+ * that is left; otherwise that room goes to the columns without one, as in any table.
+ */
+function Spare({ head = false }: { head?: boolean }) {
+  const Cell = head ? "th" : "td";
+  return (
+    <Cell aria-hidden="true" className="p-0">
+      <span className="block w-px" />
+    </Cell>
   );
 }
 
@@ -349,14 +373,15 @@ function TableRow({
       onKeyDown={onKeyDown}
       className={`group cursor-pointer scroll-mt-9 transition-colors focus-visible:bg-surface-2 focus-visible:[outline-offset:-2px] ${active ? "bg-surface-2" : "hover:bg-surface"}`}
     >
-      <td className={`max-w-[360px] truncate px-4 ${pad} font-medium sm:px-5`} title={row.name}>
+      <td className={`truncate px-4 ${pad} font-medium sm:px-5`} style={cellWidth(0, 360)} title={row.name}>
         {row.name}
       </td>
-      {columns.map((c) => (
-        <td key={c.id} className={`max-w-[280px] truncate px-4 ${pad} tabular-nums ${c.numeric ? "text-right" : ""}`}>
+      {columns.map((c, i) => (
+        <td key={c.id} className={`truncate px-4 ${pad} tabular-nums ${c.numeric ? "text-right" : ""}`} style={cellWidth(i + 1, 280)}>
           {c.render(row)}
         </td>
       ))}
+      <Spare />
       {showActions && (
         <td className={`px-4 ${pad} text-right`}>
           {investigate && (
@@ -374,7 +399,7 @@ function TableRow({
   );
 }
 
-/** Show, hide and reorder columns (saved per user and kind), and compact rows. */
+/** Show, hide and reorder columns (saved per user and kind), and compact rows. Reset also forgets the widths. */
 function ColumnMenu({
   columns,
   visible,

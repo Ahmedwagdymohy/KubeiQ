@@ -108,9 +108,9 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Settings regrouped; General, Appearance, License, About, danger zone; user status (03)
 - [x] Two-factor sign-in: TOTP and backup codes, admin reset and an optional rule for everyone with a password (03, ADR 0022)
 - [x] Several AI providers with a default (03)
-- [x] Multi-cluster dashboard cards with real usage history (04). Drag-and-resize layouts are still open
-- [x] Resource tables with status and usage columns, live watches, YAML edit with diff, log viewer, terminal (05). Bottom drawers stay a side panel; column resize is open
-- [x] Pod Distribution and Timeline; health-first map (06). Pod dots per app in the map overview are open
+- [x] Multi-cluster dashboard cards with real usage history (04), moved and resized by the user
+- [x] Resource tables with status and usage columns, live watches, YAML edit with diff, log viewer, terminal (05). Columns can be resized; bottom drawers stay a side panel
+- [x] Pod Distribution and Timeline; health-first map with pod dots on closed cards (06)
 - [x] AI log analysis and a cluster assistant (07)
 - [x] A filterable audit log, notifications to Slack, Teams, Discord, Telegram, email and webhooks, viewer limits tested (08)
 - [x] Several AI providers, model routing with optional fallback, usage and cost, daily budget in tokens or money (ADR 0026)

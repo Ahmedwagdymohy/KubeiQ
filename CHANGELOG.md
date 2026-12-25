@@ -73,6 +73,10 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   Secret and ConfigMap values are never stored (ADR 0019).
 - **Incident reports** in Cluster Doctor: share an investigation or one issue as a Slack message, a
   Markdown post-mortem or a PDF, with first seen and resolved times from Watch.
+- **Resize the columns** of any list in Cluster Manager by dragging or with the keyboard, saved per user and kind.
+- **Edit Layout** on Overview: move cards and change their width, cluster cards included, with the mouse or
+  the keyboard. Saved per user, with Reset Layout.
+- Cluster Map cards show their pods as dots, the ones with problems first.
 
 ### Changed
 
@@ -87,6 +91,7 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ### Fixed
 
+- Quick changes to a saved preference could reach the server out of order.
 - AI work running at the same moment could pass the daily token budget together.
 - AI endpoints on cloud metadata addresses are refused, redirects are not followed, and refused forms are
   no longer repeated in error answers.

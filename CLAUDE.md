@@ -123,6 +123,8 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
                       use-preferences (per-user settings saved on the server: pins, sidebar, last cluster)
   src/lib/api.ts      typed API client and SSE helper; lib/scope.ts = cluster in scope (status bar), lib/fleet.ts = workload health,
                       lib/navigation.ts = sidebar groups (also used by the palette and breadcrumb)
+  src/lib/columns.ts  column choices per kind; overview-layout.ts = the user's arrangement of Overview (a new
+                      card goes in CARDS in components/overview/overview.tsx)
 website/            Marketing site (live at kubeiq.pages.dev): landing, product pages, pricing, install. Static export
 ee/                 Commercial features (separate license): src/kubeiq_ee (license keys), tools/license_tool.py
                     (vendor signing tool), tests/

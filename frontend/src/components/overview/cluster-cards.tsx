@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { Modal } from "@/components/dialog";
 import { KindIcon } from "@/components/manager/kind-icons";
+import { CardGrid } from "@/components/overview/card-grid";
 import type { ClusterHealth } from "@/components/overview/use-fleet";
 import { LabelChip, LabelList } from "@/components/settings/cluster-labels";
 import { METHOD_LABEL } from "@/components/settings/cluster-dialog";
@@ -17,10 +18,14 @@ import { useMe } from "@/hooks/use-me";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { api, type ClusterSummary, type Gauge, type Thresholds } from "@/lib/api";
 import { brokenObject, investigateHref, managerHref } from "@/lib/fleet";
+import { moveCard, placeCards, savedFrom, type CardSpec, type SavedCard } from "@/lib/overview-layout";
 import { bytes, cores, DEFAULT_THRESHOLDS, percent, USAGE_BAR, usageTone } from "@/lib/usage";
 
 export type CardSize = "glance" | "standard" | "detailed" | "full";
-export type CardSort = "name" | "health" | "cpu" | "memory";
+/** "custom" is the order the user put the cards in. */
+export type CardSort = "name" | "health" | "cpu" | "memory" | "custom";
+/** The user's order of the cluster cards, and the widths they chose at each size. */
+export type ClusterLayout = { clusters?: SavedCard[]; widths?: Partial<Record<CardSize, Record<string, number>>> };
 export const SIZES: [CardSize, string][] = [
   ["glance", "Glance"],
   ["standard", "Standard"],
@@ -52,11 +57,12 @@ function urgency(h: ClusterHealth): number {
   if (h.state === "no-access" || h.state === "error") return -2e6;
   return -(h.counts.failing * 1000 + h.counts.degraded);
 }
-const GRID: Record<CardSize, string> = {
-  glance: "sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4",
-  standard: "md:grid-cols-2 2xl:grid-cols-3",
-  detailed: "lg:grid-cols-2",
-  full: "xl:grid-cols-2",
+/** What a size looks like before the user changes it: columns on small screens, then widths of twelve. */
+const PRESET: Record<CardSize, { grid: string } & Omit<CardSpec, "id">> = {
+  glance: { grid: "sm:grid-cols-2 lg:grid-cols-3", span: 4, wide: 3, min: 3 },
+  standard: { grid: "md:grid-cols-2", span: 6, wide: 4, min: 4 },
+  detailed: { grid: "lg:grid-cols-2", span: 6, min: 4 },
+  full: { grid: "", span: 6, min: 4 },
 };
 
 function useSummary(id: string, enabled: boolean) {
@@ -70,18 +76,25 @@ function useSummary(id: string, enabled: boolean) {
 
 /**
  * The fleet as cards: one per cluster, at the size the user picked, filtered by labels (cards
- * that do not match dim, so the fleet stays in view) and sorted by name, health or usage.
+ * that do not match dim, so the fleet stays in view) and sorted by name, health or usage, or in
+ * the user's own order and widths.
  */
 export function ClusterCards({
   health,
   size,
   sort,
   labels,
+  layout,
+  editing,
+  onLayout,
 }: {
   health: ClusterHealth[];
   size: CardSize;
   sort: CardSort;
   labels: string[];
+  layout: ClusterLayout;
+  editing: boolean;
+  onLayout: (layout: ClusterLayout) => void;
 }) {
   const [open, setOpen] = useState<ClusterHealth | null>(null);
   const summaries = useQuery({
@@ -99,16 +112,40 @@ export function ClusterCards({
     return 0;
   };
   const ordered = [...health].sort((a, b) => key(a) - key(b) || a.cluster.name.localeCompare(b.cluster.name));
+  const { grid, ...preset } = PRESET[size];
+  const specs = ordered.map((h): CardSpec => ({ id: h.cluster.id, ...preset }));
+  const widths = layout.widths?.[size];
+  // Placed again with the widths, which every order keeps.
+  const inOrder = sort === "custom" ? placeCards(specs, layout.clusters) : specs;
+  const placed = placeCards(specs, inOrder.map(({ id }) => ({ id, w: widths?.[id] })));
+  const byCluster = new Map(health.map((h) => [h.cluster.id, h]));
+  const resize = (id: string, w: number | null) => {
+    const next = { ...widths };
+    if (w === null) delete next[id];
+    else next[id] = w;
+    onLayout({ ...layout, widths: { ...layout.widths, [size]: next } });
+  };
   const matches = (h: ClusterHealth) =>
     labels.length === 0 || labels.every((l) => h.cluster.labels?.some((c) => c.name === l));
 
   return (
     <>
-      <div className={`grid grid-cols-1 gap-4 ${GRID[size]}`}>
-        {ordered.map((h) => (
-          <ClusterCard key={h.cluster.id} health={h} size={size} dim={!matches(h)} onOpen={() => setOpen(h)} />
-        ))}
-      </div>
+      <CardGrid
+        className={grid}
+        editing={editing}
+        cards={placed.map((card) => {
+          const h = byCluster.get(card.id)!;
+          return {
+            ...card,
+            label: h.cluster.name,
+            node: <ClusterCard health={h} size={size} dim={!matches(h)} onOpen={() => setOpen(h)} />,
+          };
+        })}
+        onMove={(id, to) =>
+          onLayout({ ...layout, clusters: savedFrom(moveCard(inOrder, id, to), layout.clusters) })
+        }
+        onResize={resize}
+      />
       {open && (
         <Modal title={open.cluster.name} description={`${METHOD_LABEL[open.cluster.method]} · ${open.cluster.status?.version ?? ""}`} onClose={() => setOpen(null)} wide>
           <div className="p-5">
@@ -125,7 +162,7 @@ function ClusterCard({ health, size, dim, onOpen }: { health: ClusterHealth; siz
   const state = verdict(health);
   return (
     <section
-      className={`flex flex-col gap-4 rounded-lg border border-border bg-bg p-4 transition-opacity ${dim ? "opacity-40" : ""}`}
+      className={`flex flex-1 flex-col gap-4 rounded-lg border border-border bg-bg p-4 transition-opacity ${dim ? "opacity-40" : ""}`}
       aria-label={cluster.name}
     >
       <header className="flex items-start gap-3">

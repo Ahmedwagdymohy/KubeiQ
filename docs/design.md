@@ -127,6 +127,16 @@ main information the word is shown.
   accent line on a 0-100 scale, crosshair and value on hover, "Since 03:56" while history is young,
   breaks where nothing was recorded); failing workloads with Investigate; latest warnings. Offline or
   unreadable cards show the reason and Fix in Settings, never empty numbers.
+- **Arranging Overview** (`overview/card-grid.tsx`, `lib/overview-layout.ts`): "Edit Layout" beside
+  Refresh, from 1280px up. Each card gets a dashed frame with a bar (grip, name) to drag it by and a
+  handle at its right edge; what is inside is inert. While a card is dragged it dims in place, its name
+  follows the pointer and a 3px accent line shows where it will land. Arrow keys do the same on the bar
+  and the handle. Reset Layout and Done take the place of the page's actions. A layout is an order and
+  widths of twelve columns, never positions, so cards cannot overlap; heights follow the content, so
+  no problem hides in an inner scrollbar. Clusters is always full width. Cluster cards move and resize
+  the same way: their order adds "My order" to the sort, their widths are kept per size. Below 1280px
+  the order stays and the widths do not apply; phones have one column. A new card is added to `CARDS`
+  in `overview.tsx` and shows up in saved layouts after the card above it.
 - **Settings groups**: the area list has small group labels (Workspace, People, Intelligence,
   Operations, System); Danger Zone is last, in red. Its actions are red-bordered cards with the
   phrase to type in mono and a filled red button that stays disabled until the phrase matches.
@@ -241,7 +251,9 @@ main information the word is shown.
   reason, **Investigate with Cluster Doctor**, facts, connected resources, labels.
   **Group by** (App, Namespace, Node, App label) changes what a card is; above 1,000 objects a whole
   cluster opens by namespace. A level draws at most 300 cards, the ones with problems first, and a
-  small note says "Showing 300 of 548". The path at the top left leads back up ("All Resources /
+  small note says "Showing 300 of 548". A folded card has a strip with a dot per pod, the ones with problems
+  first, in the shapes of `Dot` (red diamond broken, amber square needs attention, cyan circle healthy),
+  nine at most and then "+12"; the strip's label says it in words ("6 pods: 1 broken, 5 healthy"). The path at the top left leads back up ("All Resources /
   shop / web").
 
 - **Cluster Manager**: toolbar (cluster, namespace), kind sidebar grouped by category with a
@@ -252,7 +264,10 @@ main information the word is shown.
   `$` terminal.
 - **Resource tables**: the header row has the kind, "N" (or "N of M" while filtering), a Live dot
   when the watch is connected, then Columns (show, hide, reorder, compact rows, Reset) and the name
-  filter. Headers sort (click again for descending, a third time to clear). Status is a pill with soft
+  filter. Headers sort (click again for descending, a third time to clear). A header's right edge resizes
+  its column (a 1px line on hover, always on touch screens): drag, or focus it and use the arrow keys
+  (Shift for bigger steps); double-click or Enter gives the column its own width back. Widths are saved
+  with the other column choices of the kind. Columns without one share the room that is left. Status is a pill with soft
   background (healthy, warning, danger; grey for Completed); containers are 10px squares; restarts
   amber above 0 and bold red above 10; usage is a 48px bar plus the value, or the value alone when no
   limit is set. Failing rows show Investigate on hover. Namespace cells filter on click.

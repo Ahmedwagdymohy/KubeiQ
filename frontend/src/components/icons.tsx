@@ -28,6 +28,13 @@ export const CopyIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** The part of a card to drag it by. */
+export const GripIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" strokeWidth="2.6" />
+  </Icon>
+);
+
 export const CheckIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="m5 12 5 5L20 7" />
