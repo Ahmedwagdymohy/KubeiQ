@@ -64,6 +64,8 @@ must not start. What they report is written, in part, by whatever runs in a cont
     with write access in the pod that sees the node.
 16. **KubeiQ knows no digest for the image and says so.** The manifest has a placeholder Kubernetes
     refuses, the page tells how to look the digest up, and only an image with a digest is accepted.
+    The install command names the cluster's Kubernetes version. kube-bench picks the benchmark by it and
+    cannot ask, having no network and no token: it would assume 1.18. A report made that way is refused.
 17. **The report is untrusted**: whoever may create pods in that namespace can write one. 4 MB, 1,000
     checks and 100 nodes at most; the node's name comes from Kubernetes; texts are cleaned, cut and
     redacted; values read on the node are dropped. No model gets its words.
@@ -102,6 +104,7 @@ must not start. What they report is written, in part, by whatever runs in a cont
 - If KubeiQ gets to read more of a cluster than before (a wider role), the scanners' findings there show
   as new once.
 - After nodes are added, the install command has to be run again, or the new ones may have no result.
+  After a Kubernetes upgrade too, or the checks are those for the version before.
 - The limit of two scheduled scans is counted in the database without a lock: two processes can exceed
   it by one for a moment.
 - Anyone who may create pods in the node checks' namespace can forge a node's result. That namespace

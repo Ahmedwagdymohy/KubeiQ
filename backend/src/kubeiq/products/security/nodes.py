@@ -49,6 +49,8 @@ SECONDS = 90  # for all the logs of one scan
 # It runs once a day. A result from before two missed runs says little about the node today.
 TOO_OLD = timedelta(days=3)
 
+# kube-bench says this when it cannot ask the cluster, which the manifest does not let it do.
+_ASSUMED = b"Assuming default version"
 _ID = re.compile(r"\d{1,3}(?:\.\d{1,3}){1,4}")
 _IMAGE = re.compile(r"[a-z0-9][a-z0-9._:/-]{1,250}@sha256:[0-9a-f]{64}")
 IMAGE_PLACEHOLDER = "<kube-bench-image>@sha256:<digest>"
@@ -88,6 +90,7 @@ class _Section(BaseModel):
 
 class _Controls(BaseModel):
     version: str = ""
+    detected_version: str = ""  # "none" when it was told the version
     node_type: str = ""
     tests: list[_Section] | None = None
 
@@ -144,6 +147,11 @@ def parse(raw: bytes) -> Report:
         document = _Report.model_validate(_document(raw))
     except ValidationError as exc:
         raise ReportError("Its report is not one of kube-bench's") from exc
+    if _ASSUMED in raw and document.Controls[0].detected_version not in ("", "none"):
+        raise ReportError(
+            "kube-bench was not told the Kubernetes version and used an old benchmark. Run the "
+            "install command again"
+        )
     report = Report(benchmark=clean(document.Controls[0].version, 60) or "unknown")
     seen: set[str] = set()
     for controls in document.Controls:
@@ -473,11 +481,22 @@ def valid_image(image: str) -> bool:
     return bool(_IMAGE.fullmatch(image))
 
 
-def manifest(image: str | None, nodes: int, managed: bool, gke: bool = False) -> str:
+def _version(api: ApiClient) -> str:
+    """The cluster's Kubernetes version as kube-bench wants it: "1.35"."""
+    said = get_json(api, "/version")
+    minor = re.match(r"\d+", str(said.get("minor") or ""))  # some providers say "35+"
+    if not str(said.get("major") or "").isdecimal() or minor is None:
+        raise ValueError("The cluster did not say which Kubernetes version it runs")
+    return f"{int(said['major'])}.{int(minor[0])}"
+
+
+def manifest(image: str | None, nodes: int, managed: bool, version: str, gke: bool = False) -> str:
     """The manifest for one cluster. ``image`` must name a digest (``valid_image``); without one
-    the placeholder stays, which Kubernetes refuses."""
+    the placeholder stays, which Kubernetes refuses. ``version`` picks the benchmark."""
     text = MANIFEST.read_text()
-    args = '["run", "--targets", "node", "--json"]' if managed else '["run", "--json"]'
+    args = json.dumps(
+        ["run", "--version", version, *(["--targets", "node"] if managed else []), "--json"]
+    )
     text = text.replace("KUBE_BENCH_IMAGE", image or IMAGE_PLACEHOLDER)
     text = text.replace("KUBE_BENCH_ARGS", args)
     text = text.replace("NODE_COUNT", str(max(nodes, 1)))
@@ -498,5 +517,6 @@ def install_command(api: ApiClient, image: str | None) -> str:
     """Complete, to paste into a terminal whose kubectl points at the cluster."""
     nodes = get_json(api, "/api/v1/nodes", [("limit", "1000")]).get("items") or []
     found = _Found(nodes, None, {}, None)
-    text = manifest(image, len(nodes), found.managed, "gke" in _providers(nodes))
+    gke = "gke" in _providers(nodes)
+    text = manifest(image, len(nodes), found.managed, _version(api), gke)
     return f"kubectl apply -f - <<'EOF'\n{text}EOF"

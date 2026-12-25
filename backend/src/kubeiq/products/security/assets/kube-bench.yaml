@@ -5,8 +5,9 @@
 # fill it in by hand, replace:
 #   KUBE_BENCH_IMAGE       the image with its digest, docker.io/aquasec/kube-bench:<version>@sha256:<digest>.
 #                          `docker buildx imagetools inspect docker.io/aquasec/kube-bench:<version>` prints it
-#   KUBE_BENCH_ARGS        ["run", "--json"], or ["run", "--targets", "node", "--json"] when a cloud
-#                          provider runs the control plane (GKE, EKS, AKS)
+#   KUBE_BENCH_ARGS        ["run", "--version", "1.35", "--json"] with your cluster's Kubernetes version. It
+#                          picks the benchmark, and kube-bench cannot ask the cluster from here. When a cloud
+#                          provider runs the control plane (GKE, EKS, AKS), add "--targets", "node"
 #   NODE_COUNT             how many nodes the cluster has
 #   NODE_CHECKS_NAMESPACE  kubeiq-node-checks. For another name set KUBEIQ_NODE_CHECKS_NAMESPACE too
 # and delete the two lines marked GKE unless it is one.

@@ -59,6 +59,7 @@ class Cluster(FakeApi):
         super().__init__()
         self.logs: dict[str, bytes | Exception] = {}
         self.read: list[tuple[str, str]] = []
+        self.serve("/version", {"major": "1", "minor": "35", "gitVersion": "v1.35.2"})
         self.serve("/api/v1/nodes", [node("cp", True), node("w1")])
         self.serve(CRONJOBS, [CRONJOB])
         self.serve(PODS, [pod("cp"), pod("w1")])
@@ -210,6 +211,40 @@ def test_a_run_that_failed_and_a_role_that_may_not_look(cluster: Cluster) -> Non
     assert checks.state == "unknown" and "may not read" in checks.note and result is None
 
 
+def test_a_report_for_a_version_kube_bench_guessed(cluster: Cluster) -> None:
+    """It runs without a network or a token. Not told the version, the real one assumes 1.18 and
+    checks a cluster of today against a benchmark of 2020. Told, it still prints the warning."""
+    warning = (
+        b"Warning: Kubernetes version was not auto-detected because kubectl could not connect to "
+        b"the Kubernetes server. Assuming default version 1.18\n"
+    )
+    cluster.serve("/api/v1/nodes", [node("w1")])
+    guessed = report()
+    guessed["Controls"][0] |= {"version": "cis-1.6", "detected_version": "1.18"}
+    cluster.logs["kube-bench-w1"] = warning * 2 + json.dumps(guessed).encode()
+    checks, result = collect()
+    assert checks.state == "unreadable" and result is None and "install command" in checks.note
+    guessed["Controls"][0] |= {"version": "cis-2.0", "detected_version": "none"}
+    cluster.logs["kube-bench-w1"] = warning * 2 + json.dumps(guessed).encode()
+    checks, _ = collect()
+    assert checks.state == "ok" and checks.nodes[0].benchmark == "cis-2.0"
+
+
+@pytest.mark.parametrize(
+    ("said", "version"),
+    [({"major": "1", "minor": "35"}, "1.35"), ({"major": "1", "minor": "33+"}, "1.33")],
+)
+def test_the_install_command_names_the_version(
+    cluster: Cluster, said: dict[str, Any], version: str
+) -> None:
+    cluster.serve("/version", said)
+    command = nodes.install_command(None, IMAGE)  # type: ignore[arg-type]
+    assert f'"--version", "{version}"' in command
+    cluster.serve("/version", {"major": "1", "minor": '", "--config'})
+    with pytest.raises(ValueError, match="which Kubernetes version"):
+        nodes.install_command(None, IMAGE)  # type: ignore[arg-type]
+
+
 def test_a_hostile_report(cluster: Cluster) -> None:
     """Its author may choose every word, but not the node, the size, or what is shown of it."""
     bad = report()
@@ -246,7 +281,11 @@ def test_a_hostile_report(cluster: Cluster) -> None:
 
 def documents(**kw: Any) -> dict[str, Any]:
     text = nodes.manifest(
-        kw.pop("image", IMAGE), kw.pop("nodes", 3), kw.pop("managed", False), **kw
+        kw.pop("image", IMAGE),
+        kw.pop("nodes", 3),
+        kw.pop("managed", False),
+        kw.pop("version", "1.35"),
+        **kw,
     )
     return {d["kind"]: d for d in yaml.safe_load_all(text)}
 
@@ -287,12 +326,13 @@ def test_the_manifest_fits_the_cluster() -> None:
     def job(**kw: Any) -> Any:
         return documents(**kw)["CronJob"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
 
-    assert job()["containers"][0]["args"] == ["run", "--json"]
+    assert job()["containers"][0]["args"] == ["run", "--version", "1.35", "--json"]
     managed = job(managed=True, gke=True)
-    assert managed["containers"][0]["args"] == ["run", "--targets", "node", "--json"]
+    args = ["run", "--version", "1.35", "--targets", "node", "--json"]
+    assert managed["containers"][0]["args"] == args
     assert "/home/kubernetes" in str(managed) and "/home/kubernetes" not in str(job())
     # Kubernetes refuses the placeholder, so forgetting it starts nothing.
-    assert nodes.IMAGE_PLACEHOLDER in nodes.manifest(None, 1, False)
+    assert nodes.IMAGE_PLACEHOLDER in nodes.manifest(None, 1, False, "1.35")
 
 
 @pytest.mark.parametrize(

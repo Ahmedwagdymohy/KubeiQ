@@ -85,7 +85,8 @@ the namespace `kubeiq-node-checks`.
 
 - On GKE, EKS and AKS the provider runs the control plane. Its checks do not apply and are not counted.
 - Results older than 3 days do not count.
-- After you add nodes, run the install command again so that each one gets a pod.
+- After you add nodes, run the install command again so that each one gets a pod. Do the same after a
+  Kubernetes upgrade: the command names the version, which picks the edition of the benchmark.
 - To use another namespace, set `KUBEIQ_NODE_CHECKS_NAMESPACE` on the KubeiQ server first.
 
 To remove it: `kubectl delete namespace kubeiq-node-checks`.
