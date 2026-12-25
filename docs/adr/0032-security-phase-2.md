@@ -41,8 +41,8 @@ password is of use to anyone who gets it. Tried on this machine with Trivy 0.75.
    and run Python named by its options, and it reads a configuration file from the folder it scans.
    Terraform is covered by Trivy's checks.
 7. **The kernel confines the scanner** (`products/security/confine.py`), not its options. On Linux
-   seccomp refuses every socket and Landlock limits files to the upload and a work folder; on macOS
-   the system sandbox does. Memory, processor time, file size and open files are limited. It gets no
+   seccomp refuses every socket and Landlock limits files to the upload and a work folder, plus the system's
+   shared libraries and its source of random numbers; on macOS the system sandbox does. Memory, processor time, file size and open files are limited. It gets no
    server environment and a PATH with nothing in it. When this cannot be set up, nothing is started:
    without Landlock (Linux before 5.13) Helm and Terraform are refused, and plain Kubernetes YAML,
    which cannot name a file, is still checked with the network closed.
