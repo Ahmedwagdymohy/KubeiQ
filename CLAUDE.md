@@ -80,7 +80,7 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
   src/app/doctor/     Cluster Doctor (/doctor?id=<investigation>; ?cluster=&namespace=&focus=<ref> starts a scan)
   src/app/map/        Cluster Map (React Flow + ELK); graph logic in src/lib/map (adapted from Headlamp)
   src/app/manager/    Cluster Manager (?cluster&namespace&kind&name&in are shareable)
-  src/app/security/   Cluster Security: overview, findings, vulnerabilities, compliance (components/security)
+  src/app/security/   Cluster Security (#findings, #vulnerabilities, #compliance are shareable; components/security)
   src/app/timeline/, src/app/distribution/  Insights: the event timeline and pod distribution
   src/app/login/      Sign-in page; AuthGate (components/auth) sends signed-out users here
   src/app/welcome/    First sign-in: create the project, then add clusters (AuthGate sends new admins)
