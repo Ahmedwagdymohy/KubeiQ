@@ -50,6 +50,8 @@ class AnalyzedLogs(BaseModel):
     previous: bool
     lines: list[str]  # the excerpt the model saw, in order; GAP marks skipped lines
     analysis: LogAnalysis
+    model: str | None = None  # which model answered
+    fell_back: bool = False  # in place of the one chosen for this
 
 
 def select(lines: list[str]) -> list[str]:

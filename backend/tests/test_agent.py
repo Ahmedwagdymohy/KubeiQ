@@ -235,7 +235,7 @@ def test_llm_errors_are_redacted() -> None:
         pass
 
     message = _describe(AuthenticationError("invalid api_key=sk-abcdefghijklmnopqrstuvwxyz"))
-    assert message.startswith("LLM authentication failed")
+    assert message.startswith("The AI provider did not accept the key")
     assert "sk-abcdefghij" not in message
 
 

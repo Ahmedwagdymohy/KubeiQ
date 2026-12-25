@@ -33,7 +33,11 @@ def with_llm(monkeypatch: pytest.MonkeyPatch, llm: FakeLLM) -> FakeTools:
 
     tools = FakeTools()
     monkeypatch.setattr(investigations_api, "effective_settings", settings_with_model)
-    monkeypatch.setattr(investigations_api, "get_llm", lambda settings: llm)
+
+    async def get_llm(session: Any, base: Settings, task: Any) -> FakeLLM:
+        return llm
+
+    monkeypatch.setattr(investigations_api, "get_llm", get_llm)
     monkeypatch.setattr(investigations_api, "AgentTools", lambda api: tools)
     return tools
 

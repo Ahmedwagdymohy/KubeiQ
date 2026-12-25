@@ -51,6 +51,8 @@ class Diagnosis(BaseModel):
     source: Literal["rules", "ai"]
     agent_steps: list[ToolStep] = Field(default_factory=list)
     note: str | None = None
+    model: str | None = None  # which model answered, when one did
+    fell_back: bool = False  # in place of the one chosen for investigations
     # What changed before it started, most likely first. None: not looked at.
     changes: list[Change] | None = None
 
@@ -166,7 +168,12 @@ def from_rules(incident: Incident, bundle: EvidenceBundle, note: str | None = No
 
 
 def from_agent(
-    incident: Incident, bundle: EvidenceBundle, answer: AgentAnswer, steps: list[ToolStep]
+    incident: Incident,
+    bundle: EvidenceBundle,
+    answer: AgentAnswer,
+    steps: list[ToolStep],
+    model: str | None = None,
+    fell_back: bool = False,
 ) -> Diagnosis:
     confidence, reasons = score_confidence(incident, bundle, answer, tool_calls=len(steps))
     commands, verify = _commands(incident, bundle, answer.commands or incident.root.commands)
@@ -190,4 +197,6 @@ def from_agent(
         related=[f.summary for f in incident.related],
         source="ai",
         agent_steps=steps,
+        model=model,
+        fell_back=fell_back,
     )

@@ -82,6 +82,8 @@ class Investigation(Base):
     report: Mapped[dict[str, Any] | None]
     error: Mapped[str | None] = mapped_column(Text)
     tokens: Mapped[int | None] = mapped_column(Integer)  # model tokens this run used
+    # What they cost in US dollars; None when the price of any of them is not known.
+    cost: Mapped[float | None] = mapped_column(Float)
 
     events: Mapped[list["InvestigationEvent"]] = relationship(
         back_populates="investigation",
@@ -122,6 +124,8 @@ class IncidentMessage(Base):
     role: Mapped[str] = mapped_column(String(16))  # "user" or "assistant"
     author: Mapped[str | None] = mapped_column(String(254))  # who asked; None for answers
     content: Mapped[str] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(String(255))  # which model answered
+    fell_back: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(default=_now)
 
 
@@ -244,6 +248,8 @@ class AssistantMessage(Base):
     role: Mapped[str] = mapped_column(String(16))  # "user" or "assistant"
     content: Mapped[str] = mapped_column(Text)
     steps: Mapped[list[str]] = mapped_column(JSON, default=list)  # what the answer looked at
+    model: Mapped[str | None] = mapped_column(String(255))  # which model answered
+    fell_back: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(default=_now)
 
 
@@ -478,8 +484,25 @@ class ChangeEntry(Base):
     data: Mapped[dict[str, Any]]
 
 
+class AIConnection(Base):
+    """A saved way to reach an AI model: provider, endpoint, model and key (ADR 0026)."""
+
+    __tablename__ = "ai_connections"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_ai_connections_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    name: Mapped[str] = mapped_column(String(60))
+    provider: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(Text)
+    api_base: Mapped[str | None] = mapped_column(Text)
+    api_version: Mapped[str | None] = mapped_column(Text)
+    api_key: Mapped[str | None] = mapped_column(Text)  # encrypted
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
 class ModelUsage(Base):
-    """Model tokens used per day, for the daily cap and for showing what was spent."""
+    """What the models used per day: the daily caps count here."""
 
     __tablename__ = "model_usage"
 
@@ -488,6 +511,43 @@ class ModelUsage(Base):
     calls: Mapped[int] = mapped_column(Integer, default=0)
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost: Mapped[float] = mapped_column(Float, default=0, server_default="0")  # US dollars
+    # Tokens whose price is not known, so they are missing from ``cost``.
+    unpriced_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class ModelUsageDetail(Base):
+    """The same per connection, model and kind of task, for showing where it went."""
+
+    __tablename__ = "model_usage_details"
+
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    connection_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    task: Mapped[str] = mapped_column(String(32), primary_key=True)
+    model: Mapped[str] = mapped_column(String(255), primary_key=True)
+    connection: Mapped[str] = mapped_column(String(60))  # its name then; it may be gone now
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+    fallbacks: Mapped[int] = mapped_column(Integer, default=0)  # answered in another's place
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost: Mapped[float] = mapped_column(Float, default=0)
+    unpriced_tokens: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ModelHold(Base):
+    """What a model call that is running now may use, set aside from the day's caps so that
+    calls at the same moment cannot pass them together. Gone when the call ends."""
+
+    __tablename__ = "model_holds"
+    __table_args__ = (Index("ix_model_holds_day", "org_id", "day"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    day: Mapped[str] = mapped_column(String(10))
+    tokens: Mapped[int] = mapped_column(Integer)
+    cost: Mapped[float] = mapped_column(Float, default=0)
+    expires_at: Mapped[datetime]  # a call cut off by a restart must not hold the budget all day
 
 
 class SecurityScan(Base):

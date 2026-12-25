@@ -6,7 +6,7 @@ import platform
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from kubernetes.client import VersionApi
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, update
@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq import __version__
-from kubeiq.agent import budget
+from kubeiq.agent import usage
 from kubeiq.auth import google, membership, plan, two_factor
 from kubeiq.auth import repository as audit
 from kubeiq.auth import repository as auth_repository
@@ -52,13 +52,15 @@ from kubeiq.db.models import (
 from kubeiq.db.session import get_session
 from kubeiq.notifications import service as notify
 from kubeiq.notifications.models import Alert, ChannelIn, ClusterAlerts, NotificationsOut, Rules
-from kubeiq.settings import kubeconfigs, repository, service
+from kubeiq.settings import ai, kubeconfigs, repository, service
 from kubeiq.settings.crypto import decrypt, encrypt
 from kubeiq.settings.models import (
     AboutOut,
     AISettingsIn,
     AISettingsOut,
     ChangesSettings,
+    ConnectionIn,
+    ConnectionTestIn,
     DangerIn,
     GkeSettingsIn,
     GkeSettingsOut,
@@ -86,33 +88,129 @@ async def providers() -> list[Provider]:
     return PROVIDERS
 
 
+def _refused(exc: Exception) -> HTTPException:
+    code = (
+        status.HTTP_404_NOT_FOUND
+        if isinstance(exc, LookupError)
+        else status.HTTP_422_UNPROCESSABLE_CONTENT
+    )
+    return HTTPException(code, str(exc.args[0]))
+
+
 @router.get("/ai", response_model=AISettingsOut)
 async def get_ai(session: SessionDep, base: SettingsDep) -> AISettingsOut:
-    used = await budget.used_today(session)
-    return service.to_view(await service.load_ai(session, base), base, used)
+    return await ai.view(session, base)
 
 
 @router.put("/ai", response_model=AISettingsOut)
 async def put_ai(
     body: AISettingsIn, session: SessionDep, base: SettingsDep, admin: AdminUser
 ) -> AISettingsOut:
+    """Which connection does what, and the limits. Connections have their own routes below."""
     try:
-        merged = service.merge_ai(await service.load_ai(session, base), body)
-    except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-    await repository.put_value(session, repository.AI_KEY, merged)
-    await audit.record(session, admin.username, "settings.ai", detail=merged.get("model") or None)
-    return service.to_view(merged, base, await budget.used_today(session))
+        await ai.save_choices(session, base, body)
+    except ai.AIError as exc:
+        raise _refused(exc) from exc
+    view = await ai.view(session, base)
+    await audit.record(session, admin.username, "settings.ai", detail=_choices_text(view))
+    return view
 
 
-@router.post("/ai/test", response_model=TestResult)
-async def test_ai(body: AISettingsIn, session: SessionDep, base: SettingsDep) -> TestResult:
-    """Test the values in the form (not yet saved); a missing key falls back to the saved one."""
+def _choices_text(view: AISettingsOut) -> str:
+    if not view.enabled:
+        return "off"
+    names = {c.id: c.name for c in view.connections}
+    parts = [f"default: {names.get(view.default_id or '', 'none')}"]
+    for label, chosen in (
+        ("investigations", view.investigation_id),
+        ("simple work", view.simple_id),
+    ):
+        if chosen:
+            parts.append(f"{label}: {names[chosen]}")
+    if view.fallback:
+        parts.append("falls back to the default")
+    if view.daily_tokens:
+        parts.append(f"{view.daily_tokens} tokens a day")
+    if view.daily_cost:
+        parts.append(f"${view.daily_cost:g} a day")
+    return ", ".join(parts)
+
+
+@router.post("/ai/connections", response_model=AISettingsOut, status_code=status.HTTP_201_CREATED)
+async def add_connection(
+    body: ConnectionIn, session: SessionDep, base: SettingsDep, admin: AdminUser
+) -> AISettingsOut:
     try:
-        candidate = service.merge_ai(await service.load_ai(session, base), body)
-    except ValueError as exc:
-        return TestResult(ok=False, message=str(exc))
-    return await service.test_ai(candidate | {"enabled": True}, base)
+        row = await ai.save_connection(session, base, body)
+    except ai.AIError as exc:
+        raise _refused(exc) from exc
+    await _record_connection(session, admin.username, "add", row.name, row.model)
+    return await ai.view(session, base)
+
+
+@router.post("/ai/connections/test", response_model=TestResult)
+async def test_connection_values(
+    body: ConnectionTestIn, session: SessionDep, base: SettingsDep
+) -> TestResult:
+    """Test the values in the form before they are saved."""
+    values = ConnectionIn(**body.model_dump(exclude={"id"}))
+    try:
+        return await ai.test_values(session, base, values, body.id)
+    except (ai.AIError, LookupError) as exc:
+        return TestResult(ok=False, message=str(exc.args[0]))
+
+
+@router.put("/ai/connections/{connection_id}", response_model=AISettingsOut)
+async def edit_connection(
+    connection_id: str,
+    body: ConnectionIn,
+    session: SessionDep,
+    base: SettingsDep,
+    admin: AdminUser,
+) -> AISettingsOut:
+    """Change a connection. A key left out keeps the saved one, unless the provider or the
+    endpoint changed."""
+    try:
+        row = await ai.save_connection(session, base, body, connection_id)
+    except (ai.AIError, LookupError) as exc:
+        raise _refused(exc) from exc
+    await _record_connection(session, admin.username, "edit", row.name, row.model)
+    return await ai.view(session, base)
+
+
+@router.delete("/ai/connections/{connection_id}", response_model=AISettingsOut)
+async def remove_connection(
+    connection_id: str, session: SessionDep, base: SettingsDep, admin: AdminUser
+) -> AISettingsOut:
+    try:
+        name = await ai.remove_connection(session, base, connection_id)
+    except (ai.AIError, LookupError) as exc:
+        raise _refused(exc) from exc
+    await _record_connection(session, admin.username, "remove", name)
+    return await ai.view(session, base)
+
+
+@router.post("/ai/connections/{connection_id}/test", response_model=TestResult)
+async def test_connection(connection_id: str, session: SessionDep, base: SettingsDep) -> TestResult:
+    """Test a saved connection, or the one from the environment, as it is used."""
+    try:
+        return await ai.test_saved(session, base, connection_id)
+    except LookupError as exc:
+        raise _refused(exc) from exc
+
+
+async def _record_connection(
+    session: AsyncSession, admin: str, what: str, name: str, model: str | None = None
+) -> None:
+    await audit.record(session, admin, f"settings.ai.connection.{what}", target=name, detail=model)
+
+
+@router.get("/ai/usage", response_model=usage.UsageReport)
+async def ai_usage(
+    session: SessionDep, days: Annotated[int, Query(ge=1, le=90)] = 30
+) -> usage.UsageReport:
+    """What the models used and cost: per day, connection, kind of task and investigation."""
+    return await usage.report(session, days)
 
 
 def _kubeconfig_out(row: repository.StoredKubeconfig) -> KubeconfigOut:
@@ -579,6 +677,8 @@ async def remove_clusters(body: DangerIn, session: SessionDep, admin: AdminUser)
 _KEPT = {
     "audit_events",
     "model_usage",
+    "model_usage_details",
+    "model_holds",
     "users",
     "auth_sessions",
     "two_factor",

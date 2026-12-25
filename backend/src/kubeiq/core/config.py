@@ -79,6 +79,9 @@ class Settings(BaseSettings):
     agent_max_incidents: int = 3  # cap AI investigations per run to bound cost
     # Model tokens KubeiQ may use per day (UTC), all features together. 0 = no cap.
     llm_daily_tokens: int = 0
+    # The same in US dollars. Only calls with a known price can be counted in money, so a call
+    # without one runs under this cap only when the token cap above bounds it (ADR 0026).
+    llm_daily_cost: float = 0
 
     @field_validator("cors_origins", mode="before")
     @classmethod

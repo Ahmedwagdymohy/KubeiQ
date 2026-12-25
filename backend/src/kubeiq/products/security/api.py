@@ -10,7 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.agent.llm import LLMError, get_llm
+from kubeiq.agent.connection import Task
+from kubeiq.agent.llm import AnsweredBy, LLMError
+from kubeiq.agent.routing import get_llm
 from kubeiq.auth import repository
 from kubeiq.auth.deps import CurrentUser, Principal, check
 from kubeiq.clusters.base import ClusterNotFoundError
@@ -22,7 +24,6 @@ from kubeiq.db.session import get_session
 from kubeiq.investigations.models import UtcDatetime
 from kubeiq.products.security import ai, service, tools
 from kubeiq.products.security.models import Finding, Vulnerability
-from kubeiq.settings.service import effective_settings
 
 router = APIRouter(prefix="/security", tags=["security"])
 
@@ -231,11 +232,11 @@ async def get_controls(
     return await service.items(session, scan.id, "control", None)
 
 
-async def _llm(session: AsyncSession) -> Any:
-    llm = get_llm(await effective_settings(session, get_settings()))
+async def _llm(session: AsyncSession, task: Task) -> AnsweredBy:
+    llm = await get_llm(session, get_settings(), task)
     if llm is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Connect an AI model in Settings first")
-    return llm
+    return AnsweredBy(llm)
 
 
 @router.post("/summary", response_model=ai.PostureSummary)
@@ -245,7 +246,7 @@ async def summarize(body: ScanIn, session: Session, user: CurrentUser) -> ai.Pos
     scan = await _completed(session, body.cluster_id)
     if scan.ai_summary:
         return ai.PostureSummary.model_validate(scan.ai_summary)
-    llm = await _llm(session)
+    llm = await _llm(session, Task.SECURITY_SUMMARY)
     findings = [
         Finding.model_validate(r)
         for r in (await service.items(session, scan.id, "finding", None))[:20]
@@ -264,6 +265,7 @@ async def summarize(body: ScanIn, session: Session, user: CurrentUser) -> ai.Pos
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, "The AI reply was not usable. Try again"
         ) from exc
+    result.model, result.fell_back = llm.model, llm.fell_back
     scan.ai_summary = result.model_dump()
     await session.commit()
     return result
@@ -280,10 +282,12 @@ async def fix_finding(
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "That finding is not in the latest scan")
     check(user, "read", body.cluster_id, found.target.namespace)
-    llm = await _llm(session)
+    llm = await _llm(session, Task.SECURITY_FIX)
     try:
         api = registry.api_client(body.cluster_id)
-        return await ai.fix(llm, api, found)
+        result = await ai.fix(llm, api, found)
+        result.model, result.fell_back = llm.model, llm.fell_back
+        return result
     except ClusterNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
     except LLMError as exc:

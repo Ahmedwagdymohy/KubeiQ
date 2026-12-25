@@ -10,7 +10,7 @@ from kubeiq.auth import repository as audit
 from kubeiq.auth.deps import AdminUser, CurrentUser
 from kubeiq.core.config import get_settings
 from kubeiq.db.session import get_session
-from kubeiq.settings.service import effective_settings
+from kubeiq.settings.ai import effective_settings
 from kubeiq.watch import engine, service
 from kubeiq.watch.models import IncidentOut, WatchSettings, WatchStatus
 

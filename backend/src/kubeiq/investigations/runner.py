@@ -12,7 +12,9 @@ from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent import budget
-from kubeiq.agent.llm import get_llm
+from kubeiq.agent.connection import Task
+from kubeiq.agent.llm import LLMClient
+from kubeiq.agent.routing import get_llm
 from kubeiq.agent.service import NO_LLM_NOTE, diagnose
 from kubeiq.changes.service import ChangeFinder
 from kubeiq.clusters.base import ClusterNotFoundError
@@ -25,7 +27,7 @@ from kubeiq.db.session import get_sessionmaker
 from kubeiq.investigations import repository
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import EventOut
-from kubeiq.settings.service import effective_settings
+from kubeiq.settings.ai import effective_settings
 
 
 class InvestigationRunner:
@@ -68,7 +70,7 @@ class InvestigationRunner:
                 return
             # Saved Settings (AI model, limits) apply from the next investigation on.
             settings = await effective_settings(session, self.settings)
-            llm = get_llm(settings)
+            llm: LLMClient | None = await get_llm(session, self.settings, Task.INVESTIGATION)
             note = NO_LLM_NOTE
             if llm is not None and await budget.exhausted(session, settings):
                 llm, note = None, budget.BUDGET_REACHED
@@ -88,12 +90,15 @@ class InvestigationRunner:
                     changes=ChangeFinder(investigation.cluster_id),
                 )
             except asyncio.CancelledError:
+                _count(investigation, llm)
                 await repository.mark_failed(session, investigation, "Cancelled during shutdown")
                 raise
             except ClusterNotFoundError as exc:
+                _count(investigation, llm)
                 await self._fail(session, investigation, str(exc))
             except Exception as exc:
                 logger.exception("Investigation {} failed", investigation_id)
+                _count(investigation, llm)
                 await self._fail(session, investigation, describe_error(exc))
             else:
                 count = len(report.diagnoses)
@@ -105,8 +110,8 @@ class InvestigationRunner:
                 # Final event first, then status: anyone who sees a finished status
                 # is guaranteed to find the complete timeline.
                 await progress(ProgressEvent(step="done", status="completed", detail=detail))
-                usage = getattr(llm, "usage", None)
-                investigation.tokens = usage.tokens if usage else None
+                _count(investigation, llm)
+                investigation.llm_model = report.llm_model or investigation.llm_model
                 await repository.mark_completed(session, investigation, report)
                 if not report.healthy:
                     from kubeiq.notifications.engine import investigation_finished
@@ -125,6 +130,13 @@ class InvestigationRunner:
             investigation.id, ProgressEvent(step="done", status="failed", detail=error)
         )
         await repository.mark_failed(session, investigation, error)
+
+
+def _count(investigation: Investigation, llm: LLMClient | None) -> None:
+    """Keep what the run used, however it ended."""
+    usage = getattr(llm, "usage", None)
+    investigation.tokens = usage.tokens if usage else None
+    investigation.cost = usage.cost if usage else None
 
 
 _background: set[asyncio.Task[None]] = set()  # alert tasks, kept until they finish

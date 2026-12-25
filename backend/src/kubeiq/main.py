@@ -4,8 +4,10 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from loguru import logger
 
 from kubeiq import __version__
@@ -33,6 +35,13 @@ from kubeiq.settings.service import (
 )
 from kubeiq.usage.history import sample_forever
 from kubeiq.watch import engine as watch
+
+
+async def invalid_request(_: Request, exc: Exception) -> JSONResponse:
+    """FastAPI's 422, without repeating what was sent: that can hold a password or a key."""
+    found = exc.errors() if isinstance(exc, RequestValidationError) else []
+    errors = [{k: e[k] for k in ("type", "loc", "msg")} for e in found]
+    return JSONResponse({"detail": errors}, status_code=422)
 
 
 def create_app(settings: Settings | None = None, extensions: Extensions | None = None) -> FastAPI:
@@ -86,6 +95,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health.router)
     app.include_router(v1_router)
     for router in extensions.routers:
