@@ -28,6 +28,7 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 - Pages no longer flash and redraw on a slow connection, when their code arrives after the app's
   first requests are answered (a hydration error on six of the eight main pages).
+- Times in Users, Activity and other lists were off by your time zone on installs that use SQLite.
 
 ## 0.4.0 — 2026-12-21
 
