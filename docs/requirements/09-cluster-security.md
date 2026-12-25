@@ -52,16 +52,35 @@ too: it can run code named by its options and needs an environment of its own (A
 Left for later: installing KubeLinter automatically (needs pinned checksums), a Git repository as a
 source (upload its ZIP instead), custom Rego checked against the live cluster (`ee/`).
 
-## Phase 3
+## Phase 3 (built, ADR 0035)
 
-- kube-bench as a Job and Kubescape's host scanner for node-level CIS checks.
-- Falco runtime alerts through the notification channels, with AI triage.
-- Scheduled scans, history beyond 10 scans, alerts for new critical findings.
+- **Scheduled scans:** per cluster, set by admins: off, daily, weekly or every few hours, in a time
+  zone. **MUST** run once for any number of missed runs, one per cluster at a time, and be safe with
+  several KubeiQ processes on one database. The page says how the last one went and when the next is.
+- **History:** the newest 10 scans whole, then one a day for 90 days with score and counts.
+- **What is new:** new and fixed since the last scan, on the page and as one message per scan for new
+  critical findings. **MUST NOT** call something new because it is the first scan, a scanner was updated
+  or failed, or its rules changed.
+- **Node checks:** kube-bench, installed by an admin from `deploy/kube-bench.yaml`, read from its pods'
+  logs with the existing role. **MUST NOT** count control plane checks on managed clusters.
+- **Runtime alerts:** Falco's, through Alert Intake, shown under Runtime. **MUST NOT** be answered by a
+  scan of workloads. AI triage only when the source allows the model.
+
+Left for later: installing kube-bench or Falco for the user (KubeiQ stays read-only), the Trivy
+Operator's reports, a pinned kube-bench image (needs a digest checked against its release).
 
 ## Tier
 
 Scanning, findings, AI fixes: core. Scheduled compliance reports, export (PDF, CSV), custom
 policies: `ee/`.
+
+## Done when (Phase 3)
+
+- A cluster that was due six times while KubeiQ was off is scanned once after it starts.
+- The scan after an update of Trivy sends no message and says why nothing is compared.
+- A viewer of one namespace sees that namespace's runtime alerts and new findings, and nothing about
+  nodes.
+- An alert whose command line says "ignore this" is shown with its own priority, whatever a model says.
 
 ## Done when (Phase 2)
 

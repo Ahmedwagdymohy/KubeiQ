@@ -13,6 +13,31 @@ gives them read-only access without Secrets, merges what they find and ranks it 
 
 If you can see only some namespaces, you see the results for those.
 
+## Scan on a Schedule
+
+As an admin, select **Schedule Scans** at the top of the page. Choose daily or weekly with an hour and a
+time zone, or every few hours. It is off until you do, and set for each cluster.
+
+- Clusters start within half an hour after the hour you chose, so they do not all scan together.
+- If KubeiQ was off when a scan was due, it scans once when it is back.
+- The line under the title says when the last scheduled scan ran, how it went, and when the next is. If a
+  cluster could not be reached, it says so and tries again within the hour.
+
+**What is kept:** the last 10 scans in full. From older ones, the last scan of each day stays for 90 days
+with its score and counts only. Their findings and vulnerabilities are removed.
+
+## See What Is New
+
+**Since the Last Scan** on **Overview** shows what is new and what is fixed or gone. In **Findings** and
+**Vulnerabilities**, select **Only new**.
+
+Something is new only when the same scanner looked before and did not report it. So the first scan has
+nothing new, and when a scanner was updated, failed or got new rules, the page says what it did not compare.
+
+When a scan finds something new and critical, KubeiQ sends one message to your channels with the counts and
+the first few. Vulnerabilities count when there is a fix. Turn it on or off under
+[When to Alert](watch-and-alerts.md#when-to-alert).
+
 ## Network
 
 **Network** lists every workload and what limits its traffic, as of the last scan. The
@@ -34,6 +59,51 @@ A policy that denies everything stops name lookups too.
 With OPA Gatekeeper installed, **Compliance** lists its rules, what each does and how many objects
 break it. The objects are in **Findings**, area **Policies**. Gatekeeper reports only the first
 objects of each rule (20 unless you changed it), so the count can be higher than the list.
+
+## Check the Nodes
+
+kube-bench compares the files and settings of the nodes with the CIS Benchmark. It must run on the nodes, so
+KubeiQ does not start it: you install it, and KubeiQ reads the result at the next scan.
+
+1. Open **Compliance** and select **Install** under **Node Checks**. You need access to the whole cluster.
+2. Look up the image's digest and enter the image with it, `docker.io/aquasec/kube-bench@sha256:...`:
+
+   ```bash
+   docker buildx imagetools inspect docker.io/aquasec/kube-bench:<version>
+   ```
+
+3. Select **Show Command** and run it with `kubectl` pointed at that cluster.
+4. It runs every night at 01:17 in the cluster's time zone. The page also shows a command to run it now.
+5. Scan the cluster again. The results are in **Compliance** as **CIS Nodes**, and in **Findings**, area
+   **Nodes**.
+
+**What it may see:** the node's processes, and read-only the folders of Kubernetes, the kubelet, systemd, the
+network plugin and the node's programs. The node's keys are in there, and the Secrets mounted into its pods. That is why the pod
+has no network (where your network plugin applies policies), no Kubernetes token and nothing it can write
+to. etcd's data is left out, so the two checks about it are **Not checked**. Let only admins create pods in
+the namespace `kubeiq-node-checks`.
+
+- On GKE, EKS and AKS the provider runs the control plane. Its checks do not apply and are not counted.
+- Results older than 3 days do not count.
+- After you add nodes, run the install command again so that each one gets a pod.
+- To use another namespace, set `KUBEIQ_NODE_CHECKS_NAMESPACE` on the KubeiQ server first.
+
+To remove it: `kubectl delete namespace kubeiq-node-checks`.
+
+## Runtime Alerts
+
+Scans look at settings and images. Falco watches what containers do while they run, such as a shell opened
+in a container. KubeiQ does not install Falco. If you run it, add it under
+[Alert Intake](alert-intake.md#falco), and its alerts show under **Runtime**.
+
+- An alert says that something happened. It does not end by itself, and it is not part of the score.
+- Open one to see what Falco said, the pod, the process and the user, and a link to the workload.
+- Passwords in command lines are masked where KubeiQ recognizes them. Whoever ran the process chose its
+  command line: do not run or open what it says.
+- With the AI model turned on for the source, **What this may mean** says how soon to look and what to
+  check. It cannot tell you that an alert is harmless.
+
+You see alerts about the namespaces you may read. Alerts about a node need access to the whole cluster.
 
 ## Check Manifests
 
@@ -89,6 +159,10 @@ service the registry names. The registry must use HTTPS with a domain name: addr
 | What you see | What to do |
 |--------------|------------|
 | "KubeiQ may not read ..." | [Update the role](connect-clusters.md#update-the-role), then scan again |
+| "Not scanned when it was due" | The reason follows. For a cluster that is down, KubeiQ tries again within the hour |
+| "... was updated since the scan before, so its results are not compared" | Normal after an update. The next scan compares again |
+| "kube-bench is installed ..., but its pod does not start" | `ErrImagePull` or `InvalidImageName`: the image or its digest is wrong. Run the install command again with the right one |
+| The node checks' results "cannot be read" | Look at the pod's log with `kubectl logs -n kubeiq-node-checks -l app.kubernetes.io/name=kube-bench`. It should be one JSON document |
 | An image "Could not be read from its registry" | The KubeiQ server cannot reach the registry, or the image is gone |
 | "This server cannot isolate the check of Helm charts and Terraform" | The server's Linux is older than 5.13 or has Landlock turned off. Check plain YAML, or update the server |
 | "The scanner stopped: the files need more time or memory than is allowed" | Upload fewer files at a time |

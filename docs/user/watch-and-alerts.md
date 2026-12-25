@@ -179,6 +179,8 @@ Tick the rules you want under **When to Alert**, then **Save**.
 | A warning event with one of the chosen reasons | Type the reasons, for example `OOMKilling, FailedMount, Evicted` | No |
 | The plan's user, project or cluster limit is reached | Sent once | No |
 | An alert from another tool was diagnosed (Alert Intake) | The root cause and the fix for an alert from Alertmanager, PagerDuty or Opsgenie, once per workload and cooldown. Not sent when a failing-workload alert already was. See [Alert Intake](alert-intake.md) | No |
+| A security scan finds something new and critical | One message per scan with the counts and the first few. If you saved these rules before this one existed, tick it yourself. See [Cluster Security](cluster-security.md#see-what-is-new) | Yes |
+| Falco reports something critical at runtime (Alert Intake) | One message per alert and cooldown, at most 10 an hour. See [Falco](alert-intake.md#falco) | No |
 
 The engine looks at every cluster once a minute (`KUBEIQ_ALERT_SECONDS`, `0` turns alerts off).
 It does nothing while no channel is enabled.
