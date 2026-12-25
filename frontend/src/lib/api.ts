@@ -697,16 +697,42 @@ export const atLimit = ({ used, max }: Usage) => max !== null && used >= max;
 export type WorkloadPod = { name: string; status: string; ready: string; restarts: number };
 
 export type Role = "admin" | "user";
-export type InviteRole = "admin" | "editor" | "viewer";
-export type ProjectRole = "viewer" | "editor";
-export type ProjectAccess = { project_id: string; project: string; role: ProjectRole };
+/** What a role is made of (ADR 0036). */
+export type Permission =
+  | "read"
+  | "logs"
+  | "investigate"
+  | "notes"
+  | "fix"
+  | "edit"
+  | "scale"
+  | "restart"
+  | "jobs"
+  | "delete"
+  | "cordon"
+  | "drain"
+  | "files"
+  | "exec";
+/** "viewer", "editor" or the id of a custom role. */
+export type ProjectRole = string;
+export type InviteRole = "admin" | ProjectRole;
+export type ProjectAccess = { project_id: string; project: string; role: ProjectRole; role_name: string };
+export type ProjectRoleInfo = { id: ProjectRole; name: string; built_in: boolean; permissions: Permission[] };
+export type PermissionInfo = { id: Permission; label: string; text: string; group: string; includes: Permission[] };
+export type Roles = {
+  roles: ProjectRoleInfo[];
+  permissions: PermissionInfo[];
+  /** the plan includes making custom roles and giving them to more people */
+  can_manage: boolean;
+};
+export type RoleInput = { name: string; permissions: Permission[] };
 
 export type Me = {
   username: string;
   role: Role;
   builtin: boolean;
   projects: ProjectAccess[];
-  access: { cluster_id: string; namespaces: string[] | null; role: ProjectRole }[];
+  access: { cluster_id: string; namespaces: string[] | null; role: ProjectRole; permissions: Permission[] }[];
   changes_enabled: boolean;
   setup_needed: boolean;
   auth_provider: AuthProvider;
@@ -719,7 +745,7 @@ export type AuthProvider = "password" | "google" | SsoKind;
 export type SsoKind = "oidc" | "saml" | "ldap";
 /** One more way in on the login page. `form` asks for a name and password here. */
 export type SsoOption = { id: SsoKind; label: string; path: string; form: boolean };
-export type SsoRule = { group: string; role: "admin" | "editor" | "viewer"; project_id: string | null };
+export type SsoRule = { group: string; role: "admin" | ProjectRole; project_id: string | null };
 /** One provider: these fields, and those of its kind as text or numbers. */
 export type SsoProvider = {
   enabled: boolean;
@@ -1268,6 +1294,10 @@ export const api = {
   updateUser: (id: string, body: { role?: Role; reset_password?: boolean }) =>
     request<User>(`/api/v1/users/${id}`, json("PATCH", body)),
   deleteUser: (id: string) => request<void>(`/api/v1/users/${id}`, json("DELETE")),
+  roles: () => request<Roles>("/api/v1/roles"),
+  createRole: (body: RoleInput) => request<ProjectRoleInfo>("/api/v1/roles", json("POST", body)),
+  updateRole: (id: string, body: RoleInput) => request<ProjectRoleInfo>(`/api/v1/roles/${id}`, json("PUT", body)),
+  deleteRole: (id: string) => request<void>(`/api/v1/roles/${id}`, json("DELETE")),
   projects: () => request<Project[]>("/api/v1/projects"),
   createProject: (body: ProjectInput) => request<Project>("/api/v1/projects", json("POST", body)),
   updateProject: (id: string, body: ProjectInput) =>

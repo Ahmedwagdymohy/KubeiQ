@@ -12,6 +12,7 @@ import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { Spinner, TimeAgo } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { useMe } from "@/hooks/use-me";
 import { api, postStream, type AssistantMessage } from "@/lib/api";
 
@@ -121,6 +122,7 @@ type Assistant = ReturnType<typeof useAssistant>;
 export function AssistantPanel() {
   const [open, setOpen] = useState(false);
   const { current } = useScopedClusters();
+  const mayAsk = useAccess().somewhere("investigate", current?.id);
   const assistant = useAssistant(current?.id ?? null);
   const titleId = useId();
   const answering = assistant.view.flight !== null;
@@ -140,6 +142,7 @@ export function AssistantPanel() {
     return () => window.removeEventListener(ASSIST_EVENT, show);
   }, []);
 
+  if (!mayAsk) return null;
   return (
     <>
       <button

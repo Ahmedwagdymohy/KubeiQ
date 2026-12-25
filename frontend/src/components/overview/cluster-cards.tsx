@@ -14,6 +14,7 @@ import { secondaryButton } from "@/components/settings/fields";
 import { Sparkline } from "@/components/sparkline";
 import { ErrorState, SkeletonRows } from "@/components/states";
 import { Dot, Terminal, TimeAgo } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { useMe } from "@/hooks/use-me";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { api, type ClusterSummary, type Gauge, type Thresholds } from "@/lib/api";
@@ -197,6 +198,7 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
   const summary = useSummary(cluster.id, true);
   const s = summary.data;
   const detailed = size === "detailed" || size === "full";
+  const access = useAccess();
   const usage = useQuery({
     queryKey: ["usage", cluster.id, 24],
     queryFn: () => api.usage(cluster.id, 24),
@@ -282,9 +284,11 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
                       <span className="font-medium">{broken.name}</span>
                       <span className="ml-2 text-xs text-subtle">{w.problem || w.reason || `${broken.kind} in ${broken.namespace}`}</span>
                     </Link>
-                    <Link href={investigateHref(cluster.id, w)} className="shrink-0 text-sm font-medium text-accent hover:underline">
-                      Investigate
-                    </Link>
+                    {access.can("investigate", cluster.id, w.namespace) && (
+                      <Link href={investigateHref(cluster.id, w)} className="shrink-0 text-sm font-medium text-accent hover:underline">
+                        Investigate
+                      </Link>
+                    )}
                   </li>
                 );
               })}
@@ -322,9 +326,11 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
       )}
       {large && (
         <div className="flex flex-wrap gap-2">
-          <Link href={`/doctor?cluster=${encodeURIComponent(cluster.id)}`} className={secondaryButton}>
-            Investigate
-          </Link>
+          {access.somewhere("investigate", cluster.id) && (
+            <Link href={`/doctor?cluster=${encodeURIComponent(cluster.id)}`} className={secondaryButton}>
+              Investigate
+            </Link>
+          )}
           <Link href={`/map?cluster=${encodeURIComponent(cluster.id)}`} className={secondaryButton}>
             Open Map
           </Link>

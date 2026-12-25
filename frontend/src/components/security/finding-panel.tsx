@@ -10,6 +10,7 @@ import { KindIcon } from "@/components/manager/kind-icons";
 import { kindResource, objectHref, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
 import { AnsweredBy } from "@/components/shared/answered-by";
 import { CodeBlock, RichText, Terminal } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { api, type SecurityFinding } from "@/lib/api";
 
 /**
@@ -28,6 +29,7 @@ export function FindingPanel({
   aiEnabled: boolean;
   onClose: () => void;
 }) {
+  const mayAsk = useAccess().can("investigate", cluster, finding.target.namespace) && aiEnabled;
   const fix = useMutation({ mutationFn: () => api.securityFix(cluster, finding.key) });
   const href = objectHref(cluster, finding.target);
   const frameworks = [...new Set(finding.checks.flatMap((c) => c.frameworks))];
@@ -70,7 +72,7 @@ export function FindingPanel({
 
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4 text-sm">
         <div className="flex flex-wrap gap-2">
-          {aiEnabled && (
+          {mayAsk && (
             <button
               type="button"
               onClick={() => fix.mutate()}
@@ -81,7 +83,7 @@ export function FindingPanel({
               {fix.isPending ? "Writing a fix" : fix.data ? "Write again" : "Fix with AI"}
             </button>
           )}
-          {aiEnabled && (
+          {mayAsk && (
             <button type="button" onClick={explain} className="h-8 rounded-lg border border-control px-3 font-medium hover:bg-surface">
               Explain
             </button>

@@ -10,7 +10,7 @@ import { Field, input, primaryButton, secondaryButton } from "@/components/setti
 import { SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { Dot, Spinner, TimeAgo } from "@/components/ui";
-import { useCanEdit } from "@/hooks/use-can-edit";
+import { useAccess } from "@/hooks/use-access";
 import { useMe } from "@/hooks/use-me";
 import { api, type Fix, type FixOffer } from "@/lib/api";
 
@@ -34,7 +34,7 @@ export function ApplyFix({
   target: { kind: string; namespace: string; name: string };
 }) {
   const me = useMe();
-  const canEdit = useCanEdit(clusterId, target.namespace);
+  const canFix = useAccess().can("fix", clusterId, target.namespace);
   const [reviewing, setReviewing] = useState(false);
   const key = ["fixes", investigationId, incidentId];
   const offer = useQuery({
@@ -49,8 +49,8 @@ export function ApplyFix({
 
   return (
     <>
-      {latest && <FixStatus fix={latest} offer={offer.data} canEdit={canEdit} where={where} queryKey={key} />}
-      {open && canEdit && (
+      {latest && <FixStatus fix={latest} offer={offer.data} canFix={canFix} where={where} queryKey={key} />}
+      {open && canFix && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <button type="button" className={secondaryButton} onClick={() => setReviewing(true)}>
             Review Fix
@@ -58,7 +58,7 @@ export function ApplyFix({
           <span className="text-sm text-muted">See the exact change, then apply it from here</span>
         </div>
       )}
-      {open && !canEdit && me.data?.role === "admin" && (
+      {open && !canFix && me.data?.role === "admin" && (
         <p className="text-sm text-muted">
           KubeiQ can apply this for you when{" "}
           <Link href="/settings#changes" className="font-medium text-accent hover:underline">
@@ -277,7 +277,7 @@ function outcome(fix: Fix): Outcome {
   }
 }
 
-function FixStatus({ fix, offer, canEdit, where, queryKey }: { fix: Fix; offer: FixOffer; canEdit: boolean; where: string; queryKey: string[] }) {
+function FixStatus({ fix, offer, canFix, where, queryKey }: { fix: Fix; offer: FixOffer; canFix: boolean; where: string; queryKey: string[] }) {
   const queryClient = useQueryClient();
   const [undoing, setUndoing] = useState(false);
   const refresh = () => queryClient.invalidateQueries({ queryKey });
@@ -298,14 +298,14 @@ function FixStatus({ fix, offer, canEdit, where, queryKey }: { fix: Fix; offer: 
         </div>
       </div>
       {check.error && <p className="text-sm text-danger">{check.error.message}</p>}
-      {(canCheck || (fix.can_undo && canEdit)) && (
+      {(canCheck || (fix.can_undo && canFix)) && (
         <div className="flex flex-wrap gap-2 pl-5">
           {canCheck && (
             <button type="button" className={secondaryButton} disabled={check.isPending} onClick={() => check.mutate()}>
               Check Again
             </button>
           )}
-          {fix.can_undo && canEdit && (
+          {fix.can_undo && canFix && (
             <button type="button" className={secondaryButton} onClick={() => setUndoing(true)}>
               Undo
             </button>

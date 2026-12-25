@@ -2,12 +2,13 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { CheckIcon, ChevronDownIcon, PlusIcon } from "@/components/icons";
 import { LabelList } from "@/components/settings/cluster-labels";
 import { clusterHint, useIsMac } from "@/components/shell/shortcuts";
 import { Skeleton } from "@/components/states";
+import { useAccess } from "@/hooks/use-access";
 import { useClusterHealth } from "@/hooks/use-cluster-health";
 import { useMe } from "@/hooks/use-me";
 import { useWorkspace } from "@/hooks/use-workspace";
@@ -54,6 +55,7 @@ export function StatusBar() {
   const { clusters, current, ordered } = useScopedClusters();
   const admin = useMe().data?.role === "admin";
   const workspace = useWorkspace();
+  const access = useAccess();
   const summary = useQuery({
     queryKey: ["cluster-summary", current?.id],
     queryFn: () => api.clusterSummary(current!.id),
@@ -89,6 +91,7 @@ export function StatusBar() {
   const why = s?.reason ?? current.status?.error ?? undefined;
   const doctor = `/doctor?cluster=${encodeURIComponent(current.id)}`;
   const h = health.data;
+  const mayInvestigate = access.somewhere("investigate", current.id);
 
   return (
     <div className={BAR}>
@@ -106,14 +109,14 @@ export function StatusBar() {
         (h ? (
           <span className="flex shrink-0 items-center gap-2 font-medium">
             {h.failing > 0 && (
-              <Link href={doctor} title={`${h.failing} of ${plural(h.total, "workload")} failing. Open Cluster Doctor`} className="text-danger underline-offset-2 hover:underline">
+              <Problem href={mayInvestigate ? doctor : null} title={`${h.failing} of ${plural(h.total, "workload")} failing`} className="text-danger">
                 {h.failing} failing
-              </Link>
+              </Problem>
             )}
             {h.degraded > 0 && (
-              <Link href={doctor} title={`${h.degraded} of ${plural(h.total, "workload")} degraded. Open Cluster Doctor`} className="text-warning underline-offset-2 hover:underline">
+              <Problem href={mayInvestigate ? doctor : null} title={`${h.degraded} of ${plural(h.total, "workload")} degraded`} className="text-warning">
                 {h.degraded} degraded
-              </Link>
+              </Problem>
             )}
             {h.failing + h.degraded === 0 &&
               (h.total === 0 ? <span className="font-normal text-muted">No workloads</span> : <span className="text-healthy" title={`${plural(h.total, "workload")} checked`}>All healthy</span>)}
@@ -321,5 +324,20 @@ export function ClusterSwitcher({
         </div>
       )}
     </div>
+  );
+}
+
+/** How many workloads have a problem. Opens Cluster Doctor for those who may use it. */
+function Problem({ href, title, className, children }: { href: string | null; title: string; className: string; children: ReactNode }) {
+  if (!href)
+    return (
+      <span title={title} className={className}>
+        {children}
+      </span>
+    );
+  return (
+    <Link href={href} title={`${title}. Open Cluster Doctor`} className={`${className} underline-offset-2 hover:underline`}>
+      {children}
+    </Link>
   );
 }

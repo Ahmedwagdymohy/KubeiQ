@@ -8,6 +8,7 @@ import { dangerAction, Field, input, primaryButton, QueryState, secondaryButton,
 import { PlanUsage, Waitlist } from "@/components/settings/plan-usage";
 import { useToast } from "@/components/toast";
 import { useClusterName } from "@/hooks/use-cluster-name";
+import { useRoles } from "@/hooks/use-roles";
 import {
   api,
   atLimit,
@@ -106,6 +107,7 @@ function ProjectCard({
   const confirm = useConfirm();
   const toast = useToast();
   const nameOf = useClusterName();
+  const roles = useRoles();
   const clusterName = (id: string) => clusters.find((c) => c.id === id)?.name ?? nameOf(id);
   const remove = useMutation({
     mutationFn: () => api.deleteProject(project.id),
@@ -167,13 +169,13 @@ function ProjectCard({
           {project.members.map((m) => (
             <span key={m.user_id}>
               {m.username}
-              <span className="text-muted"> · {m.role === "editor" ? "Editor" : "Viewer"}</span>
+              <span className="text-muted"> · {roles.nameOf(m.role)}</span>
             </span>
           ))}
           {project.group_members.map((m) => (
-            <span key={`group ${m.user_id}`}>
+            <span key={`group ${m.user_id} ${m.role}`}>
               {m.username}
-              <span className="text-muted"> · {m.role === "editor" ? "Editor" : "Viewer"} through a company group</span>
+              <span className="text-muted"> · {roles.nameOf(m.role)} through a company group</span>
             </span>
           ))}
         </div>
@@ -198,6 +200,9 @@ function ProjectForm({
   const queryClient = useQueryClient();
   const toast = useToast();
   const initial = project ?? EMPTY;
+  const roles = useRoles();
+  // Whoever has a custom role keeps it here, also when no more can be given.
+  const heldBy = (user: string) => initial.members.find((m) => m.user_id === user)?.role;
   const [name, setName] = useState(initial.name);
   const [description, setDescription] = useState(initial.description ?? "");
   const [scopes, setScopes] = useState<ScopeDraft[]>(
@@ -337,8 +342,11 @@ function ProjectForm({
               aria-label={`Role for ${user.username}`}
             >
               <option value="">No access</option>
-              <option value="viewer">Viewer</option>
-              <option value="editor">Editor</option>
+              {roles.options(heldBy(user.id)).map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
             </select>
           </div>
         ))}

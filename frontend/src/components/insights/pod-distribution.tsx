@@ -8,6 +8,7 @@ import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
 import { NamespacePicker } from "@/components/manager/namespace-picker";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
+import { useAccess } from "@/hooks/use-access";
 import { useMe } from "@/hooks/use-me";
 import { api, type NodeLoad, type PodDot } from "@/lib/api";
 import { bytes, cores, DEFAULT_THRESHOLDS, USAGE_BAR, usageTone } from "@/lib/usage";
@@ -49,6 +50,7 @@ export function PodDistribution() {
   const [text, setText] = useState("");
   const [sort, setSort] = useState<Sort>("pods");
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const { can } = useAccess();
   const namespaces = useQuery({ queryKey: ["namespaces", cluster], queryFn: () => api.namespaces(cluster!), enabled: Boolean(cluster) });
   const data = useQuery({
     queryKey: ["distribution", cluster, namespace],
@@ -240,12 +242,14 @@ export function PodDistribution() {
                     >
                       {p.namespace}/{p.name}
                     </Link>
-                    <Link
-                      href={`/doctor?${new URLSearchParams({ cluster, namespace: p.namespace, focus: `Pod/${p.namespace}/${p.name}` })}`}
-                      className="text-sm font-medium text-accent hover:underline"
-                    >
-                      Investigate
-                    </Link>
+                    {can("investigate", cluster, p.namespace) && (
+                      <Link
+                        href={`/doctor?${new URLSearchParams({ cluster, namespace: p.namespace, focus: `Pod/${p.namespace}/${p.name}` })}`}
+                        className="text-sm font-medium text-accent hover:underline"
+                      >
+                        Investigate
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>

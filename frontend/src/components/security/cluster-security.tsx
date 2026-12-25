@@ -14,6 +14,7 @@ import { OverviewView } from "@/components/security/overview";
 import { VulnerabilitiesView } from "@/components/security/vulnerabilities";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { Spinner } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
 
@@ -72,6 +73,7 @@ export function ClusterSecurity() {
     finished.current = done.id;
   }, [done, cluster, queryClient]);
 
+  const { can } = useAccess();
   const canScan = status.data?.can_scan ?? false;
   const missing = (status.data?.tools ?? []).filter((t) => !t.installed);
 
@@ -146,7 +148,7 @@ export function ClusterSecurity() {
 
       {done && cluster && (
         <>
-          {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled)} onOpen={setOpen} onTab={goToHash} />}
+          {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled) && can("investigate", cluster, null)} onOpen={setOpen} onTab={goToHash} />}
           {tab === "findings" && <FindingsView cluster={cluster} onOpen={setOpen} />}
           {tab === "vulnerabilities" && <VulnerabilitiesView cluster={cluster} />}
           {tab === "network" && <NetworkView cluster={cluster} />}
