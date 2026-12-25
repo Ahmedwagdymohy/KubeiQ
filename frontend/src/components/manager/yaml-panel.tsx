@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { useConfirm } from "@/components/dialog";
 import { Diff } from "@/components/diff";
+import { hiddenText } from "@/components/manager/object-overview";
 import { input, primaryButton, secondaryButton } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
 import { useCanEdit } from "@/hooks/use-can-edit";
@@ -190,7 +191,7 @@ export function YamlPanel({
 
   return (
     <div className="flex flex-col gap-3 p-6">
-      {detail.values_hidden && <p className="text-sm text-muted">Secret values are never read. Only names and metadata are shown.</p>}
+      {detail.values_hidden && <p className="text-sm text-muted">{hiddenText(kind)}</p>}
       {revertedFields.length > 0 && (
         <div role="status" className="rounded-lg bg-surface px-3 py-2 text-sm">
           <p className="text-warning">Saved, but the cluster changed some fields back</p>
