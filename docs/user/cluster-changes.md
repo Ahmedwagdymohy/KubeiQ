@@ -2,8 +2,8 @@
 
 KubeiQ is read-only by default. Cluster Manager can also scale, restart, edit and delete
 resources, and Cluster Doctor can apply some of its own fixes, but only after an admin turns that
-on, only for admins and project editors, with a confirmation in the app and a record of every
-attempt.
+on, only for admins, project editors and people with a role that allows it, with a confirmation in
+the app and a record of every attempt.
 
 Nothing changes a cluster on its own. Cluster Map, Watch, the assistant and API tokens never do,
 with or without this switch, and Cluster Doctor changes something only when you review and apply it.
@@ -15,7 +15,7 @@ A change goes through only when all of these hold:
 | Check | Where it is set |
 |-------|-----------------|
 | Cluster changes are on | **Settings › Cluster Changes** |
-| The user is an admin, or an editor of a project that covers that cluster and namespace | **Settings › Projects** |
+| The user is an admin, an editor of a project that covers that cluster and namespace, or has a [custom role](users-and-projects.md#custom-roles) there that allows this change | **Settings › Projects** |
 | The user confirmed it in the app | Asked on every change |
 | On a production cluster, the user typed the cluster's name | The `production` label on the cluster |
 | The credentials KubeiQ uses in the cluster allow it | The changes role, below |
@@ -142,7 +142,7 @@ without it: `<name> is a production cluster. Type its name to confirm this chang
 ## The Terminal and Files
 
 Both use `pods/exec` in the cluster, so they follow the same rules as any other change: the
-switch on, an admin or editor, and the changes role.
+switch on, an admin, an editor or a role that allows it, and the changes role.
 
 - **Terminal** opens a shell in a container: `bash`, else `ash`, else `sh`. For an image with no
   shell, KubeiQ shows the `kubectl debug` command to use instead.
@@ -168,7 +168,7 @@ Viewing and searching the log is in the free core. For export, retention and the
 | Message | Cause and fix |
 |---------|---------------|
 | `Cluster changes are turned off. An admin can turn them on in Settings` | The switch is off |
-| `Your projects do not allow you to change ... here` | The user is a viewer, or no project of theirs covers that cluster and namespace as editor |
+| `Your projects do not allow you to ... here` | The user is a viewer, their custom role does not allow it, or no project of theirs covers that cluster and namespace |
 | `Access denied. The user or service account lacks permission` | KubeiQ may make the change, but its credentials in the cluster may not. Apply the changes role |
 | `... is a production cluster. Type its name to confirm this change` | Type the cluster's name as shown in KubeiQ |
 | `The object changed after your review, so nothing was applied. Review it again` | Something wrote the object between your review and **Apply Fix**. Press **Review Again** |

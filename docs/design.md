@@ -170,6 +170,12 @@ main information the word is shown.
   use, Revoke), the new token shown once, the create form with expiry choices; below it, Connect an
   AI Tool: a choice of tool and its command or config with this KubeiQ's address and the new token
   filled in.
+- **Custom Roles** (Settings › Projects, below the projects): roles as bordered cards (name, the permissions
+  in one muted line without those that come along, Edit, Delete); the form has the name and a checkbox with
+  one line of text per permission, in groups. A permission that comes with a chosen one is ticked and
+  locked. Without the license one quiet line links to License; after it ended, an amber notice and Delete.
+- **What a role does not allow is hidden**, not greyed out (`useAccess`): buttons, tabs, links into Cluster
+  Doctor, and Cluster Doctor in the sidebar when it is allowed nowhere.
 - **Company Sign-In** (Settings › Sign-In): a choice of kind (a dot marks the ones that are on), the switch,
   what to enter at the provider as copyable blocks, the kind's fields, Groups as bordered rows (group in mono,
   role, project, Remove), More Options, then Save and Test Connection with the answer under them. Without the
