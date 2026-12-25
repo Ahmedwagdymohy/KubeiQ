@@ -15,6 +15,12 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   proxy refuses every write, every Secret and exec, even with an admin kubeconfig, and the scan shows
   what it refused. Trivy and Kubescape are installed on first use at pinned versions checked against
   their checksums (ADR 0016).
+- **KubeiQ Agent for private clusters.** Settings, Clusters, Add, Agent gives one `kubectl apply`
+  command with a one-time code. The agent runs in the cluster with read-only access (no Secrets),
+  connects out to KubeiQ over one WebSocket and reconnects on its own; the cluster opens no port
+  and KubeiQ stores no credentials for it, only hashes. Live status (connected, last seen, agent
+  and Kubernetes versions), new install commands and revoke in the cluster's Connection tab. Log
+  follows, watches and the terminal work through it (ADR 0017).
 
 ## 0.4.0 — 2026-12-21
 

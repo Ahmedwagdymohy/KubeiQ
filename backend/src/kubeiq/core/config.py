@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     kubescape_path: str | None = None
     security_scan_minutes: int = 20  # a scan that takes longer is stopped
 
+    # The KubeiQ Agent image the served install manifest uses (ADR 0017). Empty: the published
+    # image from the same build as this backend, ghcr.io/ahmedwagdymohy/kubeiq-agent:<image_tag>.
+    agent_image: str | None = None
+    image_tag: str = "main"  # set in the backend image when it is built
+
     kubeconfig: str | None = None
     # Set to host.docker.internal when running in Docker against kind/minikube/k3d clusters.
     kubeconfig_localhost_alias: str | None = None
