@@ -70,7 +70,7 @@ that anyone with a pod can write, and sometimes by a model.
 - An object whose status changes all the time can refuse a review that took too long. Reviewing again
   is one click; loosening the check would mean applying to an object nobody looked at.
 - KubeiQ's account needs `patch` on the object, which `kubeiq-changes.yaml` already grants.
-- A second detector change kind needs: the type, its plan with validation, its test, and a detector
+- A new kind of change needs the type, its plan with validation, tests, and a detector
   that knows the complete value. A kind that creates or deletes objects needs a new decision.
 - Undo removes a variable that was added; it does not bring back a ReplicaSet or its history.
 - A check runs in the KubeiQ process. After a restart its result is "not known yet".
