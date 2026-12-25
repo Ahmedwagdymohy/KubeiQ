@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 
+import { CLOUD_METHOD, CloudPanel, useClouds } from "@/components/settings/cloud-connect";
 import { ConnectPanel } from "@/components/settings/connect-panel";
-import { GkePanel } from "@/components/settings/gke-connect";
 
 function Choice({
   selected,
@@ -39,15 +39,14 @@ function Choice({
 
 /** The two ways to connect a cluster. `onAdded` gets the name of an added kubeconfig. */
 export function AddCluster({
-  gkeAvailable,
   onAdded,
   title = "Add a Cluster",
 }: {
-  gkeAvailable: boolean;
   onAdded: (kubeconfig?: string) => void;
   title?: string;
 }) {
-  const [method, setMethod] = useState<"kubeconfig" | "gcp" | null>(null);
+  const { available } = useClouds();
+  const [method, setMethod] = useState<"kubeconfig" | "cloud" | null>(null);
   return (
     <div className="flex flex-col gap-3">
       <h2 className="text-sm font-medium">{title}</h2>
@@ -59,15 +58,15 @@ export function AddCluster({
           text="Any cluster: GKE, EKS, AKS, minikube, kind or your own. One command gives KubeiQ read-only access"
         />
         <Choice
-          selected={method === "gcp"}
-          onSelect={() => setMethod("gcp")}
-          title="Google Cloud"
-          text="Your GKE clusters, found with this server's Google identity. No key to add or store"
-          badge={gkeAvailable ? "Available here" : undefined}
+          selected={method === "cloud"}
+          onSelect={() => setMethod("cloud")}
+          title={CLOUD_METHOD.title}
+          text={CLOUD_METHOD.text}
+          badge={available ? "Available here" : undefined}
         />
       </div>
       {method === "kubeconfig" && <ConnectPanel onConnected={onAdded} onClose={() => setMethod(null)} />}
-      {method === "gcp" && <GkePanel />}
+      {method === "cloud" && <CloudPanel />}
     </div>
   );
 }

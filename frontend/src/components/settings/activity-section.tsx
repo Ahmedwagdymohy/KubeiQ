@@ -56,6 +56,8 @@ const ACTIONS: Record<string, string> = {
   "settings.license.remove": "Removed the license key",
   "settings.two_factor": "Changed the two-factor rule",
   "settings.gke": "Changed Google Cloud projects",
+  "settings.eks": "Changed AWS regions",
+  "settings.aks": "Changed Azure subscriptions",
   "k8s.scale": "Scaled",
   "k8s.restart": "Restarted",
   "k8s.delete": "Deleted",
