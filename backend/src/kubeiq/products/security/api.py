@@ -25,7 +25,7 @@ from kubeiq.db.session import get_session
 from kubeiq.investigations.models import UtcDatetime
 from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
 from kubeiq.products.security import ai, manifests, service, tools, uploads
-from kubeiq.products.security.models import Finding, PolicyRule, Vulnerability
+from kubeiq.products.security.models import FailedImage, Finding, PolicyRule, Vulnerability
 
 router = APIRouter(prefix="/security", tags=["security"])
 
@@ -72,6 +72,7 @@ class OverviewOut(BaseModel):
     vulnerabilities: dict[str, int]
     fixable: int
     images: int
+    images_failed: list[FailedImage]  # with access to the whole cluster only
     frameworks: list[dict[str, Any]]
     tools: list[dict[str, Any]]
     refused: dict[str, int]
@@ -188,6 +189,7 @@ async def get_overview(session: Session, user: CurrentUser, cluster_id: ClusterI
         vulnerabilities=vulnerabilities,
         fixable=int(summary.get("fixable") or 0) if cluster_wide else 0,
         images=int(summary.get("images") or 0),
+        images_failed=summary.get("images_failed") or [] if cluster_wide else [],
         frameworks=summary.get("frameworks") or [] if cluster_wide else [],
         tools=summary.get("tools") or [],
         refused=summary.get("refused") or {},

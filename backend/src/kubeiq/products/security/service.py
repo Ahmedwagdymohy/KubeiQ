@@ -20,6 +20,7 @@ from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
 from kubeiq.network.service import coverage as network_coverage
 from kubeiq.products.security import exposure, gatekeeper, merge, network, runner, tools
 from kubeiq.products.security.models import SEVERITIES, ScanResult, ToolRun
+from kubeiq.settings import registries
 
 KEEP_SCANS = 10  # per cluster, for the trend
 _tasks: set[asyncio.Task[None]] = set()
@@ -100,7 +101,15 @@ async def run(registry: ClusterRegistry, scan_id: str, cluster_id: str) -> None:
     try:
         api = registry.api_client(cluster_id)
         name = registry.get_cluster(cluster_id).name
-        results, runs, refused = await runner.scan(api, name, tools.TOOLS, progress)
+        async with get_sessionmaker()() as session:
+            credentials, broken = await registries.credentials(session)
+        results, runs, refused = await runner.scan(api, name, tools.TOOLS, progress, credentials)
+        for run_ in runs:
+            if run_.tool == "trivy" and broken:
+                run_.notes.append(
+                    f"The saved password for {', '.join(broken)} can no longer be read. Enter it "
+                    "again in Settings"
+                )
         if not results:
             errors = "; ".join(f"{r.tool}: {r.error}" for r in runs if r.error)
             raise RuntimeError(errors or "No scanner finished")
@@ -187,7 +196,7 @@ def summarize(
         "vulnerabilities": {s: vulns.get(s, 0) for s in SEVERITIES},
         "fixable": sum(1 for v in result.vulnerabilities if v.fixed),
         "images": result.images,
-        "images_failed": result.images_failed,
+        "images_failed": [i.model_dump() for i in result.images_failed[:500]],
         "frameworks": [f.model_dump() for f in result.frameworks],
         "tools": [r.model_dump() for r in runs],
         "refused": refused,

@@ -109,7 +109,9 @@ export function OverviewView({
         </Card>
         <Card title="Frameworks">
           {o.frameworks.length === 0 ? (
-            <span className="text-sm text-muted">Framework scores need access to the whole cluster</span>
+            <span className="text-sm text-muted">
+              {o.cluster_wide ? "No framework was checked in this scan" : "Framework scores need access to the whole cluster"}
+            </span>
           ) : (
             <button type="button" onClick={() => onTab("compliance")} className="flex flex-col gap-2 text-left">
               {o.frameworks.map((f) => (

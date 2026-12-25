@@ -1032,6 +1032,9 @@ export type SecurityNetwork = { summary: NetworkSummary | null; workloads: Workl
 export type PolicyRule = { kind: string; name: string; action: string; violations: number; listed: number; audited_at: string | null };
 export type SecuritySeverity = "critical" | "high" | "medium" | "low";
 export type SecurityTarget = { kind: string; name: string; namespace: string | null };
+/** ``access``: the registry asked for credentials, or refused those it got. */
+export type FailedImage = { image: string; reason: "access" | "other" };
+export type ImageRegistry = { host: string; username: string; password_set: boolean; created_by: string; updated_at: string };
 export type SecurityTool = "trivy" | "kubescape" | "kubelinter" | "gatekeeper" | "kubeiq";
 export type SecurityCheck = { tool: SecurityTool; id: string; name: string; frameworks: string[] };
 export type SecurityFinding = {
@@ -1046,7 +1049,20 @@ export type SecurityFinding = {
   fixes: { path: string; value: string }[];
   risk: number;
   reasons: string[];
+  /** A manifest check: where it is written. */
+  file?: string | null;
+  line?: number | null;
 };
+export type ManifestReport = {
+  findings: SecurityFinding[];
+  checked: number;
+  not_checked: { file: string; reason: string }[];
+  notes: string[];
+  tools: SecurityToolRun[];
+};
+export type ManifestProblem = { title: string; severity: SecuritySeverity; detail: string; line: number | null };
+/** ``added``: not in the YAML it replaces. */
+export type ManifestCheck = { added: ManifestProblem[]; present: ManifestProblem[]; compared: boolean };
 export type SecurityVulnerability = {
   image: string;
   id: string;
@@ -1100,6 +1116,7 @@ export type SecurityOverview = {
   vulnerabilities: Record<SecuritySeverity, number>;
   fixable: number;
   images: number;
+  images_failed: FailedImage[];
   frameworks: SecurityFramework[];
   tools: SecurityToolRun[];
   refused: Record<string, number>;
@@ -1253,6 +1270,15 @@ export const api = {
   securityVulnerabilities: (clusterId: string) =>
     request<SecurityVulnerability[]>(`/api/v1/security/vulnerabilities?${query({ cluster_id: clusterId })}`),
   securityControls: (clusterId: string) => request<SecurityControl[]>(`/api/v1/security/controls?${query({ cluster_id: clusterId })}`),
+  checkManifest: (yaml: string) => request<ManifestReport>("/api/v1/security/manifests/check", json("POST", { yaml })),
+  uploadManifest: (file: File) =>
+    request<ManifestReport>(`/api/v1/security/manifests/upload?${query({ name: file.name })}`, {
+      method: "POST",
+      body: file,
+      headers: { "content-type": "application/octet-stream" },
+    }),
+  checkEdit: (body: { cluster_id: string; namespace: string | null; yaml: string; before?: string }) =>
+    request<ManifestCheck>("/api/v1/manager/check", json("POST", body)),
   securityNetwork: (clusterId: string) => request<SecurityNetwork>(`/api/v1/security/network?${query({ cluster_id: clusterId })}`),
   securityPolicies: (clusterId: string) => request<PolicyRule[]>(`/api/v1/security/policies?${query({ cluster_id: clusterId })}`),
   securitySummary: (clusterId: string) => request<PostureSummary>("/api/v1/security/summary", json("POST", { cluster_id: clusterId })),
@@ -1268,6 +1294,10 @@ export const api = {
   deleteChannel: (id: string) => request<Notifications>(`/api/v1/settings/notifications/channels/${id}`, json("DELETE")),
   saveAlertRules: (body: AlertRules) => request<Notifications>("/api/v1/settings/notifications/rules", json("PUT", body)),
   testChannel: (id: string) => request<TestResult>("/api/v1/settings/notifications/test", json("POST", { channel_id: id })),
+  registries: () => request<ImageRegistry[]>("/api/v1/settings/registries"),
+  saveRegistry: (body: { host: string; username: string; password?: string }) =>
+    request<ImageRegistry>("/api/v1/settings/registries", json("PUT", body)),
+  removeRegistry: (host: string) => request<void>(`/api/v1/settings/registries/${encodeURIComponent(host)}`, json("DELETE")),
   alertSources: () => request<AlertSource[]>("/api/v1/settings/alert-sources"),
   createAlertSource: (body: AlertSourceInput) => request<AlertSource>("/api/v1/settings/alert-sources", json("POST", body)),
   saveAlertSource: (id: string, body: AlertSourceInput) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}`, json("PUT", body)),

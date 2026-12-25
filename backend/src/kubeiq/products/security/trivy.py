@@ -13,6 +13,7 @@ from kubeiq.products.security.models import (
     WEIGHT,
     Category,
     Check,
+    FailedImage,
     Finding,
     ScanResult,
     Target,
@@ -22,6 +23,13 @@ from kubeiq.products.security.models import (
 
 _ACCESS_KINDS = {"ServiceAccount", "Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"}
 _NETWORK_IDS = {"KSV-0009", "KSV-0024", "KSV-0056", "KSV-0108"}
+# What Trivy logs for an image it could not read; its report just leaves the image out.
+_FAILED = re.compile(r"unable to find the specified image \\*\"([^\"\\]{1,500})\\*\" in")
+_NO_ACCESS = re.compile(
+    r"unauthorized|authentication required|access denied|denied:|forbidden|\b40[13]\b"
+    r"|authorization failed",
+    re.IGNORECASE,
+)
 _IMAGE_TARGET = re.compile(r"^(?P<image>\S+)(\s+\(.*\))?$")
 
 
@@ -42,6 +50,18 @@ def category(check_id: str, target: Target) -> Category:
     ):
         return "cluster"
     return "workload"
+
+
+def failed_images(log: str) -> list[FailedImage]:
+    """The images Trivy says it could not read, each once."""
+    found: dict[str, FailedImage] = {}
+    for line in log.splitlines():
+        if match := _FAILED.search(line):
+            image, rest = match.group(1), line[match.end() :]
+            access = bool(_NO_ACCESS.search(rest.replace(image, "")))
+            if access or image not in found:
+                found[image] = FailedImage(image=image, reason="access" if access else "other")
+    return sorted(found.values(), key=lambda i: i.image)
 
 
 def _image_of(result: dict[str, Any], metadata: dict[str, Any] | None) -> str | None:

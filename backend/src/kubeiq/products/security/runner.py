@@ -10,7 +10,7 @@ import json
 import os
 import tempfile
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import IO, Any
 
@@ -18,9 +18,10 @@ import yaml
 from kubernetes.client import ApiClient
 
 from kubeiq.core.config import get_settings
-from kubeiq.products.security import kubescape, tools, trivy
+from kubeiq.products.security import kubescape, registry_access, tools, trivy
 from kubeiq.products.security.models import ScanResult, ToolRun
 from kubeiq.products.security.proxy import ScanProxy
+from kubeiq.settings.registries import Credential
 
 Progress = Callable[[str], Awaitable[None]]
 _ERROR_TAIL = 600
@@ -138,8 +139,11 @@ async def scan(
     cluster_name: str,
     which: tuple[tools.ToolName, ...],
     progress: Progress,
+    credentials: Sequence[Credential] = (),
 ) -> tuple[list[ScanResult], list[ToolRun], dict[str, int]]:
-    """Run each scanner in turn. One failing scanner does not stop the other."""
+    """Run each scanner in turn. One failing scanner does not stop the other. ``credentials`` are
+    for the registries of private images; only Trivy, which reads images, gets them."""
+    logins = list(credentials)
     minutes = get_settings().security_scan_minutes
     results: list[ScanResult] = []
     runs: list[ToolRun] = []
@@ -158,6 +162,7 @@ async def scan(
             "KUBECONFIG": str(kubeconfig),
             "TMPDIR": str(work),
         }
+        registry_env = registry_access.prepare(logins, work)
         for name in which:
             tool = tools.REGISTRY[name]
             started = time.monotonic()
@@ -177,11 +182,20 @@ async def scan(
                     if name == "trivy"
                     else kubescape_command(binary, kubeconfig, output)
                 )
-                code, stderr = await run_process(command, env, minutes * 60 + 60)
+                reads_images = name == "trivy"
+                if reads_images:
+                    command += registry_access.arguments(logins)
+                code, stderr = await run_process(
+                    command, env | (registry_env if reads_images else {}), minutes * 60 + 60
+                )
+                stderr = registry_access.scrub(stderr, logins)
                 if not output.is_file():
                     raise tools.ToolError(_error(stderr, code))
                 # A report can be tens of megabytes: read and parse it off the event loop.
-                results.append(await asyncio.to_thread(read_report, name, output))
+                result = await asyncio.to_thread(read_report, name, output)
+                if reads_images:
+                    result.images_failed = trivy.failed_images(stderr)
+                results.append(result)
                 runs.append(ToolRun(tool=name, version=tool.version, ok=True))
             except TimeoutError:
                 runs.append(
@@ -192,7 +206,10 @@ async def scan(
                         error=f"Took longer than {minutes} minutes",
                     )
                 )
-            except (tools.ToolError, OSError, ValueError) as exc:
+            except ValueError:  # not the JSON it should be
+                error = _error(stderr, code) if stderr.strip() else "Its report could not be read"
+                runs.append(ToolRun(tool=name, version=tool.version, ok=False, error=error))
+            except (tools.ToolError, OSError) as exc:
                 runs.append(ToolRun(tool=name, version=tool.version, ok=False, error=str(exc)))
             runs[-1].seconds = round(time.monotonic() - started, 1)
         refused = dict(proxy.refused)

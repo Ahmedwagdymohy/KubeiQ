@@ -14,6 +14,7 @@ import { ChangesSection } from "@/components/settings/changes-section";
 import { ClustersSection } from "@/components/settings/clusters-section";
 import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
+import { RegistriesSection } from "@/components/settings/registries-section";
 import { SignInSection } from "@/components/settings/signin-section";
 import { TokensSection } from "@/components/settings/tokens-section";
 import { TwoFactorPolicySection } from "@/components/settings/two-factor-section";
@@ -34,6 +35,7 @@ const VIEWS: Record<SettingsArea, () => ReactNode> = {
   clusters: () => <ClustersSection />,
   memory: () => <MemorySection />,
   changes: () => <ChangesSection />,
+  registries: () => <RegistriesSection />,
   users: () => <UsersSection />,
   signin: () => (
     <>

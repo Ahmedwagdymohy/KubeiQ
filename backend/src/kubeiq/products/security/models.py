@@ -125,6 +125,14 @@ class PolicyRule(BaseModel):
     audited_at: str | None = None
 
 
+class FailedImage(BaseModel):
+    """An image that was not scanned."""
+
+    image: str
+    # access: the registry asked for credentials, or refused those it got.
+    reason: Literal["access", "other"] = "other"
+
+
 class ScanResult(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     vulnerabilities: list[Vulnerability] = Field(default_factory=list)
@@ -133,7 +141,7 @@ class ScanResult(BaseModel):
     coverage: list[WorkloadCoverage] = Field(default_factory=list)
     rules: list[PolicyRule] = Field(default_factory=list)
     images: int = 0  # images scanned for vulnerabilities
-    images_failed: list[str] = Field(default_factory=list)  # private registries and the like
+    images_failed: list[FailedImage] = Field(default_factory=list)
     compliance: float | None = None  # Kubescape's score over all frameworks scanned
     checked: int = 0  # (object, check) pairs evaluated, for the score without Kubescape
     passed_weight: int = 0
