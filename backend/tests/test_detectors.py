@@ -8,6 +8,7 @@ from kubeiq.collectors.models import (
     ContainerSnapshot,
     EventRecord,
     EvidenceBundle,
+    JobSnapshot,
     LogExcerpt,
     PodSnapshot,
     Probe,
@@ -387,6 +388,17 @@ def test_a_failed_job_quotes_its_error_and_offers_a_rerun() -> None:
     )
     assert root.commands[0].startswith("kubectl get job db-migrate -n shop -o json | jq 'del(")
     assert root.commands[0].endswith("| kubectl replace --force -f -")
+
+    # The same Job started by a CronJob: run it from the CronJob, which is where a fix goes.
+    owned = JobSnapshot(
+        ref="Job/shop/db-migrate", name="db-migrate", namespace="shop", owner="CronJob/migrate"
+    )
+    root = only_incident(bundle(pods=[p], logs=[logs], jobs=[owned])).root
+    assert root.commands[0] == (
+        "kubectl create job db-migrate --from=cronjob/migrate -n shop "
+        "--dry-run=client -o json | kubectl replace --force -f -"
+    )
+    assert "CronJob migrate" in (root.fix or "")
 
 
 def test_catch_all_beats_rollout_symptom_as_root() -> None:
