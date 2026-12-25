@@ -45,6 +45,18 @@ class PodSelector(BaseModel):
             ],
         )
 
+    @classmethod
+    def parse(cls, selector: dict[str, Any] | None) -> "PodSelector":
+        """From the API's JSON. A selector that is left out selects every pod, like an empty one."""
+        selector = selector or {}
+        return cls(
+            labels=selector.get("matchLabels") or {},
+            expressions=[
+                Requirement(key=e["key"], operator=e["operator"], values=e.get("values") or [])
+                for e in selector.get("matchExpressions") or []
+            ],
+        )
+
     @property
     def everything(self) -> bool:
         return not self.labels and not self.expressions

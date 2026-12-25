@@ -1029,14 +1029,41 @@ export class ApiError extends Error {
   }
 }
 
+export type TrafficState = "denied" | "limited" | "open" | "none" | "partial" | "exempt" | "unknown";
+export type TrafficDirection = { state: TrafficState; policies: string[]; note: string | null };
+export type WorkloadCoverage = {
+  kind: string;
+  name: string;
+  namespace: string;
+  ingress: TrafficDirection;
+  egress: TrafficDirection;
+  /** Null: the cluster has no Istio. */
+  mtls: { state: "strict" | "permissive" | "disabled" | "partial" | "outside" | "unknown"; source: string | null; note: string | null } | null;
+};
+export type NetworkSummary = {
+  enforcement: "enforced" | "not_enforced" | "unknown";
+  plugin: string | null;
+  enforcement_note: string | null;
+  policies: number;
+  calico: boolean;
+  istio: boolean;
+  missing: string[];
+};
+export type NetworkCoverage = NetworkSummary & { workloads: WorkloadCoverage[] };
+export type SecurityNetwork = { summary: NetworkSummary | null; workloads: WorkloadCoverage[] };
+export type PolicyRule = { kind: string; name: string; action: string; violations: number; listed: number; audited_at: string | null };
 export type SecuritySeverity = "critical" | "high" | "medium" | "low";
 export type SecurityTarget = { kind: string; name: string; namespace: string | null };
-export type SecurityCheck = { tool: "trivy" | "kubescape"; id: string; name: string; frameworks: string[] };
+/** ``access``: the registry asked for credentials, or refused those it got. */
+export type FailedImage = { image: string; reason: "access" | "other" };
+export type ImageRegistry = { host: string; username: string; password_set: boolean; created_by: string; updated_at: string };
+export type SecurityTool = "trivy" | "kubescape" | "kubelinter" | "gatekeeper" | "kubeiq";
+export type SecurityCheck = { tool: SecurityTool; id: string; name: string; frameworks: string[] };
 export type SecurityFinding = {
   key: string;
   title: string;
   severity: SecuritySeverity;
-  category: "workload" | "access" | "network" | "cluster" | "image";
+  category: "workload" | "access" | "network" | "policy" | "cluster" | "image" | "infrastructure";
   target: SecurityTarget;
   checks: SecurityCheck[];
   description: string;
@@ -1044,7 +1071,20 @@ export type SecurityFinding = {
   fixes: { path: string; value: string }[];
   risk: number;
   reasons: string[];
+  /** A manifest check: where it is written. */
+  file?: string | null;
+  line?: number | null;
 };
+export type ManifestReport = {
+  findings: SecurityFinding[];
+  checked: number;
+  not_checked: { file: string; reason: string }[];
+  notes: string[];
+  tools: SecurityToolRun[];
+};
+export type ManifestProblem = { title: string; severity: SecuritySeverity; detail: string; line: number | null };
+/** ``added``: not in the YAML it replaces. */
+export type ManifestCheck = { added: ManifestProblem[]; present: ManifestProblem[]; compared: boolean };
 export type SecurityVulnerability = {
   image: string;
   id: string;
@@ -1067,7 +1107,8 @@ export type SecurityControl = {
   note: string | null;
 };
 export type SecurityFramework = { name: string; score: number; passed: number; failed: number; skipped: number };
-export type SecurityToolRun = { tool: string; version: string; ok: boolean; seconds: number; error: string | null };
+/** ``notes``: absent in scans made before they existed. */
+export type SecurityToolRun = { tool: SecurityTool; version: string; ok: boolean; seconds: number; error: string | null; notes?: string[] };
 export type SecurityScan = {
   id: string;
   status: "running" | "completed" | "failed";
@@ -1097,6 +1138,7 @@ export type SecurityOverview = {
   vulnerabilities: Record<SecuritySeverity, number>;
   fixable: number;
   images: number;
+  images_failed: FailedImage[];
   frameworks: SecurityFramework[];
   tools: SecurityToolRun[];
   refused: Record<string, number>;
@@ -1250,6 +1292,17 @@ export const api = {
   securityVulnerabilities: (clusterId: string) =>
     request<SecurityVulnerability[]>(`/api/v1/security/vulnerabilities?${query({ cluster_id: clusterId })}`),
   securityControls: (clusterId: string) => request<SecurityControl[]>(`/api/v1/security/controls?${query({ cluster_id: clusterId })}`),
+  checkManifest: (yaml: string) => request<ManifestReport>("/api/v1/security/manifests/check", json("POST", { yaml })),
+  uploadManifest: (file: File) =>
+    request<ManifestReport>(`/api/v1/security/manifests/upload?${query({ name: file.name })}`, {
+      method: "POST",
+      body: file,
+      headers: { "content-type": "application/octet-stream" },
+    }),
+  checkEdit: (body: { cluster_id: string; namespace: string | null; yaml: string; before?: string }) =>
+    request<ManifestCheck>("/api/v1/manager/check", json("POST", body)),
+  securityNetwork: (clusterId: string) => request<SecurityNetwork>(`/api/v1/security/network?${query({ cluster_id: clusterId })}`),
+  securityPolicies: (clusterId: string) => request<PolicyRule[]>(`/api/v1/security/policies?${query({ cluster_id: clusterId })}`),
   securitySummary: (clusterId: string) => request<PostureSummary>("/api/v1/security/summary", json("POST", { cluster_id: clusterId })),
   securityFix: (clusterId: string, key: string) => request<FindingFix>("/api/v1/security/fix", json("POST", { cluster_id: clusterId, key })),
   distribution: (clusterId: string, namespace: string | null) =>
@@ -1263,6 +1316,10 @@ export const api = {
   deleteChannel: (id: string) => request<Notifications>(`/api/v1/settings/notifications/channels/${id}`, json("DELETE")),
   saveAlertRules: (body: AlertRules) => request<Notifications>("/api/v1/settings/notifications/rules", json("PUT", body)),
   testChannel: (id: string) => request<TestResult>("/api/v1/settings/notifications/test", json("POST", { channel_id: id })),
+  registries: () => request<ImageRegistry[]>("/api/v1/settings/registries"),
+  saveRegistry: (body: { host: string; username: string; password?: string }) =>
+    request<ImageRegistry>("/api/v1/settings/registries", json("PUT", body)),
+  removeRegistry: (host: string) => request<void>(`/api/v1/settings/registries/${encodeURIComponent(host)}`, json("DELETE")),
   alertSources: () => request<AlertSource[]>("/api/v1/settings/alert-sources"),
   createAlertSource: (body: AlertSourceInput) => request<AlertSource>("/api/v1/settings/alert-sources", json("POST", body)),
   saveAlertSource: (id: string, body: AlertSourceInput) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}`, json("PUT", body)),
@@ -1430,6 +1487,8 @@ export const api = {
       `/api/v1/map?cluster_id=${encodeURIComponent(clusterId)}` +
         (namespace ? `&namespace=${encodeURIComponent(namespace)}` : ""),
     ),
+  mapNetwork: (clusterId: string, namespace: string | null) =>
+    request<NetworkCoverage>(`/api/v1/map/network?${query({ cluster_id: clusterId, namespace })}`),
 };
 
 /** Server-sent "change" events while objects of a kind change (lists refetch on each batch). */

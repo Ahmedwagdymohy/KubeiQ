@@ -7,17 +7,18 @@ from typing import Annotated, Any, TypeVar
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from kubeiq.auth import repository as audit
 from kubeiq.auth.changes import allow_change
-from kubeiq.auth.deps import CurrentUser, Principal, check
+from kubeiq.auth.deps import CurrentUser, LoginThrottle, Principal, check
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.kube import InvalidPathError, resource_path
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
+from kubeiq.core import manifest_checks
 from kubeiq.db.session import get_session
 from kubeiq.products.manager import actions, edit, impact, resources, shell, watch
 from kubeiq.products.manager import namespace as namespaces
@@ -35,6 +36,7 @@ from kubeiq.products.manager.models import (
 )
 
 router = APIRouter(prefix="/manager", tags=["manager"])
+_checks = LoginThrottle(limit=30, window=300)
 
 # A log line's timestamp as Kubernetes writes it: RFC 3339, up to nanoseconds.
 SINCE = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)$"
@@ -342,6 +344,33 @@ async def apply_yaml(
             namespace=result.namespace,
         )
     return result
+
+
+class CheckIn(BaseModel):
+    cluster_id: str = Field(min_length=1)
+    namespace: str | None = None
+    yaml: str = Field(min_length=1, max_length=edit.MAX_YAML_BYTES)
+    before: str | None = Field(default=None, max_length=edit.MAX_YAML_BYTES)  # what it replaces
+
+
+@router.post("/check", response_model=manifest_checks.ManifestCheck)
+async def check_yaml(body: CheckIn, user: CurrentUser) -> manifest_checks.ManifestCheck:
+    """Security problems in the YAML of an edit, before it is applied. Advice only: it neither
+    changes nor blocks anything."""
+    try:
+        obj = edit.parse(body.yaml)
+    except edit.EditError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    namespace = (obj.get("metadata") or {}).get("namespace") or body.namespace
+    check(user, "edit", body.cluster_id, str(namespace) if namespace else None)
+    if obj.get("kind") == "Secret":
+        raise HTTPException(status_code=422, detail="Secrets are never sent to a scanner")
+    if not _checks.allow(user.username):
+        raise HTTPException(status_code=429, detail="That was many checks in a row. Wait a minute")
+    try:
+        return await manifest_checks.run(body.yaml, body.before)
+    except manifest_checks.CheckError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/files", response_model=shell.Listing)

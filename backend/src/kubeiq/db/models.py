@@ -521,6 +521,22 @@ class WatchIncident(Base):
     diagnosis: Mapped[dict[str, Any] | None]
 
 
+class RegistryCredential(Base):
+    """A private image registry and how security scans sign in to it (ADR 0032)."""
+
+    __tablename__ = "registry_credentials"
+    __table_args__ = (UniqueConstraint("org_id", "host", name="uq_registry_credentials_org_host"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    host: Mapped[str] = mapped_column(String(255))
+    username: Mapped[str] = mapped_column(String(255))
+    password: Mapped[str] = mapped_column(Text)  # encrypted
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
 class AlertSource(Base):
     """A tool that may deliver alerts (ADR 0024): what its alerts may be about and how their
     labels are read. Only a hash of its secret is stored; it opens nothing but the intake."""

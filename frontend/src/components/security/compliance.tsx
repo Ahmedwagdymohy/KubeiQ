@@ -12,8 +12,48 @@ const STATUS: Record<SecurityControl["status"], { label: string; tone: string }>
   skipped: { label: "Not checked", tone: "text-subtle" },
 };
 
-/** NSA-CISA, MITRE ATT&CK and CIS (Kubescape): each control, pass or fail, and why some are skipped. */
+const ACTION: Record<string, string> = { deny: "Refuses new ones", warn: "Warns", dryrun: "Records only" };
+
+/** Gatekeeper's own rules and how many objects break each. Nothing without Gatekeeper. */
+function Policies({ cluster }: { cluster: string }) {
+  const data = useQuery({ queryKey: ["security-policies", cluster], queryFn: () => api.securityPolicies(cluster), retry: false });
+  if (!data.data || data.data.length === 0) return null;
+  const rules = [...data.data].sort((a, b) => b.violations - a.violations || a.name.localeCompare(b.name));
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex flex-col gap-0.5">
+        <h2 className="font-semibold">Gatekeeper Policies</h2>
+        <p className="text-sm text-muted">The rules this cluster&apos;s admins wrote. The objects that break them are under Findings</p>
+      </div>
+      <ul className="flex flex-col overflow-hidden rounded-lg border border-border">
+        {rules.map((r) => (
+          <li key={`${r.kind}/${r.name}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/70 px-4 py-2.5 text-sm first:border-t-0">
+            <span className="flex min-w-0 flex-1 basis-60 flex-col">
+              <span className="truncate font-medium">{r.name}</span>
+              <span className="truncate text-xs text-subtle">{r.kind}</span>
+            </span>
+            <span className="text-xs text-subtle">{ACTION[r.action] ?? r.action}</span>
+            <span className={`w-28 text-right text-xs tabular-nums ${r.violations ? "text-warning" : "text-subtle"}`}>
+              {r.violations} {r.violations === 1 ? "violation" : "violations"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function ComplianceView({ cluster }: { cluster: string }) {
+  return (
+    <div className="flex flex-col gap-8">
+      <Controls cluster={cluster} />
+      <Policies cluster={cluster} />
+    </div>
+  );
+}
+
+/** NSA-CISA, MITRE ATT&CK and CIS (Kubescape): each control, pass or fail, and why some are skipped. */
+function Controls({ cluster }: { cluster: string }) {
   const data = useQuery({ queryKey: ["security-controls", cluster], queryFn: () => api.securityControls(cluster), retry: false });
   const frameworks = useMemo(() => [...new Set((data.data ?? []).map((c) => c.framework))], [data.data]);
   const [picked, setPicked] = useState<string | null>(null);

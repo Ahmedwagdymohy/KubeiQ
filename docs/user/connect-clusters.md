@@ -62,6 +62,12 @@ read. When the test fails, nothing is saved and the command prints why.
 | `--kubeiq URL` | KubeiQ's address, when the script was not downloaded from KubeiQ |
 | `--remove` | Remove everything the script created in the cluster |
 
+### Update the Role
+
+A new version of KubeiQ may read more kinds of objects. The page that needs them names what is
+missing, such as Istio or Gatekeeper, and everything else keeps working. Run the connect command again
+to update the role; the token and the cluster in KubeiQ stay as they are.
+
 ### Remove Access
 
 ```bash

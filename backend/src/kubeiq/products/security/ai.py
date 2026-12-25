@@ -97,6 +97,10 @@ Rules:
   allowPrivilegeEscalation false. For resource limits use the current requests or small
   sensible values and say how to tune them.
 - Secrets appear as [REDACTED]; never ask for them.
+- A finding about network policies or mutual TLS is not fixed on this object: patch null, and
+  steps that name the policy to add, what it must still allow (DNS, the callers that exist) and
+  how to try it on one workload first. A Gatekeeper finding is a rule this cluster's admins wrote:
+  follow its message, never suggest turning the rule off.
 """
 
 
@@ -259,6 +263,8 @@ async def fix(llm: LLMClient, api: ApiClient, finding: Finding) -> FindingFix:
     }
     data = await _ask(llm, FIX_PROMPT, json.dumps(facts, indent=1) + "\n\nObject:\n" + text)
     patch = data.get("patch") if isinstance(data.get("patch"), dict) else None
+    if finding.checks and all(c.tool == "kubeiq" for c in finding.checks):
+        patch = None  # what is missing is another object, a policy
     if patch and obj is not None:
         unknown = _patched_containers(patch) - _containers(obj)
         if unknown:

@@ -55,6 +55,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0027 | EKS and AKS through the machine's identity, like GKE: nothing stored, own SigV4 signer (no boto3), read access by EKS access entry or Azure roles; AKS needs Entra ID |
 | 0029 | Public report links: off by default, a cleaned copy (not a view), hashed token in the URL fragment, always expires, stands on its creator's access; one public route |
 | 0030 | Registry tag lookup: off by default, an evidence step before the rules, anonymous and public HTTPS only, connects to the checked address; a suggestion a person confirms |
+| 0032 | Network coverage read from cluster state (`network/`, "not known" is an answer); uploads checked by Trivy confined by the kernel, no Checkov or Git source; registry logins only to their own host |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -89,6 +90,8 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     watch/          Watch: scheduled scans, incident history (watch_incidents); alerts are built from it
     security/       redaction of secrets/PII before anything reaches an LLM
     notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine
+    network/        what limits each workload's traffic (NetworkPolicy, Calico, Istio); used by Cluster Security and
+                    Cluster Map. core/manifest_checks.py = asking for a security check of YAML without importing Security
     sharing/        public links to a report: the cleaned copy, links, limits (api/v1/shares.py)
     registries/     tags of a public registry and the nearest one; core/public_https.py = every GET to a host
                     that a cluster or another server named
@@ -103,7 +106,8 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions,
                     impact/ (what a change affects), namespace overview
     products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights
-    products/security/ Cluster Security (ADR 0016): scanner installs (tools.py), the read-only scan proxy,
+    products/security/ Cluster Security (ADR 0016, 0032): scanner installs (tools.py), the read-only scan proxy,
+                    manifest check (uploads.py, confine.py, manifests.py), registry logins (registry_access.py),
                     Trivy/Kubescape parsers, merge + risk ranking, AI summary and fixes, /api/v1/security
   tests/
 frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Router, React Query)

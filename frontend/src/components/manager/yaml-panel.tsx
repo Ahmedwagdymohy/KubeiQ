@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useConfirm } from "@/components/dialog";
 import { Diff } from "@/components/diff";
 import { input, primaryButton, secondaryButton } from "@/components/settings/fields";
+import { EditCheck } from "@/components/shared/edit-check";
 import { useToast } from "@/components/toast";
 import { useCanEdit } from "@/hooks/use-can-edit";
 import { api, type ApplyResult, type KindInfo, type KubeObject } from "@/lib/api";
@@ -146,6 +147,7 @@ export function YamlPanel({
             <p className="text-sm font-medium">Review the change</p>
             <p className="text-[13px] text-subtle">What the API server would store (a dry run: nothing changed yet)</p>
             <Diff before={detail.yaml} after={review.yaml} />
+            <EditCheck key={review.yaml} cluster={cluster} namespace={objectRef.namespace} yaml={review.yaml} before={detail.yaml} />
           </>
         ) : (
           <textarea
@@ -243,7 +245,12 @@ export function CreateFromYaml({ cluster, namespace, onDone }: { cluster: string
         aria-label="YAML"
         className="h-80 w-full resize-y rounded-lg bg-terminal p-4 font-mono text-xs leading-5 text-terminal-fg"
       />
-      {checked && <p className="text-sm text-accent">Valid. The API server accepts {checked.name}</p>}
+      {checked && (
+        <>
+          <p className="text-sm text-accent">Valid. The API server accepts {checked.name}</p>
+          <EditCheck key={text} cluster={cluster} namespace={namespace} yaml={text} />
+        </>
+      )}
       {(check.error || create.error) && <p className="text-sm text-danger">{((check.error ?? create.error) as Error).message}</p>}
       <div className="flex gap-2">
         <button type="button" className={secondaryButton} disabled={check.isPending} onClick={() => check.mutate()}>

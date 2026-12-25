@@ -50,6 +50,8 @@ export type MapView = {
   expand: boolean;
   /** Null: not chosen, so the map picks what suits its size. */
   group: GroupBy | null;
+  /** The Network layer is on. */
+  network?: boolean;
 };
 
 /** The Map's address for a view, so what is on screen can be shared. */
@@ -62,6 +64,7 @@ export function mapUrl(view: MapView): string {
   if (view.problems) q.set("problems", "1");
   if (view.expand) q.set("expand", "1");
   if (view.group) q.set("group", view.group);
+  if (view.network) q.set("layer", "network");
   const text = q.toString();
   return text ? `/map?${text}` : "/map";
 }

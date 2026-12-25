@@ -4,10 +4,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from kubeiq.network.models import WorkloadCoverage
+
 Severity = Literal["critical", "high", "medium", "low"]
 SEVERITIES: tuple[Severity, ...] = ("critical", "high", "medium", "low")
 WEIGHT: dict[Severity, int] = {"critical": 10, "high": 6, "medium": 3, "low": 1}
-Category = Literal["workload", "access", "network", "cluster", "image"]
+Category = Literal["workload", "access", "network", "policy", "cluster", "image", "infrastructure"]
+# kubeiq: what KubeiQ works out itself, from the cluster's own objects.
+Source = Literal["trivy", "kubescape", "kubelinter", "gatekeeper", "kubeiq"]
 
 
 def severity_of(value: str | None) -> Severity:
@@ -30,7 +34,7 @@ class Target(BaseModel):
 class Check(BaseModel):
     """One scanner's rule: Kubescape C-0013, Trivy KSV012."""
 
-    tool: Literal["trivy", "kubescape"]
+    tool: Source
     id: str
     name: str
     frameworks: list[str] = Field(default_factory=list)
@@ -58,6 +62,8 @@ class Finding(BaseModel):
     fixes: list[FixPath] = Field(default_factory=list)
     risk: int = 0  # severity weight raised by exposure and privilege, for ordering
     reasons: list[str] = Field(default_factory=list)  # why the risk is higher
+    file: str | None = None  # a manifest scan: where it is written
+    line: int | None = None
 
     @property
     def tools(self) -> list[str]:
@@ -100,11 +106,31 @@ class Framework(BaseModel):
 
 
 class ToolRun(BaseModel):
-    tool: Literal["trivy", "kubescape"]
+    tool: Source
     version: str
     ok: bool
     seconds: float = 0
     error: str | None = None
+    notes: list[str] = Field(default_factory=list)  # it ran, but could not read all of it
+
+
+class PolicyRule(BaseModel):
+    """One Gatekeeper constraint: a rule the cluster's own admins wrote."""
+
+    kind: str
+    name: str
+    action: str  # deny, warn, dryrun or scoped
+    violations: int  # how many Gatekeeper counted
+    listed: int  # how many of them it names; it keeps the first ones only
+    audited_at: str | None = None
+
+
+class FailedImage(BaseModel):
+    """An image that was not scanned."""
+
+    image: str
+    # access: the registry asked for credentials, or refused those it got.
+    reason: Literal["access", "other"] = "other"
 
 
 class ScanResult(BaseModel):
@@ -112,8 +138,10 @@ class ScanResult(BaseModel):
     vulnerabilities: list[Vulnerability] = Field(default_factory=list)
     controls: list[Control] = Field(default_factory=list)
     frameworks: list[Framework] = Field(default_factory=list)
+    coverage: list[WorkloadCoverage] = Field(default_factory=list)
+    rules: list[PolicyRule] = Field(default_factory=list)
     images: int = 0  # images scanned for vulnerabilities
-    images_failed: list[str] = Field(default_factory=list)  # private registries and the like
+    images_failed: list[FailedImage] = Field(default_factory=list)
     compliance: float | None = None  # Kubescape's score over all frameworks scanned
     checked: int = 0  # (object, check) pairs evaluated, for the score without Kubescape
     passed_weight: int = 0

@@ -2,19 +2,25 @@
 within the namespaces a user may see."""
 
 import asyncio
+import time
 from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
+from kubernetes.client import ApiClient
 from loguru import logger
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq import __version__
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.db.models import DEFAULT_ORG, SecurityItem, SecurityScan
 from kubeiq.db.session import get_sessionmaker
-from kubeiq.products.security import exposure, merge, runner, tools
-from kubeiq.products.security.models import SEVERITIES, ScanResult
+from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
+from kubeiq.network.service import coverage as network_coverage
+from kubeiq.products.security import exposure, gatekeeper, merge, network, runner, tools
+from kubeiq.products.security.models import SEVERITIES, ScanResult, ToolRun
+from kubeiq.settings import registries
 
 KEEP_SCANS = 10  # per cluster, for the trend
 _tasks: set[asyncio.Task[None]] = set()
@@ -95,10 +101,22 @@ async def run(registry: ClusterRegistry, scan_id: str, cluster_id: str) -> None:
     try:
         api = registry.api_client(cluster_id)
         name = registry.get_cluster(cluster_id).name
-        results, runs, refused = await runner.scan(api, name, tools.TOOLS, progress)
+        async with get_sessionmaker()() as session:
+            credentials, broken = await registries.credentials(session)
+        results, runs, refused = await runner.scan(api, name, tools.TOOLS, progress, credentials)
+        for run_ in runs:
+            if run_.tool == "trivy" and broken:
+                run_.notes.append(
+                    f"The saved password for {', '.join(broken)} can no longer be read. Enter it "
+                    "again in Settings"
+                )
         if not results:
             errors = "; ".join(f"{r.tool}: {r.error}" for r in runs if r.error)
             raise RuntimeError(errors or "No scanner finished")
+        await progress("Reading network policies and Gatekeeper's results")
+        state, more, own_runs = await asyncio.to_thread(read_cluster, api, name)
+        results += more
+        runs += own_runs
         await progress("Ranking what was found")
         try:
             exposed = await asyncio.to_thread(exposure.exposed_workloads, api)
@@ -108,7 +126,7 @@ async def run(registry: ClusterRegistry, scan_id: str, cluster_id: str) -> None:
         # Kubescape's result first: its compliance score is the scan's score.
         results.sort(key=lambda r: r.compliance is None)
         combined = merge.combine(results, exposed)
-        await save(scan_id, combined, runs, refused)
+        await save(scan_id, combined, runs, refused, state)
     except asyncio.CancelledError:
         await _update(
             scan_id,
@@ -129,7 +147,48 @@ async def run(registry: ClusterRegistry, scan_id: str, cluster_id: str) -> None:
         )
 
 
-def summarize(result: ScanResult, runs: list[Any], refused: dict[str, int]) -> dict[str, Any]:
+def read_cluster(
+    api: ApiClient, name: str
+) -> tuple[NetworkCoverage | None, list[ScanResult], list[ToolRun]]:
+    """What KubeiQ works out itself, beside the scanners. What cannot be read is noted on the run
+    and never fails the scan."""
+    results: list[ScanResult] = []
+    runs: list[ToolRun] = []
+    state: NetworkCoverage | None = None
+    started = time.monotonic()
+    own = ToolRun(tool="kubeiq", version=__version__, ok=True)
+    try:
+        state = network_coverage(api)
+        own.notes = state.missing
+        results.append(ScanResult(findings=network.findings(state, name), coverage=state.workloads))
+    except Exception as exc:
+        logger.warning("Could not read the network coverage: {}", exc)
+        own.ok, own.error = False, "The network policies could not be read"
+    own.seconds = round(time.monotonic() - started, 1)
+    runs.append(own)
+    started = time.monotonic()
+    try:
+        if (found := gatekeeper.collect(api)) is not None:
+            result, notes = found
+            results.append(result)
+            seconds = round(time.monotonic() - started, 1)
+            runs.append(
+                ToolRun(tool="gatekeeper", version="", ok=True, seconds=seconds, notes=notes)
+            )
+    except Exception as exc:
+        logger.warning("Could not read Gatekeeper's results: {}", exc)
+        runs.append(
+            ToolRun(tool="gatekeeper", version="", ok=False, error="Its results could not be read")
+        )
+    return state, results, runs
+
+
+def summarize(
+    result: ScanResult,
+    runs: list[Any],
+    refused: dict[str, int],
+    state: NetworkCoverage | None = None,
+) -> dict[str, Any]:
     findings = Counter(f.severity for f in result.findings)
     vulns = Counter(v.severity for v in result.vulnerabilities)
     return {
@@ -137,15 +196,24 @@ def summarize(result: ScanResult, runs: list[Any], refused: dict[str, int]) -> d
         "vulnerabilities": {s: vulns.get(s, 0) for s in SEVERITIES},
         "fixable": sum(1 for v in result.vulnerabilities if v.fixed),
         "images": result.images,
-        "images_failed": result.images_failed,
+        "images_failed": [i.model_dump() for i in result.images_failed[:500]],
         "frameworks": [f.model_dump() for f in result.frameworks],
         "tools": [r.model_dump() for r in runs],
         "refused": refused,
         "categories": dict(Counter(f.category for f in result.findings)),
+        # The workloads themselves are rows, so each user sees their own.
+        "network": state.model_dump(mode="json", exclude={"workloads"}) if state else None,
+        "rules": [r.model_dump() for r in result.rules],
     }
 
 
-async def save(scan_id: str, result: ScanResult, runs: list[Any], refused: dict[str, int]) -> None:
+async def save(
+    scan_id: str,
+    result: ScanResult,
+    runs: list[Any],
+    refused: dict[str, int],
+    state: NetworkCoverage | None = None,
+) -> None:
     async with get_sessionmaker()() as session:
         scan = await session.get(SecurityScan, scan_id)
         if scan is None:
@@ -189,14 +257,27 @@ async def save(scan_id: str, result: ScanResult, runs: list[Any], refused: dict[
                     data=c.model_dump(mode="json"),
                 )
             )
+        for i, w in enumerate(result.coverage):
+            rows.append(_coverage_row(scan_id, i, w))
         session.add_all(rows)
         scan.status = "completed"
         scan.step = None
         scan.finished_at = datetime.now(UTC)
         scan.score = merge.score(result)
-        scan.summary = summarize(result, runs, refused)
+        scan.summary = summarize(result, runs, refused, state)
         await session.commit()
         await prune(session, scan.cluster_id)
+
+
+def _coverage_row(scan_id: str, position: int, workload: WorkloadCoverage) -> SecurityItem:
+    return SecurityItem(
+        scan_id=scan_id,
+        type="coverage",
+        position=position,
+        namespace=workload.namespace,
+        severity="low",  # not a finding: what is open has one of its own
+        data=workload.model_dump(mode="json"),
+    )
 
 
 async def prune(session: AsyncSession, cluster_id: str) -> None:

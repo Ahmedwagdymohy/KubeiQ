@@ -255,6 +255,16 @@ main information the word is shown.
   first, in the shapes of `Dot` (red diamond broken, amber square needs attention, cyan circle healthy),
   nine at most and then "+12"; the strip's label says it in words ("6 pods: 1 broken, 5 healthy"). The path at the top left leads back up ("All Resources /
   shop / web").
+  **Network** (a toggle, off by default) is a layer: the second line of each card says what limits the
+  workload's traffic, with a lock beside it (closed and cyan: "Limited", "Closed"; open and amber:
+  "Open to all"; no lock and grey: "Node network", "Not known"). A strip under the toolbar has the count
+  and why it may be less than certain; the details panel gets Incoming, Outgoing and Mutual TLS.
+- **Cluster Security**: tabs Overview, Findings, Vulnerabilities, Compliance, Network, Manifests; the row
+  of tabs scrolls on a phone. Network coverage uses the same words and locks as the map
+  (`lib/network.ts`, `shared/coverage.tsx`). Manifests: a dark textarea that also takes a dropped file,
+  Check YAML and Upload a File, then problems per file with the object and the line, and "Not Checked"
+  with the reason for each file that was skipped. Images that were not scanned are a closed amber line above
+  the vulnerabilities, never silence.
 
 - **Cluster Manager**: toolbar (cluster, namespace), kind sidebar grouped by category with a
   filter and an icon per kind (`manager/kind-icons.tsx`, drawn in our stroke style; the active
@@ -274,7 +284,8 @@ main information the word is shown.
 - **Object panel tabs**: Overview, YAML, Events, Logs, and for pods (when changes are allowed)
   Terminal and Files. YAML is highlighted in the terminal palette (`--terminal-key`, `-string`,
   `-number`) with Edit, Copy, Download; Edit is a dark textarea, then "Review changes" shows the dry
-  run as a diff (green added, red removed, unchanged runs folded to ⋯), then Apply. Logs have a
+  run as a diff (green added, red removed, unchanged runs folded to ⋯), then Apply. Check Security under
+  the diff lists the problems the edit adds; those that were there are folded, and Apply stays enabled. Logs have a
   controls row (container, lines, before last restart, Live / Resume · N new) and a tools row
   (search with "1 of 4" and arrows, Wrap, Timestamps, Copy, Download); error lines use
   `--terminal-error`, warnings `--terminal-warn`. The terminal opens on request (sessions are

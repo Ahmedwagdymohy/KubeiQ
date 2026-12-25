@@ -1,7 +1,6 @@
 """Alert intake (ADR 0024): the public endpoint alerts are delivered to, the sources behind it
 (admins), and the alerts themselves (everyone, within their access)."""
 
-import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -11,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import repository as audit
 from kubeiq.auth.deps import AdminUser, CurrentUser, require_admin
+from kubeiq.core.bodies import read_limited
 from kubeiq.db.models import AlertSource
 from kubeiq.db.session import get_session
 from kubeiq.intake import senders, service
@@ -42,20 +42,6 @@ IntakeDep = Annotated[Intake, Depends(get_intake)]
 # --- Delivery ----------------------------------------------------------------------------------
 
 _ACCEPTED = {"status": "accepted"}  # the same whatever comes of it: nothing about the cluster
-
-
-async def _read(request: Request) -> bytes | None:
-    """The body, or None as soon as it is too large. Never holds more than the limit."""
-    length = request.headers.get("content-length", "")
-    if length.isdigit() and int(length) > MAX_BODY:
-        return None
-    body = bytearray()
-    async with asyncio.timeout(BODY_SECONDS):
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > MAX_BODY:
-                return None
-    return bytes(body)
 
 
 @public.post("/alerts/{source_id}", status_code=status.HTTP_202_ACCEPTED)
@@ -90,7 +76,7 @@ async def deliver(
     # The sender decides how fast the body comes; do not hold a connection meanwhile.
     await session.close()
     try:
-        raw = await _read(request)
+        raw = await read_limited(request, MAX_BODY, BODY_SECONDS)
     except TimeoutError as exc:
         raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, "The body took too long") from exc
     if raw is None:

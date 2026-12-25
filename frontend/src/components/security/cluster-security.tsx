@@ -8,6 +8,8 @@ import { ShieldIcon } from "@/components/icons";
 import { ComplianceView } from "@/components/security/compliance";
 import { FindingPanel } from "@/components/security/finding-panel";
 import { FindingsView } from "@/components/security/findings";
+import { ManifestsView } from "@/components/security/manifests";
+import { NetworkView } from "@/components/security/network";
 import { OverviewView } from "@/components/security/overview";
 import { VulnerabilitiesView } from "@/components/security/vulnerabilities";
 import { useScopedClusters } from "@/components/shell/status-bar";
@@ -15,12 +17,14 @@ import { Spinner } from "@/components/ui";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
 
-type Tab = "overview" | "findings" | "vulnerabilities" | "compliance";
+type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network" | "manifests";
 const TABS: [Tab, string][] = [
   ["overview", "Overview"],
   ["findings", "Findings"],
   ["vulnerabilities", "Vulnerabilities"],
   ["compliance", "Compliance"],
+  ["network", "Network"],
+  ["manifests", "Manifests"],
 ];
 
 /**
@@ -32,7 +36,6 @@ export function ClusterSecurity() {
   const cluster = current?.id ?? null;
   const queryClient = useQueryClient();
   const hash = useHash().slice(1);
-  const tab = TABS.find(([key]) => key === hash)?.[0] ?? "overview"; // in the address, so it can be shared
   const [open, setOpen] = useState<SecurityFinding | null>(null);
   const ai = useQuery({ queryKey: ["ai-status"], queryFn: api.aiStatus, staleTime: 60_000 });
   const status = useQuery({
@@ -43,6 +46,14 @@ export function ClusterSecurity() {
   });
   const latest = status.data?.latest ?? null;
   const done = status.data?.last_completed ?? null;
+  // Checking files needs no scan and no cluster.
+  const tabs = done ? TABS : TABS.filter(([key]) => key === "overview" || key === "manifests");
+  const tab = tabs.find(([key]) => key === hash)?.[0] ?? "overview"; // in the address, so it can be shared
+  const nav = useRef<HTMLElement>(null);
+  // On a narrow screen the row of tabs scrolls: the current one has to be in it.
+  useEffect(() => {
+    nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [tab, done]);
   const running = latest?.status === "running";
   const start = useMutation({
     mutationFn: () => api.startSecurityScan(cluster!),
@@ -54,7 +65,7 @@ export function ClusterSecurity() {
   useEffect(() => {
     if (!done || finished.current === done.id) return;
     if (finished.current !== null) {
-      for (const key of ["security-overview", "security-findings", "security-vulnerabilities", "security-controls"]) {
+      for (const key of ["security-overview", "security-findings", "security-vulnerabilities", "security-controls", "security-network", "security-policies"]) {
         void queryClient.invalidateQueries({ queryKey: [key, cluster] });
       }
     }
@@ -96,7 +107,25 @@ export function ClusterSecurity() {
       {latest?.status === "failed" && <p className="rounded-lg bg-danger-soft px-4 py-3 text-sm text-danger">The last scan failed: {latest.error}</p>}
       {status.error && <p className="text-sm text-danger">{status.error.message}</p>}
 
-      {status.data && !done && !running && (
+      <nav ref={nav} className="flex gap-1 overflow-x-auto border-b border-border" aria-label="Security views">
+        {tabs.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => goToHash(key)}
+            aria-current={tab === key ? "page" : undefined}
+            className={`shrink-0 border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+              tab === key ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "manifests" && <ManifestsView />}
+
+      {tab === "overview" && status.data && !done && !running && (
         <section className="flex max-w-2xl flex-col gap-3 rounded-lg border border-border p-6">
           <ShieldIcon width={28} height={28} className="text-accent" />
           <h2 className="text-lg font-semibold">Find security problems in {current?.name}</h2>
@@ -117,24 +146,10 @@ export function ClusterSecurity() {
 
       {done && cluster && (
         <>
-          <nav className="flex gap-1 border-b border-border" aria-label="Security views">
-            {TABS.map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => goToHash(key)}
-                aria-current={tab === key ? "page" : undefined}
-                className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
-                  tab === key ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </nav>
           {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled)} onOpen={setOpen} onTab={goToHash} />}
           {tab === "findings" && <FindingsView cluster={cluster} onOpen={setOpen} />}
           {tab === "vulnerabilities" && <VulnerabilitiesView cluster={cluster} />}
+          {tab === "network" && <NetworkView cluster={cluster} />}
           {tab === "compliance" && <ComplianceView cluster={cluster} />}
         </>
       )}

@@ -123,7 +123,9 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Personal API tokens and a read-only MCP server (ADR 0018)
 - [ ] Permissions as verbs and custom roles (`ee/`); a live audit stream
 - [x] Cluster Security phase 1: Trivy and Kubescape through a read-only proxy, merged and ranked findings, image CVEs, NSA/MITRE/CIS compliance, AI summary and fixes (09, ADR 0016)
-- [ ] Cluster Security phase 2: manifest and IaC scans (KubeLinter, Checkov), network policy and mTLS coverage, Gatekeeper, private registries (09)
+- [x] Cluster Security phase 2: network coverage, Gatekeeper violations, manifest check, private registries (ADR 0032)
+- [ ] Pin and install KubeLinter automatically (checksums, parser checked against a real report)
+- [ ] Try network coverage on real clusters with Calico, Cilium, Istio and Gatekeeper
 - [ ] Cluster Security phase 3: kube-bench and node CIS checks, Falco runtime alerts, scheduled scans (09)
 
 ## Later — Cluster Doctor features

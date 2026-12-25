@@ -24,6 +24,7 @@ from kubeiq.api.v1 import (
     me,
     memory,
     projects,
+    registries,
     settings,
     shares,
     tokens,
@@ -64,6 +65,7 @@ protected.include_router(investigations.router)
 protected.include_router(fixes.router)
 protected.include_router(shares.router)
 protected.include_router(settings.router)
+protected.include_router(registries.router)
 protected.include_router(users.router)
 protected.include_router(projects.router)
 protected.include_router(watch.router)

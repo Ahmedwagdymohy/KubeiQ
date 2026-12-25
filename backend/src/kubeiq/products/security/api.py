@@ -6,7 +6,7 @@ control plane) and framework scores need access to the whole cluster, like start
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,16 +14,18 @@ from kubeiq.agent.connection import Task
 from kubeiq.agent.llm import AnsweredBy, LLMError
 from kubeiq.agent.routing import get_llm
 from kubeiq.auth import repository
-from kubeiq.auth.deps import CurrentUser, Principal, check
+from kubeiq.auth.deps import CurrentUser, LoginThrottle, Principal, check
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
+from kubeiq.core.bodies import read_limited
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import SecurityScan
 from kubeiq.db.session import get_session
 from kubeiq.investigations.models import UtcDatetime
-from kubeiq.products.security import ai, service, tools
-from kubeiq.products.security.models import Finding, Vulnerability
+from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
+from kubeiq.products.security import ai, manifests, service, tools, uploads
+from kubeiq.products.security.models import FailedImage, Finding, PolicyRule, Vulnerability
 
 router = APIRouter(prefix="/security", tags=["security"])
 
@@ -70,6 +72,7 @@ class OverviewOut(BaseModel):
     vulnerabilities: dict[str, int]
     fixable: int
     images: int
+    images_failed: list[FailedImage]  # with access to the whole cluster only
     frameworks: list[dict[str, Any]]
     tools: list[dict[str, Any]]
     refused: dict[str, int]
@@ -85,6 +88,10 @@ class ScanIn(BaseModel):
 class FixIn(BaseModel):
     cluster_id: str = Field(min_length=1)
     key: str = Field(min_length=1, max_length=2000)
+
+
+class ManifestIn(BaseModel):
+    yaml: str = Field(min_length=1, max_length=uploads.MAX_FILE)
 
 
 def _scope(user: Principal, cluster_id: str) -> set[str] | None:
@@ -182,6 +189,7 @@ async def get_overview(session: Session, user: CurrentUser, cluster_id: ClusterI
         vulnerabilities=vulnerabilities,
         fixable=int(summary.get("fixable") or 0) if cluster_wide else 0,
         images=int(summary.get("images") or 0),
+        images_failed=summary.get("images_failed") or [] if cluster_wide else [],
         frameworks=summary.get("frameworks") or [] if cluster_wide else [],
         tools=summary.get("tools") or [],
         refused=summary.get("refused") or {},
@@ -230,6 +238,38 @@ async def get_controls(
     check(user, "read", cluster_id, None)
     scan = await _completed(session, cluster_id)
     return await service.items(session, scan.id, "control", None)
+
+
+class NetworkOut(BaseModel):
+    """Coverage as of the last scan. ``summary`` is None for scans made before it existed."""
+
+    summary: NetworkCoverage | None
+    workloads: list[WorkloadCoverage]
+
+
+@router.get("/network", response_model=NetworkOut)
+async def get_network(session: Session, user: CurrentUser, cluster_id: ClusterId) -> NetworkOut:
+    namespaces = _scope(user, cluster_id)
+    scan = await _completed(session, cluster_id)
+    raw = (scan.summary or {}).get("network")
+    summary = NetworkCoverage.model_validate(raw) if raw else None
+    if summary is not None and namespaces is not None:
+        summary.policies = 0  # counted over the whole cluster
+    rows = await service.items(session, scan.id, "coverage", namespaces)
+    return NetworkOut(
+        summary=summary, workloads=[WorkloadCoverage.model_validate(r) for r in rows[:MAX_ROWS]]
+    )
+
+
+@router.get("/policies", response_model=list[PolicyRule])
+async def get_policies(
+    session: Session, user: CurrentUser, cluster_id: ClusterId
+) -> list[PolicyRule]:
+    """Gatekeeper's constraints and their counts span the cluster, like framework controls. The
+    violations themselves are findings and follow the reader's namespaces."""
+    check(user, "read", cluster_id, None)
+    scan = await _completed(session, cluster_id)
+    return [PolicyRule.model_validate(r) for r in (scan.summary or {}).get("rules") or []]
 
 
 async def _llm(session: AsyncSession, task: Task) -> AnsweredBy:
@@ -298,3 +338,51 @@ async def fix_finding(
         ) from exc
     except Exception as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, describe_error(exc)) from exc
+
+
+# --- Manifests, before they are in a cluster ----------------------------------------------------
+
+_manifest_calls = LoginThrottle(limit=30, window=300)
+UPLOAD_SECONDS = 60
+
+
+async def _check_manifest(name: str, data: bytes) -> manifests.ManifestReport:
+    try:
+        return await manifests.scan(name, data)
+    except uploads.UploadError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    except manifests.BusyError as exc:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc
+    except (tools.ToolError, OSError) as exc:
+        detail = str(exc) if isinstance(exc, tools.ToolError) else "The check could not run"
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail) from exc
+
+
+def _count_manifest(user: Principal) -> None:
+    if not _manifest_calls.allow(user.username):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "That was many checks in a row. Wait a few minutes"
+        )
+
+
+@router.post("/manifests/check", response_model=manifests.ManifestReport)
+async def check_manifest(body: ManifestIn, user: CurrentUser) -> manifests.ManifestReport:
+    """Check pasted YAML. It touches no cluster, so every signed-in user may; nothing is stored."""
+    _count_manifest(user)
+    return await _check_manifest("pasted.yaml", body.yaml.encode())
+
+
+@router.post("/manifests/upload", response_model=manifests.ManifestReport)
+async def upload_manifest(
+    request: Request, user: CurrentUser, name: Annotated[str, Query(min_length=1, max_length=255)]
+) -> manifests.ManifestReport:
+    """Check an uploaded file or archive. The body is the file itself."""
+    _count_manifest(user)
+    try:
+        data = await read_limited(request, uploads.MAX_UPLOAD, UPLOAD_SECONDS)
+    except TimeoutError as exc:
+        raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, "The upload took too long") from exc
+    if data is None:
+        most = uploads.MAX_UPLOAD // 1024 // 1024
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"The most is {most} MB")
+    return await _check_manifest(name, data)

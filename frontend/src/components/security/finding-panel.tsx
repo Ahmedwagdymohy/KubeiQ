@@ -7,7 +7,7 @@ import { useEffect } from "react";
 import { openAssistant } from "@/components/assistant/assistant-panel";
 import { CloseIcon, SparkleIcon } from "@/components/icons";
 import { KindIcon } from "@/components/manager/kind-icons";
-import { kindResource, objectHref, SeverityPill, targetLabel } from "@/components/security/shared";
+import { kindResource, objectHref, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
 import { AnsweredBy } from "@/components/shared/answered-by";
 import { CodeBlock, RichText, Terminal } from "@/components/ui";
 import { api, type SecurityFinding } from "@/lib/api";
@@ -40,7 +40,7 @@ export function FindingPanel({
   const explain = () =>
     openAssistant(
       `Explain this security finding on ${finding.target.kind} ${targetLabel(finding.target)}: "${finding.title}" (${finding.checks
-        .map((c) => `${c.tool} ${c.id}`)
+        .map((c) => `${toolLabel(c.tool)} ${c.id}`)
         .join(", ")}). Is it a real risk in this cluster, and how do I fix it safely?`,
     );
 
@@ -173,7 +173,7 @@ export function FindingPanel({
           <ul className="flex flex-col gap-1">
             {finding.checks.map((c) => (
               <li key={`${c.tool}:${c.id}`} className="flex items-baseline gap-2">
-                <span className="w-20 shrink-0 capitalize text-subtle">{c.tool}</span>
+                <span className="w-24 shrink-0 text-subtle">{toolLabel(c.tool)}</span>
                 <span className="font-mono text-xs">{c.id}</span>
                 <span className="min-w-0 truncate text-muted">{c.name}</span>
               </li>

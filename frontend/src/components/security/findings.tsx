@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { KindIcon } from "@/components/manager/kind-icons";
-import { kindResource, SEVERITIES, SeverityPill, SYSTEM_REASON, targetLabel } from "@/components/security/shared";
+import { kindResource, SEVERITIES, SeverityPill, SYSTEM_REASON, targetLabel, toolLabel } from "@/components/security/shared";
 import { api, type SecurityFinding, type SecuritySeverity } from "@/lib/api";
 
 const CATEGORIES: [SecurityFinding["category"] | "all", string][] = [
@@ -12,6 +12,7 @@ const CATEGORIES: [SecurityFinding["category"] | "all", string][] = [
   ["workload", "Workloads"],
   ["access", "Access (RBAC)"],
   ["network", "Network"],
+  ["policy", "Policies"],
   ["cluster", "Cluster"],
 ];
 
@@ -143,14 +144,14 @@ export function FindingsView({ cluster, onOpen }: { cluster: string; onOpen: (f:
                     {targetLabel(f.target)}
                   </span>
                 </span>
-                <span className="hidden text-xs capitalize text-subtle md:block">{[...new Set(f.checks.map((c) => c.tool))].sort().join(" + ")}</span>
+                <span className="hidden text-xs text-subtle md:block">{[...new Set(f.checks.map((c) => toolLabel(c.tool)))].sort().join(" + ")}</span>
               </button>
             </li>
           ))}
         </ul>
       </section>
       <p className="text-xs text-subtle">
-        {shown.length} of {all.length} findings. The same problem reported by both scanners, or by several checks, shows once.
+        {shown.length} of {all.length} findings. The same problem reported by several scanners or checks shows once.
       </p>
     </div>
   );

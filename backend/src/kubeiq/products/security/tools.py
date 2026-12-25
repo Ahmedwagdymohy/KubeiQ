@@ -112,6 +112,18 @@ def override(name: ToolName) -> str | None:
     return settings.trivy_path if name == "trivy" else settings.kubescape_path
 
 
+def kube_linter() -> Path | None:
+    """KubeLinter runs only when an admin provides it (ADR 0032): KubeiQ installs nothing it has
+    no pinned checksum for."""
+    custom = get_settings().kube_linter_path
+    if not custom:
+        return None
+    path = Path(custom)
+    if not path.is_file():
+        raise ToolError(f"KubeLinter is set to {custom}, which does not exist")
+    return path
+
+
 def installed_path(name: ToolName) -> Path:
     tool = REGISTRY[name]
     return home() / f"{name}-{tool.version}" / tool.binary

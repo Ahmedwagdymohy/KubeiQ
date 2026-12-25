@@ -15,6 +15,7 @@ import { ClustersSection } from "@/components/settings/clusters-section";
 import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
 import { RegistriesSection } from "@/components/settings/registries-section";
+import { RegistryLookupSection } from "@/components/settings/registry-lookup-section";
 import { SharingSection } from "@/components/settings/sharing-section";
 import { SignInSection } from "@/components/settings/signin-section";
 import { TokensSection } from "@/components/settings/tokens-section";
@@ -35,7 +36,12 @@ const VIEWS: Record<SettingsArea, () => ReactNode> = {
   ai: () => <AISection />,
   clusters: () => <ClustersSection />,
   memory: () => <MemorySection />,
-  registries: () => <RegistriesSection />,
+  registries: () => (
+    <>
+      <RegistriesSection />
+      <RegistryLookupSection />
+    </>
+  ),
   changes: () => <ChangesSection />,
   users: () => <UsersSection />,
   signin: () => (

@@ -19,6 +19,13 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **Cluster Security, network coverage**: which workloads network policies and Istio mutual TLS cover, also as a
+  Network layer on the Cluster Map. It says "not known" where it cannot tell. OPA Gatekeeper's rules and
+  violations are listed too (ADR 0032).
+- **Check manifests before they reach a cluster**: paste or upload Kubernetes YAML, Helm charts or Terraform, or
+  use Check Security on an edit in Cluster Manager. Files are checked without a network and then deleted.
+- **Private image registries**: save logins in Settings › Image Registries (encrypted, sent only to that
+  registry) and scans read those images. Images that were not scanned are listed.
 - **Public links** to incident reports: share a cleaned, read-only copy with people who have no account. Off
   until an admin allows it. Links expire after 1, 7 or 30 days, can be revoked and are recorded in
   Activity (ADR 0029).
@@ -86,6 +93,7 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - Google Cloud, AWS and Azure share one **Cloud Identity** section in Settings and on the welcome page. Cloud
   clusters without access have **Fix**, with the commands.
 - If you run your own copy of `deploy/Caddyfile`, take `?Referrer-Policy` from the new one.
+- The read-only role adds the policy kinds of Calico, Cilium, Istio and Gatekeeper, for network coverage.
 - The read-only role adds `controllerrevisions` and `grpcroutes`. Apply it again on connected clusters
   to see changes of StatefulSets and DaemonSets from the first scan, and GRPCRoutes on the map.
 
