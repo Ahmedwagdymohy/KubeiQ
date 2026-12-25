@@ -91,6 +91,12 @@ def _plain(alert: Alert) -> str:
     return "\n".join(line for line in lines if line)
 
 
+def _slack(text: str) -> str:
+    """Slack acts on ``<...>``: ``<!channel>`` pings everyone, ``<url|name>`` hides an address.
+    Alerts repeat log lines and event messages, which anyone may write."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def send(kind: str, config: dict[str, Any], alert: Alert) -> None:
     """Deliver one alert. ``config`` holds decrypted values."""
     text = _plain(alert)
@@ -98,7 +104,7 @@ def send(kind: str, config: dict[str, Any], alert: Alert) -> None:
         blocks: list[dict[str, Any]] = [
             {
                 "type": "section",
-                "text": {"type": "mrkdwn", "text": f"*{alert.title}*\n{alert.text}"},
+                "text": {"type": "mrkdwn", "text": _slack(f"*{alert.title}*\n{alert.text}")},
             }
         ]
         if alert.link:
@@ -114,11 +120,12 @@ def send(kind: str, config: dict[str, Any], alert: Alert) -> None:
                     ],
                 }
             )
-        _post(config["url"], {"text": text, "blocks": blocks})
+        _post(config["url"], {"text": _slack(text), "blocks": blocks})
     elif kind == "teams":
         _post(config["url"], {"text": text.replace("\n", "\n\n")})
     elif kind == "discord":
-        _post(config["url"], {"content": text[:1900]})
+        # No mentions: a log line with @everyone in it must not ping anyone.
+        _post(config["url"], {"content": text[:1900], "allowed_mentions": {"parse": []}})
     elif kind == "telegram":
         url = f"https://api.telegram.org/bot{config['token']}/sendMessage"
         _post(

@@ -21,6 +21,7 @@ from kubeiq.db.models import DEFAULT_ORG, AlertState
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.notifications import service
 from kubeiq.notifications.models import Alert, Rules
+from kubeiq.security.redaction import redact
 from kubeiq.watch import service as watch
 
 NO_RESOLVE = {"event.reason", "investigation.critical", "plan.limit"}
@@ -160,7 +161,7 @@ def observe(
                     cluster_id=cluster_id,
                     cluster=cluster,
                     title=f"{e.reason} on {obj.kind} {obj.namespace or ''}/{obj.name} in {cluster}",
-                    text=(e.message or "").strip()[:500],
+                    text=redact((e.message or "").strip())[:500],
                     link=link("/timeline"),
                 )
             )

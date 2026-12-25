@@ -33,6 +33,8 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - Times in Users, Activity and other lists were off by your time zone on installs that use SQLite.
 - The command that runs a failed Job again no longer loses Jobs with `manualSelector`, and runs a
   CronJob's Job from the CronJob as it is now.
+- Text from a cluster can no longer mention a channel or disguise a link in Slack and Discord alerts,
+  and secrets in event messages are masked before an alert is sent.
 
 ## 0.4.0 — 2026-12-21
 
