@@ -146,6 +146,8 @@ def test_no_write_route_is_open_to_tokens(client: TestClient) -> None:
         "/api/v1/auth/login",
         "/api/v1/auth/login/code",
         "/api/v1/auth/logout",
+        "/api/v1/auth/sso/saml/acs",  # an identity provider's answer (ee/), checked on its own
+        "/api/v1/auth/sso/ldap/login",
         "/api/v1/connect",
     )
     checked = 0

@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable, Iterator
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -19,12 +19,18 @@ from tests.conftest import (  # noqa: F401
     client,
 )
 
-from kubeiq.auth import plan
+from kubeiq.auth import deps, plan, providers
 from kubeiq.core.extensions import Extensions
 from kubeiq.main import create_app
+from kubeiq_ee import sso
 from kubeiq_ee.licensing.api import build_router
 from kubeiq_ee.licensing.manager import LicenseManager
 from kubeiq_ee.licensing.token import License, encode
+from kubeiq_ee.sso import oidc, public_api
+
+if TYPE_CHECKING:
+    from fake_oidc import FakeOidc
+    from office import Office
 
 KEY_ID = "test-1"
 TODAY = date(2027, 6, 15)
@@ -62,6 +68,13 @@ class Clock:
         return self.today
 
 
+@pytest.fixture(autouse=True)
+def _no_attempts_yet() -> None:
+    for counter in (deps.throttle, deps.password_checks, public_api.stray):
+        counter._failures.clear()
+    oidc._cache.clear()
+
+
 @pytest.fixture
 def vendor() -> Vendor:
     return Vendor()
@@ -88,9 +101,9 @@ def start(
         while running:
             running.pop().__exit__(None, None, None)
         manager = LicenseManager(vendor.trusted, today=clock)
-        app = create_app(
-            extensions=Extensions(plan_source=manager, routers=[build_router(manager)])
-        )
+        extensions = Extensions(plan_source=manager, routers=[build_router(manager)])
+        sso.register(extensions)
+        app = create_app(extensions=extensions)
         running.append(TestClient(app, headers=AUTH).__enter__())
         return running[0]
 
@@ -98,3 +111,29 @@ def start(
     for one in running:
         one.__exit__(None, None, None)
     plan.use(None)
+    providers.use(None)
+
+
+@pytest.fixture
+def office(start: Start, vendor: Vendor, clock: Clock) -> "Office":
+    from office import Office
+
+    return Office(start, vendor, clock)
+
+
+@pytest.fixture
+def idp() -> Iterator["FakeOidc"]:
+    from fake_oidc import FakeOidc
+
+    fake = FakeOidc()
+    yield fake
+    fake.close()
+
+
+@pytest.fixture
+def on(office: "Office", idp: "FakeOidc") -> "Office":
+    """OpenID Connect is set up. The SAML and LDAP tests have their own of these."""
+    from office import oidc_settings
+
+    office.turn_on("oidc", **oidc_settings(idp))
+    return office

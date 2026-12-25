@@ -1,0 +1,23 @@
+"""Someone an identity provider vouched for."""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from kubeiq.auth.oauth import SignInError
+from kubeiq_ee.sso.config import Kind
+
+MAX_SUBJECT = 256
+
+
+@dataclass(frozen=True)
+class Person:
+    kind: Kind
+    issuer: str  # who vouches, with the kind in front: "oidc:https://login.example.com"
+    subject: str  # the provider's own id for them, which never passes to someone else
+    names: tuple[str, ...]  # what to call them, best first. Only ever a label
+    groups: frozenset[str]
+    until: datetime | None = None  # when the provider ends their session
+
+    def __post_init__(self) -> None:
+        if not self.subject or len(self.subject) > MAX_SUBJECT or len(self.issuer) > 512:
+            raise SignInError("failed", "The provider sent no usable id for this person")
