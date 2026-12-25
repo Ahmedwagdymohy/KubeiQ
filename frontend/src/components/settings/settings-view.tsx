@@ -15,6 +15,7 @@ import { ClustersSection } from "@/components/settings/clusters-section";
 import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
 import { SignInSection } from "@/components/settings/signin-section";
+import { SsoSection } from "@/components/settings/sso-section";
 import { TokensSection } from "@/components/settings/tokens-section";
 import { TwoFactorPolicySection } from "@/components/settings/two-factor-section";
 import { UsersSection } from "@/components/settings/users-section";
@@ -38,6 +39,7 @@ const VIEWS: Record<SettingsArea, () => ReactNode> = {
   signin: () => (
     <>
       <SignInSection />
+      <SsoSection />
       <TwoFactorPolicySection />
     </>
   ),

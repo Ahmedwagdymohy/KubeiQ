@@ -16,6 +16,9 @@ import { exactTime } from "@/lib/time";
 const ACTIONS: Record<string, string> = {
   "auth.login": "Signed in",
   "auth.password": "Changed their password",
+  "auth.sso.access": "Access changed with their company groups",
+  "auth.sso.ended": "Lost access: in no listed company group",
+  "auth.sso.connect": "Connected their company account",
   "auth.two_factor.asked": "Gave the right password, asked for a code",
   "auth.two_factor.on": "Turned on two-factor sign-in",
   "auth.two_factor.off": "Turned off two-factor sign-in",
@@ -55,6 +58,7 @@ const ACTIONS: Record<string, string> = {
   "settings.clusters.remove-all": "Removed all clusters",
   "settings.reset": "Reset the workspace",
   "settings.google": "Changed Google sign-in",
+  "settings.sso": "Changed company sign-in",
   "settings.license.add": "Added a license key",
   "settings.license.remove": "Removed the license key",
   "settings.two_factor": "Changed the two-factor rule",
