@@ -60,6 +60,30 @@ def sh(command: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return result
 
 
+def apply(path: Path) -> None:
+    """A quota that is a moment old may not count yet. Then every pod is let in and nothing is
+    broken, so wait for it before its workload comes."""
+    for doc in yaml.safe_load_all(path.read_text()):
+        if doc["kind"] == "ResourceQuota":
+            name, namespace = doc["metadata"]["name"], doc["metadata"]["namespace"]
+            sh(f"kubectl apply -f - <<'EOF'\n{yaml.safe_dump(doc)}EOF")
+            sh(
+                f"kubectl wait resourcequota/{name} -n {namespace} --timeout=60s "
+                "--for=jsonpath='{.status.used}'"
+            )
+    sh(f"kubectl apply -f {path}")
+
+
+def state(workload: str) -> str:
+    """What the cluster says about it, for a failure nobody can look at any more."""
+    name = workload.rsplit("/", 1)[-1]
+    listed = sh(
+        f"kubectl get deployments,replicasets,pods,resourcequotas,events -n {NAMESPACE} -o wide",
+        check=False,
+    ).stdout
+    return "\n".join(x for x in listed.splitlines() if name in x or "resourcequota/" in x)[:4000]
+
+
 def scan() -> DiagnosisReport:
     configuration = Configuration()
     k8s_config.load_kube_config(config_file=KUBECONFIG, client_configuration=configuration)
@@ -90,7 +114,7 @@ def cluster() -> None:
     sh(f"kubectl delete namespace {NAMESPACE} --ignore-not-found --wait=true")
     sh(f"kubectl apply -f {EXAMPLES}/00-namespace.yaml")
     for scenario in SCENARIOS:
-        sh(f"kubectl apply -f {EXAMPLES / scenario['file']}")
+        apply(EXAMPLES / scenario["file"])
 
 
 @pytest.fixture(scope="module")
@@ -131,7 +155,9 @@ def test_root_cause_and_command_without_a_model(
     diagnosis = found.get(scenario["workload"])
     entry = results["scenarios"].setdefault(scenario["file"], {"workload": scenario["workload"]})
     entry["found"] = False
-    assert diagnosis is not None, f"No diagnosis for {scenario['workload']}: {sorted(found)}"
+    assert diagnosis is not None, (
+        f"No diagnosis for {scenario['workload']}: {sorted(found)}\n{state(scenario['workload'])}"
+    )
     entry.update(root_cause=diagnosis.root_cause, source=diagnosis.source)
     assert diagnosis.source == "rules"
     assert diagnosis.title.endswith(f": {scenario['type']}"), diagnosis.title
