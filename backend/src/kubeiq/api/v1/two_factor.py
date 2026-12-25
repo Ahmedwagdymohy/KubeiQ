@@ -6,7 +6,7 @@ import segno
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import repository, two_factor
+from kubeiq.auth import providers, repository, two_factor
 from kubeiq.auth.deps import COOKIE, Principal, SignedInUser, before_two_factor, password_checks
 from kubeiq.auth.models import (
     BackupCodes,
@@ -16,7 +16,6 @@ from kubeiq.auth.models import (
     TwoFactorOut,
     TwoFactorSetup,
 )
-from kubeiq.auth.passwords import verify_password
 from kubeiq.db.models import User
 from kubeiq.db.session import get_session
 
@@ -25,13 +24,13 @@ router = APIRouter(prefix="/me/two-factor", tags=["me"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 
-def confirm_password(user: User, password: str) -> None:
+async def confirm_password(session: AsyncSession, user: User, password: str) -> None:
     """A session alone is not enough for these: it may be someone else's hands on the keyboard."""
     if password_checks.blocked(user.id):
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Try again in a few minutes."
         )
-    if not verify_password(password, user.password_hash):
+    if not await providers.check_password(session, user, password):
         password_checks.failed(user.id)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is wrong")
     password_checks.reset(user.id)
@@ -67,14 +66,14 @@ async def use_code(session: AsyncSession, user: User, code: str, action: str) ->
 
 async def _owner(session: AsyncSession, principal: Principal) -> User:
     user = await session.get(User, principal.user_id)
-    if user is None or user.password_hash is None:
-        google = user is not None and user.auth_provider == "google"
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "You sign in with Google. Turn on 2-Step Verification in your Google account"
-            if google
-            else "This account signs in with the master key",
-        )
+    if user is None or not user.types_password:
+        provider = user.auth_provider if user else "password"
+        message = "This account signs in with the master key"
+        if provider == "google":
+            message = "You sign in with Google. Turn on 2-Step Verification in your Google account"
+        elif provider != "password":
+            message = "You sign in with your company account, which has its own second step"
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, message)
     return user
 
 
@@ -82,7 +81,7 @@ async def _owner(session: AsyncSession, principal: Principal) -> User:
 @before_two_factor
 async def get_two_factor(principal: SignedInUser, session: SessionDep) -> TwoFactorOut:
     user = await session.get(User, principal.user_id)
-    if user is None or user.password_hash is None:
+    if user is None or not user.types_password:
         return TwoFactorOut(available=False, enabled=False)
     enabled_at = await two_factor.enabled_at(session, user.id)
     return TwoFactorOut(
@@ -101,7 +100,7 @@ async def start_setup(
 ) -> TwoFactorSetup:
     """A new secret as text and as a QR code. Nothing changes until ``/confirm``."""
     user = await _owner(session, principal)
-    confirm_password(user, body.password)
+    await confirm_password(session, user, body.password)
     secret = await two_factor.begin(session, user.id)
     if secret is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Two-factor sign-in is already on")
@@ -151,7 +150,7 @@ async def renew_backup_codes(
     body: PasswordAndCodeIn, principal: SignedInUser, session: SessionDep, response: Response
 ) -> BackupCodes:
     user = await _enabled_owner(session, principal)
-    confirm_password(user, body.password)
+    await confirm_password(session, user, body.password)
     await use_code(session, user, body.code, "auth.two_factor.backup_codes")
     codes = await two_factor.new_backup_codes(session, user.id)
     response.headers["Cache-Control"] = "no-store"
@@ -166,7 +165,7 @@ async def turn_off(body: PasswordAndCodeIn, principal: SignedInUser, session: Se
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Your admin requires two-factor sign-in, so it stays on"
         )
-    confirm_password(user, body.password)
+    await confirm_password(session, user, body.password)
     await use_code(session, user, body.code, "auth.two_factor.off")
     await two_factor.remove(session, user.id)
     await repository.record(session, user.username, "auth.two_factor.off")

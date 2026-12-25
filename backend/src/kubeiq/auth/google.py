@@ -5,13 +5,8 @@ the code for an ID token, verifies its signature, audience, issuer, expiry and n
 then trusts the email in it.
 """
 
-import base64
-import hashlib
-import json
-import secrets
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlencode
 
 import requests
 from google.auth.exceptions import GoogleAuthError
@@ -19,21 +14,18 @@ from google.auth.transport.requests import Request
 from google.oauth2 import id_token
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.auth import oauth
+from kubeiq.auth.oauth import SignInError
 from kubeiq.settings import repository
-from kubeiq.settings.crypto import decrypt, encrypt
+from kubeiq.settings.crypto import decrypt
 
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 - an endpoint, not a secret
 STATE_COOKIE = "kubeiq_oauth"
-STATE_MAX_AGE = 600
 
 
-class GoogleSignInError(Exception):
-    """Why a sign-in was refused, as a short code the login page explains."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
+class GoogleSignInError(SignInError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -60,34 +52,16 @@ async def load_config(session: AsyncSession) -> GoogleConfig | None:
 
 def start(config: GoogleConfig, redirect_uri: str, next_path: str) -> tuple[str, str]:
     """The Google URL to send the browser to, and the sealed state to keep in a cookie."""
-    state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-    query = {
-        "client_id": config.client_id,
-        "redirect_uri": redirect_uri,
-        "response_type": "code",
-        "scope": "openid email profile",
-        "state": state,
-        "nonce": nonce,
-        "code_challenge": challenge.rstrip(b"=").decode(),
-        "code_challenge_method": "S256",
-        "prompt": "select_account",
-    }
-    sealed = encrypt(
-        json.dumps({"state": state, "nonce": nonce, "verifier": verifier, "next": next_path})
+    flow = oauth.begin(next_path)
+    url = oauth.authorize_url(
+        AUTHORIZE_URL,
+        config.client_id,
+        redirect_uri,
+        "openid email profile",
+        flow,
+        prompt="select_account",
     )
-    return f"{AUTHORIZE_URL}?{urlencode(query)}", sealed
-
-
-def unseal(cookie: str | None, state: str | None) -> dict[str, str]:
-    """The flow saved by ``start``, if the state Google sent back matches it."""
-    try:
-        saved: dict[str, str] = json.loads(decrypt(cookie or ""))
-    except Exception as exc:
-        raise GoogleSignInError("expired") from exc
-    if not state or not secrets.compare_digest(saved.get("state", ""), state):
-        raise GoogleSignInError("expired")
-    return saved
+    return url, oauth.seal(flow)
 
 
 def verified_email(config: GoogleConfig, code: str, redirect_uri: str, flow: dict[str, str]) -> str:

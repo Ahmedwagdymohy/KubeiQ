@@ -17,6 +17,7 @@ from fastapi import APIRouter
 from loguru import logger
 
 from kubeiq.auth.plan import PlanSource
+from kubeiq.auth.providers import SignInSource
 
 PACKAGE = "kubeiq_ee"
 EE_SOURCE = Path(__file__).resolve().parents[4] / "ee" / "src"
@@ -30,6 +31,11 @@ class Extensions:
     plan_source: PlanSource | None = None
     # Mounted under /api/v1 for signed-in users. Routes check access themselves, like in core.
     routers: list[APIRouter] = field(default_factory=list)
+    # Mounted under /api/v1 for everyone, signed in or not. Only for what a browser needs before
+    # there is a session, such as the answer of an identity provider.
+    public_routers: list[APIRouter] = field(default_factory=list)
+    # More ways to sign in (auth/providers.py).
+    sign_in: SignInSource | None = None
 
 
 def load_extensions() -> Extensions:

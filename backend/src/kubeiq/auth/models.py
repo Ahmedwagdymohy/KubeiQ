@@ -10,6 +10,10 @@ from kubeiq.auth.plan import LicenseInfo
 USERNAME = r"^[a-z0-9]([a-z0-9._@+-]*[a-z0-9])?$"  # an email address works too
 
 
+# "oidc", "saml" and "ldap" accounts belong to the company's identity provider (ADR 0031).
+AuthProvider = Literal["password", "google", "oidc", "saml", "ldap"]
+
+
 class LoginIn(BaseModel):
     username: str = Field(min_length=1, max_length=254)
     password: str = Field(min_length=1, max_length=256)
@@ -34,7 +38,7 @@ class PasswordAndCodeIn(PasswordIn, CodeIn):
 
 
 class TwoFactorOut(BaseModel):
-    available: bool  # false for accounts without a password (Google, the master key)
+    available: bool  # false for accounts that type no password (Google, SSO, the master key)
     enabled: bool
     enabled_at: datetime | None = None
     backup_codes_left: int = 0
@@ -76,7 +80,7 @@ class Me(BaseModel):
     access: list[ScopeAccess] = Field(default_factory=list)  # empty for admins (they see all)
     changes_enabled: bool = False  # whether cluster changes are turned on for this install
     setup_needed: bool = False  # an admin, and no project yet: show the welcome setup
-    auth_provider: Literal["password", "google"] = "password"
+    auth_provider: AuthProvider = "password"
     two_factor_setup: bool = False  # must set up two-factor before anything else works
 
 
@@ -131,8 +135,9 @@ class UserOut(BaseModel):
     id: str
     username: str
     role: Literal["admin", "user"]
+    group_admin: bool = False  # admin through a group at the identity provider
     builtin: bool  # the master-key admin
-    auth_provider: Literal["password", "google"] = "password"
+    auth_provider: AuthProvider = "password"
     created_at: datetime
     projects: list[ProjectAccess] = Field(default_factory=list)
     # Invited until the first sign-in; the last successful sign-in from the activity log.
@@ -194,6 +199,8 @@ class ProjectOut(BaseModel):
     description: str | None
     scopes: list[Scope]
     members: list[MemberOut]
+    # Through their groups at the identity provider; changed there, not here (ADR 0031).
+    group_members: list[MemberOut] = Field(default_factory=list)
     created_at: datetime
 
 

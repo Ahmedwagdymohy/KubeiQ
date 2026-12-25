@@ -12,6 +12,8 @@ from kubeiq.db.models import (
     DEFAULT_ORG,
     AuditEvent,
     AuthSession,
+    ExternalIdentity,
+    GroupMembership,
     Project,
     ProjectMember,
     SignInChallenge,
@@ -48,15 +50,25 @@ async def count_users(session: AsyncSession) -> int:
     return int((await session.execute(query)).scalar_one())
 
 
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def access_ended(user: User) -> bool:
+    """Whether the user's identity provider has to vouch for them again (ADR 0031)."""
+    return user.access_until is not None and _aware(user.access_until) <= datetime.now(UTC)
+
+
 async def create_session(
     session: AsyncSession, user: User, days: int, setup_only: bool = False
 ) -> str:
     token = secrets.token_urlsafe(32)
+    ends = datetime.now(UTC) + timedelta(days=days)
     session.add(
         AuthSession(
             token_hash=token_hash(token),
             user_id=user.id,
-            expires_at=datetime.now(UTC) + timedelta(days=days),
+            expires_at=min(ends, _aware(user.access_until)) if user.access_until else ends,
             setup_only=setup_only,
         )
     )
@@ -69,13 +81,12 @@ async def session_for_token(session: AsyncSession, token: str) -> tuple[AuthSess
     row = await session.get(AuthSession, token_hash(token))
     if row is None:
         return None
-    expires = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=UTC)
-    if expires < datetime.now(UTC):
+    if _aware(row.expires_at) < datetime.now(UTC):
         await session.delete(row)
         await session.commit()
         return None
     user = await session.get(User, row.user_id)
-    return (row, user) if user else None
+    return (row, user) if user and not access_ended(user) else None
 
 
 async def user_for_token(session: AsyncSession, token: str) -> User | None:
@@ -101,13 +112,26 @@ async def delete_user_sessions(session: AsyncSession, user_id: str) -> None:
     await session.commit()
 
 
-async def memberships(session: AsyncSession, user_id: str) -> list[tuple[ProjectMember, Project]]:
-    query = (
-        select(ProjectMember, Project)
-        .join(Project, Project.id == ProjectMember.project_id)
-        .where(ProjectMember.user_id == user_id)
+Membership = ProjectMember | GroupMembership
+
+
+async def memberships(session: AsyncSession, user_id: str) -> list[tuple[Membership, Project]]:
+    """The user's projects, one entry each: set by hand or given by their groups, whichever role
+    is higher."""
+    by_hand = select(ProjectMember, Project).join(Project, Project.id == ProjectMember.project_id)
+    by_group = select(GroupMembership, Project).join(
+        Project, Project.id == GroupMembership.project_id
     )
-    return [(m, p) for m, p in (await session.execute(query)).all()]
+    found: list[tuple[Membership, Project]] = []
+    for row in (await session.execute(by_hand.where(ProjectMember.user_id == user_id))).all():
+        found.append((row[0], row[1]))
+    for given in (await session.execute(by_group.where(GroupMembership.user_id == user_id))).all():
+        found.append((given[0], given[1]))
+    best: dict[str, tuple[Membership, Project]] = {}
+    for member, project in found:
+        if project.id not in best or member.role == "editor":
+            best[project.id] = (member, project)
+    return list(best.values())
 
 
 async def list_projects(session: AsyncSession) -> list[Project]:
@@ -125,6 +149,32 @@ async def project_members(
         .order_by(User.username)
     )
     return [(m, u) for m, u in (await session.execute(query)).all()]
+
+
+async def group_members(
+    session: AsyncSession, project_id: str
+) -> list[tuple[GroupMembership, User]]:
+    """Who has the project through their groups at the identity provider."""
+    query = (
+        select(GroupMembership, User)
+        .join(User, User.id == GroupMembership.user_id)
+        .where(GroupMembership.project_id == project_id)
+        .order_by(User.username)
+    )
+    return [(m, u) for m, u in (await session.execute(query)).all()]
+
+
+async def make_local(session: AsyncSession, user: User) -> None:
+    """Turn an identity provider's account into one of KubeiQ's own. It keeps the access it has
+    now, from then on as if an admin had set it by hand."""
+    held = {project.id: member.role for member, project in await memberships(session, user.id)}
+    for model in (ProjectMember, GroupMembership, ExternalIdentity):
+        await session.execute(delete(model).where(model.user_id == user.id))
+    session.add_all(ProjectMember(project_id=p, user_id=user.id, role=r) for p, r in held.items())
+    user.role = user.effective_role
+    user.group_role = user.access_until = None
+    user.auth_provider = "password"
+    await session.commit()
 
 
 async def set_members(
