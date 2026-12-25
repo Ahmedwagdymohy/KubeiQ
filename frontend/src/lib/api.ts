@@ -10,7 +10,7 @@ export type Health = {
 export type Cluster = {
   id: string;
   name: string;
-  method: "kubeconfig" | "upload" | "gke" | "token" | "agent";
+  method: "kubeconfig" | "upload" | "gke" | "eks" | "aks" | "token" | "agent";
   server: string | null;
   namespace: string | null;
   is_default: boolean;
@@ -580,6 +580,43 @@ export type GkeProjectCheck = {
     can_read: boolean | null;
     error: string | null;
   }[];
+};
+
+/** What a check found in a project, region or subscription, with the commands that fix it. */
+export type CloudCheck = {
+  error: string | null;
+  commands: string[];
+  clusters: (GkeProjectCheck["clusters"][number] & { commands: string[] })[];
+};
+type CloudScope = {
+  clusters: number;
+  error: string | null;
+  skipped: { name: string; location: string; reason: string }[];
+};
+
+export type EksScope = { region: string; role_arn: string | null };
+export type EksSettings = {
+  identity: {
+    role_arn: string | null;
+    account: string | null;
+    region: string | null;
+    error: string | null;
+    commands: string[];
+  };
+  scopes: (EksScope & CloudScope)[];
+};
+
+export type AksScope = { subscription_id: string; client_id: string | null };
+export type AksSettings = {
+  identity: {
+    principal_id: string | null;
+    client_id: string | null;
+    name: string | null;
+    subscription_id: string | null;
+    error: string | null;
+    commands: string[];
+  };
+  scopes: (AksScope & CloudScope)[];
 };
 
 /** A one-time code for connect.sh (ADR 0014). `code` is only returned when it is created. */
@@ -1269,6 +1306,12 @@ export const api = {
     request<GkeSettings>("/api/v1/settings/gke", { method: "PUT", body: JSON.stringify({ projects }) }),
   checkGke: (project: GkeProject) =>
     request<GkeProjectCheck>("/api/v1/settings/gke/check", json("POST", project)),
+  eks: () => request<EksSettings>("/api/v1/settings/eks"),
+  putEks: (scopes: EksScope[]) => request<EksSettings>("/api/v1/settings/eks", json("PUT", { scopes })),
+  checkEks: (scope: EksScope) => request<CloudCheck>("/api/v1/settings/eks/check", json("POST", scope)),
+  aks: () => request<AksSettings>("/api/v1/settings/aks"),
+  putAks: (scopes: AksScope[]) => request<AksSettings>("/api/v1/settings/aks", json("PUT", { scopes })),
+  checkAks: (scope: AksScope) => request<CloudCheck>("/api/v1/settings/aks/check", json("POST", scope)),
   /** `replaces`: Fix a cluster KubeiQ cannot use; the new one takes its place in its projects. */
   createConnectCode: (projectId: string | null, replaces?: string) =>
     request<ConnectCode>(

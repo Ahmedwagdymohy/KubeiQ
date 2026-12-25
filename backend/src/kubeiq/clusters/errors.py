@@ -20,8 +20,18 @@ from urllib3.exceptions import HTTPError as Urllib3Error
 UNREACHABLE = "Cluster unreachable. Check the API server address, VPN or network access"
 
 
+class CloudError(Exception):
+    """A problem with a cloud's identity or API that a user can fix. ``commands`` fix it."""
+
+    def __init__(self, message: str, commands: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.commands = commands or []
+
+
 def describe_error(exc: Exception, server: str | None = None) -> str:
     """With ``server`` (the API server URL), network errors name the address and likely cause."""
+    if isinstance(exc, CloudError):  # getting a token failed; the message says what to do
+        return str(exc)
     if isinstance(exc, ApiException):
         if exc.status == 401:
             return "Authentication failed. Check the credentials for this cluster"

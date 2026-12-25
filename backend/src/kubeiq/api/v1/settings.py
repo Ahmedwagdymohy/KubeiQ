@@ -4,6 +4,7 @@ import asyncio
 import os
 import platform
 from datetime import UTC, datetime
+from functools import partial
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -15,14 +16,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq import __version__
 from kubeiq.agent import usage
+from kubeiq.api.v1.connect import base_url
 from kubeiq.auth import google, membership, plan, two_factor
 from kubeiq.auth import repository as audit
 from kubeiq.auth import repository as auth_repository
 from kubeiq.auth.deps import AdminUser, require_admin
 from kubeiq.auth.models import TwoFactorPolicy
 from kubeiq.clusters import meta
+from kubeiq.clusters.aks import AksScope, AksScopeStatus, AksSource
 from kubeiq.clusters.base import ClusterStatus
-from kubeiq.clusters.errors import describe_error
+from kubeiq.clusters.cloud import CloudCheck, CloudCluster, CloudClusterCheck, CloudSource
+from kubeiq.clusters.eks import EksScope, EksScopeStatus, EksSource
+from kubeiq.clusters.errors import CloudError, describe_error
 from kubeiq.clusters.gke import (
     GkeClusterCheck,
     GkeError,
@@ -32,6 +37,8 @@ from kubeiq.clusters.gke import (
 )
 from kubeiq.clusters.registry import (
     PROBE_TIMEOUT_SECONDS,
+    get_aks_source,
+    get_eks_source,
     get_gke_source,
     get_local_source,
     get_registry,
@@ -59,10 +66,14 @@ from kubeiq.settings.models import (
     AboutOut,
     AISettingsIn,
     AISettingsOut,
+    AksSettingsIn,
+    AksSettingsOut,
     ChangesSettings,
     ConnectionIn,
     ConnectionTestIn,
     DangerIn,
+    EksSettingsIn,
+    EksSettingsOut,
     GkeSettingsIn,
     GkeSettingsOut,
     GoogleSettingsIn,
@@ -82,6 +93,8 @@ router = APIRouter(prefix="/settings", tags=["settings"], dependencies=[Depends(
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 GkeDep = Annotated[GkeSource, Depends(get_gke_source)]
+EksDep = Annotated[EksSource, Depends(get_eks_source)]
+AksDep = Annotated[AksSource, Depends(get_aks_source)]
 
 
 @router.get("/providers", response_model=list[Provider])
@@ -466,6 +479,121 @@ async def check_gke(body: GkeProject, gke: GkeDep) -> GkeProjectCheck:
     return GkeProjectCheck(project_id=body.project_id, clusters=list(clusters))
 
 
+async def _save_cloud[S: BaseModel, C: CloudCluster](
+    session: AsyncSession, source: CloudSource[S, C], key: str, scopes: list[S], username: str
+) -> None:
+    """Save which parts of a cloud to read clusters from, and list their clusters now."""
+    unique = list({source.key(s): s for s in scopes}.values())
+    await repository.put_value(session, key, {"scopes": [s.model_dump() for s in unique]})
+    known = {c.id for c in source.list_clusters()}
+    source.set_scopes(unique)
+    # Of a scope taken out. One that is missing because the cloud did not answer is still there.
+    dropped = known - {c.id for c in source.list_clusters()}
+    await asyncio.to_thread(source.discover)
+    now = {c.id for c in source.list_clusters()}
+    await memory.forget_clusters(session, dropped - now)
+    await membership.add_to_project(session, None, sorted(now - known))
+    await audit.record(
+        session,
+        username,
+        f"settings.{source.method.value}",
+        detail=", ".join(source.key(s) for s in unique) or None,
+    )
+
+
+async def _check_cloud[S: BaseModel, C: CloudCluster](
+    source: CloudSource[S, C], scope: S, connect_url: str
+) -> CloudCheck:
+    """Before it is saved: can KubeiQ list the clusters, reach them and read them? What is
+    missing comes with its commands."""
+    try:
+        found = await asyncio.to_thread(source.find, scope)
+    except CloudError as exc:
+        return CloudCheck(error=str(exc), commands=exc.commands)
+
+    async def grant(cluster: C) -> list[str]:
+        try:
+            return await asyncio.to_thread(source.grant, cluster, connect_url)
+        except CloudError:
+            return []  # the reason is already on the cluster
+
+    async def check(cluster: C) -> CloudClusterCheck:
+        status_ = await test_client(
+            source.client(cluster), explain=partial(source.explain_for, cluster)
+        )
+        return CloudClusterCheck(
+            name=cluster.name,
+            location=cluster.location,
+            **status_.model_dump(),
+            commands=await grant(cluster) if status_.can_read is False else [],
+        )
+
+    checked = await asyncio.gather(*(check(c) for c in found.clusters))
+    blocked = [
+        CloudClusterCheck(
+            name=b.cluster.name,
+            location=b.cluster.location,
+            can_read=False,
+            error=b.reason,
+            commands=await grant(b.cluster) if b.grant else [],
+        )
+        for b in found.blocked
+    ]
+    return CloudCheck(clusters=sorted([*checked, *blocked], key=lambda c: (c.location, c.name)))
+
+
+async def _eks_view(eks: EksSource) -> EksSettingsOut:
+    return EksSettingsOut(
+        identity=await asyncio.to_thread(eks.identity),
+        scopes=[EksScopeStatus(**s.model_dump(), **eks.status(s).model_dump()) for s in eks.scopes],
+    )
+
+
+@router.get("/eks", response_model=EksSettingsOut)
+async def get_eks(eks: EksDep) -> EksSettingsOut:
+    return await _eks_view(eks)
+
+
+@router.put("/eks", response_model=EksSettingsOut)
+async def put_eks(
+    body: EksSettingsIn, session: SessionDep, eks: EksDep, admin: AdminUser
+) -> EksSettingsOut:
+    """The AWS regions to read EKS clusters from, with the machine's role or one it assumes."""
+    await _save_cloud(session, eks, repository.EKS_KEY, body.scopes, admin.username)
+    return await _eks_view(eks)
+
+
+@router.post("/eks/check", response_model=CloudCheck)
+async def check_eks(body: EksScope, request: Request, eks: EksDep) -> CloudCheck:
+    return await _check_cloud(eks, body, f"{base_url(request)}/api/v1/connect.sh")
+
+
+async def _aks_view(aks: AksSource) -> AksSettingsOut:
+    return AksSettingsOut(
+        identity=await asyncio.to_thread(aks.identity),
+        scopes=[AksScopeStatus(**s.model_dump(), **aks.status(s).model_dump()) for s in aks.scopes],
+    )
+
+
+@router.get("/aks", response_model=AksSettingsOut)
+async def get_aks(aks: AksDep) -> AksSettingsOut:
+    return await _aks_view(aks)
+
+
+@router.put("/aks", response_model=AksSettingsOut)
+async def put_aks(
+    body: AksSettingsIn, session: SessionDep, aks: AksDep, admin: AdminUser
+) -> AksSettingsOut:
+    """The Azure subscriptions to read AKS clusters from, with the machine's managed identity."""
+    await _save_cloud(session, aks, repository.AKS_KEY, body.scopes, admin.username)
+    return await _aks_view(aks)
+
+
+@router.post("/aks/check", response_model=CloudCheck)
+async def check_aks(body: AksScope, request: Request, aks: AksDep) -> CloudCheck:
+    return await _check_cloud(aks, body, f"{base_url(request)}/api/v1/connect.sh")
+
+
 def _google_view(saved: dict[str, Any], request: Request) -> GoogleSettingsOut:
     secret = saved["client_secret"]
     return GoogleSettingsOut(
@@ -654,7 +782,7 @@ async def clear_activity(body: DangerIn, session: SessionDep, admin: AdminUser) 
 
 
 async def _remove_clusters(session: AsyncSession) -> int:
-    """Remove every cluster added in Settings (files, tokens, GKE projects) and take all
+    """Remove every cluster added in Settings (files, tokens, clouds) and take all
     clusters out of the projects. The server's own kubeconfig cannot be removed here."""
     removed = 0
     for row in await repository.list_kubeconfigs(session):
@@ -667,6 +795,10 @@ async def _remove_clusters(session: AsyncSession) -> int:
     await service.save_token_clusters(session, [])
     await repository.put_value(session, repository.GKE_KEY, {"projects": []})
     get_gke_source().set_projects([])
+    for key in (repository.EKS_KEY, repository.AKS_KEY):
+        await repository.put_value(session, key, {"scopes": []})
+    get_eks_source().set_scopes([])
+    get_aks_source().set_scopes([])
     for project in await auth_repository.list_projects(session):
         project.scopes = []
     await session.execute(delete(ClusterSetting).where(ClusterSetting.org_id == DEFAULT_ORG))

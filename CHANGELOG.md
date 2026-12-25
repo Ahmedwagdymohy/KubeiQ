@@ -19,6 +19,10 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **EKS and AKS** clusters connect through the identity of the machine KubeiQ runs on, like GKE. KubeiQ finds
+  the clusters of a region or subscription, stores no key, and shows the exact read-only commands for what
+  is missing. AKS clusters need Microsoft Entra ID (ADR 0027).
+- `connect.sh --user` and `--group` bind the read-only role to a user or group.
 - **Several AI connections**: add, test, edit and remove them in Settings, and choose which one does
   investigations and which one simple work. An optional fallback asks the default model when the chosen
   one does not answer, and the result says which model answered. The saved model and environment
@@ -70,6 +74,8 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - `POST /api/v1/auth/login` answers 202 when a user has two-factor sign-in on; send the code to
   `POST /api/v1/auth/login/code`.
 - Resetting a user's password also revokes their API tokens.
+- Google Cloud, AWS and Azure share one **Cloud Identity** section in Settings and on the welcome page. Cloud
+  clusters without access have **Fix**, with the commands.
 - The read-only role adds `controllerrevisions` and `grpcroutes`. Apply it again on connected clusters
   to see changes of StatefulSets and DaemonSets from the first scan, and GRPCRoutes on the map.
 
@@ -78,6 +84,7 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - AI work running at the same moment could pass the daily token budget together.
 - AI endpoints on cloud metadata addresses are refused, redirects are not followed, and refused forms are
   no longer repeated in error answers.
+- The cluster list could fail when two requests saw a new cluster at the same moment.
 - The server log no longer contains the questions sent to the AI model, its answers and parts of its key.
 - The first scan that used the AI model could freeze KubeiQ for everyone for several seconds.
 - Pages no longer flash and redraw on a slow connection, when their code arrives after the app's

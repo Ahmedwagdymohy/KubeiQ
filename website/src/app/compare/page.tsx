@@ -58,7 +58,7 @@ const GROUPS: { title: string; intro: string; rows: Row[] }[] = [
       { name: "HTTPS with your own domain", state: "yes", note: "Set a domain and the proxy gets the certificate by itself" },
       { name: "One command to connect any cluster", state: "yes", note: "A read-only service account with no access to Secrets" },
       { name: "GKE through the machine's Google identity", state: "yes", note: "When KubeiQ runs on a Google Cloud VM. No key is stored" },
-      { name: "EKS and AKS through a cloud identity", state: "no", note: "Use the connect command, which works on any cluster" },
+      { name: "EKS and AKS through a cloud identity", state: "yes", note: "When KubeiQ runs in AWS or Azure. AKS needs Microsoft Entra ID. No key is stored" },
       { name: "A Helm chart to run KubeiQ in a cluster", state: "no", note: "Docker Compose only today" },
       { name: "A hosted service", state: "planned", note: "Managed hosting is planned for the Enterprise plan" },
     ],

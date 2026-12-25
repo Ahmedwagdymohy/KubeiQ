@@ -5,15 +5,18 @@ import { useState } from "react";
 
 import { useConfirm } from "@/components/dialog";
 import { PlusIcon } from "@/components/icons";
+import { cloudCards, useClouds } from "@/components/settings/cloud-connect";
 import { AddClusterDialog, EditClusterDialog, METHOD_LABEL } from "@/components/settings/cluster-dialog";
 import { LabelList } from "@/components/settings/cluster-labels";
 import { SourceCard } from "@/components/settings/cluster-parts";
 import { ConnectPanel } from "@/components/settings/connect-panel";
 import { dangerAction, primaryButton, QueryState, secondaryButton, Section, textAction } from "@/components/settings/fields";
-import { GkeProjectCard } from "@/components/settings/gke-connect";
 import { useToast } from "@/components/toast";
 import { Dot, TimeAgo } from "@/components/ui";
 import { api, type Cluster, type StoredKubeconfig } from "@/lib/api";
+
+/** Connected with the cloud identity of this server: Fix shows the access commands. */
+const CLOUD_METHODS = new Set<Cluster["method"]>(["gke", "eks", "aks"]);
 
 type State = { label: string; tone: "healthy" | "warning" | "critical" | "info"; reason: string | null };
 
@@ -38,7 +41,7 @@ export function ClustersSection() {
   const toast = useToast();
   const about = useQuery({ queryKey: ["settings", "about"], queryFn: api.about });
   const files = useQuery({ queryKey: ["settings", "kubeconfigs"], queryFn: api.kubeconfigs });
-  const gke = useQuery({ queryKey: ["settings", "gke"], queryFn: api.gke });
+  const clouds = useClouds();
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   // The list without probing (fast); each row tests its cluster on its own.
   const clusters = useQuery({ queryKey: ["clusters", "connected"], queryFn: api.connectedClusters });
@@ -65,7 +68,6 @@ export function ClustersSection() {
   };
   const removeFile = useMutation({ mutationFn: api.deleteKubeconfig, onSuccess: removed });
   const removeToken = useMutation({ mutationFn: api.deleteTokenCluster, onSuccess: removed });
-  const gkeAvailable = Boolean(gke.data?.identity.email && !gke.data.identity.error);
 
   const fileOf = (c: Cluster): StoredKubeconfig | undefined =>
     files.data?.find((f) => c.id.startsWith(`upload:${f.name}/`));
@@ -177,21 +179,11 @@ export function ClustersSection() {
           localError={about.data?.local_kubeconfig.error ?? null}
           localPath={about.data?.local_kubeconfig.path ?? null}
           onRemoveFile={removeSource}
-          gkeProjects={
-            gke.data?.projects.map((project) => (
-              <GkeProjectCard
-                key={project.project_id}
-                project={project}
-                settings={gke.data}
-                clusters={visible.filter((c) => c.id.startsWith(`gke:${project.project_id}/`))}
-                failed={false}
-              />
-            )) ?? []
-          }
+          clouds={cloudCards(clouds, everything)}
         />
       </div>
 
-      {adding && <AddClusterDialog gkeAvailable={gkeAvailable} onClose={() => setAdding(false)} />}
+      {adding && <AddClusterDialog onClose={() => setAdding(false)} />}
       {editing && <EditClusterDialog cluster={editing.cluster} initialTab={editing.tab} onClose={() => setEditing(null)} />}
     </Section>
   );
@@ -237,7 +229,7 @@ function ClusterRow({
           <button type="button" className={action} onClick={() => probe.refetch()} disabled={probe.isFetching}>
             Test
           </button>
-          {broken && cluster.login && (
+          {broken && (cluster.login || (CLOUD_METHODS.has(cluster.method) && state.label === "No access")) && (
             <button type="button" onClick={() => onEdit("connection")} className="text-sm font-medium text-accent hover:underline">
               Fix
             </button>
@@ -279,16 +271,16 @@ function Sources({
   localPath,
   localError,
   onRemoveFile,
-  gkeProjects,
+  clouds,
 }: {
   files: StoredKubeconfig[];
   localPath: string | null;
   localError: string | null;
   onRemoveFile: (f: StoredKubeconfig) => void;
-  gkeProjects: React.ReactNode[];
+  clouds: React.ReactNode[];
 }) {
   const [open, setOpen] = useState(false);
-  const count = files.length + gkeProjects.length + (localPath ? 1 : 0);
+  const count = files.length + clouds.length + (localPath ? 1 : 0);
   if (!count) return null;
   return (
     <div className="flex flex-col gap-3">
@@ -320,7 +312,7 @@ function Sources({
               ))}
             </SourceCard>
           ))}
-          {gkeProjects}
+          {clouds}
         </div>
       )}
     </div>

@@ -5,11 +5,11 @@ import { useState, type ReactNode } from "react";
 
 import { Modal } from "@/components/dialog";
 import { Tabs } from "@/components/modal";
+import { CLOUD_METHOD, CloudAccess, CloudPanel, useClouds } from "@/components/settings/cloud-connect";
 import { LabelEditor } from "@/components/settings/cluster-labels";
 import { connectUrl } from "@/components/settings/cluster-parts";
 import { ConnectPanel, FixPanel, PasteKubeconfig } from "@/components/settings/connect-panel";
 import { control, Field, input, primaryButton, QueryState, secondaryButton, Switch } from "@/components/settings/fields";
-import { GkePanel } from "@/components/settings/gke-connect";
 import { useToast } from "@/components/toast";
 import { Terminal } from "@/components/ui";
 import {
@@ -29,6 +29,8 @@ export const METHOD_LABEL: Record<Cluster["method"], string> = {
   kubeconfig: "Server kubeconfig",
   upload: "Kubeconfig",
   gke: "Google Cloud",
+  eks: "AWS",
+  aks: "Azure",
   token: "Token",
   agent: "Agent",
 };
@@ -214,6 +216,14 @@ export function ProjectSwitch({ cluster }: { cluster: Cluster }) {
   );
 }
 
+/** Where a cloud cluster lives, from its ID: `<method>:<place>/<place>/<name>`. */
+function cloudFacts(cluster: Cluster): [string, ReactNode][] {
+  const names = { gke: ["Project", "Location"], eks: ["Account", "Region"], aks: ["Subscription", "Resource group"] };
+  if (cluster.method !== "gke" && cluster.method !== "eks" && cluster.method !== "aks") return [];
+  const places = cluster.id.slice(cluster.method.length + 1).split("/");
+  return names[cluster.method].map((label, i) => [label, places[i]]);
+}
+
 function ConnectionTab({ cluster, onFixed }: { cluster: Cluster; onFixed: () => void }) {
   const [fixing, setFixing] = useState(false);
   const test = useMutation({ mutationFn: () => api.cluster(cluster.id) });
@@ -222,7 +232,7 @@ function ConnectionTab({ cluster, onFixed }: { cluster: Cluster; onFixed: () => 
   const rows: [string, ReactNode][] = [
     ["Method", METHOD_LABEL[cluster.method]],
     ...(file ? ([["File", file]] as [string, ReactNode][]) : []),
-    ...(cluster.method === "gke" ? ([["Project", cluster.id.slice(4).split("/")[0]]] as [string, ReactNode][]) : []),
+    ...cloudFacts(cluster),
     ["Context", <span key="c" className="font-mono text-[13px]">{context}</span>],
     ["API server", <span key="s" className="break-all font-mono text-[13px]">{cluster.server ?? "Unknown"}</span>],
   ];
@@ -262,12 +272,7 @@ function ConnectionTab({ cluster, onFixed }: { cluster: Cluster; onFixed: () => 
           )}
         </div>
       )}
-      {cluster.method === "gke" && (
-        <p className="border-t border-border pt-5 text-[13px] text-subtle">
-          KubeiQ reaches this cluster with the Google Cloud identity of its server; nothing is stored.
-          Change projects under Google Cloud below the cluster list
-        </p>
-      )}
+      {cloudFacts(cluster).length > 0 && <CloudAccess cluster={cluster} />}
     </>
   );
 }
@@ -508,19 +513,20 @@ export function TokenForm({ existing, onDone }: { existing?: Cluster; onDone: ()
   );
 }
 
-type Method = "command" | "kubeconfig" | "token" | "gcp" | "agent";
+type Method = "command" | "kubeconfig" | "token" | "cloud" | "agent";
 
 const METHODS: { id: Method; title: string; text: string; badge?: string; disabled?: boolean }[] = [
   { id: "command", title: "Command", text: "One command where kubectl works. KubeiQ creates read-only access and tests it", badge: "Recommended" },
   { id: "kubeconfig", title: "Kubeconfig", text: "Paste or upload a kubeconfig file, or create one with connect.sh" },
   { id: "token", title: "Token", text: "An API server address and a ServiceAccount token, with its CA" },
-  { id: "gcp", title: "Google Cloud", text: "GKE clusters found with this server's Google identity. No key stored" },
+  { id: "cloud", ...CLOUD_METHOD },
   { id: "agent", title: "Agent", text: "For private clusters: an agent connects out to KubeiQ", badge: "Planned", disabled: true },
 ];
 
 /** Add a cluster: choose how, then the matching flow. Every method tests before saving. */
-export function AddClusterDialog({ gkeAvailable, onClose }: { gkeAvailable: boolean; onClose: () => void }) {
+export function AddClusterDialog({ onClose }: { onClose: () => void }) {
   const refresh = useRefresh();
+  const { available } = useClouds();
   const [method, setMethod] = useState<Method>("command");
   const done = () => {
     refresh();
@@ -544,9 +550,9 @@ export function AddClusterDialog({ gkeAvailable, onClose }: { gkeAvailable: bool
             >
               <span className="flex items-center gap-2 text-sm font-medium">
                 {m.title}
-                {(m.badge || (m.id === "gcp" && gkeAvailable)) && (
+                {(m.badge || (m.id === "cloud" && available)) && (
                   <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted">
-                    {m.id === "gcp" ? "Available here" : m.badge}
+                    {m.id === "cloud" ? "Available here" : m.badge}
                   </span>
                 )}
               </span>
@@ -557,7 +563,7 @@ export function AddClusterDialog({ gkeAvailable, onClose }: { gkeAvailable: bool
         {method === "command" && <ConnectPanel onConnected={done} onClose={onClose} />}
         {method === "kubeconfig" && <PasteKubeconfig onAdded={done} onBack={() => setMethod("command")} />}
         {method === "token" && <TokenForm onDone={done} />}
-        {method === "gcp" && <GkePanel />}
+        {method === "cloud" && <CloudPanel />}
       </div>
     </Modal>
   );

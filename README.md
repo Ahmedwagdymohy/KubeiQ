@@ -160,11 +160,11 @@ KubeiQ reads the clusters in your kubeconfig (`~/.kube`). For anything else, ope
   ```
 
   Add `--changes` to allow the changes Cluster Manager offers; run it with `--remove` to revoke.
-- **GKE, with KubeiQ on a Google Cloud VM.** Add your project IDs under Google Cloud. KubeiQ uses
-  the VM's service account, so no key is stored and every request carries a short-lived token.
-  Grant that service account `roles/container.clusterViewer` on the project, and read-only access
-  in each cluster with `connect.sh --google-identity <service-account-email>`. **Check Access**
-  shows each cluster's state and the exact commands for anything missing.
+- **GKE, EKS and AKS, with KubeiQ running in the same cloud.** Under **Cloud Identity**, enter a
+  Google Cloud project, an AWS region or an Azure subscription. KubeiQ finds the clusters with the
+  identity of its machine, so no key is stored and every request carries a short-lived token.
+  **Check Access** shows each cluster's state and the exact read-only commands for anything missing.
+  AKS clusters need Microsoft Entra ID.
 
 Every method, the read-only role and what is refused in an uploaded kubeconfig are described in
 [Connect Clusters](docs/user/connect-clusters.md).

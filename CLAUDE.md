@@ -52,6 +52,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0024 | Alert Intake: other tools' alerts start one bounded, focused investigation; a secret per source (not an API token), untrusted text, rules only by default, posting is opt-in |
 | 0025 | Team Memory: signature from the rules, "fixed by" only with evidence, filtered by the reader's access in one place (memory/service.py), notes are untrusted text, rule candidates for admins |
 | 0026 | Several AI connections; one place picks the model by kind of task (`settings/ai.py`), optional fallback that is always named; daily budget in tokens or money, reserved before each call; private AI endpoints allowed, metadata and redirects refused |
+| 0027 | EKS and AKS through the machine's identity, like GKE: nothing stored, own SigV4 signer (no boto3), read access by EKS access entry or Azure roles; AKS needs Entra ID |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -63,7 +64,8 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     api/            HTTP routes (versioned under /api/v1)
     core/           config, logging, shared utilities; extensions.py = the extension point ee/ registers into;
                     addresses.py = resolve and classify addresses the server calls
-    clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE (cloud identity), token;
+    clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE, EKS and AKS (cloud identity;
+                    shared base cloud.py, commands in cloud_commands.py), token;
                     meta.py = per-cluster settings (display name, labels, default namespace, thresholds);
                     kube.py = raw Kubernetes requests with path validation, shared by products
     connect/        one-command connect: one-time codes, served copy of deploy/connect.sh + rbac (make sync-connect)

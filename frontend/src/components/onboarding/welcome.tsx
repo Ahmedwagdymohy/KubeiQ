@@ -174,7 +174,6 @@ function AddClusters({ project }: { project: Project }) {
   const queryClient = useQueryClient();
   const all = useQuery({ queryKey: ["clusters", "all"], queryFn: api.allClusters });
   const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
-  const gke = useQuery({ queryKey: ["settings", "gke"], queryFn: api.gke });
   const inProject = new Set(project.scopes.map((s) => s.cluster_id));
   const max = plan.data ? plan.data.clusters.max : 3;
   const used = plan.data?.clusters.used ?? inProject.size;
@@ -270,7 +269,6 @@ function AddClusters({ project }: { project: Project }) {
       <section className="rounded-2xl border border-border bg-surface p-5 sm:p-6">
         <AddCluster
           title="Connect a New Cluster"
-          gkeAvailable={Boolean(gke.data?.identity.email && !gke.data.identity.error)}
           onAdded={addKubeconfig}
         />
       </section>
@@ -320,4 +318,6 @@ const SOURCE: Record<string, string> = {
   kubeconfig: "Server kubeconfig",
   upload: "Added kubeconfig",
   gke: "Google Cloud",
+  eks: "AWS",
+  aks: "Azure",
 };

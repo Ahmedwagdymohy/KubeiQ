@@ -31,8 +31,8 @@ from kubeiq.mcp.server import create_manager
 from kubeiq.notifications import engine as alerts
 from kubeiq.products.security import service as security
 from kubeiq.settings.service import (
-    refresh_gke_forever,
-    sync_gke,
+    refresh_clouds_forever,
+    sync_clouds,
     sync_token_clusters,
     sync_uploaded_clusters,
 )
@@ -65,14 +65,14 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             await security.fail_interrupted(session)
             await fixes.fail_interrupted(session)
             await sync_uploaded_clusters(session)
-            await sync_gke(session)
+            await sync_clouds(session)
             await sync_token_clusters(session)
         if interrupted:
             logger.warning("Marked {} interrupted investigation(s) as failed", interrupted)
         for investigation in resumed:
             logger.info("Starting interrupted investigation {} again", investigation.id)
             get_runner().start(investigation)
-        tasks = [asyncio.create_task(refresh_gke_forever())]
+        tasks = [asyncio.create_task(refresh_clouds_forever())]
         if settings.usage_sample_seconds > 0:
             tasks.append(
                 asyncio.create_task(sample_forever(get_registry(), settings.usage_sample_seconds))

@@ -4,9 +4,13 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.api.v1 import settings as settings_api
+from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterStatus
+from kubeiq.db import session as db_session
+from kubeiq.db.models import ClusterSetting
 from tests.test_settings import KUBECONFIG
 
 CLUSTER = "upload:staging/staging"
@@ -214,3 +218,21 @@ def test_files_work_on_a_production_cluster_once_its_name_is_given(
     assert client.get("/api/v1/manager/files", params=named).status_code == 200
     download = client.get("/api/v1/manager/files/download", params={**named, "path": "/etc/hosts"})
     assert download.status_code == 200 and download.content == b"hello"
+
+
+async def test_two_requests_can_see_a_new_cluster_at_the_same_moment(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app reads several lists at once; the second to save the new row must not fail."""
+    ids = ["eks:111122223333/us-east-1/shop"]
+    read = meta.all_rows
+    async with db_session.get_sessionmaker()() as first, db_session.get_sessionmaker()() as second:
+        before = [await read(second)]  # read before the other request saved its row
+        await second.commit()
+        await meta.seen(first, ids)
+
+        async def all_rows(session: AsyncSession) -> dict[str, ClusterSetting]:
+            return before.pop() if before else await read(session)
+
+        monkeypatch.setattr(meta, "all_rows", all_rows)
+        assert set(ids) <= set(await meta.seen(second, ids))

@@ -40,8 +40,8 @@ Update this file in the same commit that completes a task.
 - [x] Read-only cluster connection for any provider: `deploy/connect.sh` creates a ServiceAccount and prints its kubeconfig (ADR 0011)
 - [x] One command connects a cluster: one-time code, tested before saving, local Docker networks linked, GKE Check Access (ADR 0014)
 - [x] GKE through the machine's Google identity: projects in Settings, clusters discovered, short-lived tokens, nothing stored
-- [ ] EKS through the instance role (EKS access entry with the view policy)
-- [ ] AKS through the managed identity (Azure RBAC reader)
+- [x] EKS through the instance role (EKS access entry with the view policy), ADR 0027; not yet tried on a real account
+- [x] AKS through the managed identity (Azure RBAC reader), ADR 0027; not yet tried on a real account
 - [x] Async investigations: `POST /api/v1/investigations`, SSE progress stream with replay, history API
 - [x] `GET /api/v1/clusters/{id}/namespaces`
 - [x] Cluster Doctor UI: cluster picker, live progress, incident list, history, shareable links
