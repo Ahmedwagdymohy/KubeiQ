@@ -16,7 +16,8 @@ How to read the tables:
 - After a fix command, KubeiQ adds the commands that check the workload recovered, such as
   `kubectl rollout status`.
 
-Every root cause has a **Show Evidence** fold with the log line, event or field it comes from.
+Every root cause has a **Show Evidence** fold with the log line, event or field it comes from, and
+[**What Changed**](watch-and-alerts.md#what-changed) when a change came just before it.
 
 Source: `backend/src/kubeiq/detectors/`. Each release must diagnose and fix the 18 workloads in
 [`examples/broken-workloads`](../../examples/broken-workloads/README.md) with no model; that test

@@ -166,6 +166,12 @@ main information the word is shown.
 - **Incident list**: one row per issue — severity dot, workload name, "Kind in namespace",
   short root cause, confidence number, chevron. Click to expand: How to fix → commands →
   Check that it worked → Why it happens → Prevent it next time → Impact → Affected resources.
+- **What Changed** (`components/shared/what-changed.tsx`): the Evidence fold's box, above Why It
+  Happens. The summary line carries "Broke 4 minutes after ..." and the fold opens by itself only
+  when that can be said; otherwise it says how many changes came before. Per change: kind label,
+  sentence, link, when and by whom, the fields as "before → after" in mono, then Undo This Change
+  as a terminal block. Nothing found renders nothing. Resolved incidents keep it folded, without
+  the commands.
 - **Ask KubeiQ** (Cluster Doctor results): a round cyan button with a flat sparkle at the bottom
   right opens a 460px chat card above it (full screen on a phone). The card has a header, an issue
   picker (severity dot, name; follows the issue opened last) and one thread per issue: question,
