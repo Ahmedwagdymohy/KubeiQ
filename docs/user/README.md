@@ -8,7 +8,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | Page | What it covers |
 |------|----------------|
 | [Install](install.md) | Requirements, the one-line installer, Docker Compose by hand, first sign-in, HTTPS, pinning a version, uninstall |
-| [Connect Clusters](connect-clusters.md) | The connect command, kubeconfig files, GKE, minikube and kind, the read-only role, projects and plan limits |
+| [Connect Clusters](connect-clusters.md) | The connect command, kubeconfig files, GKE, EKS and AKS through the cloud identity, minikube and kind, the read-only role, projects and plan limits |
 | [AI Model](ai-model.md) | Running without a model, choosing a provider, what is sent and what is masked, limits and the daily token budget |
 
 ## Run It

@@ -39,8 +39,8 @@ To repair either one, open **Settings › Clusters**, edit the cluster, choose *
 then **Test Connection** to see the current state and **Replace Credentials** to get a connect
 command for this cluster. The new connection takes the old one's place in its projects.
 
-For GKE clusters added through Google Cloud, use **Check Access**: it prints the exact commands
-for what is missing.
+For clusters added through **Cloud Identity** (GKE, EKS, AKS), choose **Fix**, then **Check
+Access**: it shows the exact commands for what is missing.
 
 ### The Server Kubeconfig Shows an Error
 

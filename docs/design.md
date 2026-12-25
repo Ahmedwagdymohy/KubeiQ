@@ -154,17 +154,19 @@ main information the word is shown.
   Cluster. One bordered list, a row per cluster: status dot (pulses while testing), mono name, label
   chips, "Not in a project" in amber when no project holds it; the line under it says Connected ·
   version, the method, namespace and when it was added; the reason wraps under broken rows. Row
-  actions are text: Test, Fix (login contexts), Edit, Remove (token and added files) or Hide. Each row
-  tests itself, so a slow cluster never holds the page. Sources (server kubeconfig, files, GKE
-  projects) fold under "Where clusters come from". **Edit** is a dialog with tabs General, Connection,
-  Usage; **Add** is a dialog with method cards (Command recommended, Kubeconfig, Token, Google Cloud,
-  Agent planned). Labels are pills in `--label-*` colours (soft background, coloured text).
-- **Add a cluster** (Welcome, and the Command card): two choices, Kubeconfig and Google Cloud.
+  actions are text: Test, Fix (login contexts, and cloud clusters without access), Edit, Remove (token and added files) or Hide. Each row
+  tests itself, so a slow cluster never holds the page. Sources (server kubeconfig, files,
+  cloud projects, regions and subscriptions, each with Check Access) fold under "Where clusters come from". **Edit** is a dialog with tabs General, Connection,
+  Usage; **Add** is a dialog with method cards (Command recommended, Kubeconfig, Token, Cloud
+  Identity, Agent planned). Labels are pills in `--label-*` colours (soft background, coloured text).
+- **Add a cluster** (Welcome, and the Command card): two choices, Kubeconfig and Cloud Identity.
   Kubeconfig is three steps: where it runs (GKE, EKS, AKS, minikube, kind, Other; clouds show their
   login command and what to replace), one command with the one-time code (Options: name, context,
   project, allow changes), then a live line that waits, shows why it failed, or turns into
-  "<name> is connected" with Done. "Add a kubeconfig file instead" is the quiet fallback. Google
-  Cloud fills in the VM's project, then Check Access lists each cluster with its state and the exact
+  "<name> is connected" with Done. "Add a kubeconfig file instead" is the quiet fallback. Cloud
+  Identity has tabs for Google Cloud, AWS and Azure and opens on the one KubeiQ runs in. Each has the
+  same four steps, filled in from the machine: the project, region or subscription, the identity,
+  Check Access, Add. Check Access lists each cluster with its state and the exact
   commands for what is missing. Connected clusters that KubeiQ reaches but cannot read are amber,
   with their fix underneath; errors wrap, never overflow. Each row ends with "In <project>" (a
   checkbox; with several projects, a link to Projects). Server kubeconfig rows add Hide, and Fix

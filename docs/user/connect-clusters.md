@@ -11,7 +11,7 @@ Open **Settings › Clusters** and choose **Add Cluster**. The dialog offers the
 | **Command** (Recommended) | Any cluster kubectl already reaches: GKE, EKS, AKS, minikube, kind, on-prem |
 | **Kubeconfig** | When the machine with kubectl cannot reach KubeiQ over the network |
 | **Token** | An API server address, a ServiceAccount token and its CA, entered by hand |
-| **Google Cloud** | GKE clusters, when KubeiQ runs on a Google Cloud VM |
+| **Cloud Identity** | GKE, EKS and AKS clusters, when KubeiQ runs in the same cloud. No key is stored |
 | **Agent** | Planned, not available yet |
 
 Only admins can add clusters.
@@ -56,6 +56,9 @@ read. When the test fails, nothing is saved and the command prints why.
 | `--context CONTEXT` | kubectl context to use. Default: the current one |
 | `--server URL` | API server address KubeiQ should use, when it differs from the one in your kubeconfig |
 | `--changes` | Also apply the changes role, see [Cluster Changes](cluster-changes.md) |
+| `--google-identity EMAIL` | GKE: bind the read-only role to this Google service account, without a token |
+| `--user USER` | AKS: bind it to this user, the object ID of KubeiQ's managed identity |
+| `--group GROUP` | EKS: bind it to the group of an access entry |
 | `--kubeiq URL` | KubeiQ's address, when the script was not downloaded from KubeiQ |
 | `--remove` | Remove everything the script created in the cluster |
 
@@ -133,12 +136,23 @@ current context.
 If the link fails, the command prints the manual step:
 `docker network connect <network> <backend-container>`.
 
-## GKE Through the Machine's Google Identity
+## Clusters Through the Cloud Identity
 
-When KubeiQ runs on a Google Cloud VM, it can use the VM's service account. No key is stored and
-every request carries a short-lived token.
+When KubeiQ runs in Google Cloud, AWS or Azure, it can use the identity of the machine it runs on.
+KubeiQ finds the clusters itself, stores no key, and signs in with short-lived tokens that it keeps
+in memory only.
 
-1. In **Add a Cluster**, choose **Google Cloud**.
+In **Add a Cluster**, choose **Cloud Identity**. It opens on the cloud KubeiQ runs in. **Check**
+lists the clusters and shows the exact commands for anything missing, filled in for your account.
+The sections below explain them. Run the commands where you are signed in to the cloud as an
+administrator, not on the KubeiQ server.
+
+KubeiQ looks for new clusters every five minutes. For a cluster that shows **No access**, choose
+**Fix**, then **Check Access**.
+
+### GKE
+
+1. In **Cloud Identity**, choose **Google Cloud**.
 2. **Your Project**: enter the **Project ID** that holds the GKE clusters.
 3. **Service Account**: the panel shows the identity KubeiQ runs as. When it is the VM's default
    account, or there is none, it shows the `gcloud` commands that give the VM a dedicated
@@ -158,8 +172,121 @@ every request carries a short-lived token.
 5. **Add the Project**: select **Add Project**. KubeiQ finds every cluster in it, and new ones
    as they appear.
 
-Off Google Cloud this method reports that the server has no Google identity. Use the connect
-command instead.
+### EKS
+
+1. In **Cloud Identity**, choose **AWS**.
+2. **Your Region**: enter the region of the EKS clusters. For clusters in another AWS account,
+   select **The clusters are in another AWS account** and enter a role of that account.
+3. **IAM Role**: the panel shows the role KubeiQ runs as, or the commands that give the EC2
+   instance one. The instance keeps running.
+4. **Check Access**: select **Check** and run the commands it shows.
+5. Select **Add Region**.
+
+KubeiQ needs two things. The first is permission to list clusters, on its role:
+
+```bash
+aws iam put-role-policy --role-name kubeiq --policy-name kubeiq-eks-list \
+  --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["eks:ListClusters","eks:DescribeCluster"],"Resource":"*"}]}'
+```
+
+The second is read access in each cluster, through an EKS access entry:
+
+```bash
+aws eks create-access-entry --cluster-name <cluster> --region <region> \
+  --principal-arn arn:aws:iam::<account>:role/kubeiq
+aws eks associate-access-policy --cluster-name <cluster> --region <region> \
+  --principal-arn arn:aws:iam::<account>:role/kubeiq \
+  --policy-arn arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy \
+  --access-scope type=cluster
+```
+
+A cluster that only uses the `aws-auth` ConfigMap needs access entries turned on first. The
+ConfigMap keeps working, but AWS does not let you turn access entries off again:
+
+```bash
+aws eks update-cluster-config --name <cluster> --region <region> \
+  --access-config authenticationMode=API_AND_CONFIG_MAP
+```
+
+**Where the role comes from.** KubeiQ uses the first it finds: a service account role (IRSA), an
+ECS task role or EKS Pod Identity, then the EC2 instance role. It ignores AWS access keys in its
+environment, which may be there for an AI model on Bedrock.
+
+**KubeiQ in Docker on EC2.** The instance's metadata service must allow two network hops:
+
+```bash
+aws ec2 modify-instance-metadata-options --region <region> --instance-id <instance-id> \
+  --http-endpoint enabled --http-put-response-hop-limit 2
+```
+
+**A role with a path.** AWS does not tell KubeiQ the path of an instance, task or Pod Identity
+role. If yours has one, use the full ARN in the commands:
+`aws iam get-role --role-name <role> --query Role.Arn --output text`.
+
+**What the view policy leaves out.** `AmazonEKSViewPolicy` does not include Secrets, and also not
+nodes, PersistentVolumes, StorageClasses, RBAC, custom resources or metrics. KubeiQ shows those as
+not readable. To include everything but Secrets, use KubeiQ's own read-only role in place of the
+policy: give the access entry a group, and bind the role to it.
+
+```bash
+aws eks create-access-entry --cluster-name <cluster> --region <region> \
+  --principal-arn arn:aws:iam::<account>:role/kubeiq --kubernetes-groups kubeiq
+curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/connect.sh \
+  | sh -s -- --group kubeiq --context <context>
+```
+
+If the access entry exists already, use `update-access-entry` with the same options.
+
+### AKS
+
+1. In **Cloud Identity**, choose **Azure**.
+2. **Your Subscription**: enter the **Subscription ID** that holds the AKS clusters.
+3. **Managed Identity**: the panel shows the identity KubeiQ runs as, or the command that gives the
+   VM one. When the VM has several, enter the **Client ID** of the one to use.
+4. **Check Access**: select **Check** and run the commands it shows.
+5. Select **Add Subscription**.
+
+This works for clusters with **AKS-managed Microsoft Entra ID**. A cluster without it is listed as
+not connected: turn Entra ID on for it, or use the connect command. KubeiQ never asks Azure for a
+cluster's admin credentials.
+
+KubeiQ needs two things. The first is permission to list clusters. The commands create a role that
+can do only that:
+
+```bash
+az role definition create --role-definition '{"Name":"KubeiQ cluster list <subscription>","Description":"List AKS clusters, nothing else","Actions":["Microsoft.ContainerService/managedClusters/read"],"AssignableScopes":["/subscriptions/<subscription>"]}'
+az role assignment create --assignee-object-id <principal-id> \
+  --assignee-principal-type ServicePrincipal \
+  --role 'KubeiQ cluster list <subscription>' --scope /subscriptions/<subscription>
+```
+
+The second is read access in each cluster. `<cluster-id>` is the cluster's resource ID:
+
+```bash
+az role assignment create --assignee-object-id <principal-id> \
+  --assignee-principal-type ServicePrincipal \
+  --role 'Azure Kubernetes Service Cluster User Role' --scope <cluster-id>
+az role assignment create --assignee-object-id <principal-id> \
+  --assignee-principal-type ServicePrincipal \
+  --role 'Azure Kubernetes Service RBAC Reader' --scope <cluster-id>
+```
+
+The first of these lets KubeiQ read the cluster's address and CA. The second lets it read objects,
+without Secrets, and works in clusters that use Azure RBAC. In a cluster with Kubernetes RBAC,
+bind KubeiQ's read-only role instead of the second one:
+
+```bash
+az aks get-credentials --name <cluster> --resource-group <group> --subscription <subscription>
+curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/connect.sh \
+  | sh -s -- --user <principal-id>
+```
+
+A new role can take a few minutes to work in Azure. In AKS, KubeiQ can also use workload identity.
+
+### Off the Cloud
+
+On a machine without a cloud identity, the panel says so. Use the connect command instead: it works
+for every cluster.
 
 ## The Read-Only Role
 
@@ -214,6 +341,11 @@ cluster frees its place. **Settings › License** shows the usage and the link t
 | `KubeiQ cannot reach <server>` | KubeiQ's server cannot reach the API server address in your kubeconfig. Pass `--server` with an address it can reach, or run KubeiQ where it has network access (VPN, private endpoint) |
 | `... only works on this machine` | The API server is at `127.0.0.1`. Fine when KubeiQ runs on the same machine; otherwise pass `--server` |
 | `KubeiQ reached <server>, but the cluster refused its access` | The role was not applied. Run the command again with a kubectl user that may create ClusterRoles |
+| `No AWS identity found` or `No Azure identity found` | KubeiQ does not run in that cloud, or the machine has no role or identity. The panel shows the commands when it can |
+| `The EC2 metadata service does not answer KubeiQ` | KubeiQ runs in a container and the instance allows one network hop. Run the command the panel shows |
+| `The cluster does not let KubeiQ's IAM role read it` | The access entry or its view policy is missing. Choose **Fix**, then **Check Access** |
+| `The cluster does not let KubeiQ's managed identity read it` | A role is missing in that cluster. Choose **Fix**, then **Check Access** |
+| `It does not use Microsoft Entra ID` | Turn on Entra ID for the AKS cluster, or use the connect command |
 | `The token was not issued` | The cluster's token controller did not fill the Secret within 30 seconds. Check the control plane |
 
 For a cluster that worked and then stopped, see [Troubleshooting](troubleshooting.md).
