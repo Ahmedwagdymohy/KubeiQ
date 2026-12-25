@@ -300,6 +300,13 @@ main information the word is shown.
   Investigate per row, CPU and memory against limits, quota bars, default limits, recent warnings,
   links to the kinds. Missing metrics are said, never drawn as zero. With All namespaces it is a
   list to pick from, problems first.
+- **Helm Releases** (second entry of the kind list): a table with the failed and stuck ones first, status
+  as a pill in plain words ("Stuck" for a change that was cut off), "-" for what is not known. A grey
+  box above it says why status and revisions are missing where KubeiQ may not list Secrets. The panel:
+  a red box with what went wrong and the commands out of it, facts, objects with their health and links,
+  revisions with "Go Back to This" (a command, never a button that acts), then the other commands.
+- **Port-Forward** (Overview tab of Services, pods and what runs pods): the terminal block with a command
+  per port and the local addresses under it, or one sentence on why there is none.
 - **Dialogs** for changes: title as a question ("Restart checkout?"), one sentence on the effect,
   a quiet box with what the change affects (`manager/change-impact.tsx`: a dot, one line, the objects
   in mono; it informs and never disables the button), Cancel and the action. Deleting requires typing the name; the delete button uses `bg-danger`.
