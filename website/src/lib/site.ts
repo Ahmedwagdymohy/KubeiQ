@@ -2,8 +2,8 @@ import type { ComponentType } from "react";
 
 import { ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon } from "@/components/icons";
 
-/** Where the site is served. Change it here when the real domain is ready. */
-export const SITE_URL = "https://kubeiq.pages.dev";
+/** Where the site is served. kubeiq.pages.dev shows the same site. */
+export const SITE_URL = "https://kubeiq.wagdy.tech";
 export const SITE_NAME = "KubeiQ";
 export const SITE_DESCRIPTION =
   "Open source, self-hosted AI for Kubernetes. KubeiQ finds why workloads fail and gives you the commands to fix them, read-only by default, with or without an AI model.";
