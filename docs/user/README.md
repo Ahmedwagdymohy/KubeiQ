@@ -20,6 +20,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | [Incident Reports](incident-reports.md) | Sharing an investigation or one issue: a Slack message, a Markdown post-mortem, a PDF |
 | [Users and Projects](users-and-projects.md) | The master key admin, users, viewer and editor roles, two-factor sign-in, projects, the free plan, license keys |
 | [Sign In with Google](google-sign-in.md) | The OAuth client, the redirect URI, allowing people by email |
+| [Company Sign-In](company-sign-in.md) | OpenID Connect, SAML and LDAP: setting up the provider, groups and roles, connecting existing accounts. Needs a license |
 | [Cluster Changes](cluster-changes.md) | The admin switch, the changes role, applying a fix from Cluster Doctor, confirmations, production clusters, the terminal and files |
 | [Map and Namespaces](map-and-manager.md) | Grouping the Cluster Map, large clusters, the namespace overview |
 | [API Tokens and MCP](mcp.md) | Personal tokens, connecting Claude Code, Cursor and other AI tools, what they can read |
