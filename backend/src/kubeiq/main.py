@@ -28,6 +28,7 @@ from kubeiq.investigations.runner import get_runner
 from kubeiq.mcp.server import create_manager
 from kubeiq.notifications import engine as alerts
 from kubeiq.products.security import service as security
+from kubeiq.settings import crypto
 from kubeiq.settings.service import (
     refresh_gke_forever,
     sync_gke,
@@ -49,6 +50,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         logger.info("KubeiQ {} starting (env={})", __version__, settings.env)
         await upgrade_database()
         master_key()  # created and announced on first start
+        crypto.prepare()
         async with get_sessionmaker()() as session:
             await plan.load(session)
             interrupted = await repository.fail_interrupted(session)

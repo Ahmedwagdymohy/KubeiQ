@@ -17,6 +17,7 @@ class ConnectionMethod(StrEnum):
     UPLOAD = "upload"  # kubeconfig files added in Settings, stored encrypted
     GKE = "gke"  # Google Kubernetes Engine through the machine's Google identity (ADR 0011)
     TOKEN = "token"  # noqa: S105 - planned: ServiceAccount bearer token (Phase 4)
+    IN_CLUSTER = "in-cluster"  # the cluster KubeiQ runs in, through its pod's service account
     AGENT = "agent"  # planned: outbound in-cluster agent (Phase 5)
 
 

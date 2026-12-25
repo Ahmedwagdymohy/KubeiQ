@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     # Set to host.docker.internal when running in Docker against kind/minikube/k3d clusters.
     kubeconfig_localhost_alias: str | None = None
 
+    # What to call the cluster KubeiQ runs in. Set by the Helm chart, which also gives the pod a
+    # service account with the read-only role. Unset: that cluster is not listed.
+    in_cluster_name: str | None = None
+
     # LLM via LiteLLM. Model uses LiteLLM naming, e.g. "litellm_proxy/<alias>", "openai/gpt-4.1",
     # "anthropic/<model>", "bedrock/<model>", "azure/<deployment>", "ollama/llama3.1".
     llm_model: str | None = None

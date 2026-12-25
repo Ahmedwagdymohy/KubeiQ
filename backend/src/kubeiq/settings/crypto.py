@@ -13,6 +13,9 @@ from loguru import logger
 from kubeiq.core.config import get_settings
 
 KEY_FILE = ".kubeiq-secret.key"
+# KUBEIQ_SECRET_KEY=fernet:<contents of the key file> keeps using a generated key, so an install can
+# move its key into a Kubernetes Secret or an env file without losing what it has encrypted.
+RAW_PREFIX = "fernet:"
 
 
 class SecretError(RuntimeError):
@@ -20,6 +23,8 @@ class SecretError(RuntimeError):
 
 
 def _key_from_passphrase(passphrase: str) -> bytes:
+    if passphrase.startswith(RAW_PREFIX):
+        return passphrase.removeprefix(RAW_PREFIX).strip().encode()
     # Any KUBEIQ_SECRET_KEY string works; derive a proper 32-byte Fernet key from it.
     return base64.urlsafe_b64encode(hashlib.sha256(passphrase.encode()).digest())
 
@@ -47,6 +52,12 @@ def _key() -> bytes:
 @lru_cache
 def _fernet() -> Fernet:
     return Fernet(_key())
+
+
+def prepare() -> None:
+    """Create or check the key at startup: a first backup then holds it, and a malformed one stops
+    the start instead of the first saved secret."""
+    _fernet()
 
 
 @lru_cache

@@ -10,6 +10,7 @@ from loguru import logger
 from kubeiq.clusters.base import ClusterInfo, ClusterNotFoundError, ClusterSource, ClusterStatus
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.gke import GkeSource
+from kubeiq.clusters.incluster import InClusterSource
 from kubeiq.clusters.kubeconfig import KubeconfigSource
 from kubeiq.clusters.token import TokenSource
 from kubeiq.clusters.uploaded import UploadedKubeconfigSource
@@ -124,7 +125,18 @@ def get_token_source() -> TokenSource:
 
 
 @lru_cache
+def get_in_cluster_source() -> InClusterSource:
+    return InClusterSource(get_settings().in_cluster_name)
+
+
+@lru_cache
 def get_registry() -> ClusterRegistry:
     return ClusterRegistry(
-        [get_local_source(), get_uploaded_source(), get_gke_source(), get_token_source()]
+        [
+            get_in_cluster_source(),
+            get_local_source(),
+            get_uploaded_source(),
+            get_gke_source(),
+            get_token_source(),
+        ]
     )
