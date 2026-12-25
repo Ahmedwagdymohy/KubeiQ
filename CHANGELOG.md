@@ -21,6 +21,10 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
 - **Company sign-in** (Enterprise license): OpenID Connect, SAML and LDAP / Active Directory, with groups mapped
   to roles and projects. People can connect the account they already have under Settings › Account (ADR 0031).
+- **Custom roles** (Pro and Enterprise license): make roles between Viewer and Editor from 14 permissions,
+  such as restart without a terminal or view without logs, and give them to project members or company
+  groups. Viewer, Editor and Admin work as before. When a license ends, everyone keeps the role they
+  have (ADR 0036).
 - **Activity export, retention and live stream** (Enterprise license): download Activity as CSV or JSON Lines,
   choose how long it is kept, and send every new event to an HTTPS receiver (signed, retried until it
   arrives) or to KubeiQ's log. Without a license Activity is still kept until you clear it (ADR 0033).

@@ -162,7 +162,7 @@ async def list_alerts(
 ) -> list[AlertOut]:
     """Alerts about what the caller may read, newest first. One that matched nothing has no
     cluster to check, so only admins see it, on the source's page."""
-    clusters = user.access.clusters()
+    clusters = user.access.clusters("investigate")
     if cluster_id:
         clusters = {cluster_id} if clusters is None or cluster_id in clusters else set()
     rows = await service.recent(
@@ -175,7 +175,7 @@ async def list_alerts(
     visible = [
         service.alert_view(alert, source)
         for alert, source in rows
-        if alert.cluster_id and user.access.can("read", alert.cluster_id, alert.namespace)
+        if alert.cluster_id and user.access.can("investigate", alert.cluster_id, alert.namespace)
     ][:limit]
     await _with_incidents(session, visible)
     return visible

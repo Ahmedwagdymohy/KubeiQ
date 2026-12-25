@@ -119,6 +119,7 @@ class Caller:
             confirm,
             action,
             fix.target,
+            permission="fix",
             ask_name=ask_name,
         )
 

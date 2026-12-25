@@ -61,7 +61,7 @@ async def start_investigation(
     runner: Annotated[InvestigationRunner, Depends(get_runner)],
     user: CurrentUser,
 ) -> InvestigationSummary:
-    check(user, "read", request.cluster_id, request.namespace)
+    check(user, "investigate", request.cluster_id, request.namespace)
     try:
         registry.get_cluster(request.cluster_id)
     except ClusterNotFoundError as exc:
@@ -83,7 +83,7 @@ async def list_investigations(
     # Over-fetch for non-admins so filtering by project still fills the page.
     fetch = limit if user.is_admin else limit * 5
     rows = await repository.list_recent(session, cluster_id=cluster_id, limit=fetch, before=before)
-    visible = [r for r in rows if user.access.can("read", r.cluster_id, r.namespace)]
+    visible = [r for r in rows if user.access.can("investigate", r.cluster_id, r.namespace)]
     return [InvestigationSummary.model_validate(row) for row in visible[:limit]]
 
 
@@ -150,7 +150,7 @@ async def get_report(
     visible = {
         workload: incident
         for workload, incident in incidents.items()
-        if user.access.can("read", cluster_id, incident.namespace)
+        if user.access.can("investigate", cluster_id, incident.namespace)
     }
     name = (await meta.get(session, cluster_id)).display_name or _cluster_name(registry, cluster_id)
     earlier = await _earlier(session, user.access, investigation, found.diagnoses)
@@ -200,7 +200,7 @@ async def ask(
         # The asker's own access, not the scan's: a viewer of one namespace stays inside it.
         tools: ScopedTools | None = ScopedTools(
             AgentTools(registry.api_client(investigation.cluster_id)),
-            user.access.namespaces(investigation.cluster_id),
+            user.access.namespaces(investigation.cluster_id, "investigate"),
         )
     except Exception:  # cluster gone or unreachable: answer from the diagnosis alone
         tools = None
@@ -304,7 +304,7 @@ def find_diagnosis(investigation: Investigation, incident_id: str) -> Diagnosis:
 
 
 def _visible(user: Principal, investigation: Investigation) -> bool:
-    return user.access.can("read", investigation.cluster_id, investigation.namespace)
+    return user.access.can("investigate", investigation.cluster_id, investigation.namespace)
 
 
 def _message(event: EventOut) -> dict[str, Any]:

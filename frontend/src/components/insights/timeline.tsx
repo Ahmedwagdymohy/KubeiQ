@@ -14,6 +14,7 @@ import { useMediaQuery } from "@/components/shared/use-media-query";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { TimeAgo } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { useLiveList } from "@/hooks/use-live-list";
 import { useAllNamespaces, useMe } from "@/hooks/use-me";
 import { api, watchUrl, type KindInfo, type TimelineItem } from "@/lib/api";
@@ -451,6 +452,7 @@ function ActivityStrip({ items, now }: { items: TimelineItem[]; now: number }) {
 }
 
 function Row({ group, cluster, active, onOpen }: { group: Group; cluster: string; active: boolean; onOpen: () => void }) {
+  const canAsk = useAccess().can("investigate", cluster, group.namespace);
   const href = groupHref(cluster, group);
   const resource = group.known && group.kind ? findResource(KINDS[group.kind] ?? null)?.item.resource : undefined;
   const pods = spread(group);
@@ -492,7 +494,7 @@ function Row({ group, cluster, active, onOpen }: { group: Group; cluster: string
       <div className="flex shrink-0 flex-col items-end gap-1.5">
         <TimeAgo value={group.last_seen} className="text-xs tabular-nums text-subtle" />
         <span className="flex items-center gap-3 opacity-100 sm:opacity-0 sm:focus-within:opacity-100 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
-          {warning && group.source === "kubernetes" && (
+          {warning && canAsk && group.source === "kubernetes" && (
             <button type="button" onClick={() => explain(group)} className="flex items-center gap-1 rounded text-sm font-medium text-accent hover:underline">
               <SparkleIcon width={13} height={13} />
               Explain
@@ -510,6 +512,7 @@ function Row({ group, cluster, active, onOpen }: { group: Group; cluster: string
 }
 
 function Details({ group, cluster }: { group: Group; cluster: string }) {
+  const canAsk = useAccess().can("investigate", cluster, group.namespace);
   const href = groupHref(cluster, group);
   const rows: [string, React.ReactNode][] = [
     ["Type", group.type],
@@ -558,7 +561,7 @@ function Details({ group, cluster }: { group: Group; cluster: string }) {
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        {group.type === "Warning" && group.source === "kubernetes" && (
+        {group.type === "Warning" && canAsk && group.source === "kubernetes" && (
           <button type="button" onClick={() => explain(group)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-sm font-semibold text-accent-ink hover:bg-accent-strong">
             <SparkleIcon width={14} height={14} />
             Explain

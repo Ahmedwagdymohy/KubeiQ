@@ -239,9 +239,9 @@ def within(cluster_id: str, namespace: str | None) -> Access:
 
 
 def may_read(access: Access, cluster_id: str, namespace: str | None) -> bool:
-    clusters = access.clusters()
+    clusters = access.clusters("investigate")
     return (clusters is None or cluster_id in clusters) and access.can(
-        "read", cluster_id, namespace
+        "investigate", cluster_id, namespace
     )
 
 
@@ -300,7 +300,7 @@ def _episode(row: IncidentMemory, access: Access) -> Episode | None:
         note=tidy(row.note)[:MAX_NOTE] if row.note else None,
         note_by=row.note_by if row.note else None,
         note_at=row.note_at if row.note else None,
-        can_edit=access.can("edit", row.cluster_id, row.namespace),
+        can_edit=access.can("notes", row.cluster_id, row.namespace),
     )
 
 
@@ -465,7 +465,7 @@ async def get(session: AsyncSession, access: Access, memory_id: str) -> Episode 
 
 
 async def set_note(session: AsyncSession, memory_id: str, note: str, by: str) -> None:
-    """The caller has checked that ``by`` may edit there."""
+    """The caller has checked that ``by`` may write notes there."""
     row = await session.get(IncidentMemory, memory_id)
     if row is None:
         return

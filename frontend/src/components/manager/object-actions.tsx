@@ -8,9 +8,9 @@ import { ChangeImpact } from "@/components/manager/change-impact";
 import { RESTARTABLE, SCALABLE } from "@/components/manager/kinds";
 import { input, primaryButton, secondaryButton } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
-import { useCanEdit } from "@/hooks/use-can-edit";
+import { useAccess } from "@/hooks/use-access";
 import { useWorkspace } from "@/hooks/use-workspace";
-import { api, type ClusterAction, type KindInfo, type KubeObject, type ObjectRef } from "@/lib/api";
+import { api, type ClusterAction, type KindInfo, type KubeObject, type ObjectRef, type Permission } from "@/lib/api";
 
 const button =
   "rounded-md border border-border px-3 py-1.5 text-sm text-fg transition-colors hover:bg-surface-2";
@@ -34,7 +34,8 @@ export function ObjectActions({
   object?: KubeObject["object"];
   onDeleted: () => void;
 }) {
-  const canEdit = useCanEdit(cluster, objectRef.namespace);
+  const access = useAccess();
+  const can = (permission: Permission) => access.can(permission, cluster, objectRef.namespace);
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<Open>(null);
   const toast = useToast();
@@ -57,9 +58,17 @@ export function ObjectActions({
     },
   });
 
-  if (!canEdit) return null;
   const isNode = key === "/nodes";
-  const canDelete = kind.verbs.includes("delete") && !isNode;
+  const show = {
+    scale: SCALABLE.has(key) && can("scale"),
+    restart: RESTARTABLE.has(key) && can("restart"),
+    cordon: isNode && can("cordon"),
+    drain: isNode && can("drain"),
+    trigger: key === "batch/cronjobs" && can("jobs"),
+    suspend: (key === "batch/cronjobs" || key === "batch/jobs") && can("jobs"),
+    delete: kind.verbs.includes("delete") && !isNode && can("delete"),
+  };
+  if (!Object.values(show).some(Boolean)) return null;
   const impact = (action: "delete" | "drain" | "scale" | "restart", replicas?: number) => (
     <ChangeImpact cluster={cluster} objectRef={objectRef} kind={kind.kind} action={action} replicas={replicas} />
   );
@@ -67,37 +76,37 @@ export function ObjectActions({
   return (
     <ProductionGuard.Provider value={production ? { name: production, typed, setTyped } : null}>
       <span className="mx-1 h-5 w-px bg-border" aria-hidden="true" />
-      {SCALABLE.has(key) && (
+      {show.scale && (
         <button type="button" className={button} onClick={() => setDialog("scale")}>
           Scale
         </button>
       )}
-      {RESTARTABLE.has(key) && (
+      {show.restart && (
         <button type="button" className={button} onClick={() => setDialog("restart")}>
           Restart
         </button>
       )}
-      {isNode && (
+      {show.cordon && (
         <button type="button" className={button} onClick={() => setDialog("cordon")}>
           {spec.unschedulable ? "Uncordon" : "Cordon"}
         </button>
       )}
-      {isNode && (
+      {show.drain && (
         <button type="button" className={button} onClick={() => setDialog("drain")}>
           Drain
         </button>
       )}
-      {key === "batch/cronjobs" && (
+      {show.trigger && (
         <button type="button" className={button} onClick={() => setDialog("trigger")}>
           Run Now
         </button>
       )}
-      {(key === "batch/cronjobs" || key === "batch/jobs") && (
+      {show.suspend && (
         <button type="button" className={button} onClick={() => setDialog("suspend")}>
           {spec.suspend ? "Resume" : "Suspend"}
         </button>
       )}
-      {canDelete && (
+      {show.delete && (
         <button
           type="button"
           className={`${button} text-danger hover:border-danger/60`}

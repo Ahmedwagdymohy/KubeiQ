@@ -121,7 +121,7 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Apply Fix: reviewed, checked and reversible fixes from Cluster Doctor (ADR 0023)
 - [x] What Changed: changes before each incident, with who made them and the undo command (ADR 0019)
 - [x] Personal API tokens and a read-only MCP server (ADR 0018)
-- [ ] Permissions as verbs and custom roles (`ee/`)
+- [x] Permissions as verbs and custom roles (`ee/`, ADR 0036)
 - [x] Cluster Security phase 1: Trivy and Kubescape through a read-only proxy, merged and ranked findings, image CVEs, NSA/MITRE/CIS compliance, AI summary and fixes (09, ADR 0016)
 - [x] Cluster Security phase 2: network coverage, Gatekeeper violations, manifest check, private registries (ADR 0032)
 - [ ] Pin and install KubeLinter automatically (checksums, parser checked against a real report)
@@ -149,7 +149,7 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Lift the free limits with a license (`auth/plan.py`)
 - [ ] Create the production signing key and add its public key (`ee/README.md`)
 - [ ] Final text of `ee/LICENSE`, then ship `ee/` in the published backend image
-- [ ] Custom roles and fine-grained access beyond viewer/editor
+- [x] Custom roles and fine-grained access beyond viewer/editor (ADR 0036)
 - [x] Sign in with Google (core, ADR 0013), invite only: admins allow an email with a role (Admin, Editor, Viewer)
 - [x] SSO: OpenID Connect, SAML, LDAP / Active Directory, group to role and project mapping (ADR 0031)
 - [ ] Try SSO with real providers: Entra ID, Okta, Keycloak, Active Directory, OpenLDAP

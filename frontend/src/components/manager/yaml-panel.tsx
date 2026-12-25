@@ -9,7 +9,7 @@ import { hiddenText } from "@/components/manager/object-overview";
 import { input, primaryButton, secondaryButton } from "@/components/settings/fields";
 import { EditCheck } from "@/components/shared/edit-check";
 import { useToast } from "@/components/toast";
-import { useCanEdit } from "@/hooks/use-can-edit";
+import { useAccess } from "@/hooks/use-access";
 import { api, type ApplyResult, type KindInfo, type KubeObject } from "@/lib/api";
 
 /** Colours keys, strings, numbers and comments; the text itself is never changed. */
@@ -86,7 +86,10 @@ export function YamlPanel({
   onDraft: (draft: YamlDraft | null) => void;
 }) {
   const toast = useToast();
-  const canEdit = useCanEdit(cluster, objectRef.namespace);
+  const { can } = useAccess();
+  // Editing a node can do what draining it does, so it needs both.
+  const isNode = kind.group === "" && kind.resource === "nodes";
+  const canEdit = can("edit", cluster, objectRef.namespace) && (!isNode || can("drain", cluster, null));
   const confirm = useConfirm();
   const queryClient = useQueryClient();
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters });

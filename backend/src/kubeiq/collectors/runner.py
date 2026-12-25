@@ -45,8 +45,13 @@ def _summary(name: str, items: Sequence[Any]) -> str:
 
 
 async def collect_evidence(
-    api: ApiClient, scope: Scope, on_progress: ProgressCallback | None = None
+    api: ApiClient,
+    scope: Scope,
+    on_progress: ProgressCallback | None = None,
+    *,
+    with_logs: bool = True,
 ) -> EvidenceBundle:
+    """``with_logs=False``: for a reader who may not read logs, which reasons can quote."""
     bundle = EvidenceBundle(scope=scope, collected_at=datetime.now(UTC))
 
     async def emit(step: str, status: Any, detail: str | None = None) -> None:
@@ -94,5 +99,6 @@ async def collect_evidence(
         if field != "gaps":
             setattr(bundle, field, getattr(extra, field))
     bundle.gaps.extend(extra.gaps)
-    bundle.logs = await run("logs", logs.collect, api, bundle.pods)
+    if with_logs:
+        bundle.logs = await run("logs", logs.collect, api, bundle.pods)
     return bundle

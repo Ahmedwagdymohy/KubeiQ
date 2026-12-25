@@ -111,7 +111,7 @@ async def create_share(
     cluster_id = investigation.cluster_id
 
     def may_read(namespace: str | None) -> bool:
-        return user.access.can("read", cluster_id, namespace)
+        return user.access.can("investigate", cluster_id, namespace)
 
     if body.incident_id is not None:
         diagnosis = find_diagnosis(investigation, body.incident_id)

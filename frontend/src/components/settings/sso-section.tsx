@@ -6,6 +6,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Choice, control, dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Section, Switch, textAction } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
 import { CodeBlock, Dot } from "@/components/ui";
+import { useRoles } from "@/hooks/use-roles";
 import { api, type Project, type SsoKind, type SsoProvider, type SsoRule, type SsoSettings } from "@/lib/api";
 import { SSO_NAMES } from "@/lib/sso";
 
@@ -402,6 +403,7 @@ function SpecField({ spec, value, secretSet, onChange }: { spec: FieldSpec; valu
 function Rules({ rules, onChange, projects, placeholder }: { rules: SsoRule[]; onChange: (rules: SsoRule[]) => void; projects: Project[]; placeholder: string }) {
   const set = (index: number, patch: Partial<SsoRule>) => onChange(rules.map((r, i) => (i === index ? { ...r, ...patch } : r)));
   const first = projects[0]?.id ?? null;
+  const roles = useRoles();
   return (
     <fieldset className="flex flex-col gap-3">
       <legend className="mb-1 text-sm font-medium">Groups</legend>
@@ -412,7 +414,7 @@ function Rules({ rules, onChange, projects, placeholder }: { rules: SsoRule[]; o
       {rules.map((rule, index) => (
         <div
           key={index}
-          className="grid grid-cols-2 items-center gap-2 rounded-lg border border-border bg-bg p-2 sm:grid-cols-[minmax(0,1fr)_104px_minmax(0,160px)_auto]"
+          className="grid grid-cols-2 items-center gap-2 rounded-lg border border-border bg-bg p-2 sm:grid-cols-[minmax(0,1fr)_minmax(104px,140px)_minmax(0,160px)_auto]"
         >
           <input
             className={`${control} col-span-2 w-full font-mono !text-xs sm:col-span-1`}
@@ -423,7 +425,7 @@ function Rules({ rules, onChange, projects, placeholder }: { rules: SsoRule[]; o
             spellCheck={false}
           />
           <select
-            className={control}
+            className={`${control} w-full`}
             value={rule.role}
             aria-label="Role"
             onChange={(e) => {
@@ -431,8 +433,11 @@ function Rules({ rules, onChange, projects, placeholder }: { rules: SsoRule[]; o
               set(index, { role, project_id: role === "admin" ? null : (rule.project_id ?? first) });
             }}
           >
-            <option value="viewer">Viewer</option>
-            <option value="editor">Editor</option>
+            {roles.options(rule.role).map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
             <option value="admin">Admin</option>
           </select>
           {rule.role === "admin" ? (

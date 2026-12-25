@@ -1,7 +1,7 @@
 """Auth, user and project API models."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -64,16 +64,22 @@ class TwoFactorPolicy(BaseModel):
     required: bool
 
 
+# "viewer", "editor" or the id of a custom role (ADR 0036); auth/roles.py knows which exist.
+RoleId = Annotated[str, Field(min_length=1, max_length=16, pattern=r"^[a-z0-9-]+$")]
+
+
 class ProjectAccess(BaseModel):
     project_id: str
     project: str
-    role: Literal["viewer", "editor"]
+    role: str
+    role_name: str
 
 
 class ScopeAccess(BaseModel):
     cluster_id: str
     namespaces: list[str] | None  # None = all namespaces
-    role: Literal["viewer", "editor"]
+    role: str
+    permissions: list[str]  # what the role gives there (auth/access.py)
 
 
 class Me(BaseModel):
@@ -126,7 +132,7 @@ class InviteIn(BaseModel):
     """Allow someone to sign in, by email, with a role (ADR 0013)."""
 
     email: str = Field(max_length=254, pattern=EMAIL)
-    role: Literal["admin", "editor", "viewer"] = "viewer"
+    role: Literal["admin"] | RoleId = "viewer"
     project_id: str | None = None  # editors and viewers; defaults to the only project
 
 
@@ -183,7 +189,7 @@ class Scope(BaseModel):
 
 class Member(BaseModel):
     user_id: str
-    role: Literal["viewer", "editor"] = "viewer"
+    role: RoleId = "viewer"
 
 
 class ProjectIn(BaseModel):

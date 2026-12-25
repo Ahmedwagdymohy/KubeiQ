@@ -60,6 +60,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0033 | Activity export, retention and live stream (`ee/`): one masked shape for everything that leaves; retention pauses when the license ends and waits for the stream; at-least-once by event number, never in the request |
 | 0034 | Helm releases from metadata only (Secret labels, object annotations), never the payload, also in ConfigMaps; the read-only role stays without Secrets; KubeiQ shows Helm commands and runs none; port-forward is a kubectl command, not a proxy |
 | 0035 | Scheduled scans with the database as scheduler; "new" only against the same scanner version; an admin installs kube-bench and KubeiQ reads it; Falco through Alert Intake, never answered by a Doctor scan |
+| 0036 | Access is decided by named permissions (`auth/access.py`); Viewer, Editor and Admin are fixed sets; custom roles are made in `ee/` and resolved in core; unknown names give nothing; when the license ends people keep their role |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -140,7 +141,7 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
                       card goes in CARDS in components/overview/overview.tsx)
 website/            Marketing site (live at kubeiq.pages.dev): landing, product pages, pricing, install. Static export
 ee/                 Commercial features (separate license): src/kubeiq_ee (license keys, sso/ company sign-in,
-                    audit/ activity export, retention, live stream), tools/license_tool.py;
+                    audit/ activity export, retention, live stream, roles.py custom roles), tools/license_tool.py;
                     its packages are the "ee" dependency group
                     (vendor signing tool), tests/
 deploy/             install.sh (the one-line installer), uninstall.sh (removes only what it set up), connect.sh (read-only cluster access; edit here, then
@@ -197,7 +198,8 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
   records (`sh.helm.release.v1.*`) count as Secrets in ConfigMaps too: ask `clusters.kube.hides_values`
   before reading a ConfigMap by name.
 - **Every API route checks access.** Routers are mounted behind `current_principal`; per-request
-  scope checks use `auth.deps.check(user, "read"|"edit", cluster_id, namespace)`. New endpoints
+  scope checks use `auth.deps.check(user, <permission>, cluster_id, namespace)`, with a permission from
+  `auth/access.py`; anything cluster-wide is checked with namespace `None`. New endpoints
   that touch a cluster must call it. Tests authenticate with the master key from `tests/conftest.py`.
   A session that must set up two-factor first reaches only routes marked `@before_two_factor`.
 - **API tokens only read.** A personal token may call GET routes only. A POST that only reads the

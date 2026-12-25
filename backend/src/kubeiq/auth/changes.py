@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import repository as audit
+from kubeiq.auth.access import Permission
 from kubeiq.auth.deps import Principal, check
 from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterNotFoundError
@@ -34,9 +35,11 @@ async def allow_change(
     action: str = "k8s.change",
     target: str | None = None,
     *,
+    permission: Permission,
     ask_name: bool = True,
 ) -> None:
-    """ADR 0009: changes are on, the user may edit here, and production names are typed.
+    """ADR 0009: changes are on, the user has ``permission`` here, and production names are typed.
+    No role skips any of it (ADR 0036).
 
     A refused attempt is recorded before the refusal is raised: "every attempt" includes the
     ones that were not allowed. ``ask_name=False`` is for a review that changes nothing and is
@@ -48,7 +51,7 @@ async def allow_change(
                 status_code=403,
                 detail="Cluster changes are turned off. An admin can turn them on in Settings",
             )
-        check(user, "edit", cluster_id, namespace)
+        check(user, permission, cluster_id, namespace)
         name = await production_name(session, registry, cluster_id) if ask_name else None
         if name and (confirm or "").strip() != name:
             raise HTTPException(

@@ -16,6 +16,7 @@ import { OverviewView } from "@/components/security/overview";
 import { VulnerabilitiesView } from "@/components/security/vulnerabilities";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { Spinner } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
 
@@ -41,6 +42,7 @@ const ALWAYS: Tab[] = ["overview", "runtime", "manifests"];
  */
 export function ClusterSecurity() {
   const { current } = useScopedClusters();
+  const { can, somewhere } = useAccess();
   const cluster = current?.id ?? null;
   const queryClient = useQueryClient();
   const hash = useHash().slice(1);
@@ -54,7 +56,7 @@ export function ClusterSecurity() {
   });
   const latest = status.data?.latest ?? null;
   const done = status.data?.last_completed ?? null;
-  const tabs = done ? TABS : TABS.filter(([key]) => ALWAYS.includes(key));
+  const tabs = TABS.filter(([key]) => (done || ALWAYS.includes(key)) && (key !== "runtime" || somewhere("investigate", cluster)));
   const onlyNew = hash in NEW;
   const tab = tabs.find(([key]) => key === (NEW[hash] ?? hash))?.[0] ?? "overview"; // in the address, so it can be shared
   const nav = useRef<HTMLElement>(null);
@@ -151,13 +153,13 @@ export function ClusterSecurity() {
               160 MB, checked against pinned checksums) and Trivy&apos;s vulnerability database. Scanning images also downloads their layers.
             </p>
           )}
-          {!canScan && <p className="text-sm text-subtle">Ask someone with access to the whole cluster to run the first scan.</p>}
+          {!canScan && <p className="text-sm text-subtle">Ask an admin, or someone who may investigate the whole cluster, to run the first scan.</p>}
         </section>
       )}
 
       {done && cluster && (
         <>
-          {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled)} onOpen={setOpen} onTab={goToHash} />}
+          {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled) && can("investigate", cluster, null)} onOpen={setOpen} onTab={goToHash} />}
           {tab === "findings" && <FindingsView key={hash} cluster={cluster} onlyNew={onlyNew} onOpen={setOpen} />}
           {tab === "vulnerabilities" && <VulnerabilitiesView key={hash} cluster={cluster} onlyNew={onlyNew} />}
           {tab === "network" && <NetworkView cluster={cluster} />}

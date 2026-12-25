@@ -72,7 +72,7 @@ password.
 
 | Role | What the group gets |
 |------|---------------------|
-| **Viewer**, **Editor** | That role in the project you choose |
+| **Viewer**, **Editor** or a [custom role](users-and-projects.md#custom-roles) | That role in the project you choose |
 | **Admin** | Full access, Settings included |
 
 - Someone in several groups gets all of it, and the higher role in the same project.

@@ -37,3 +37,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0033](0033-activity-outside-kubeiq.md) | Activity outside KubeiQ: export, retention and live stream | Accepted |
 | [0034](0034-helm-releases-and-port-forward.md) | Helm releases from metadata, and port-forward as a command | Accepted |
 | [0035](0035-security-phase-3.md) | Cluster Security phase 3: scheduled scans, node checks, runtime alerts | Accepted |
+| [0036](0036-permissions-and-custom-roles.md) | Permissions as verbs, and custom roles | Accepted |

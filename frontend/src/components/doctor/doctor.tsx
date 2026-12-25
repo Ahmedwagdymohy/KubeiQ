@@ -19,8 +19,9 @@ import { ProgressTimeline } from "@/components/doctor/progress-timeline";
 import { PrintableReport, ShareReport } from "@/components/doctor/report";
 import { RefreshIcon } from "@/components/icons";
 import { secondaryButton } from "@/components/settings/fields";
-import { ErrorState, Skeleton, SkeletonRows } from "@/components/states";
+import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
 import { Dot, TimeAgo } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { useClusterName } from "@/hooks/use-cluster-name";
 import { useInvestigation, type ScanScope } from "@/hooks/use-investigation";
 import {
@@ -94,7 +95,19 @@ function useSidebarWidth() {
   return { width, startDrag };
 }
 
+/** Cluster Doctor, for people whose role includes investigating in at least one place. */
 export function Doctor() {
+  if (useAccess().somewhere("investigate")) return <DoctorView />;
+  return (
+    <EmptyState
+      className="flex-1"
+      title="Your Role Does Not Include Investigations"
+      text="An admin can give you a role that does, in Settings under Projects"
+    />
+  );
+}
+
+function DoctorView() {
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters });
   const router = useRouter();
   const params = useSearchParams();

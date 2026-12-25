@@ -33,7 +33,7 @@ class Office:
         self.admin, self.clock = start(), clock
         key = vendor.license(
             plan="enterprise",
-            features=["sso"],
+            features=["sso", "custom-roles"],
             limits={"users": users, "projects": None, "clusters": None},
         )
         assert self.admin.put("/api/v1/settings/license", json={"key": key}).status_code == 200

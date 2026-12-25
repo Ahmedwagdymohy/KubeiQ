@@ -101,8 +101,10 @@ the [MCP tools](mcp.md).
 - **You see only what you may read.** Earlier times in other namespaces are not counted or mentioned,
   and a fix made outside your namespaces is left out.
 
-**Add a note.** Editors of the namespace and admins can select **Add Note** on an earlier time, or
-under **Resolved Recently** right after it is over, and write down what helped in up to 500 characters.
+**Add a note.** Editors of the namespace, people whose
+[custom role](users-and-projects.md#custom-roles) allows notes, and admins can select **Add Note** on
+an earlier time, or under **Resolved Recently** right after it is over, and write down what helped in
+up to 500 characters.
 Everyone who may read the namespace sees it, and it is sent to the AI model as a hint. What looks like
 a secret is masked, but leave passwords and keys out.
 

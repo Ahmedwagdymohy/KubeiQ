@@ -16,6 +16,7 @@ import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
 import { RegistriesSection } from "@/components/settings/registries-section";
 import { RegistryLookupSection } from "@/components/settings/registry-lookup-section";
+import { RolesSection } from "@/components/settings/roles-section";
 import { SharingSection } from "@/components/settings/sharing-section";
 import { SignInSection } from "@/components/settings/signin-section";
 import { SsoSection } from "@/components/settings/sso-section";
@@ -52,7 +53,12 @@ const VIEWS: Record<SettingsArea, () => ReactNode> = {
       <TwoFactorPolicySection />
     </>
   ),
-  projects: () => <ProjectsSection />,
+  projects: () => (
+    <>
+      <ProjectsSection />
+      <RolesSection />
+    </>
+  ),
   activity: () => <ActivitySection />,
   account: () => <AccountSection />,
   tokens: () => <TokensSection />,

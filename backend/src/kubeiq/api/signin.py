@@ -7,7 +7,7 @@ from fastapi import Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import repository, two_factor
+from kubeiq.auth import repository, roles, two_factor
 from kubeiq.auth.deps import COOKIE, principal_for
 from kubeiq.auth.models import CodeNeeded, Me, ProjectAccess, ScopeAccess
 from kubeiq.core.config import Settings
@@ -30,8 +30,11 @@ def safe_next(path: str | None) -> str:
 
 
 async def me_view(session: AsyncSession, user_id: str, username: str, role: str) -> Me:
+    known = await roles.names(session)
     projects = [
-        ProjectAccess(project_id=p.id, project=p.name, role=m.role)
+        ProjectAccess(
+            project_id=p.id, project=p.name, role=m.role, role_name=roles.name_of(m.role, known)
+        )
         for m, p in await repository.memberships(session, user_id)
     ]
     row = await session.get(User, user_id)
@@ -41,6 +44,7 @@ async def me_view(session: AsyncSession, user_id: str, username: str, role: str)
             cluster_id=g.cluster_id,
             namespaces=sorted(g.namespaces) if g.namespaces is not None else None,
             role=g.role,
+            permissions=roles.ordered(g.permissions),
         )
         for g in grants
     ]

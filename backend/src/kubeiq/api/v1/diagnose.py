@@ -29,7 +29,7 @@ async def run_diagnosis(
     settings: Annotated[Settings, Depends(get_settings)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DiagnosisReport:
-    check(user, "read", scope.cluster_id, scope.namespace)
+    check(user, "investigate", scope.cluster_id, scope.namespace)
     try:
         api = registry.api_client(scope.cluster_id)
     except ClusterNotFoundError as exc:

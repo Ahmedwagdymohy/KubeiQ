@@ -8,6 +8,7 @@ import { UserMenu } from "@/components/auth/user-menu";
 import { ActivityIcon, DocsIcon, OverviewIcon, PinIcon, SettingsIcon, SidebarIcon } from "@/components/icons";
 import { KindIcon } from "@/components/manager/kind-icons";
 import { useToast } from "@/components/toast";
+import { useAccess } from "@/hooks/use-access";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
@@ -75,7 +76,9 @@ export function Sidebar({
     else if (pins.length >= MAX_PINS) toast.error(`Pin up to ${MAX_PINS} items. Unpin one first`);
     else setPins([...pins, href]);
   };
-  const pinned = pins.map(entryFor).filter((e): e is Entry => e !== null);
+  const doctor = useAccess().somewhere("investigate");
+  const products = PRODUCT_ENTRIES.filter((e) => e.href !== "/doctor" || doctor);
+  const pinned = pins.map(entryFor).filter((e): e is Entry => e !== null && (e.href !== "/doctor" || doctor));
   const pinActive = (href: string) => {
     const k = new URLSearchParams(href.split("?")[1] ?? "").get("kind");
     return k ? pathname === "/manager" && current?.item.kind === findResource(k)?.item.kind : isActive(pathname, href);
@@ -94,7 +97,7 @@ export function Sidebar({
             <RailLink key={`pin-${e.href}`} entry={e} active={pinActive(e.href)} />
           ))}
           {pinned.length > 0 && <hr className="my-1.5 w-6 border-border" />}
-          {[...PRODUCT_ENTRIES, ...INSIGHT_ENTRIES].map((e) => (
+          {[...products, ...INSIGHT_ENTRIES].map((e) => (
             <RailLink key={e.href} entry={e} active={isActive(pathname, e.href)} />
           ))}
         </div>
@@ -156,7 +159,7 @@ export function Sidebar({
           </Group>
         )}
         <Group title="Products">
-          {PRODUCT_ENTRIES.map((e) => (
+          {products.map((e) => (
             <NavRow
               key={e.href}
               entry={e}

@@ -8,10 +8,12 @@ from typing import Any
 from sqlalchemy import ColumnElement, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.auth.access import BUILT_IN, usable
 from kubeiq.db.models import (
     DEFAULT_ORG,
     AuditEvent,
     AuthSession,
+    CustomRole,
     ExternalIdentity,
     GroupMembership,
     Project,
@@ -118,12 +120,28 @@ async def delete_user_sessions(session: AsyncSession, user_id: str) -> None:
     await session.commit()
 
 
+async def custom_roles(session: AsyncSession) -> list[CustomRole]:
+    query = select(CustomRole).where(CustomRole.org_id == DEFAULT_ORG).order_by(CustomRole.name)
+    return list((await session.scalars(query)).all())
+
+
+async def permissions_of(session: AsyncSession, roles: set[str]) -> dict[str, frozenset[str]]:
+    """What each of these roles gives. Nothing for one that does not exist."""
+    found = {role: BUILT_IN.get(role, frozenset()) for role in roles}
+    if custom := roles - BUILT_IN.keys():
+        for row in await custom_roles(session):
+            if row.id in custom:
+                found[row.id] = usable(row.permissions)
+    return found
+
+
 Membership = ProjectMember | GroupMembership
 
 
 async def memberships(session: AsyncSession, user_id: str) -> list[tuple[Membership, Project]]:
-    """The user's projects, one entry each: set by hand or given by their groups, whichever role
-    is higher."""
+    """The user's projects and their role in each, set by hand or given by their groups. A role
+    that adds nothing to another one in the same project is left out, so there is one entry per
+    project unless custom roles give different things."""
     by_hand = select(ProjectMember, Project).join(Project, Project.id == ProjectMember.project_id)
     by_group = select(GroupMembership, Project).join(
         Project, Project.id == GroupMembership.project_id
@@ -133,11 +151,17 @@ async def memberships(session: AsyncSession, user_id: str) -> list[tuple[Members
         found.append((row[0], row[1]))
     for given in (await session.execute(by_group.where(GroupMembership.user_id == user_id))).all():
         found.append((given[0], given[1]))
-    best: dict[str, tuple[Membership, Project]] = {}
-    for member, project in found:
-        if project.id not in best or member.role == "editor":
-            best[project.id] = (member, project)
-    return list(best.values())
+    gives = await permissions_of(session, {member.role for member, _ in found})
+
+    def covered(at: int) -> bool:
+        member, project = found[at]
+        mine = gives[member.role]
+        return any(
+            p.id == project.id and (mine < gives[m.role] or (mine == gives[m.role] and other < at))
+            for other, (m, p) in enumerate(found)
+        )
+
+    return [entry for at, entry in enumerate(found) if not covered(at)]
 
 
 async def list_projects(session: AsyncSession) -> list[Project]:
@@ -172,8 +196,12 @@ async def group_members(
 
 async def make_local(session: AsyncSession, user: User) -> None:
     """Turn an identity provider's account into one of KubeiQ's own. It keeps the access it has
-    now, from then on as if an admin had set it by hand."""
-    held = {project.id: member.role for member, project in await memberships(session, user.id)}
+    now, from then on as if an admin had set it by hand. By hand there is one role per project: of
+    several custom ones, the one that was set by hand stays, or else the first."""
+    held: dict[str, str] = {}
+    for member, project in await memberships(session, user.id):
+        if project.id not in held or isinstance(member, ProjectMember):
+            held[project.id] = member.role
     for model in (ProjectMember, GroupMembership, ExternalIdentity):
         await session.execute(delete(model).where(model.user_id == user.id))
     session.add_all(ProjectMember(project_id=p, user_id=user.id, role=r) for p, r in held.items())

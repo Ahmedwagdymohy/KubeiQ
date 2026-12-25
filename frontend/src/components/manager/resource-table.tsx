@@ -11,6 +11,7 @@ import { INVESTIGABLE } from "@/components/manager/kinds";
 import { control } from "@/components/settings/fields";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { Spinner, Terminal } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { useLiveList } from "@/hooks/use-live-list";
 import { useAllNamespaces } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
@@ -55,6 +56,7 @@ export function ResourceTable({
   const kindId = `${kind.group || "core"}/${kind.resource}`;
   const queryKey = ["manager", "list", cluster, kind.group, kind.resource, namespace];
   const live = useLiveList(watchUrl(cluster, kind, namespace), queryKey);
+  const { can } = useAccess();
   const list = useQuery({
     queryKey,
     queryFn: () => api.resources(cluster, kind, namespace),
@@ -273,7 +275,7 @@ export function ResourceTable({
                   active={selected?.name === row.name && selected.namespace === (row.namespace ?? null)}
                   onSelect={() => onSelect({ namespace: row.namespace, name: row.name })}
                   investigate={
-                    investigable && row.namespace && failing(kind, row)
+                    investigable && row.namespace && failing(kind, row) && can("investigate", cluster, row.namespace)
                       ? `/doctor?${new URLSearchParams({ cluster, namespace: row.namespace, focus: `${kind.kind}/${row.namespace}/${row.name}` })}`
                       : null
                   }

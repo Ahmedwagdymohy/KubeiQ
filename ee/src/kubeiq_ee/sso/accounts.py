@@ -8,20 +8,18 @@ import asyncio
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Literal
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import plan, repository, two_factor
+from kubeiq.auth import plan, repository, roles, two_factor
+from kubeiq.auth.access import BUILT_IN
 from kubeiq.auth.oauth import SignInError
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import DEFAULT_ORG, ExternalIdentity, GroupMembership, User
 from kubeiq_ee.sso.config import FEATURE, NAMES, GroupRule, Provider
 from kubeiq_ee.sso.person import Person
-
-Role = Literal["viewer", "editor"]
 
 # One at a time in this process, so two first sign-ins cannot both take the plan's last place.
 _lock = asyncio.Lock()
@@ -32,16 +30,27 @@ class GroupAccess:
     """What someone's groups give them. What an admin set by hand is not in here."""
 
     admin: bool = False
-    projects: dict[str, Role] = field(default_factory=dict)
+    projects: dict[str, frozenset[str]] = field(default_factory=dict)  # the roles in each
 
-    def at_most(self, held: "GroupAccess") -> "GroupAccess":
-        """Never more than ``held``: a role may go down or away, not up."""
-        projects: dict[str, Role] = {}
-        for project_id, role in self.projects.items():
-            had = held.projects.get(project_id)
-            if had:
-                projects[project_id] = role if had == "editor" else "viewer"
+    def at_most(self, held: "GroupAccess", gives: dict[str, frozenset[str]]) -> "GroupAccess":
+        """Never more than ``held``: a role may go down or away, not up. ``gives``: the
+        permissions of every role in either."""
+        projects: dict[str, frozenset[str]] = {}
+        for project_id, wanted in self.projects.items():
+            had = held.projects.get(project_id, frozenset())
+            down = {r for r in wanted if any(gives[r] <= gives[h] for h in had)}
+            kept = {h for h in had if any(gives[h] <= gives[r] for r in wanted)}
+            if down | kept:
+                projects[project_id] = _largest(down | kept, gives)
         return GroupAccess(self.admin and held.admin, projects)
+
+    def roles(self) -> set[str]:
+        return {role for given in self.projects.values() for role in given}
+
+
+def _largest(roles: set[str], gives: dict[str, frozenset[str]]) -> frozenset[str]:
+    """Without the roles that add nothing to another one."""
+    return frozenset(r for r in roles if not any(gives[r] < gives[o] for o in roles))
 
 
 def from_groups(rules: list[GroupRule], groups: frozenset[str]) -> GroupAccess | None:
@@ -49,12 +58,15 @@ def from_groups(rules: list[GroupRule], groups: frozenset[str]) -> GroupAccess |
     matching = [r for r in rules if r.group in groups]
     if not matching:
         return None
-    projects: dict[str, Role] = {}
+    projects: dict[str, set[str]] = {}
     for rule in matching:
         if rule.role != "admin" and rule.project_id:
-            if projects.get(rule.project_id) != "editor":
-                projects[rule.project_id] = rule.role
-    return GroupAccess(any(r.role == "admin" for r in matching), projects)
+            projects.setdefault(rule.project_id, set()).add(rule.role)
+    return GroupAccess(
+        any(r.role == "admin" for r in matching),
+        # An editor may do everything, so no other role adds to it.
+        {p: frozenset({"editor"} if "editor" in r else r) for p, r in projects.items()},
+    )
 
 
 async def describe(session: AsyncSession, access: GroupAccess) -> str:
@@ -62,7 +74,13 @@ async def describe(session: AsyncSession, access: GroupAccess) -> str:
     if access.admin:
         return "Admin"
     names = {p.id: p.name for p in await repository.list_projects(session)}
-    parts = [f"{role} of {names[p]}" for p, role in access.projects.items() if p in names]
+    known = await roles.names(session)
+    parts = [
+        f"{role if role in BUILT_IN else roles.name_of(role, known)} of {names[p]}"
+        for p, given in access.projects.items()
+        if p in names
+        for role in given
+    ]
     return ", ".join(sorted(parts)) or "no project"
 
 
@@ -102,7 +120,8 @@ async def _sign_in(
         user = await _create(session, person, licensed)
     held = await _held(session, user)
     if not licensed:  # the license ended: everyone keeps what they have, nobody gets more
-        access = access.at_most(held)
+        gives = await repository.permissions_of(session, access.roles() | held.roles())
+        access = access.at_most(held, gives)
     existing = {p.id for p in await repository.list_projects(session)}
     projects = {p: r for p, r in access.projects.items() if p in existing}
     access = GroupAccess(access.admin, projects)
@@ -111,7 +130,9 @@ async def _sign_in(
     user.group_role = "admin" if access.admin else None
     await session.execute(delete(GroupMembership).where(GroupMembership.user_id == user.id))
     session.add_all(
-        GroupMembership(project_id=p, user_id=user.id, role=r) for p, r in projects.items()
+        GroupMembership(project_id=p, user_id=user.id, role=role)
+        for p, given in projects.items()
+        for role in given
     )
     await session.commit()
     if access != held:
@@ -142,10 +163,11 @@ async def _held(session: AsyncSession, user: User) -> GroupAccess:
     query = select(GroupMembership.project_id, GroupMembership.role).where(
         GroupMembership.user_id == user.id
     )
-    rows = (await session.execute(query)).all()
+    projects: dict[str, set[str]] = {}
+    for project_id, role in (await session.execute(query)).all():
+        projects.setdefault(project_id, set()).add(role)
     return GroupAccess(
-        user.group_role == "admin",
-        {p: "editor" if role == "editor" else "viewer" for p, role in rows},
+        user.group_role == "admin", {p: frozenset(given) for p, given in projects.items()}
     )
 
 

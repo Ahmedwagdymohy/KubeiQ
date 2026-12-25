@@ -1,4 +1,4 @@
-"""The container terminal over a WebSocket (ADR 0009: switch on, editors only, audited).
+"""The container terminal over a WebSocket (ADR 0009: switch on, the exec permission, audited).
 
 Browsers send cookies with WebSocket requests from any site, so the Origin must be KubeiQ's own
 (or a configured app origin) before the session is trusted.
@@ -73,6 +73,7 @@ async def terminal(
                 confirm,
                 "k8s.exec",
                 f"pods/{pod}:{container}",
+                permission="exec",
             )
             api = registry.api_client(cluster_id)
         except HTTPException as exc:

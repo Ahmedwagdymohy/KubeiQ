@@ -31,7 +31,9 @@ async def get_map(
         api = registry.api_client(cluster_id)
     except ClusterNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return await cluster_map(api, Scope(cluster_id=cluster_id, namespace=namespace or None))
+    with_logs = user.access.can("logs", cluster_id, namespace or None)
+    scope = Scope(cluster_id=cluster_id, namespace=namespace or None)
+    return await cluster_map(api, scope, with_logs)
 
 
 @router.get("/network", response_model=NetworkCoverage)

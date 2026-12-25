@@ -44,7 +44,11 @@ async def get_timeline(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
-    own = await timeline.kubeiq_entries(session, cluster_id, scope)
+
+    def may_investigate(where: str | None) -> bool:
+        return user.access.can("investigate", cluster_id, where)
+
+    own = await timeline.kubeiq_entries(session, cluster_id, scope, may_investigate)
     return timeline.merge(events, own, limit=limit)
 
 

@@ -22,7 +22,7 @@ from tests.conftest import (  # noqa: F401
 from kubeiq.auth import deps, plan, providers
 from kubeiq.core.extensions import Extensions
 from kubeiq.main import create_app
-from kubeiq_ee import sso
+from kubeiq_ee import roles, sso
 from kubeiq_ee.licensing.api import build_router
 from kubeiq_ee.licensing.manager import LicenseManager
 from kubeiq_ee.licensing.token import License, encode
@@ -103,6 +103,7 @@ def start(
         manager = LicenseManager(vendor.trusted, today=clock)
         extensions = Extensions(plan_source=manager, routers=[build_router(manager)])
         sso.register(extensions)
+        roles.register(extensions)
         app = create_app(extensions=extensions)
         running.append(TestClient(app, headers=AUTH).__enter__())
         return running[0]

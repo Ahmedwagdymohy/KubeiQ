@@ -15,6 +15,7 @@ import { useMediaQuery } from "@/components/shared/use-media-query";
 import { WhatChanged } from "@/components/shared/what-changed";
 import { EmptyState, ErrorState, Skeleton } from "@/components/states";
 import { Dot, TimeAgo } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { useClusterName } from "@/hooks/use-cluster-name";
 import { useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
@@ -58,6 +59,7 @@ export function Overview() {
   const [prefs, setPrefs] = useFleetPrefs();
   const [arranging, setArranging] = useState(false);
   const roomy = useMediaQuery(ARRANGE_FROM);
+  const access = useAccess();
   const editButton = useRef<HTMLButtonElement>(null);
   const ready = fleet.health.filter((h) => h.state === "ready");
   const problems = ready.flatMap((h) => h.workloads.map((w) => ({ cluster: h.cluster.id, w })));
@@ -111,7 +113,10 @@ export function Overview() {
   const editing = arranging && roomy && !failed;
   const customised = Object.keys(layout).length > 0 || prefs.sort === "custom";
   // Nothing resolved lately: the card would only add noise, so it shows just while arranging.
-  const cards = placeCards(CARDS.filter((c) => c.id !== "resolved" || editing || resolved.length > 0), layout.cards);
+  const cards = placeCards(
+    CARDS.filter((c) => (c.id === "recent" ? access.somewhere("investigate") : c.id !== "resolved" || editing || resolved.length > 0)),
+    layout.cards,
+  );
   const setCards = (next: PlacedCard[]) => setLayout({ ...layout, cards: savedFrom(next, layout.cards) });
   const nodes: Record<string, React.ReactNode> = {
     clusters: failed ? (
@@ -182,7 +187,7 @@ export function Overview() {
                 Edit Layout
               </button>
             )}
-            {worst && (
+            {worst && access.somewhere("investigate", worst.cluster.id) && (
               <Link href={`/doctor?cluster=${encodeURIComponent(worst.cluster.id)}`} className={primaryButton}>
                 Investigate {worst.cluster.name}
               </Link>
@@ -767,6 +772,7 @@ function NeedsAttention({
   onRetry: () => void;
 }) {
   const [all, setAll] = useState(false);
+  const { can } = useAccess();
   const nameOf = useClusterName();
   // What Watch knows about each problem: since when, and whether it keeps coming back.
   const incidents = useIncidents();
@@ -885,9 +891,11 @@ function NeedsAttention({
               >
                 Open
               </Link>
-              <Link href={investigateHref(cluster, w)} className={`${secondaryButton} shrink-0`}>
-                Investigate
-              </Link>
+              {can("investigate", cluster, w.namespace) && (
+                <Link href={investigateHref(cluster, w)} className={`${secondaryButton} shrink-0`}>
+                  Investigate
+                </Link>
+              )}
               {/* On its own line, so opening it does not move the buttons. */}
               {incident && <SeenBefore memory={incident.memory} className="ml-5 mt-2 w-[calc(100%-1.25rem)]" />}
             </li>

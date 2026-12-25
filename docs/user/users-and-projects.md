@@ -52,7 +52,38 @@ There are two account types, and two roles inside a project:
 
 A user who is not an admin sees only **Appearance**, **Account** and **API Tokens** in Settings.
 
-Custom roles beyond viewer and editor are a planned paid feature.
+### Custom Roles
+
+With a [license](#license-key) that includes them, admins can make roles between Viewer and Editor:
+someone who may restart workloads but not open a terminal, or look at workloads but not read logs.
+
+1. Open **Settings › Projects** and, under **Custom Roles**, select **Add Role**.
+2. Enter a **Name** and choose what the role allows. Some permissions come with others, which are
+   then ticked and cannot be taken out: **Open a terminal** comes with **Browse files**, because a
+   terminal can print any file.
+3. Select **Add Role**, then edit a project and give the role to its members. New users can get it
+   under **Settings › Users**, and [company groups](company-sign-in.md) under **Settings › Sign-In**.
+
+| Group | Permissions |
+|-------|-------------|
+| Look | View, Read logs, Investigate |
+| Workloads | Restart, Scale, Run jobs, Apply fixes, Edit YAML, Delete |
+| Containers | Browse files, Open a terminal |
+| Nodes | Cordon, Drain. These need a project with **All namespaces** |
+| Team | Write notes |
+
+- **Edit YAML** is broad: whoever can create objects can start containers of any kind.
+- No role manages users, projects, roles or settings. That stays with admins.
+- Everything that changes a cluster still needs [cluster changes](cluster-changes.md) to be on.
+- Someone with several roles, by hand or through groups, has all of them, each only in the clusters
+  and namespaces of its project.
+- A changed role counts right away, also for people who are signed in. A terminal that is already
+  open stays open until it is closed.
+- A role that somebody has cannot be deleted. The message says which projects use it.
+- [API tokens](mcp.md) only read, whatever the role of their owner.
+
+When the license ends, everyone keeps the role they have. Custom roles can no longer be made, changed
+or given to more people. You can still move people to Viewer or Editor and delete unused roles.
 
 ### Sessions and Sign-In Limits
 
@@ -122,7 +153,8 @@ a project.
 3. Under **Clusters and namespaces**, choose a cluster. Leave the namespaces empty for **All
    namespaces**, or type the ones the project covers, for example `shop, payments`. Use
    **Add Cluster** for more.
-4. Under **Members**, set each user to **No access**, **Viewer** or **Editor**.
+4. Under **Members**, set each user to **No access**, **Viewer**, **Editor** or one of your
+   [custom roles](#custom-roles).
 5. Select **Add Project** (or **Save Project**).
 
 How scope works:
@@ -155,7 +187,7 @@ When a limit is reached:
   Removing or hiding a cluster frees its place.
 
 Watch, alerts, the assistant and the activity log are in every plan. Paid plans are not on sale
-yet and have no prices. Pro is planned to raise the limits and add custom roles; Enterprise adds
+yet and have no prices. Pro is planned to raise the limits and add [custom roles](#custom-roles); Enterprise adds
 [company sign-in](company-sign-in.md) (OpenID Connect, SAML, LDAP) and
 [activity export, retention and a live stream](activity-log.md), and is planned to add per-team AI
 keys and managed hosting. To ask for more, use **Join the Waitlist**, which opens
@@ -207,6 +239,6 @@ Free limits is refused until there is a new key.
 | `Too many attempts. Try again in a few minutes.` | Five failed sign-ins for that user name. Wait, then sign in again |
 | `This code does not work. Each code works once, so wait for the next one` | A wrong or already used code. If every code fails, let your phone set its time automatically, and check the server's clock: more than 30 seconds apart is too much |
 | `Too many wrong codes. Try again in 5 minutes` | Five wrong codes in a row. Each further one doubles the wait, up to an hour. A new sign-in does not shorten it |
-| `Your projects do not allow you to view ... here` | The user's projects do not cover that cluster or namespace. Add it to a project they are in |
+| `Your projects do not allow you to ... here` | The user's projects do not cover that cluster or namespace, or their role there does not allow it. Add it to a project they are in, or give them another role |
 | `Only admins can do this` | The action needs an admin |
 | A new user sees no clusters | They are in no project, or the project has no clusters |

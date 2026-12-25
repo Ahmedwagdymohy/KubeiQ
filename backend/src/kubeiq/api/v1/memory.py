@@ -22,7 +22,7 @@ async def put_note(memory_id: str, body: NoteIn, session: Session, user: Current
     episode = await service.get(session, user.access, memory_id)
     if episode is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
-    check(user, "edit", episode.cluster_id, episode.namespace)
+    check(user, "notes", episode.cluster_id, episode.namespace)
     await service.set_note(session, memory_id, body.note, user.username)
     # That it was written, not what: the log is read by people who may not read the namespace.
     await audit.record(

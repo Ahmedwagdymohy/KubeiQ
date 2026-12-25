@@ -9,6 +9,7 @@ import { control, Switch } from "@/components/settings/fields";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { Spinner } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { api, type KindInfo, type PodLogs } from "@/lib/api";
 
 const POLL_MS = 3_000;
@@ -108,6 +109,7 @@ export function PodLogsView({
   const queryKey = ["manager", "logs", cluster, namespace, pod, container, tail, previous];
   const keyText = JSON.stringify(queryKey);
   // Read once; the lines after that arrive through the refresh below and are appended to this.
+  const canAnalyze = useAccess().can("investigate", cluster, namespace);
   const logs = useQuery({
     queryKey,
     queryFn: () => api.logs(cluster, namespace, pod, { container, tail, previous }),
@@ -238,16 +240,18 @@ export function PodLogsView({
         )}
         {logs.isFetching && <Spinner />}
         {stalled && !previous && <span className="text-sm text-warning">Not updating. Trying again</span>}
-        <button
-          type="button"
-          onClick={() => setAnalyzing(true)}
-          className="ml-auto flex h-8 items-center gap-1.5 rounded-lg border border-control px-2.5 text-sm font-medium text-fg transition-colors hover:border-subtle"
-        >
-          <SparkleIcon width={14} height={14} className="text-accent" />
-          Analyze
-        </button>
+        {canAnalyze && (
+          <button
+            type="button"
+            onClick={() => setAnalyzing(true)}
+            className="ml-auto flex h-8 items-center gap-1.5 rounded-lg border border-control px-2.5 text-sm font-medium text-fg transition-colors hover:border-subtle"
+          >
+            <SparkleIcon width={14} height={14} className="text-accent" />
+            Analyze
+          </button>
+        )}
       </div>
-      {analyzing && (
+      {analyzing && canAnalyze && (
         <LogAnalysisPanel
           cluster={cluster}
           namespace={namespace}

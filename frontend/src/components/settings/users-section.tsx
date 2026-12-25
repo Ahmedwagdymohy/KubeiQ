@@ -10,6 +10,7 @@ import { SecretOnce } from "@/components/settings/secret-once";
 import { useToast } from "@/components/toast";
 import { TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
+import { useRoles } from "@/hooks/use-roles";
 import { api, atLimit, type InviteRole, type Role, type User } from "@/lib/api";
 import { isCompanyAccount, SSO_NAMES } from "@/lib/sso";
 
@@ -113,7 +114,7 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
         ? "Full access through a company group"
         : "Full access"
       : user.projects.length
-        ? user.projects.map((p) => `${p.project} (${p.role})`).join(", ")
+        ? user.projects.map((p) => `${p.project} (${p.role_name})`).join(", ")
         : "No projects yet";
 
   return (
@@ -243,11 +244,12 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
   );
 }
 
-const ROLES: { id: InviteRole; label: string; text: (project: string) => string }[] = [
-  { id: "viewer", label: "Viewer", text: (p) => `Sees the clusters of ${p} and investigates` },
-  { id: "editor", label: "Editor", text: (p) => `Like a viewer, and makes changes in ${p} when cluster changes are on` },
-  { id: "admin", label: "Admin", text: () => "Full access, including Settings and users" },
-];
+/** What each built-in role gives, below the picker. A custom one says so in Projects. */
+const ROLE_TEXT: Record<string, (project: string) => string> = {
+  viewer: (p) => `Sees the clusters of ${p} and investigates`,
+  editor: (p) => `Like a viewer, and makes changes in ${p} when cluster changes are on`,
+  admin: () => "Full access, including Settings and users",
+};
 
 /** Allow someone to sign in: their email and a role. Nobody else can sign in (ADR 0013). */
 function AllowUser({ company, onAdded }: { company: boolean; onAdded: (user: User) => void }) {
@@ -256,6 +258,7 @@ function AllowUser({ company, onAdded }: { company: boolean; onAdded: (user: Use
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<InviteRole>("viewer");
   const [projectId, setProjectId] = useState("");
+  const roles = useRoles();
   const list = projects.data ?? [];
   const project = list.find((p) => p.id === projectId) ?? list[0];
   const google = Boolean(methods.data?.google);
@@ -276,7 +279,6 @@ function AllowUser({ company, onAdded }: { company: boolean; onAdded: (user: Use
     event.preventDefault();
     allow.mutate();
   };
-  const chosen = ROLES.find((r) => r.id === role) ?? ROLES[0];
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border border-border bg-bg p-4">
@@ -296,11 +298,12 @@ function AllowUser({ company, onAdded }: { company: boolean; onAdded: (user: Use
         </Field>
         <Field label="Role">
           <select className={input} value={role} onChange={(e) => setRole(e.target.value as InviteRole)}>
-            {ROLES.map((r) => (
+            {roles.options().map((r) => (
               <option key={r.id} value={r.id}>
-                {r.label}
+                {r.name}
               </option>
             ))}
+            <option value="admin">Admin</option>
           </select>
         </Field>
         <button type="submit" className={`${primaryButton} h-10`} disabled={allow.isPending || !email.trim()}>
@@ -318,7 +321,7 @@ function AllowUser({ company, onAdded }: { company: boolean; onAdded: (user: Use
           </select>
         </Field>
       )}
-      <p className="text-[13px] text-muted">{chosen.text(project?.name ?? "the project")}</p>
+      <p className="text-[13px] text-muted">{(ROLE_TEXT[role] ?? ((p: string) => `Your own role ${roles.nameOf(role)}, in ${p}`))(project?.name ?? "the project")}</p>
       {allow.error && <p className="text-sm text-danger">{allow.error.message}</p>}
       <p className="text-[13px] text-subtle">
         {company && "People in your company groups do not need this. "}
