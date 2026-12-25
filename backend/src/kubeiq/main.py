@@ -40,6 +40,8 @@ from kubeiq.sharing import service as sharing
 from kubeiq.usage.history import sample_forever
 from kubeiq.watch import engine as watch
 
+EXTENSION_STOP_SECONDS = 5
+
 
 async def invalid_request(_: Request, exc: Exception) -> JSONResponse:
     """FastAPI's 422, without repeating what was sent: that can hold a password or a key."""
@@ -85,6 +87,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             )
         if settings.watch:
             tasks.append(asyncio.create_task(watch.run_forever(get_registry())))
+        extra = [asyncio.create_task(run()) for run in extensions.tasks]
         # Before the resumed investigations end, so none of them ends unheard.
         app.state.intake = Intake(get_registry(), get_runner())
         await app.state.intake.start()
@@ -92,8 +95,10 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         async with app.state.mcp.run():
             yield
         logger.info("KubeiQ shutting down")
-        for task in tasks:
+        for task in tasks + extra:
             task.cancel()
+        if extra:  # they may finish what they are in the middle of
+            await asyncio.wait(extra, timeout=EXTENSION_STOP_SECONDS)
         await checker.shutdown()
         await app.state.intake.shutdown()
         await get_runner().shutdown()

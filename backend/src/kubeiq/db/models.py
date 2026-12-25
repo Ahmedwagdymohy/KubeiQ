@@ -459,7 +459,12 @@ class AuditEvent(Base):
     """Who did what: sign-ins, settings and access changes, and every change to a cluster."""
 
     __tablename__ = "audit_events"
-    __table_args__ = (Index("ix_audit_org_created", "org_id", "created_at"),)
+    # SQLite would use the numbers of deleted rows again, and the audit stream (ee/) remembers
+    # its place by number.
+    __table_args__ = (
+        Index("ix_audit_org_created", "org_id", "created_at"),
+        {"sqlite_autoincrement": True},
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
