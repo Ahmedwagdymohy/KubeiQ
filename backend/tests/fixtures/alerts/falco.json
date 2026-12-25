@@ -1,0 +1,33 @@
+{
+ "uuid": "0b4f7a4e-6f0e-4d1b-9a55-1f6a2c8a1f11",
+ "output": "09:14:03.482011375: Notice A shell was spawned in a container with an attached terminal | evt_type=execve user=root user_uid=0 process=bash proc_exepath=/usr/bin/bash parent=runc command=bash -c mysql -h db -uroot -psup3rs3cret shop terminal=34816 container_id=3f1c0b7d9a2e container_name=payment container_image_repository=registry.example/shop/payment k8s_pod_name=payment-7f9c6d5b4x-bcdf2 k8s_ns_name=shop",
+ "priority": "Critical",
+ "rule": "Terminal shell in container",
+ "time": "2026-12-21T09:14:03.482011375Z",
+ "source": "syscall",
+ "tags": [
+  "T1059",
+  "container",
+  "maturity_stable",
+  "mitre_execution",
+  "shell"
+ ],
+ "hostname": "worker-1",
+ "output_fields": {
+  "container.id": "3f1c0b7d9a2e",
+  "container.image.repository": "registry.example/shop/payment",
+  "container.name": "payment",
+  "evt.time": 1797844443482011375,
+  "evt.type": "execve",
+  "k8s.ns.name": "shop",
+  "k8s.pod.name": "payment-7f9c6d5b4x-bcdf2",
+  "proc.cmdline": "bash -c mysql -h db -uroot -psup3rs3cret shop",
+  "proc.exepath": "/usr/bin/bash",
+  "proc.name": "bash",
+  "proc.pname": "runc",
+  "proc.tty": 34816,
+  "user.name": "root",
+  "user.uid": 0,
+  "cluster": "staging"
+ }
+}

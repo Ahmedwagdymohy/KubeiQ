@@ -11,13 +11,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from kubeiq.intake.match import pod_stem
 from kubeiq.intake.models import Incoming, SenderKind
-from kubeiq.security.redaction import redact, redact_env_value
+from kubeiq.security.redaction import redact_command, redact_env_value
+from kubeiq.security.text import clean
 
 MAX_ALERTS = 100  # per delivery; the rest is left out and the source's page says so
 MAX_LABELS = 40
 TITLE, SUMMARY, LABEL_NAME, LABEL_VALUE = 200, 600, 64, 256
-_SLACK = 200  # redacted with some text after the cut, so a secret cut in half is still seen
 _SEVERITY = re.compile(r"^[A-Za-z0-9 _-]{1,24}$")
 # "namespace=shop", "namespace: shop" in a title or description.
 _PAIR = re.compile(
@@ -27,15 +28,6 @@ _PAIR = re.compile(
 
 class PayloadError(ValueError):
     """The body is not what this sender posts. The message is safe to return."""
-
-
-def clean(value: object, limit: int, lines: bool = False) -> str:
-    """Safe to store, show and compare: no control or direction-changing characters, no lone
-    surrogates (Postgres refuses both), secrets masked, cut to ``limit``."""
-    text = str(value)[: limit + _SLACK].encode("utf-8", "replace").decode()
-    text = "".join(c if c.isprintable() or (lines and c == "\n") else " " for c in text)
-    text = redact(text) if lines else redact(" ".join(text.split()))
-    return text.strip()[:limit].rstrip()
 
 
 def _labels(raw: dict[str, str]) -> dict[str, str]:
@@ -103,6 +95,10 @@ def _alertmanager(body: Any, now: datetime) -> tuple[list[Incoming], int]:
     payload = _Alertmanager.model_validate(body)
     items = []
     for alert in payload.alerts[:MAX_ALERTS]:
+        if _from_falco(alert):
+            if event := _through_alertmanager(alert, now):
+                items.append(event)
+            continue
         labels, notes = alert.labels, alert.annotations
         if labels.get("severity") == "none":
             continue  # Watchdog and InfoInhibitor of kube-prometheus: they fire by design
@@ -231,11 +227,125 @@ def _opsgenie(body: Any, now: datetime) -> tuple[list[Incoming], int]:
     return [item], 0
 
 
-_PARSERS = {"alertmanager": _alertmanager, "pagerduty": _pagerduty, "opsgenie": _opsgenie}
+class _Falco(BaseModel):
+    rule: str = Field(min_length=1)
+    priority: str
+    output: str = ""
+    source: str | None = None
+    hostname: str | None = None
+    tags: list[str] | None = None
+    output_fields: dict[str, Any] | None = None
+
+
+# Falco's priorities that are worth keeping. Informational and Debug say what goes on, not what is
+# wrong, and falcosidekick's own test message is one of them.
+_PRIORITIES = {"emergency", "alert", "critical", "error", "warning", "notice"}
+# Our label -> the names Falco has for it: system calls first, then the Kubernetes audit log.
+_FALCO_FIELDS = {
+    "cluster": ("cluster", "cluster_name", "k8s.cluster.name"),
+    "namespace": ("k8s.ns.name", "ka.target.namespace"),
+    "deployment": ("k8s.deployment.name",),
+    "pod": ("k8s.pod.name", "ka.target.pod.name"),
+    "container": ("container.name", "container.id"),
+    "image": ("container.image.repository",),
+    "process": ("proc.name",),
+    "user": ("user.name", "ka.user.name"),
+}
+_PLAIN_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,62}$")
+
+
+def _runtime(
+    rule: str,
+    priority: str,
+    output: str,
+    fields: dict[str, Any],
+    node: str | None,
+    tags: list[str],
+    now: datetime,
+) -> Incoming | None:
+    """One Falco event. Its output repeats command lines and file names, which whoever got into a
+    container can choose: data to show, never something to act on."""
+    level = priority.strip().lower()
+    if level not in _PRIORITIES:
+        return None
+    given = {
+        str(k): str(v).strip()
+        for k, v in list(fields.items())[:200]
+        if isinstance(v, str | int) and str(v).strip() not in ("", "<NA>", "null", "None")
+    }
+    labels = {"rule": rule}
+    for name, sources in _FALCO_FIELDS.items():
+        if value := next((given[s] for s in sources if s in given), None):
+            labels[name] = value
+    if node:
+        labels["node"] = node
+    if tags:
+        labels["tags"] = ", ".join(tags[:20])
+    # What an admin added to every event in falcosidekick ("customfields"), for the mapping.
+    for name in [k for k in given if _PLAIN_NAME.fullmatch(k)][:10]:
+        labels.setdefault(name, given[name])
+    labels = _labels(labels)
+    where = pod_stem(labels["pod"]) if "pod" in labels else labels.get("node", "")
+    parts = (labels.get(k, "") for k in ("cluster", "namespace", "container"))
+    return Incoming(
+        # Not by the output: it names a process id, so every repeat would be another alert.
+        key=_key("falco", rule, where, *parts),
+        status="firing",
+        title=clean(rule, TITLE),
+        summary=clean(redact_command(output[: SUMMARY * 2]), SUMMARY) or None,
+        severity=level,
+        labels=labels,
+        # Several nodes report at once and out of order. The time KubeiQ got it is good enough.
+        at=now,
+        runtime=True,
+    )
+
+
+def _falco(body: Any, now: datetime) -> tuple[list[Incoming], int]:
+    """falcosidekick's webhook, which is also what Falco itself posts: one event at a time."""
+    event = _Falco.model_validate(body)
+    item = _runtime(
+        event.rule,
+        event.priority,
+        event.output,
+        event.output_fields or {},
+        event.hostname,
+        event.tags or [],
+        now,
+    )
+    return ([item] if item else []), 0
+
+
+def _from_falco(alert: _Alert) -> bool:
+    """falcosidekick can also send to Alertmanager, which passes it on here."""
+    return alert.labels.get("source") == "falco" and {"rule", "priority"} <= alert.labels.keys()
+
+
+def _through_alertmanager(alert: _Alert, now: datetime) -> Incoming | None:
+    if alert.status == "resolved":
+        return None  # it only means that no other one came
+    labels, notes = dict(alert.labels), alert.annotations
+    rule, priority = labels.pop("rule"), labels.pop("priority")
+    fields: dict[str, Any] = {"cluster": labels.get("cluster", "")}
+    for names in _FALCO_FIELDS.values():
+        for name in names:  # Alertmanager's label names have no dots
+            if value := labels.get(name.replace(".", "_")):
+                fields[name] = value
+    output = notes.get("description") or notes.get("info") or notes.get("summary") or ""
+    return _runtime(rule, priority, output, fields, labels.get("hostname"), [], now)
+
+
+_PARSERS = {
+    "alertmanager": _alertmanager,
+    "pagerduty": _pagerduty,
+    "opsgenie": _opsgenie,
+    "falco": _falco,
+}
 _NAMES = {
     "alertmanager": "an Alertmanager",
     "pagerduty": "a PagerDuty V3",
     "opsgenie": "an Opsgenie",
+    "falco": "a falcosidekick",
 }
 
 

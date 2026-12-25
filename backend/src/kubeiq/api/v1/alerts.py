@@ -48,8 +48,8 @@ _ACCEPTED = {"status": "accepted"}  # the same whatever comes of it: nothing abo
 async def deliver(
     source_id: str, request: Request, session: Session, intake: IntakeDep
 ) -> dict[str, str]:
-    """Alertmanager, PagerDuty and Opsgenie post here with the source's own secret. It opens
-    nothing else, and nothing else opens this."""
+    """Alertmanager, PagerDuty, Opsgenie and falcosidekick post here with the source's own secret.
+    It opens nothing else, and nothing else opens this."""
     scheme, _, value = request.headers.get("authorization", "").partition(" ")
     value = value.strip()
     if scheme.lower() != "bearer" or not value.startswith(service.PREFIX) or len(value) > 100:
@@ -60,7 +60,8 @@ async def deliver(
             await service.refused(session, known, "secret", "The secret is wrong or was replaced")
         raise _unknown()
 
-    if not service.deliveries.allow(source.id):
+    allowance = service.events if source.kind == "falco" else service.deliveries
+    if not allowance.allow(source.id):
         await service.refused(session, source, "rate", "Too many deliveries in a minute")
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,

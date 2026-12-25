@@ -37,6 +37,8 @@ KEEP = timedelta(days=14)
 KEEP_PER_SOURCE = 500
 STALE = timedelta(days=2)  # older PagerDuty events are copies, not retries
 LOOK_AGAIN = timedelta(hours=1)  # a firing alert whose scan found nothing is looked at again
+KEEP_EVENTS = 5  # different texts of one runtime alert
+LOUD = {"emergency", "alert", "critical"}  # Falco's priorities that may be posted
 _LENGTH = 43  # base62: 256 bits, so SHA-256 is enough
 _ALPHABET = string.ascii_letters + string.digits
 _ID = re.compile(r"[0-9a-f-]{36}")
@@ -45,6 +47,8 @@ _NOBODY = hashlib.sha256(secrets.token_bytes(32)).hexdigest()
 # Per source and process. Counted after the secret is checked, so someone without it cannot use
 # up a source's allowance.
 deliveries = LoginThrottle(limit=60, window=60)
+# falcosidekick sends every event by itself, and does not try again.
+events = LoginThrottle(limit=600, window=60)
 _refusal_audit = LoginThrottle(limit=1, window=3600)
 _refusal_note = LoginThrottle(limit=1, window=60)
 
@@ -234,7 +238,9 @@ async def _take(
     fresh = False
     for item in items:
         row = known.get(item.key)
-        if row is not None:
+        if row is not None and item.runtime:
+            fresh |= _another(row, item, now)
+        elif row is not None:
             fresh |= _again(row, item, now)
         elif item.status == "firing":
             session.add(_first(source_id, item, now))
@@ -260,7 +266,27 @@ def _first(source_id: str, item: Incoming, now: datetime) -> IntakeAlert:
         first_seen=now,
         last_seen=now,
         count=1,
+        runtime=item.runtime,
+        events=[_event(item, now)] if item.runtime else [],
     )
+
+
+def _event(item: Incoming, now: datetime) -> dict[str, Any]:
+    return {"at": now.isoformat(timespec="seconds"), "text": item.summary or ""}
+
+
+def _another(row: IntakeAlert, item: Incoming, now: datetime) -> bool:
+    """The same runtime alert again. Its first words stay and different ones are kept beside them:
+    what matters may be in the first event or in the last. True when it needs a look."""
+    row.last_seen, row.event_at = now, now
+    row.count += 1
+    said = list(row.events or [])
+    if all(e["text"] != (item.summary or "") for e in said):
+        row.events = [*said[:1], *said[1:][-(KEEP_EVENTS - 2) :], _event(item, now)]
+    row.summary, row.labels = item.summary, item.labels
+    if row.state == "unmatched":  # the pod may have a namespace label now, or the mapping changed
+        row.state, row.reason = "received", None
+    return row.state == "received" or item.severity in LOUD
 
 
 def _again(row: IntakeAlert, item: Incoming, now: datetime) -> bool:
@@ -321,6 +347,7 @@ async def recent(
     clusters: set[str] | None = None,
     investigation_id: str | None = None,
     since: datetime | None = None,
+    runtime: bool | None = None,
     limit: int = 200,
 ) -> list[tuple[IntakeAlert, AlertSource]]:
     query = (
@@ -336,6 +363,8 @@ async def recent(
         query = query.where(IntakeAlert.investigation_id == investigation_id)
     if since:
         query = query.where(IntakeAlert.last_seen >= since)
+    if runtime is not None:
+        query = query.where(IntakeAlert.runtime.is_(runtime))
     query = query.order_by(IntakeAlert.last_seen.desc(), IntakeAlert.id).limit(limit)
     return [(alert, source) for alert, source in (await session.execute(query)).all()]
 
