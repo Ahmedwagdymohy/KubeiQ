@@ -320,4 +320,5 @@ const SOURCE: Record<string, string> = {
   kubeconfig: "Server kubeconfig",
   upload: "Added kubeconfig",
   gke: "Google Cloud",
+  "in-cluster": "The cluster KubeiQ runs in",
 };

@@ -30,6 +30,7 @@ export const METHOD_LABEL: Record<Cluster["method"], string> = {
   upload: "Kubeconfig",
   gke: "Google Cloud",
   token: "Token",
+  "in-cluster": "KubeiQ's own cluster",
   agent: "Agent",
 };
 
@@ -223,7 +224,9 @@ function ConnectionTab({ cluster, onFixed }: { cluster: Cluster; onFixed: () => 
     ["Method", METHOD_LABEL[cluster.method]],
     ...(file ? ([["File", file]] as [string, ReactNode][]) : []),
     ...(cluster.method === "gke" ? ([["Project", cluster.id.slice(4).split("/")[0]]] as [string, ReactNode][]) : []),
-    ["Context", <span key="c" className="font-mono text-[13px]">{context}</span>],
+    ...(cluster.method === "in-cluster"
+      ? []
+      : ([["Context", <span key="c" className="font-mono text-[13px]">{context}</span>]] as [string, ReactNode][])),
     ["API server", <span key="s" className="break-all font-mono text-[13px]">{cluster.server ?? "Unknown"}</span>],
   ];
   return (
@@ -266,6 +269,12 @@ function ConnectionTab({ cluster, onFixed }: { cluster: Cluster; onFixed: () => 
         <p className="border-t border-border pt-5 text-[13px] text-subtle">
           KubeiQ reaches this cluster with the Google Cloud identity of its server; nothing is stored.
           Change projects under Google Cloud below the cluster list
+        </p>
+      )}
+      {cluster.method === "in-cluster" && (
+        <p className="border-t border-border pt-5 text-[13px] text-subtle">
+          KubeiQ runs in this cluster and reads it with its own service account; nothing is stored.
+          What it may do is set by the cluster values of its Helm chart
         </p>
       )}
     </>
