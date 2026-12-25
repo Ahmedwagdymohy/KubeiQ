@@ -198,7 +198,8 @@ main information the word is shown.
 - **Apply Fix** (Cluster Doctor): under the command, an outlined "Review Fix" (only for fixes KubeiQ
   can make and people who may change the namespace). The dialog asks for a missing value first, then
   shows one sentence, amber boxes for Helm, Argo CD or Flux, the diff, the production name field and
-  the primary "Apply Fix". Afterwards a bordered block takes the button's place: a dot and a plain
+  the primary "Apply Fix". A suggested value is filled in, with where it comes from and that it is a
+  suggestion under the field. Afterwards a bordered block takes the button's place: a dot and a plain
   result ("Fixed: the problem is gone"), who and when, Check Again and Undo.
 - **Seen Before** (`components/shared/seen-before.tsx`): the same fold, first in an expanded issue and
   under each row of Needs Attention, always closed. Its summary line is one plain sentence, no label.
@@ -212,6 +213,14 @@ main information the word is shown.
   alone, always light: logo and time, title, facts, Summary, Timeline, then one section per root cause.
   Commands sit in light bordered blocks (no dark terminal, no `$`) and wrap; blocks and headings are
   not split across pages; page numbers at the bottom right.
+- **Public link** (`public-link.tsx`, `app/shared/`): "Create Public Link" is the last entry of the Share
+  menu, there only when an admin allows it. The dialog says what is left out in muted text and what
+  stays in as normal text, then the expiry choices and one primary button; afterwards the link in the
+  "shown once" box. **The shared page** has no app shell: one sheet on the frame ground in the reader's
+  theme (edge to edge on a phone), logo and "Shared report, read-only", the same body as the report on
+  paper, and a muted footer with when the copy was made and until when it opens. A link that does not
+  work gives one small card without a reason. Links as rows (`components/shared/share-links.tsx`): what,
+  who, expiry, last opened, Revoke.
 - **Ask KubeiQ** (Cluster Doctor results): a round cyan button with a flat sparkle at the bottom
   right opens a 460px chat card above it (full screen on a phone). The card has a header, an issue
   picker (severity dot, name; follows the issue opened last) and one thread per issue: question,

@@ -81,7 +81,8 @@ command.
 
 1. **Review Fix** asks the cluster to try the change without saving it, and shows what would change
    in the live object. When KubeiQ cannot know a value, such as a connection string, it asks for it
-   first.
+   first. A tag that [registry lookup](reference-detectors.md#registry-lookup) found is filled in there:
+   check that it is the version you want.
 2. **Apply Fix** makes exactly that change. On a production cluster, type the cluster's name first.
 3. KubeiQ watches the rollout for up to three minutes, runs the same checks again and says
    **Fixed: the problem is gone**, **The problem is still there** or **Not known yet**, with the
