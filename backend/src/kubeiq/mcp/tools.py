@@ -469,7 +469,11 @@ async def get_object(user: Principal, args: ObjectArgs) -> Any:
     annotations = (obj.get("metadata") or {}).get("annotations") or {}
     annotations.pop("kubectl.kubernetes.io/last-applied-configuration", None)
     if detail.values_hidden:
-        obj["note"] = "KubeiQ never reads the values of Secrets"
+        obj["note"] = (
+            "KubeiQ never reads the values of Secrets"
+            if obj["kind"] == "Secret"
+            else "KubeiQ does not read Helm's records of releases, because they can hold secrets"
+        )
     return obj
 
 

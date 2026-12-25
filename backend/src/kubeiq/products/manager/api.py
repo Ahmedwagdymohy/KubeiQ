@@ -19,7 +19,7 @@ from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.kube import InvalidPathError, resource_path
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.db.session import get_session
-from kubeiq.products.manager import actions, edit, impact, resources, shell, watch
+from kubeiq.products.manager import actions, edit, helm, impact, resources, shell, watch
 from kubeiq.products.manager import namespace as namespaces
 from kubeiq.products.manager.discovery import discover
 from kubeiq.products.manager.models import (
@@ -198,6 +198,44 @@ async def namespace_overview(
     check(user, "read", cluster_id, namespace)
     api = _client(registry, cluster_id)
     return await _call(namespaces.overview, api, namespace)
+
+
+@router.get("/helm/releases", response_model=helm.ReleaseList)
+async def helm_releases(
+    registry: Registry,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    namespace: str | None = None,
+) -> helm.ReleaseList:
+    """Helm releases, from metadata only. Without a namespace: in every one the user may read."""
+    _see_cluster(user, cluster_id)
+    if namespace:
+        check(user, "read", cluster_id, namespace)
+        scope: list[str] | None = [namespace]
+    else:
+        allowed = user.access.namespaces(cluster_id)
+        scope = None if allowed is None else sorted(allowed)
+    api = _client(registry, cluster_id)
+    return await _call(helm.releases, api, scope)
+
+
+@router.get("/helm/release", response_model=helm.ReleaseDetail)
+async def helm_release(
+    registry: Registry,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    namespace: Annotated[str, Query(min_length=1)],
+    name: Annotated[str, Query(min_length=1)],
+) -> helm.ReleaseDetail:
+    """One release: its revisions, its objects in the namespaces the user may read, and commands."""
+    check(user, "read", cluster_id, namespace)
+    allowed = user.access.namespaces(cluster_id)
+    scope = None if allowed is None else sorted(allowed)
+    api = _client(registry, cluster_id)
+    found = await _call(helm.release, api, namespace, name, scope)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No Helm release with this name was found here")
+    return found
 
 
 @router.get("/logs", response_model=PodLogs)
