@@ -478,6 +478,64 @@ class ChangeEntry(Base):
     data: Mapped[dict[str, Any]]
 
 
+class IncidentMemory(Base):
+    """How one incident ended (ADR 0025), found again by its signature. ``namespace`` decides who
+    may see it; the changes inside carry their own. Read it only through ``memory.service``."""
+
+    __tablename__ = "incident_memories"
+    __table_args__ = (
+        UniqueConstraint("incident_id", name="uq_incident_memories_incident"),
+        Index("ix_incident_memories_signature", "cluster_id", "signature"),
+        Index("ix_incident_memories_pattern", "pattern"),
+        Index("ix_incident_memories_resolved", "resolved_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str | None] = mapped_column(String(255))
+    workload: Mapped[str] = mapped_column(String(512))
+    signature: Mapped[str] = mapped_column(String(64))  # this problem on this workload
+    pattern: Mapped[str] = mapped_column(String(64))  # this problem on a workload of this name
+    type: Mapped[str] = mapped_column(String(64))
+    reason: Mapped[str] = mapped_column(Text)  # what the signature was made of
+    incident_id: Mapped[str] = mapped_column(String(36))  # the Watch incident, gone after 30 days
+    started_at: Mapped[datetime]
+    resolved_at: Mapped[datetime]
+    outcome: Mapped[str] = mapped_column(String(16))  # "fixed", "changed", "removed", "unknown"
+    came_back: Mapped[bool] = mapped_column(default=False)  # within the hour
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    note: Mapped[str | None] = mapped_column(Text)  # written by a person: untrusted, redacted
+    note_by: Mapped[str | None] = mapped_column(String(254))
+    note_at: Mapped[datetime | None]
+
+
+class AIConclusion(Base):
+    """What a model concluded about a problem the rules could not explain (ADR 0025). The ones
+    that keep coming back are shown to admins as candidates for new rules."""
+
+    __tablename__ = "ai_conclusions"
+    __table_args__ = (
+        UniqueConstraint("source_id", "signature", name="uq_ai_conclusions_source"),
+        Index("ix_ai_conclusions_signature", "cluster_id", "signature"),
+        Index("ix_ai_conclusions_at", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str | None] = mapped_column(String(255))
+    workload: Mapped[str] = mapped_column(String(512))
+    signature: Mapped[str] = mapped_column(String(64))
+    type: Mapped[str] = mapped_column(String(64))
+    reason: Mapped[str] = mapped_column(Text)
+    source_id: Mapped[str] = mapped_column(String(36))  # the investigation or Watch incident
+    occasion: Mapped[str] = mapped_column(String(36))  # the same time of the problem: counted once
+    at: Mapped[datetime] = mapped_column(default=_now)
+    data: Mapped[dict[str, Any]]  # redacted: conclusion, fix, evidence, confidence
+    dismissed: Mapped[bool] = mapped_column(default=False)
+
+
 class ModelUsage(Base):
     """Model tokens used per day, for the daily cap and for showing what was spent."""
 

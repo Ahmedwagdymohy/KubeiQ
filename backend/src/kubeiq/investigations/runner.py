@@ -6,12 +6,14 @@ worker pods; the API contract (create -> stream events -> fetch result) stays th
 
 import asyncio
 import itertools
+from datetime import UTC, datetime
 from functools import lru_cache
 
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent import budget
+from kubeiq.agent.diagnosis import DiagnosisReport
 from kubeiq.agent.llm import get_llm
 from kubeiq.agent.service import NO_LLM_NOTE, diagnose
 from kubeiq.changes.service import ChangeFinder
@@ -86,6 +88,7 @@ class InvestigationRunner:
                     progress,
                     no_llm_note=note,
                     changes=ChangeFinder(investigation.cluster_id),
+                    memory=True,
                 )
             except asyncio.CancelledError:
                 await repository.mark_failed(session, investigation, "Cancelled during shutdown")
@@ -108,6 +111,7 @@ class InvestigationRunner:
                 usage = getattr(llm, "usage", None)
                 investigation.tokens = usage.tokens if usage else None
                 await repository.mark_completed(session, investigation, report)
+                await _keep_conclusions(session, investigation, report)
                 if not report.healthy:
                     from kubeiq.notifications.engine import investigation_finished
 
@@ -125,6 +129,27 @@ class InvestigationRunner:
             investigation.id, ProgressEvent(step="done", status="failed", detail=error)
         )
         await repository.mark_failed(session, investigation, error)
+
+
+async def _keep_conclusions(
+    session: AsyncSession, investigation: Investigation, report: DiagnosisReport
+) -> None:
+    """What the AI concluded, counted once per outage when Watch has it on record."""
+    from kubeiq.memory.conclusions import Concluded, try_record
+    from kubeiq.watch import service as watch
+
+    found = [d for d in report.diagnoses if d.source == "ai"]
+    if not found:
+        return
+    at = investigation.started_at or investigation.created_at
+    cluster_id, workloads = investigation.cluster_id, [d.workload for d in found]
+    known = await watch.during(session, cluster_id, workloads, at)
+    concluded = []
+    for diagnosis in found:
+        incident = known.get(diagnosis.workload)
+        occasion = incident.id if incident else investigation.id
+        concluded.append(Concluded(diagnosis, investigation.id, occasion))
+    await try_record(session, cluster_id, concluded, datetime.now(UTC))
 
 
 _background: set[asyncio.Task[None]] = set()  # alert tasks, kept until they finish

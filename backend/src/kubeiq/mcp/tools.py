@@ -28,10 +28,14 @@ from kubeiq.db.models import DEFAULT_ORG, Investigation, InvestigationStatus, Wa
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.investigations.models import InvestigationDetail, InvestigationRequest
 from kubeiq.investigations.runner import get_broker, get_runner
+from kubeiq.memory import service as memory
+from kubeiq.memory.models import Recall
 from kubeiq.products.manager import api as manager_api
 from kubeiq.products.manager.discovery import discover
 from kubeiq.products.manager.models import Kind
 from kubeiq.security.redaction import redact_object
+from kubeiq.watch import service as watch
+from kubeiq.watch.models import IncidentOut
 
 MAX_RESULT_CHARS = 24_000  # about 6,000 tokens
 MAX_DIAGNOSES = 20
@@ -276,6 +280,7 @@ async def _result(user: Principal, investigation_id: str, workload: str | None) 
             "confidence": d.confidence,
             "fix": d.fix_steps[:1],
         }
+        | _sentence(detail.memory.get(d.incident_id))
         for d in found[:MAX_DIAGNOSES]
     ]
     if len(found) > MAX_DIAGNOSES:
@@ -305,7 +310,46 @@ async def list_incidents(user: Principal, args: IncidentsArgs) -> Any:
         rows = await watch_api.list_incidents(
             session, user, args.status, args.cluster, args.hours, 50
         )
-    return [row.model_dump(mode="json", exclude={"command"}) for row in rows]
+    return [
+        row.model_dump(mode="json", exclude={"command", "memory", "resolution"})
+        | _short_memory(row)
+        for row in rows
+    ]
+
+
+def _short_memory(row: IncidentOut) -> dict[str, Any]:
+    """One sentence each; get_diagnosis has the rest."""
+    found = {
+        "seen_before": row.memory.text if row.memory else None,
+        "ended": row.resolution.summary if row.resolution else None,
+    }
+    return {key: text for key, text in found.items() if text}
+
+
+def _sentence(recall: Recall | None) -> dict[str, Any]:
+    return {"seen_before": recall.text} if recall and recall.text else {}
+
+
+def _memory(recall: Recall | None) -> dict[str, Any]:
+    """A hint, with people's notes marked as what they are."""
+    if recall is None:
+        return {}
+    return {
+        "seen_before": {
+            "times": recall.times,
+            "summary": recall.text,
+            "earlier": [
+                e.model_dump(
+                    mode="json",
+                    include={"resolved_at", "summary", "steps", "note", "note_by"},
+                    exclude_none=True,
+                )
+                for e in recall.episodes
+            ],
+            "elsewhere": [hint.text for hint in recall.elsewhere],
+            "hint_only": "How earlier times ended. Check that the cause is the same this time",
+        }
+    }
 
 
 async def get_diagnosis(user: Principal, args: DiagnosisArgs) -> Any:
@@ -313,15 +357,19 @@ async def get_diagnosis(user: Principal, args: DiagnosisArgs) -> Any:
         "Incident not found. For one from an investigation, give its investigation_id too"
     )
     if args.investigation_id:
-        report = (await _detail(user, args.investigation_id)).report
+        detail = await _detail(user, args.investigation_id)
+        report = detail.report
         for diagnosis in report.diagnoses if report else []:
             if diagnosis.incident_id == args.incident_id:
-                return _diagnosis(diagnosis)
+                return _diagnosis(diagnosis) | _memory(detail.memory.get(args.incident_id))
         raise missing
     async with get_sessionmaker()() as session:
         row = await session.get(WatchIncident, args.incident_id)
-    if row is None or not user.access.can("read", row.cluster_id, row.namespace):
-        raise missing
+        if row is None or not user.access.can("read", row.cluster_id, row.namespace):
+            raise missing
+        ask = memory.Ask(row.id, row.cluster_id, watch.signature_of(row), watch.began(row))
+        recalled = (await memory.recall(session, user.access, [ask])).get(row.id)
+        ended = (await memory.endings(session, user.access, [row.id])).get(row.id)
     _see(user, row.cluster_id)
     if not row.diagnosis:
         return {"title": row.title, "workload": row.workload, "root_cause": row.root_cause}
@@ -331,6 +379,9 @@ async def get_diagnosis(user: Principal, args: DiagnosisArgs) -> Any:
         "first_seen": tokens.aware(row.first_seen),
         "last_seen": tokens.aware(row.last_seen),
     }
+    result |= _memory(recalled)
+    if ended:
+        result["ended"] = ended.summary
     if not user.access.can("read", row.cluster_id, None):
         # Watch scans whole clusters: its evidence may come from namespaces this user cannot read.
         for key in ("evidence", "affected", "related"):

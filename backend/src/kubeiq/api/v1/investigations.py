@@ -18,6 +18,7 @@ from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.agent.llm import LLMClient, LLMError, get_llm
 from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
+from kubeiq.auth.access import Access
 from kubeiq.auth.deps import CurrentUser, Principal, check, reads
 from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterNotFoundError
@@ -38,6 +39,8 @@ from kubeiq.investigations.models import (
 )
 from kubeiq.investigations.report import IncidentReport
 from kubeiq.investigations.runner import InvestigationRunner, get_broker, get_runner
+from kubeiq.memory import service as memory
+from kubeiq.memory.models import Recall
 from kubeiq.security.redaction import redact
 from kubeiq.settings.service import effective_settings
 from kubeiq.watch import service as watch
@@ -89,7 +92,19 @@ async def get_investigation(
     investigation = await repository.get(session, investigation_id, with_events=True)
     if investigation is None or not _visible(user, investigation):
         raise HTTPException(status_code=404, detail="Investigation not found")
-    return InvestigationDetail.model_validate(investigation)
+    detail = InvestigationDetail.model_validate(investigation)
+    if detail.report:
+        detail.memory = await _earlier(session, user.access, investigation, detail.report.diagnoses)
+    return detail
+
+
+async def _earlier(
+    session: AsyncSession, access: Access, investigation: Investigation, found: list[Diagnosis]
+) -> dict[str, Recall]:
+    """Team Memory: the times these problems were seen before the scan, by incident."""
+    at = report.scan_time(investigation)
+    asks = [memory.Ask(d.incident_id, investigation.cluster_id, d.signature, at) for d in found]
+    return await memory.recall(session, access, asks)
 
 
 @router.get("/{investigation_id}/events")
@@ -136,7 +151,9 @@ async def get_report(
         if user.access.can("read", cluster_id, incident.namespace)
     }
     name = (await meta.get(session, cluster_id)).display_name or _cluster_name(registry, cluster_id)
-    return report.build(investigation, found, name, visible, datetime.now(UTC), incident_id)
+    earlier = await _earlier(session, user.access, investigation, found.diagnoses)
+    now = datetime.now(UTC)
+    return report.build(investigation, found, name, visible, now, incident_id, earlier)
 
 
 def _cluster_name(registry: ClusterRegistry, cluster_id: str) -> str:
@@ -189,7 +206,13 @@ async def ask(
         {"role": row.role, "content": row.content}
         for row in await repository.list_messages(session, investigation_id, question.incident_id)
     ]
+    # Everybody who may read this investigation sees the answer, so it is told only what comes
+    # from the incident's own namespace.
+    parts = diagnosis.workload.split("/")
+    readers = memory.within(investigation.cluster_id, parts[1] if len(parts) == 3 else None)
+    earlier = await _earlier(session, readers, investigation, [diagnosis])
     run = _Ask(investigation, diagnosis, history, redact(question.message.strip()), user.username)
+    run.earlier = memory.for_model(earlier.get(diagnosis.incident_id))
     return EventSourceResponse(run.stream(llm, tools, settings.agent_max_steps), ping=15)
 
 
@@ -208,6 +231,7 @@ class _Ask:
         self.history = history
         self.question = question
         self.author = author
+        self.earlier: dict[str, Any] | None = None
 
     async def stream(
         self, llm: LLMClient, tools: ScopedTools | None, max_steps: int
@@ -227,6 +251,7 @@ class _Ask:
                 tools,
                 max_steps,
                 on_step,
+                self.earlier,
             )
         )
         task.add_done_callback(lambda _: steps.put_nowait(None))

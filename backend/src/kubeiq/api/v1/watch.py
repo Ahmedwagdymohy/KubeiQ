@@ -10,6 +10,7 @@ from kubeiq.auth import repository as audit
 from kubeiq.auth.deps import AdminUser, CurrentUser
 from kubeiq.core.config import get_settings
 from kubeiq.db.session import get_session
+from kubeiq.memory import service as memory
 from kubeiq.settings.service import effective_settings
 from kubeiq.watch import engine, service
 from kubeiq.watch.models import IncidentOut, WatchSettings, WatchStatus
@@ -76,5 +77,16 @@ async def list_incidents(
             for c in service.changes_of(row) or []
             if user.access.can("read", row.cluster_id, c.namespace)
         ]
-        visible.append(incident)
-    return visible[:limit]
+        visible.append((row, incident))
+    shown = visible[:limit]
+    asks = [
+        memory.Ask(row.id, row.cluster_id, service.signature_of(row), service.began(row))
+        for row, _ in shown
+    ]
+    earlier = await memory.recall(session, user.access, asks)
+    ended = await memory.endings(
+        session, user.access, [row.id for row, _ in shown if row.status == "resolved"]
+    )
+    for row, incident in shown:
+        incident.memory, incident.resolution = earlier.get(row.id), ended.get(row.id)
+    return [incident for _, incident in shown]

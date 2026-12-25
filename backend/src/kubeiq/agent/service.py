@@ -3,7 +3,8 @@
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
-from typing import Literal
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 from kubernetes.client import ApiClient
 from loguru import logger
@@ -21,6 +22,7 @@ from kubeiq.core.config import Settings
 from kubeiq.detectors.correlate import correlate
 from kubeiq.detectors.models import Incident
 from kubeiq.detectors.registry import run_detectors
+from kubeiq.memory.service import seen_before
 
 _Emit = Callable[[str, Literal["started", "completed", "failed"], str | None], Awaitable[None]]
 
@@ -36,9 +38,11 @@ async def diagnose(
     skip_ai: set[str] | None = None,
     no_llm_note: str = NO_LLM_NOTE,
     changes: ChangeFinder | None = None,
+    memory: bool = False,
 ) -> DiagnosisReport:
     """``skip_ai``: workloads the model has already looked at (Watch asks once per incident).
-    ``changes``: finds what changed before each incident; None leaves that out."""
+    ``changes``: finds what changed before each incident; None leaves that out.
+    ``memory``: tell the model how earlier times of an incident ended."""
     started = time.monotonic()
 
     async def emit(
@@ -79,6 +83,11 @@ async def diagnose(
             ai_jobs.append((index, incident))
 
     if llm is not None and ai_jobs:
+        earlier = (
+            await seen_before(scope.cluster_id, [i for _, i in ai_jobs], datetime.now(UTC))
+            if memory
+            else {}
+        )
         # Investigate unclear incidents concurrently; each is independent.
         results = await asyncio.gather(
             *(
@@ -91,6 +100,7 @@ async def diagnose(
                     emit,
                     on_progress,
                     changes.for_model(incident, changed.get(incident.id, [])) if changes else [],
+                    earlier.get(incident.id),
                 )
                 for _, incident in ai_jobs
             )
@@ -129,12 +139,13 @@ async def _investigate_one(
     emit: _Emit,
     on_progress: ProgressCallback | None,
     changes: list[Change],
+    earlier: dict[str, Any] | None,
 ) -> Diagnosis:
     name = incident.workload.split("/")[-1]
     await emit("agent", "started", f"{name}: investigating")
     try:
         answer, steps = await investigate(
-            incident, bundle, llm, tools, settings.agent_max_steps, on_progress, changes
+            incident, bundle, llm, tools, settings.agent_max_steps, on_progress, changes, earlier
         )
     except (LLMError, AgentFailedError) as exc:
         logger.warning("AI investigation failed for {}: {}", incident.id, exc)

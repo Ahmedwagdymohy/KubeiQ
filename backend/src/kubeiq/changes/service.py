@@ -62,6 +62,15 @@ class Target:
         }
 
 
+@dataclass
+class Since:
+    """What was done to the things an incident depends on, since it began."""
+
+    target: Target
+    changes: list[Found]
+    audits: list[AuditEvent]  # every change made through KubeiQ to this cluster, newest first
+
+
 class ChangeFinder:
     """``record``: also keep the journal (Watch, which sees the whole cluster on a schedule).
     ``known``: problems already looked into, by workload; they are not looked into again."""
@@ -72,12 +81,16 @@ class ChangeFinder:
         self.cluster_id = cluster_id
         self.record = record
         self.known = known or {}
+        # The last scan, for looking back once it is known what it no longer finds.
+        self.api: ApiClient | None = None
+        self.bundle: EvidenceBundle | None = None
 
     async def find(
         self, api: ApiClient, bundle: EvidenceBundle, incidents: list[Incident]
     ) -> dict[str, list[Change]]:
         """Changes by incident id. An incident that could not be looked into is missing. Never
         raises: a diagnosis without its changes is still a diagnosis."""
+        self.api, self.bundle = api, bundle
         try:
             return await asyncio.wait_for(self._find(api, bundle, incidents), TIMEOUT)
         except Exception as exc:
@@ -92,6 +105,49 @@ class ChangeFinder:
         parts = incident.workload.split("/")
         namespace = parts[1] if len(parts) == 3 else None
         return [c for c in changes if namespace is None or c.namespace == namespace]
+
+    async def since(self, incidents: list[tuple[Incident, datetime]]) -> dict[str, Since]:
+        """For incidents the last scan no longer found: what changed after each one began. An
+        incident that could not be looked into is missing. Never raises."""
+        try:
+            return await asyncio.wait_for(self._since(incidents[:MAX_INCIDENTS]), TIMEOUT)
+        except Exception as exc:
+            logger.warning("Looking back failed for {}: {}", self.cluster_id, type(exc).__name__)
+            return {}
+
+    async def _since(self, incidents: list[tuple[Incident, datetime]]) -> dict[str, Since]:
+        api, bundle = self.api, self.bundle
+        if api is None or bundle is None or not incidents:
+            return {}
+        targets = {i.id: _target(api, i, bundle) for i, _ in incidents}
+        async with get_sessionmaker()() as session:
+            memory = await _Memory.load(session, self.cluster_id, bundle, targets)
+        joined = _joined(bundle)
+        slots = asyncio.Semaphore(PARALLEL)
+
+        async def one(incident: Incident, start: datetime) -> Since | None:
+            target = targets[incident.id]
+            async with slots:
+                try:
+                    found = await asyncio.to_thread(
+                        _from_cluster, api, bundle, incident, target, memory
+                    )
+                except Exception as exc:
+                    logger.debug("Looking back: {}: {}", incident.id, type(exc).__name__)
+                    return None
+            refs = target.refs | {incident.workload}
+            old = [e for e in memory.entries if e.change.ref in refs or e.change.kind == "node"]
+            changes = []
+            for candidate in (e.copy() for e in merge([*found, *joined], old)):
+                if (candidate.change.since or candidate.change.at) < start:
+                    continue
+                _finish(candidate, target, incident)
+                candidate.change.title = spec.title(candidate.change)
+                changes.append(candidate)
+            return Since(target, changes, memory.audits)
+
+        results = await asyncio.gather(*(one(i, start) for i, start in incidents))
+        return {i.id: r for (i, _), r in zip(incidents, results, strict=True) if r is not None}
 
     async def _find(
         self, api: ApiClient, bundle: EvidenceBundle, incidents: list[Incident]
