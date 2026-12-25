@@ -22,8 +22,9 @@ from kubeiq.core.config import get_settings
 from kubeiq.db.models import SecurityScan
 from kubeiq.db.session import get_session
 from kubeiq.investigations.models import UtcDatetime
+from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
 from kubeiq.products.security import ai, service, tools
-from kubeiq.products.security.models import Finding, Vulnerability
+from kubeiq.products.security.models import Finding, PolicyRule, Vulnerability
 
 router = APIRouter(prefix="/security", tags=["security"])
 
@@ -230,6 +231,38 @@ async def get_controls(
     check(user, "read", cluster_id, None)
     scan = await _completed(session, cluster_id)
     return await service.items(session, scan.id, "control", None)
+
+
+class NetworkOut(BaseModel):
+    """Coverage as of the last scan. ``summary`` is None for scans made before it existed."""
+
+    summary: NetworkCoverage | None
+    workloads: list[WorkloadCoverage]
+
+
+@router.get("/network", response_model=NetworkOut)
+async def get_network(session: Session, user: CurrentUser, cluster_id: ClusterId) -> NetworkOut:
+    namespaces = _scope(user, cluster_id)
+    scan = await _completed(session, cluster_id)
+    raw = (scan.summary or {}).get("network")
+    summary = NetworkCoverage.model_validate(raw) if raw else None
+    if summary is not None and namespaces is not None:
+        summary.policies = 0  # counted over the whole cluster
+    rows = await service.items(session, scan.id, "coverage", namespaces)
+    return NetworkOut(
+        summary=summary, workloads=[WorkloadCoverage.model_validate(r) for r in rows[:MAX_ROWS]]
+    )
+
+
+@router.get("/policies", response_model=list[PolicyRule])
+async def get_policies(
+    session: Session, user: CurrentUser, cluster_id: ClusterId
+) -> list[PolicyRule]:
+    """Gatekeeper's constraints and their counts span the cluster, like framework controls. The
+    violations themselves are findings and follow the reader's namespaces."""
+    check(user, "read", cluster_id, None)
+    scan = await _completed(session, cluster_id)
+    return [PolicyRule.model_validate(r) for r in (scan.summary or {}).get("rules") or []]
 
 
 async def _llm(session: AsyncSession, task: Task) -> AnsweredBy:
