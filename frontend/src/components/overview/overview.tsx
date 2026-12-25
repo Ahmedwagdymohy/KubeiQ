@@ -2,23 +2,26 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { headline, tone } from "@/components/doctor/history-list";
 import { CheckIcon, RefreshIcon } from "@/components/icons";
-import { ClusterCards, SIZES, type CardSize, type CardSort } from "@/components/overview/cluster-cards";
+import { ARRANGE_FROM, CardGrid } from "@/components/overview/card-grid";
+import { ClusterCards, SIZES, type CardSize, type CardSort, type ClusterLayout } from "@/components/overview/cluster-cards";
 import { type ClusterHealth, useFleet } from "@/components/overview/use-fleet";
 import { primaryButton, secondaryButton } from "@/components/settings/fields";
 import { Ending, SeenBefore } from "@/components/shared/seen-before";
+import { useMediaQuery } from "@/components/shared/use-media-query";
 import { WhatChanged } from "@/components/shared/what-changed";
 import { EmptyState, ErrorState, Skeleton } from "@/components/states";
 import { Dot, TimeAgo } from "@/components/ui";
 import { useClusterName } from "@/hooks/use-cluster-name";
 import { useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
-import { api } from "@/lib/api";
-import { exactTime } from "@/lib/time";
+import { api, type WatchIncident } from "@/lib/api";
 import { brokenObject, investigateHref, managerHref, type Workload, type WorkloadStatus } from "@/lib/fleet";
+import { moveCard, placeCards, resizeCard, savedFrom, type CardSpec, type PlacedCard, type SavedCard } from "@/lib/overview-layout";
+import { exactTime } from "@/lib/time";
 
 const STATUS: Record<WorkloadStatus, { label: string; bar: string; text: string }> = {
   healthy: { label: "Healthy", bar: "bg-healthy", text: "text-fg" },
@@ -33,8 +36,29 @@ const CONNECT_HREF = "/settings#clusters";
 /** What the Needs Attention list can honestly say. */
 type Checked = "loading" | "error" | "none" | "unchecked" | "checked";
 
+/**
+ * The cards of the page in their usual order. A new card goes here: a layout someone saved earlier
+ * shows it after the card above it.
+ */
+const CARDS: (CardSpec & { label: string })[] = [
+  { id: "clusters", label: "Clusters", span: 12, min: 12 },
+  { id: "attention", label: "Needs Attention", span: 8, min: 5 },
+  { id: "resolved", label: "Resolved Recently", span: 4, min: 4 },
+  { id: "recent", label: "Recent Investigations", span: 4, min: 4 },
+];
+
+/** The user's own arrangement of this page; empty means the usual one. */
+type OverviewLayout = ClusterLayout & { cards?: SavedCard[] };
+const NO_LAYOUT: OverviewLayout = {};
+
 export function Overview() {
   const fleet = useFleet();
+  const resolved = useResolved();
+  const [layout, setLayout] = usePreference<OverviewLayout>("overview.layout", NO_LAYOUT);
+  const [prefs, setPrefs] = useFleetPrefs();
+  const [arranging, setArranging] = useState(false);
+  const roomy = useMediaQuery(ARRANGE_FROM);
+  const editButton = useRef<HTMLButtonElement>(null);
   const ready = fleet.health.filter((h) => h.state === "ready");
   const problems = ready.flatMap((h) => h.workloads.map((w) => ({ cluster: h.cluster.id, w })));
   const failing = ready.reduce((sum, h) => sum + h.counts.failing, 0);
@@ -80,6 +104,39 @@ export function Overview() {
     if (unchecked > 0) finding += `. ${plural(unchecked, "cluster")} could not be checked`;
   }
 
+  const done = () => {
+    setArranging(false);
+    requestAnimationFrame(() => editButton.current?.focus());
+  };
+  const editing = arranging && roomy && !failed;
+  const customised = Object.keys(layout).length > 0 || prefs.sort === "custom";
+  // Nothing resolved lately: the card would only add noise, so it shows just while arranging.
+  const cards = placeCards(CARDS.filter((c) => c.id !== "resolved" || editing || resolved.length > 0), layout.cards);
+  const setCards = (next: PlacedCard[]) => setLayout({ ...layout, cards: savedFrom(next, layout.cards) });
+  const nodes: Record<string, React.ReactNode> = {
+    clusters: failed ? (
+      <section className="rounded-lg border border-border">
+        <ErrorState title="Your clusters did not load" error={fleet.clusters.error} onRetry={fleet.refetch} />
+      </section>
+    ) : (
+      <Fleet
+        health={fleet.health}
+        loading={fleet.clusters.isPending}
+        prefs={prefs}
+        onPrefs={setPrefs}
+        layout={layout}
+        editing={editing}
+        onLayout={(next) => {
+          setLayout({ ...layout, ...next });
+          if (next.clusters !== layout.clusters && prefs.sort !== "custom") setPrefs({ sort: "custom" });
+        }}
+      />
+    ),
+    attention: <NeedsAttention problems={problems} checked={checked} unchecked={unchecked} onRetry={fleet.refetch} />,
+    resolved: <ResolvedRecently resolved={resolved} />,
+    recent: <RecentInvestigations />,
+  };
+
   return (
     <div className="flex flex-col gap-6 p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
@@ -89,46 +146,74 @@ export function Overview() {
             {failing + degraded > 0 ? <span className="text-fg">{capitalise(finding)}</span> : finding}
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="hidden text-sm text-subtle sm:inline">
-            {updated ? `Updated ${clock(updated)}` : ""}
-          </span>
-          <button
-            type="button"
-            onClick={fleet.refetch}
-            aria-label="Refresh"
-            title="Refresh"
-            className={`${secondaryButton} flex h-9 w-9 items-center justify-center !px-0`}
-          >
-            <RefreshIcon className={fleet.fetching ? "animate-spin [animation-duration:1.2s]" : ""} />
-          </button>
-          {worst && (
-            <Link href={`/doctor?cluster=${encodeURIComponent(worst.cluster.id)}`} className={primaryButton}>
-              Investigate {worst.cluster.name}
-            </Link>
-          )}
-        </div>
+        {editing ? (
+          <div key="editing" className="flex items-center gap-3">
+            <button
+              type="button"
+              disabled={!customised}
+              onClick={() => {
+                setLayout(NO_LAYOUT);
+                if (prefs.sort === "custom") setPrefs({ sort: FLEET_DEFAULT.sort });
+              }}
+              className={secondaryButton}
+            >
+              Reset Layout
+            </button>
+            <button type="button" autoFocus onClick={done} className={primaryButton}>
+              Done
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-3">
+            <span className="hidden text-sm text-subtle sm:inline">
+              {updated ? `Updated ${clock(updated)}` : ""}
+            </span>
+            <button
+              type="button"
+              onClick={fleet.refetch}
+              aria-label="Refresh"
+              title="Refresh"
+              className={`${secondaryButton} flex h-9 w-9 items-center justify-center !px-0`}
+            >
+              <RefreshIcon className={fleet.fetching ? "animate-spin [animation-duration:1.2s]" : ""} />
+            </button>
+            {roomy && !failed && count > 0 && (
+              <button ref={editButton} type="button" onClick={() => setArranging(true)} className={secondaryButton}>
+                Edit Layout
+              </button>
+            )}
+            {worst && (
+              <Link href={`/doctor?cluster=${encodeURIComponent(worst.cluster.id)}`} className={primaryButton}>
+                Investigate {worst.cluster.name}
+              </Link>
+            )}
+          </div>
+        )}
       </div>
 
+      {editing && (
+        <p className="rounded-lg bg-surface px-4 py-3 text-sm text-muted">
+          Drag a card by its name to move it, or by its right edge to change its width. On the keyboard, the arrow keys do the
+          same. Changes save as you go
+        </p>
+      )}
       <LicenseNotice />
       <AINotice />
       <OutsideProjectNotice />
 
-      {failed ? (
-        <section className="rounded-lg border border-border">
-          <ErrorState title="Your clusters did not load" error={fleet.clusters.error} onRetry={fleet.refetch} />
-        </section>
-      ) : (
-        <Fleet health={fleet.health} loading={fleet.clusters.isPending} />
-      )}
-
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <NeedsAttention problems={problems} checked={checked} unchecked={unchecked} onRetry={fleet.refetch} />
-        <div className="flex min-w-0 flex-col gap-4">
-          <ResolvedRecently />
-          <RecentInvestigations />
-        </div>
-      </div>
+      <CardGrid
+        stacked
+        className=""
+        editing={editing}
+        cards={cards.map((card) => ({
+          ...card,
+          label: CARDS.find((c) => c.id === card.id)!.label,
+          node: nodes[card.id],
+          live: card.id === "clusters",
+        }))}
+        onMove={(id, to) => setCards(moveCard(cards, id, to))}
+        onResize={(id, w) => setCards(resizeCard(cards, id, w))}
+      />
     </div>
   );
 }
@@ -243,7 +328,7 @@ function Panel({
   className?: string;
 }) {
   return (
-    <section className={`flex flex-col rounded-lg border border-border ${className}`}>
+    <section className={`flex flex-1 flex-col rounded-lg border border-border bg-bg ${className}`}>
       <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2.5">
         <div className="flex items-baseline gap-2">
           <h2 className="text-base font-semibold">{title}</h2>
@@ -280,11 +365,30 @@ function Segmented<T extends string>({ value, options, onChange, label }: { valu
   );
 }
 
-/** Cards or ledger (remembered per user), with sizes, sort and label filters for the cards. */
-function Fleet({ health, loading }: { health: ClusterHealth[]; loading: boolean }) {
-  const [saved, setPrefs] = usePreference<Partial<FleetPrefs>>("overview", FLEET_DEFAULT);
+function useFleetPrefs(): [FleetPrefs, (patch: Partial<FleetPrefs>) => void] {
+  const [saved, save] = usePreference<Partial<FleetPrefs>>("overview", FLEET_DEFAULT);
   const prefs = { ...FLEET_DEFAULT, ...saved };
-  const set = (patch: Partial<FleetPrefs>) => setPrefs({ ...prefs, ...patch });
+  return [prefs, (patch) => save({ ...prefs, ...patch })];
+}
+
+/** Cards or ledger (remembered per user), with sizes, sort and label filters for the cards. */
+function Fleet({
+  health,
+  loading,
+  prefs,
+  onPrefs: set,
+  layout,
+  editing,
+  onLayout,
+}: {
+  health: ClusterHealth[];
+  loading: boolean;
+  prefs: FleetPrefs;
+  onPrefs: (patch: Partial<FleetPrefs>) => void;
+  layout: ClusterLayout;
+  editing: boolean;
+  onLayout: (layout: ClusterLayout) => void;
+}) {
   const allLabels = [...new Map(health.flatMap((h) => h.cluster.labels ?? []).map((l) => [l.name, l])).values()];
   const active = prefs.labels.filter((l) => allLabels.some((a) => a.name === l));
 
@@ -313,6 +417,7 @@ function Fleet({ health, loading }: { health: ClusterHealth[]; loading: boolean 
               <option value="name">Sort by name</option>
               <option value="cpu">Sort by CPU</option>
               <option value="memory">Sort by memory</option>
+              {(layout.clusters || prefs.sort === "custom") && <option value="custom">My order</option>}
             </select>
             {allLabels.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5" aria-label="Filter by label">
@@ -348,10 +453,12 @@ function Fleet({ health, loading }: { health: ClusterHealth[]; loading: boolean 
         ) : health.length === 0 ? (
           <Ledger health={health} loading={false} />
         ) : (
-          <ClusterCards health={health} size={prefs.size} sort={prefs.sort} labels={active} />
+          <ClusterCards health={health} size={prefs.size} sort={prefs.sort} labels={active} layout={layout} editing={editing} onLayout={onLayout} />
         )
       ) : (
-        <Ledger health={health} loading={loading} />
+        <div inert={editing}>
+          <Ledger health={health} loading={loading} />
+        </div>
       )}
     </div>
   );
@@ -816,18 +923,22 @@ function lasted(from: string, to: string) {
   return hours < 48 ? `${hours} h ${minutes % 60} min` : `${Math.floor(hours / 24)} days`;
 }
 
-/** What Watch saw end in the last day: the proof that a fix worked, and what to keep an eye on. */
-function ResolvedRecently() {
-  const incidents = useIncidents();
-  const nameOf = useClusterName();
-  const resolved = (incidents.data ?? [])
+function useResolved() {
+  return (useIncidents().data ?? [])
     .filter((i) => i.status === "resolved" && i.resolved_at)
     .sort((a, b) => (b.resolved_at ?? "").localeCompare(a.resolved_at ?? ""))
     .slice(0, 5);
-  if (resolved.length === 0) return null; // nothing to say; the panel would only add noise
+}
+
+/** What Watch saw end in the last day: the proof that a fix worked, and what to keep an eye on. */
+function ResolvedRecently({ resolved }: { resolved: WatchIncident[] }) {
+  const nameOf = useClusterName();
   return (
     <Panel title="Resolved Recently" meta="last 24 hours">
       <ul className="flex flex-col border-t border-border">
+        {resolved.length === 0 && (
+          <li className="px-4 py-6 text-sm text-muted">Problems that end show up here for a day. Without any, this card is hidden</li>
+        )}
         {resolved.map((i) => {
           const [kind, , name] = i.workload.split("/");
           return (
