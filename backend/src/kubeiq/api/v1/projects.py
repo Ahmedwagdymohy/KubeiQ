@@ -3,13 +3,14 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import plan, repository
 from kubeiq.auth.deps import AdminUser
 from kubeiq.auth.models import MemberOut, ProjectIn, ProjectOut, Scope
-from kubeiq.db.models import Project, User
+from kubeiq.db.models import GroupMembership, Project, User
 from kubeiq.db.session import get_session
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -28,6 +29,10 @@ async def _out(session: AsyncSession, project: Project) -> ProjectOut:
         description=project.description,
         scopes=[Scope.model_validate(s) for s in repository.scopes_of(project)],
         members=members,
+        group_members=[
+            MemberOut(user_id=u.id, username=u.username, role=m.role)
+            for m, u in await repository.group_members(session, project.id)
+        ],
         created_at=project.created_at,
     )
 
@@ -110,6 +115,7 @@ async def delete_project(project_id: str, admin: AdminUser, session: SessionDep)
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
     name = project.name
     await repository.set_members(session, project.id, [])
+    await session.execute(delete(GroupMembership).where(GroupMembership.project_id == project.id))
     await session.delete(project)
     await session.commit()
     await repository.record(session, admin.username, "project.delete", target=name)

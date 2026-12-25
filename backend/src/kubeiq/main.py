@@ -13,7 +13,7 @@ from loguru import logger
 from kubeiq import __version__
 from kubeiq.api import health
 from kubeiq.api.v1.router import router as v1_router
-from kubeiq.auth import plan
+from kubeiq.auth import plan, providers
 from kubeiq.auth.deps import current_principal
 from kubeiq.auth.master import master_key
 from kubeiq.clusters.registry import get_registry
@@ -43,6 +43,8 @@ from kubeiq.sharing import service as sharing
 from kubeiq.usage.history import sample_forever
 from kubeiq.watch import engine as watch
 
+EXTENSION_STOP_SECONDS = 5
+
 
 async def invalid_request(_: Request, exc: Exception) -> JSONResponse:
     """FastAPI's 422, without repeating what was sent: that can hold a password or a key."""
@@ -56,6 +58,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
     extensions = load_extensions() if extensions is None else extensions
     plan.use(extensions.plan_source)
     manifest_checks.use(manifests.check_edit)
+    providers.use(extensions.sign_in)
     setup_logging(settings.log_level, settings.log_json)
 
     @asynccontextmanager
@@ -91,6 +94,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             tasks.append(asyncio.create_task(watch.run_forever(get_registry())))
         if settings.security_schedule:
             tasks.append(asyncio.create_task(security_schedule.run_forever(get_registry())))
+        extra = [asyncio.create_task(run()) for run in extensions.tasks]
         # Before the resumed investigations end, so none of them ends unheard.
         app.state.intake = Intake(get_registry(), get_runner())
         await app.state.intake.start()
@@ -98,9 +102,11 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         async with app.state.mcp.run():
             yield
         logger.info("KubeiQ shutting down")
-        for task in tasks:
+        for task in tasks + extra:
             task.cancel()
         await security.shutdown()
+        if extra:  # they may finish what they are in the middle of
+            await asyncio.wait(extra, timeout=EXTENSION_STOP_SECONDS)
         await checker.shutdown()
         await app.state.intake.shutdown()
         await get_runner().shutdown()
@@ -116,6 +122,8 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health.router)
     app.include_router(v1_router)
+    for router in extensions.public_routers:
+        app.include_router(router, prefix="/api/v1")
     for router in extensions.routers:
         app.include_router(router, prefix="/api/v1", dependencies=[Depends(current_principal)])
     return app

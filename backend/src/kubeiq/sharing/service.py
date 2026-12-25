@@ -16,7 +16,7 @@ from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth.deps import principal_for
-from kubeiq.auth.repository import token_hash
+from kubeiq.auth.repository import access_ended, token_hash
 from kubeiq.db.models import DEFAULT_ORG, ReportShare, User
 from kubeiq.settings.service import sharing_enabled
 from kubeiq.sharing.models import OpenedReport, SharedReport, ShareIn
@@ -98,7 +98,10 @@ async def list_links(
 
 
 async def stands(session: AsyncSession, share: ReportShare, creator: User) -> bool:
-    """Whether its creator may read the investigation now, not when the link was made."""
+    """Whether its creator may read the investigation now, not when the link was made. A company
+    account counts only while its identity provider vouches for it, as for API tokens."""
+    if access_ended(creator):
+        return False
     access = (await principal_for(session, creator)).access
     return access.can("read", share.cluster_id, share.namespace)
 

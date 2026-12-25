@@ -18,7 +18,8 @@ Keep it for setup and emergencies, and give people their own accounts.
 
 ## Users
 
-Nobody can sign in unless an admin allowed them.
+Nobody can sign in unless an admin allowed them, or listed one of their groups for
+[company sign-in](company-sign-in.md).
 
 1. Open **Settings › Users**.
 2. Under **Allow Someone**, enter the **Email**, pick a **Role** and, for editors and viewers,
@@ -36,6 +37,7 @@ A user shows as **Invited** until the first sign-in, then with the time of the l
 | **Reset Two-Factor** | For a lost phone: signs them out and turns their two-factor sign-in off. See below |
 | **Copy Sign-In Link** | For Google users: the address to sign in at |
 | **Revoke Invitation** | For someone who has not signed in yet |
+| **Give a Password** | For [company accounts](company-sign-in.md): turns them into a KubeiQ account with the access they have now |
 | **Remove** | They lose access right away and are signed out |
 
 ### Roles
@@ -101,6 +103,7 @@ days later. While it is required, nobody can turn it off.
 | Who | Why |
 |-----|-----|
 | People who sign in with Google | Google has its own 2-Step Verification. Turn it on in the Google account |
+| People who sign in with OpenID Connect or SAML | Their identity provider has its own second step. With LDAP, KubeiQ asks for the code |
 | `admin` with the master key | It is the way back in when everyone else is locked out |
 | [Personal API tokens](mcp.md) | Scripts cannot type a code. Tokens only read, and can be revoked |
 
@@ -152,9 +155,10 @@ When a limit is reached:
   Removing or hiding a cluster frees its place.
 
 Watch, alerts, the assistant and the activity log are in every plan. Paid plans are not on sale
-yet and have no prices. Pro is planned to raise the limits and add custom roles; Enterprise is
-planned to add SSO (OIDC, LDAP, SAML), audit export and retention, per-team AI keys and managed
-hosting. To ask for more, use **Join the Waitlist**, which opens
+yet and have no prices. Pro is planned to raise the limits and add custom roles; Enterprise adds
+[company sign-in](company-sign-in.md) (OpenID Connect, SAML, LDAP) and
+[activity export, retention and a live stream](activity-log.md), and is planned to add per-team AI
+keys and managed hosting. To ask for more, use **Join the Waitlist**, which opens
 <https://kubeiq.pages.dev/pricing#waitlist>.
 
 ## License Key

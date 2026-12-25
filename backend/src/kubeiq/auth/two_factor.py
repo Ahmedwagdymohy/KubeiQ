@@ -196,13 +196,13 @@ async def backup_codes_left(session: AsyncSession, user_id: str) -> int:
 
 
 async def required(session: AsyncSession) -> bool:
-    """Whether an admin requires two-factor of everyone who has a password."""
+    """Whether an admin requires two-factor of everyone who types a password here."""
     return bool((await get_value(session, TWO_FACTOR_KEY) or {}).get("required"))
 
 
 async def must_set_up(session: AsyncSession, user: User) -> bool:
     return (
-        user.password_hash is not None
+        user.types_password
         and await required(session)
         and await enabled_at(session, user.id) is None
     )

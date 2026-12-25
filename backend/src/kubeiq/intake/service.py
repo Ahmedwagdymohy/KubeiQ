@@ -11,7 +11,7 @@ import string
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import ColumnElement, case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +35,7 @@ PREFIX = "kiqalr_"  # recognisable in logs and by secret scanners; masked by sec
 MAX_SOURCES = 20
 KEEP = timedelta(days=14)
 KEEP_PER_SOURCE = 500
+_CHUNK = 400
 STALE = timedelta(days=2)  # older PagerDuty events are copies, not retries
 LOOK_AGAIN = timedelta(hours=1)  # a firing alert whose scan found nothing is looked at again
 KEEP_EVENTS = 5  # different texts of one runtime alert
@@ -51,6 +52,26 @@ deliveries = LoginThrottle(limit=60, window=60)
 events = LoginThrottle(limit=600, window=60)
 _refusal_audit = LoginThrottle(limit=1, window=3600)
 _refusal_note = LoginThrottle(limit=1, window=60)
+
+
+# --- Locks -----------------------------------------------------------------------------------
+# Deliveries, the engine and people's edits change the same alerts at the same moment. On Postgres
+# two of them would wait for each other for ever if they locked those rows in different orders, so
+# everyone locks the source first, if at all, and then alerts by id. SQLite has one writer.
+
+
+async def lock_source(session: AsyncSession, source_id: str) -> None:
+    await session.execute(
+        select(AlertSource.id).where(AlertSource.id == source_id).with_for_update()
+    )
+
+
+async def lock_alerts(session: AsyncSession, *where: ColumnElement[bool]) -> None:
+    """Before one statement that changes several alerts. One that changes them one by one only
+    has to go by id."""
+    await session.execute(
+        select(IntakeAlert.id).where(*where).order_by(IntakeAlert.id).with_for_update()
+    )
 
 
 # --- Sources ---------------------------------------------------------------------------------
@@ -95,17 +116,16 @@ async def create(session: AsyncSession, body: SourceIn, username: str) -> tuple[
 
 
 async def save(session: AsyncSession, row: AlertSource, body: SourceIn) -> None:
+    await lock_source(session, row.id)
     _apply(row, body)
     # Alerts that did not match may match now.
-    await session.execute(
-        update(IntakeAlert)
-        .where(
-            IntakeAlert.source_id == row.id,
-            IntakeAlert.state == "unmatched",
-            IntakeAlert.status == "firing",
-        )
-        .values(state="received", reason=None)
+    lost = (
+        IntakeAlert.source_id == row.id,
+        IntakeAlert.state == "unmatched",
+        IntakeAlert.status == "firing",
     )
+    await lock_alerts(session, *lost)
+    await session.execute(update(IntakeAlert).where(*lost).values(state="received", reason=None))
     await session.commit()
 
 
@@ -117,6 +137,8 @@ async def new_secret(session: AsyncSession, row: AlertSource) -> str:
 
 
 async def remove(session: AsyncSession, row: AlertSource) -> None:
+    await lock_source(session, row.id)
+    await lock_alerts(session, IntakeAlert.source_id == row.id)
     # SQLite does not enforce the cascade.
     await session.execute(delete(IntakeAlert).where(IntakeAlert.source_id == row.id))
     await session.delete(row)
@@ -327,14 +349,23 @@ async def _prune(session: AsyncSession, source_id: str, now: datetime) -> None:
         .limit(KEEP_PER_SOURCE)
         .subquery()
     )
-    await session.execute(
-        delete(IntakeAlert)
+    # An alert the engine is busy with stays until the next delivery: this one already holds
+    # others, so it must not wait here.
+    old = await session.scalars(
+        select(IntakeAlert.id)
         .where(
             IntakeAlert.source_id == source_id,
             (IntakeAlert.last_seen < now - KEEP) | IntakeAlert.id.not_in(select(kept.c.id)),
         )
-        .execution_options(synchronize_session=False)
+        .with_for_update(skip_locked=True)
     )
+    ids = list(old.all())
+    for start in range(0, len(ids), _CHUNK):
+        await session.execute(
+            delete(IntakeAlert)
+            .where(IntakeAlert.id.in_(ids[start : start + _CHUNK]))
+            .execution_options(synchronize_session=False)
+        )
 
 
 # --- Reading ---------------------------------------------------------------------------------

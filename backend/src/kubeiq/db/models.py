@@ -3,7 +3,7 @@
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from sqlalchemy import (
     JSON,
@@ -320,11 +320,32 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(254))  # may be an email address
     password_hash: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(16), default="user")  # "admin" or "user"
-    # "password", or "google" for accounts created by Google sign-in (ADR 0013)
+    # "password", "google" for accounts created by Google sign-in (ADR 0013), or the kind of
+    # identity provider the account belongs to: "oidc", "saml", "ldap" (ADR 0031)
     auth_provider: Mapped[str] = mapped_column(
         String(16), default="password", server_default="password"
     )
     created_at: Mapped[datetime] = mapped_column(default=_now)
+    # "admin" when the user's groups at the identity provider say so. Kept apart from ``role``,
+    # which an admin sets by hand; the higher of the two counts.
+    group_role: Mapped[str | None] = mapped_column(String(16))
+    # For accounts of an identity provider: how long its last answer counts. After that neither
+    # sessions nor API tokens work until the next sign-in. None: no end.
+    access_until: Mapped[datetime | None]
+
+    @property
+    def effective_role(self) -> Literal["admin", "user"]:
+        return "admin" if "admin" in (self.role, self.group_role) else "user"
+
+    @property
+    def external(self) -> bool:
+        """Whether a company identity provider vouches for this account (ADR 0031)."""
+        return self.auth_provider in ("oidc", "saml", "ldap")
+
+    @property
+    def types_password(self) -> bool:
+        """Whether signing in means typing a password into KubeiQ: ours or the directory's."""
+        return self.password_hash is not None or self.auth_provider == "ldap"
 
 
 class AuthSession(Base):
@@ -456,11 +477,62 @@ class ProjectMember(Base):
     role: Mapped[str] = mapped_column(String(16), default="viewer")  # "viewer" or "editor"
 
 
+class GroupMembership(Base):
+    """A project role that comes from the user's groups at the identity provider. Replaced at
+    each sign-in; ``ProjectMember`` holds what an admin set by hand. The higher role counts."""
+
+    __tablename__ = "group_memberships"
+
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    role: Mapped[str] = mapped_column(String(16))  # "viewer" or "editor"
+
+
+class ExternalIdentity(Base):
+    """Which person at an identity provider a user is: the provider's own stable id for them,
+    never their email or name, which can pass to someone else."""
+
+    __tablename__ = "external_identities"
+    __table_args__ = (
+        UniqueConstraint("org_id", "issuer", "subject", name="uq_external_identities_subject"),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    issuer: Mapped[str] = mapped_column(String(512))  # "oidc:https://login.example.com"
+    subject: Mapped[str] = mapped_column(String(256))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class SignInTicket(Base):
+    """A verified answer of an identity provider that waits for the browser that asked. The row
+    stays until it expires, so the same answer is never taken twice."""
+
+    __tablename__ = "sign_in_tickets"
+
+    request_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    payload: Mapped[str | None] = mapped_column(Text)  # encrypted; None once used
+    expires_at: Mapped[datetime] = mapped_column(index=True)
+
+
 class AuditEvent(Base):
     """Who did what: sign-ins, settings and access changes, and every change to a cluster."""
 
     __tablename__ = "audit_events"
-    __table_args__ = (Index("ix_audit_org_created", "org_id", "created_at"),)
+    # SQLite would use the numbers of deleted rows again, and the audit stream (ee/) remembers
+    # its place by number.
+    __table_args__ = (
+        Index("ix_audit_org_created", "org_id", "created_at"),
+        {"sqlite_autoincrement": True},
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
