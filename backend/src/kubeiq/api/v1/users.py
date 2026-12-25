@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import google, plan, repository
+from kubeiq.auth import google, plan, repository, tokens
 from kubeiq.auth.deps import AdminUser
 from kubeiq.auth.models import (
     AuditOut,
@@ -178,8 +178,9 @@ async def update_user(
         password = generate_password()
         user.password_hash = hash_password(password)
     await session.commit()
-    if body.reset_password:
+    if body.reset_password:  # often a lost or leaked account: nothing of theirs keeps working
         await repository.delete_user_sessions(session, user.id)
+        await tokens.delete_user_tokens(session, user.id)
     await repository.record(
         session,
         admin.username,
@@ -202,6 +203,7 @@ async def delete_user(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot remove yourself")
     username = user.username
     await repository.delete_user_sessions(session, user.id)
+    await tokens.delete_user_tokens(session, user.id)
     await session.execute(delete(ProjectMember).where(ProjectMember.user_id == user.id))
     await session.delete(user)
     await session.commit()

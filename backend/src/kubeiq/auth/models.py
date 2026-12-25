@@ -41,6 +41,26 @@ class PasswordChangeIn(BaseModel):
     new: str = Field(min_length=8, max_length=256)
 
 
+class TokenIn(BaseModel):
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$")
+    expires_days: int | None = Field(default=90, ge=1, le=365)  # null: never expires
+
+
+class TokenOut(BaseModel):
+    id: str
+    name: str
+    hint: str  # "kiqpat_...ab12"
+    scope: Literal["read"] = "read"
+    created_at: datetime
+    expires_at: datetime | None
+    last_used_at: datetime | None
+    expired: bool
+
+
+class TokenCreated(TokenOut):
+    token: str  # shown once
+
+
 class UserIn(BaseModel):
     username: str = Field(min_length=2, max_length=254, pattern=USERNAME)
     role: Literal["admin", "user"] = "user"

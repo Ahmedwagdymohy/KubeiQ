@@ -5,6 +5,7 @@ export const SETTINGS_AREAS = [
   { id: "clusters", label: "Clusters", admin: true, group: "Workspace" },
   { id: "projects", label: "Projects", admin: true, group: "Workspace" },
   { id: "account", label: "Account", admin: false, group: "People" },
+  { id: "tokens", label: "API Tokens", admin: false, group: "People" },
   { id: "users", label: "Users", admin: true, group: "People" },
   { id: "signin", label: "Sign-In", admin: true, group: "People" },
   { id: "ai", label: "AI Model", admin: true, group: "Intelligence" },

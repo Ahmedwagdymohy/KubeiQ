@@ -15,6 +15,14 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   proxy refuses every write, every Secret and exec, even with an admin kubeconfig, and the scan shows
   what it refused. Trivy and Kubescape are installed on first use at pinned versions checked against
   their checksums (ADR 0016).
+- **Personal API tokens** (Settings, API Tokens): read-only, limited to your projects, with an end
+  date and last use, shown once, revocable and recorded in Activity.
+- **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
+  incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+
+### Changed
+
+- Resetting a user's password also revokes their API tokens.
 
 ### Fixed
 

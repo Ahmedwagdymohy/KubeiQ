@@ -12,7 +12,8 @@ dependencies = [
     "loguru>=0.7",
     "kubernetes>=31",
     "litellm>=1.60,!=1.82.7,!=1.82.8",  # 1.82.7/1.82.8 were compromised on PyPI
-    "mcp>=1.0",  # LiteLLM imports mcp on every tool-calling request
+    # The MCP server (ADR 0018). LiteLLM also imports it on every tool-calling request.
+    "mcp>=2.3,<3",
     "sqlalchemy[asyncio]>=2.0",
     "aiosqlite>=0.20",
     "asyncpg>=0.30",

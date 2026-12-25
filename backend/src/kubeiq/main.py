@@ -19,6 +19,7 @@ from kubeiq.db.migrate import upgrade_database
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.investigations import repository
 from kubeiq.investigations.runner import get_runner
+from kubeiq.mcp.server import create_manager
 from kubeiq.notifications import engine as alerts
 from kubeiq.products.security import service as security
 from kubeiq.settings.service import (
@@ -36,7 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     setup_logging(settings.log_level, settings.log_json)
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.info("KubeiQ {} starting (env={})", __version__, settings.env)
         await upgrade_database()
         master_key()  # created and announced on first start
@@ -63,7 +64,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         if settings.watch:
             tasks.append(asyncio.create_task(watch.run_forever(get_registry())))
-        yield
+        app.state.mcp = create_manager()
+        async with app.state.mcp.run():
+            yield
         logger.info("KubeiQ shutting down")
         for task in tasks:
             task.cancel()

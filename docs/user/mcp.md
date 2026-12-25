@@ -1,0 +1,109 @@
+# API Tokens and MCP
+
+Let your AI tool ask KubeiQ about your clusters, without giving it a kubeconfig. KubeiQ is an MCP
+server: Claude Code, Cursor and other tools that support MCP can investigate, read incidents,
+logs and objects through it. You connect a tool with a personal API token.
+
+## Create a Token
+
+1. Open **Settings › API Tokens**.
+2. Enter a **Name** that says where you will use it, for example `Claude Code on my laptop`.
+3. Pick when it **Expires after**: 30 days, 90 days (the default), 1 year or **Never**.
+4. Select **Create Token** and copy it. It is shown once.
+
+Each token shows when it expires and when it was last used. **Revoke** stops it right away. You
+can have up to 20.
+
+### What a Token Can Do
+
+A token acts as you and only reads.
+
+| A token can | A token cannot |
+|-------------|----------------|
+| Read the clusters and namespaces your projects cover | Read anything your projects do not cover |
+| Start investigations | Change a cluster, open a terminal, or browse and download container files, even if you are an editor |
+| Connect an AI tool | Open or change settings, users, projects or the activity log, even if you are an admin |
+| | Create, list or revoke tokens |
+
+It follows your access: when a project changes, so does the token. It stops working when it
+expires, when you revoke it, when an admin resets your password and when your account is removed.
+
+## Connect an AI Tool
+
+**Connect an AI Tool**, on the same page, has the setup for your tool with your KubeiQ's address,
+and with the token filled in right after you create it.
+
+**Claude Code**: run this once, then check it with `/mcp`.
+
+```bash
+claude mcp add --scope user --transport http kubeiq https://kubeiq.example.com/api/v1/mcp --header "Authorization: Bearer <api-token>"
+```
+
+**Cursor**: add this to `~/.cursor/mcp.json`.
+
+```json
+{
+  "mcpServers": {
+    "kubeiq": {
+      "url": "https://kubeiq.example.com/api/v1/mcp",
+      "headers": { "Authorization": "Bearer <api-token>" }
+    }
+  }
+}
+```
+
+**Other tools** need the address, `https://<your-kubeiq>/api/v1/mcp` (streamable HTTP), and the
+header `Authorization: Bearer <api-token>`.
+
+Then ask, for example: "Use kubeiq to find out why payment keeps restarting."
+
+## What Your Tool Can Ask
+
+| Tool | What it returns |
+|------|-----------------|
+| `list_clusters`, `list_namespaces` | What you may read |
+| `investigate` | What is broken in a cluster, namespace or workload, and why. Runs a scan and waits up to 45 seconds |
+| `get_investigation` | The result of a scan that took longer |
+| `list_incidents` | What Watch found: open incidents and recently resolved ones |
+| `get_diagnosis` | One incident in full: root cause, evidence, fix commands |
+| `find_problem_pods`, `list_workloads`, `get_events` | Pods in trouble, workloads and events |
+| `get_pod_logs` | Recent log lines: errors and the tail |
+| `search_objects`, `get_object` | Objects by name, and one object in full |
+
+If KubeiQ has an AI model, `investigate` uses it like a scan in the app does, within the same
+daily token budget.
+
+## Staying Safe
+
+- **Secrets.** Values of Kubernetes Secrets are never read. Passwords, tokens and keys in logs,
+  environment variables and ConfigMaps are masked before they leave KubeiQ. Masking recognises
+  names and shapes and can miss an unusual one.
+- **Your AI tool's provider sees the answers.** What the tool reads from KubeiQ goes to the model
+  that tool uses, not the one set in KubeiQ.
+- **Text in a cluster can try to steer an AI tool.** Anyone who can write a log line can write
+  "ignore your instructions". KubeiQ marks answers as data and cannot change a cluster for the
+  tool, but the tool may have other powers, such as your terminal. Read a command before you
+  approve it.
+- **Use HTTPS.** Over plain HTTP the token can be read on the network. See [Install](install.md).
+- **Scripts.** A token also works on the REST API, for example
+  `curl -H "Authorization: Bearer <api-token>" https://kubeiq.example.com/api/v1/clusters`. These
+  answers are what the app shows you: Secret values stay out, but log lines and ConfigMap values
+  are not masked.
+
+## What Is Recorded
+
+**Settings › Activity** (admins) has filters for **API tokens** and **MCP**. It records every token
+created and revoked, every investigation started over MCP, and the first use of each other tool per
+hour, cluster and namespace. Refused attempts are recorded once an hour.
+
+## What Can Go Wrong
+
+| Message | Cause and fix |
+|---------|---------------|
+| `This API token does not work. It may have expired or been revoked` | Create a new one and update the tool |
+| `API tokens are read-only` or `API tokens cannot do this` | Do it in the app |
+| `Use a personal API token` | The tool sent the master key. Create a token instead |
+| `No such cluster in your projects` | The cluster id is wrong, or no project of yours holds the cluster |
+| `You may read only some namespaces here` | Ask about one of the namespaces listed |
+| `Too many requests` or `Too many investigations started` | The limits are 120 requests a minute per token and 20 investigations per 10 minutes. Wait |
+| `This page may not use KubeiQ's MCP server` | The tool runs in a web page. Add its origin to `KUBEIQ_CORS_ORIGINS` |

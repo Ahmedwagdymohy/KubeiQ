@@ -162,7 +162,7 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
                 if (
                   await confirm({
                     title: invited ? `Create a new password for ${user.username}?` : `Reset the password for ${user.username}?`,
-                    text: invited ? "The old one stops working. The new one is shown once, for you to share." : "They are signed out. The new password is shown once, for you to share.",
+                    text: invited ? "The old one stops working. The new one is shown once, for you to share." : "They are signed out and their API tokens stop working. The new password is shown once, for you to share.",
                     action: invited ? "Create Password" : "Reset Password",
                   })
                 )

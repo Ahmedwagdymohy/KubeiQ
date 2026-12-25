@@ -43,6 +43,7 @@ from kubeiq.clusters.token import TokenClusterIn
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import (
     DEFAULT_ORG,
+    ApiToken,
     AppSetting,
     AssistantConversation,
     AssistantMessage,
@@ -576,6 +577,7 @@ async def reset_workspace(
         ConnectCode,
         ProjectMember,
         Project,
+        ApiToken,
     ):
         await session.execute(delete(model))
     await session.execute(delete(AppSetting).where(AppSetting.org_id == DEFAULT_ORG))

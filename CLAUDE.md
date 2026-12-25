@@ -43,6 +43,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0014 | One command connects a cluster: a one-time code, KubeiQ serves `connect.sh`, tests the cluster before saving, links local Docker networks (minikube) |
 | 0015 | Usage history: a sample per cluster per minute in our own database, 10-minute averages after a day, 7 days; disk only from the kubelet, never guessed |
 | 0016 | Cluster Security runs Trivy and Kubescape as pinned, checksum-verified subprocesses through a local read-only proxy (no writes, no Secrets, no exec); results merged and ranked; AI explains and drafts fixes |
+| 0018 | Personal API tokens (read-only, act as their user, enforced in `auth/deps.py`) and a stateless MCP server at `/api/v1/mcp` on the official SDK |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -69,6 +70,7 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env
     auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit
     db/             persistence models, sessions, Alembic migrations (applied at startup)
+    mcp/            MCP server: protocol (server.py) and read-only tools (tools.py) for other AI clients
     products/map/   Cluster Map: extra collectors, relations (ported from Headlamp), health, /api/v1/map
     products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions
     products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights
@@ -145,6 +147,8 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 - **Every API route checks access.** Routers are mounted behind `current_principal`; per-request
   scope checks use `auth.deps.check(user, "read"|"edit", cluster_id, namespace)`. New endpoints
   that touch a cluster must call it. Tests authenticate with the master key from `tests/conftest.py`.
+- **API tokens only read.** A personal token may call GET routes only. A POST that only reads the
+  cluster needs `@reads` (`auth/deps.py`) to be open to them; list it in `tests/test_api_tokens.py`.
 - **Redact before LLM.** All logs/evidence pass through `security/` redaction before being sent
   to any model.
 - **Multi-tenant ready.** Every persisted entity carries `org_id`, even in single-tenant mode.
