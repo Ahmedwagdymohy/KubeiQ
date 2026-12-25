@@ -29,7 +29,7 @@ export function SharingSection() {
       items.length === 0 ||
       (await confirm({
         title: "Turn public links off?",
-        text: `${items.length === 1 ? "One link stops" : `${items.length} links stop`} opening right away. Turning this on again does not bring them back.`,
+        text: `${items.length === 1 ? "One link stops" : `${items.length} links stop`} opening right away. Turning this on again does not bring ${items.length === 1 ? "it" : "them"} back.`,
         action: "Turn Off",
         danger: true,
       }));

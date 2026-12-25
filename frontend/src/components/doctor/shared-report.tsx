@@ -57,8 +57,8 @@ export function SharedReport() {
             <ReportBody report={data.report} />
             {data.leftOut > 0 && <p className="text-muted">And {data.leftOut} more issues that are not in this copy</p>}
             <footer className="mt-8 border-t border-border pt-4 text-[13px] text-subtle">
-              A copy made on {data.report.made}. It does not change when the cluster does. Addresses, names and commands
-              were left out. This link works until{" "}
+              A copy made on {data.report.made}. It does not change when the cluster does. IP addresses, user names, email
+              addresses and commands were left out. This link works until{" "}
               {new Date(data.expiresAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
             </footer>
           </article>
