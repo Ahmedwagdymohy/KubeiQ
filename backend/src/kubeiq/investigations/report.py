@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.agent.evidence import EvidenceItem
 from kubeiq.db.models import Investigation, WatchIncident
+from kubeiq.detectors.commands import is_fix
 from kubeiq.investigations import report_text
 from kubeiq.notifications.engine import link
 from kubeiq.security.redaction import redact
@@ -64,6 +65,7 @@ class IssueReport(BaseModel):
     evidence: list[EvidenceItem]
     fix_steps: list[str]
     commands: list[str]
+    fixes: bool  # the commands change something; otherwise they are where to look next
     verify: list[str]
     prevention: str | None
     impact: list[str]
@@ -152,9 +154,9 @@ def build(
     path = f"/doctor?id={investigation.id}"
     if single:
         path += f"&focus={quote(diagnoses[0].workload, safe='')}"
-    name = f"-{issues[0].workload.split('/')[-1]}" if single else ""
+    name = issues[0].workload.split("/")[-1] if single else ""
     report = IncidentReport(
-        title=f"Incident Report: {issues[0].title if single else cluster}",
+        title=f"Incident Report: {name if single else cluster}",
         headline=headline,
         single=single,
         cluster=cluster,
@@ -163,7 +165,9 @@ def build(
         made=when(now),
         facts=facts,
         summary=_summary(issues, headline, cluster, scope, checked, single),
-        timeline=_timeline(known, scanned, headline, scope),
+        timeline=_timeline(
+            known, scanned, "Found this issue" if single else f"{headline} in {scope}"
+        ),
         timeline_note=note,
         issues=issues,
         link=link(path),
@@ -205,6 +209,7 @@ def _issue(d: Diagnosis, incident: WatchIncident | None, scanned: datetime) -> I
         ],
         fix_steps=[tidy(s) for s in d.fix_steps],
         commands=[tidy(c) for c in d.commands],
+        fixes=any(is_fix(c) for c in d.commands),
         verify=[tidy(c) for c in d.verify],
         prevention=tidy(d.prevention) if d.prevention else None,
         impact=[tidy(r) for r in d.related],
@@ -240,9 +245,7 @@ def _summary(
     return f"{headline} on {cluster} ({scope}): {split}. First, {first.title}: {cause}"
 
 
-def _timeline(
-    known: list[WatchIncident], scanned: datetime, headline: str, scope: str
-) -> list[TimelineEntry]:
+def _timeline(known: list[WatchIncident], scanned: datetime, outcome: str) -> list[TimelineEntry]:
     """First seen and resolved come from Watch; workloads that share a minute share a line."""
     moments: dict[tuple[datetime, int, str], list[str]] = defaultdict(list)
     for incident in known:
@@ -253,7 +256,7 @@ def _timeline(
             end = _utc(incident.resolved_at).replace(second=0, microsecond=0)
             moments[(end, 2, "Resolved")].append(name)
     at = scanned.replace(second=0, microsecond=0)
-    moments[(at, 1, "Scanned by Cluster Doctor")].append(f"{headline} in {scope}")
+    moments[(at, 1, "Scanned by Cluster Doctor")].append(outcome)
     entries = []
     for (moment, _, label), names in sorted(moments.items()):
         more = f" and {len(names) - _NAMES} more" if len(names) > _NAMES else ""

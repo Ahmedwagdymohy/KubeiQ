@@ -125,6 +125,14 @@ def test_the_post_mortem_has_the_timeline_the_proof_and_the_fix(client: TestClie
     assert "And" not in body["slack"] and body["slack"].count("*Root cause:*") == 2
 
 
+def test_commands_that_only_look_are_not_called_a_fix(client: TestClient) -> None:
+    project(client)
+    look = "kubectl logs payment-1 -n shop"
+    body = get_report(client, investigated(diagnosis(commands=[look])))
+    assert f"*Look next:*\n```\n{look}\n```" in body["slack"] and "*Fix:*" not in body["slack"]
+    assert f"#### Look Next\n\n```sh\n{look}\n```" in body["markdown"]
+
+
 def test_an_earlier_incident_is_not_this_one(client: TestClient) -> None:
     project(client)
     sync(found(diagnosis()), minutes=-60)

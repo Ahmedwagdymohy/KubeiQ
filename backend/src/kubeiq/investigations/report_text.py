@@ -10,8 +10,6 @@ import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from kubeiq.detectors.commands import is_fix
-
 if TYPE_CHECKING:
     from kubeiq.investigations.report import IncidentReport, IssueReport
 
@@ -90,7 +88,7 @@ def _slack_issue(issue: "IssueReport", report: "IncidentReport") -> list[str]:
         f"*Root cause:* {slack_text(clip(issue.root_cause, SLACK_CAUSE))}",
     ]
     if issue.commands:
-        label = "Fix" if any(is_fix(c) for c in issue.commands) else "Look next"
+        label = "Fix" if issue.fixes else "Look next"
         lines += [f"*{label}:*", slack_code("\n".join(issue.commands[:SLACK_COMMANDS]))]
         if len(issue.commands) > SLACK_COMMANDS:
             lines.append(f"{len(issue.commands) - SLACK_COMMANDS} more commands in the report")
@@ -180,7 +178,7 @@ def _markdown_issue(issue: "IssueReport") -> list[str]:
     if not issue.evidence:
         parts.append("Nothing was recorded that proves this cause. Check it before acting on it.")
     if issue.fix_steps or issue.commands:
-        parts.append("#### Fix")
+        parts.append("#### Fix" if issue.fixes or issue.fix_steps else "#### Look Next")
     if issue.fix_steps:
         parts.append(
             "\n".join(f"{n}. {markdown_text(s)}" for n, s in enumerate(issue.fix_steps, 1))
