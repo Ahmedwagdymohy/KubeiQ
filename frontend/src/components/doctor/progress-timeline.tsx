@@ -58,6 +58,7 @@ export function ProgressTimeline({
     : collectors.some((c) => c.state !== "pending") || active
       ? "running"
       : "pending";
+  const registry = stateOf(events, "registry");
   const detect = stateOf(events, "detect");
   const done = stateOf(events, "done");
   const agentEvents = events.filter((e) => e.step === "agent");
@@ -81,6 +82,7 @@ export function ProgressTimeline({
             <Row key={c.step} label={c.label} state={c.state} detail={c.detail} />
           ))}
         </ul>
+        {registry.state !== "pending" && <Row label="Asking the image registry" state={registry.state} detail={registry.detail} />}
         <Row label="Finding problems" state={detect.state} detail={detect.detail} />
         {(agentEvents.length > 0 || deepState === "running") && (
           <>

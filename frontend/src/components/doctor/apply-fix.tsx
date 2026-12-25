@@ -98,7 +98,7 @@ function ReviewDialog({
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(offer.ask?.value ?? "");
   const [asked, setAsked] = useState<string | null>(null); // the value under review
   const [typed, setTyped] = useState("");
   const ready = !offer.ask || asked !== null;

@@ -14,6 +14,8 @@ import { ChangesSection } from "@/components/settings/changes-section";
 import { ClustersSection } from "@/components/settings/clusters-section";
 import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
+import { RegistriesSection } from "@/components/settings/registries-section";
+import { SharingSection } from "@/components/settings/sharing-section";
 import { SignInSection } from "@/components/settings/signin-section";
 import { TokensSection } from "@/components/settings/tokens-section";
 import { TwoFactorPolicySection } from "@/components/settings/two-factor-section";
@@ -33,6 +35,7 @@ const VIEWS: Record<SettingsArea, () => ReactNode> = {
   ai: () => <AISection />,
   clusters: () => <ClustersSection />,
   memory: () => <MemorySection />,
+  registries: () => <RegistriesSection />,
   changes: () => <ChangesSection />,
   users: () => <UsersSection />,
   signin: () => (
@@ -45,6 +48,7 @@ const VIEWS: Record<SettingsArea, () => ReactNode> = {
   activity: () => <ActivitySection />,
   account: () => <AccountSection />,
   tokens: () => <TokensSection />,
+  sharing: () => <SharingSection />,
   about: () => <AboutSection />,
 };
 
