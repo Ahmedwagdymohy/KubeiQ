@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useId, useState, type FormEvent, type ReactNode } from "react";
 
 import { Dialog } from "@/components/dialog";
+import { ChangeImpact } from "@/components/manager/change-impact";
 import { RESTARTABLE, SCALABLE } from "@/components/manager/kinds";
 import { input, primaryButton, secondaryButton } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
@@ -59,6 +60,9 @@ export function ObjectActions({
   if (!canEdit) return null;
   const isNode = key === "/nodes";
   const canDelete = kind.verbs.includes("delete") && !isNode;
+  const impact = (action: "delete" | "drain" | "scale" | "restart", replicas?: number) => (
+    <ChangeImpact cluster={cluster} objectRef={objectRef} kind={kind.kind} action={action} replicas={replicas} />
+  );
 
   return (
     <ProductionGuard.Provider value={production ? { name: production, typed, setTyped } : null}>
@@ -111,17 +115,19 @@ export function ObjectActions({
           error={run.error?.message}
           onCancel={() => setDialog(null)}
           onConfirm={(replicas) => run.mutate({ action: "scale", replicas })}
+          impact={(replicas) => impact("scale", replicas)}
         />
       )}
       {dialog === "restart" && (
         <Confirm
           title={`Restart ${objectRef.name}?`}
-          body="Kubernetes replaces its pods one by one, the same as kubectl rollout restart. This is recorded in the activity log."
+          body="Kubernetes replaces its pods, the same as kubectl rollout restart. This is recorded in the activity log."
           action="Restart"
           pending={run.isPending}
           error={run.error?.message}
           onCancel={() => setDialog(null)}
           onConfirm={() => run.mutate({ action: "restart" })}
+          impact={impact("restart")}
         />
       )}
       {dialog === "cordon" && (
@@ -148,6 +154,7 @@ export function ObjectActions({
           error={run.error?.message}
           onCancel={() => setDialog(null)}
           onConfirm={() => run.mutate({ action: "drain" })}
+          impact={impact("drain")}
         />
       )}
       {dialog === "trigger" && (
@@ -186,6 +193,7 @@ export function ObjectActions({
           error={run.error?.message}
           onCancel={() => setDialog(null)}
           onConfirm={() => run.mutate({ action: "delete" })}
+          impact={impact("delete")}
         />
       )}
     </ProductionGuard.Provider>
@@ -220,7 +228,7 @@ function ActionDialog({
       onClose={onCancel}
       dismissable={!pending}
       initialFocus={initialFocus ?? "[data-cancel]"}
-      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-border bg-bg p-5 shadow-overlay sm:mt-[15vh]"
+      className="m-auto w-[calc(100%-2rem)] max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-border bg-bg p-5 shadow-overlay sm:mt-[6vh] sm:max-h-[86vh]"
     >
       <form onSubmit={submit} className="flex flex-col gap-4">
         <h2 id={id} className="break-words text-base font-semibold">
@@ -295,6 +303,7 @@ function Confirm({
   error,
   onCancel,
   onConfirm,
+  impact,
 }: {
   title: string;
   body: string;
@@ -303,10 +312,13 @@ function Confirm({
   error?: string;
   onCancel: () => void;
   onConfirm: () => void;
+  /** What the change affects, for the changes that stop or move pods. */
+  impact?: ReactNode;
 }) {
   return (
     <ActionDialog title={title} pending={pending} onCancel={onCancel} onSubmit={onConfirm}>
       <p className="text-sm text-muted">{body}</p>
+      {impact}
       <Footer action={action} pending={pending} error={error} onCancel={onCancel} />
     </ActionDialog>
   );
@@ -319,6 +331,7 @@ function ScaleDialog({
   error,
   onCancel,
   onConfirm,
+  impact,
 }: {
   name: string;
   current: number;
@@ -326,16 +339,18 @@ function ScaleDialog({
   error?: string;
   onCancel: () => void;
   onConfirm: (replicas: number) => void;
+  impact: (replicas: number) => ReactNode;
 }) {
   const [replicas, setReplicas] = useState(String(current));
   const value = Number(replicas);
-  const valid = Number.isInteger(value) && value >= 0 && value <= 1000;
+  const valid = replicas.trim() !== "" && Number.isInteger(value) && value >= 0 && value <= 1000;
   return (
     <ActionDialog title={`Scale ${name}?`} pending={pending} onCancel={onCancel} onSubmit={() => valid && onConfirm(value)} initialFocus="input">
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="text-muted">Replicas (now {current})</span>
         <input className={input} type="number" min={0} max={1000} value={replicas} onChange={(e) => setReplicas(e.target.value)} />
       </label>
+      {valid && value !== current && impact(value)}
       <Footer action="Scale" pending={pending} disabled={!valid || value === current} error={error} onCancel={onCancel} />
     </ActionDialog>
   );
@@ -348,6 +363,7 @@ function DeleteDialog({
   error,
   onCancel,
   onConfirm,
+  impact,
 }: {
   kind: string;
   name: string;
@@ -355,6 +371,7 @@ function DeleteDialog({
   error?: string;
   onCancel: () => void;
   onConfirm: () => void;
+  impact: ReactNode;
 }) {
   const [typed, setTyped] = useState("");
   // Settings › General can turn off typing the name; production clusters still ask (the guard).
@@ -363,6 +380,7 @@ function DeleteDialog({
   return (
     <ActionDialog title={`Delete ${kind} ${name}?`} pending={pending} onCancel={onCancel} onSubmit={() => ok && onConfirm()} initialFocus={mustType ? "input" : undefined}>
       <p className="text-sm text-muted">This cannot be undone. If a controller owns it, Kubernetes may create it again.</p>
+      {impact}
       {mustType && (
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="text-muted">
