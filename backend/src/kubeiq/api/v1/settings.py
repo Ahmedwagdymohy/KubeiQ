@@ -9,16 +9,17 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from kubernetes.client import VersionApi
 from pydantic import BaseModel, Field
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq import __version__
 from kubeiq.agent import budget
-from kubeiq.auth import google, membership
+from kubeiq.auth import google, membership, two_factor
 from kubeiq.auth import repository as audit
 from kubeiq.auth import repository as auth_repository
 from kubeiq.auth.deps import AdminUser, require_admin
+from kubeiq.auth.models import TwoFactorPolicy
 from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterStatus
 from kubeiq.clusters.errors import describe_error
@@ -48,6 +49,7 @@ from kubeiq.db.models import (
     AssistantConversation,
     AssistantMessage,
     AuditEvent,
+    AuthSession,
     ClusterSetting,
     ConnectCode,
     IncidentMessage,
@@ -408,6 +410,31 @@ async def put_google(
     return _google_view(saved, request)
 
 
+@router.get("/two-factor", response_model=TwoFactorPolicy)
+async def get_two_factor(session: SessionDep) -> TwoFactorPolicy:
+    return TwoFactorPolicy(required=await two_factor.required(session))
+
+
+@router.put("/two-factor", response_model=TwoFactorPolicy)
+async def put_two_factor(
+    body: TwoFactorPolicy, session: SessionDep, admin: AdminUser
+) -> TwoFactorPolicy:
+    """Require two-factor of everyone with a password, from their next sign-in on."""
+    await repository.put_value(session, repository.TWO_FACTOR_KEY, body.model_dump())
+    if not body.required:  # nobody is held at the setup screen any more
+        await session.execute(
+            update(AuthSession).where(AuthSession.setup_only.is_(True)).values(setup_only=False)
+        )
+        await session.commit()
+    await audit.record(
+        session,
+        admin.username,
+        "settings.two_factor",
+        detail="required" if body.required else "optional",
+    )
+    return body
+
+
 @router.get("/notifications", response_model=NotificationsOut)
 async def get_notifications(session: SessionDep) -> NotificationsOut:
     return notify.view(await notify.load(session))
@@ -584,6 +611,7 @@ async def reset_workspace(
     for user in await auth_repository.list_users(session):
         if user.username != base.admin_username:
             await auth_repository.delete_user_sessions(session, user.id)
+            await two_factor.remove(session, user.id)
             await session.delete(user)
     await session.commit()
     await audit.record(session, admin.username, "settings.reset")

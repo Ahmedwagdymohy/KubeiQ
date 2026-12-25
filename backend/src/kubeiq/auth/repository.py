@@ -14,6 +14,7 @@ from kubeiq.db.models import (
     AuthSession,
     Project,
     ProjectMember,
+    SignInChallenge,
     User,
 )
 
@@ -47,20 +48,24 @@ async def count_users(session: AsyncSession) -> int:
     return int((await session.execute(query)).scalar_one())
 
 
-async def create_session(session: AsyncSession, user: User, days: int) -> str:
+async def create_session(
+    session: AsyncSession, user: User, days: int, setup_only: bool = False
+) -> str:
     token = secrets.token_urlsafe(32)
     session.add(
         AuthSession(
             token_hash=token_hash(token),
             user_id=user.id,
             expires_at=datetime.now(UTC) + timedelta(days=days),
+            setup_only=setup_only,
         )
     )
     await session.commit()
     return token
 
 
-async def user_for_token(session: AsyncSession, token: str) -> User | None:
+async def session_for_token(session: AsyncSession, token: str) -> tuple[AuthSession, User] | None:
+    """The session and its user, limited ones included: check ``setup_only``."""
     row = await session.get(AuthSession, token_hash(token))
     if row is None:
         return None
@@ -69,7 +74,14 @@ async def user_for_token(session: AsyncSession, token: str) -> User | None:
         await session.delete(row)
         await session.commit()
         return None
-    return await session.get(User, row.user_id)
+    user = await session.get(User, row.user_id)
+    return (row, user) if user else None
+
+
+async def user_for_token(session: AsyncSession, token: str) -> User | None:
+    """The user of a full session. None while they still have to set up two-factor."""
+    found = await session_for_token(session, token)
+    return found[1] if found and not found[0].setup_only else None
 
 
 async def delete_session(session: AsyncSession, token: str) -> None:
@@ -77,7 +89,14 @@ async def delete_session(session: AsyncSession, token: str) -> None:
     await session.commit()
 
 
+async def delete_challenges(session: AsyncSession, user_id: str) -> None:
+    """Sign-ins that passed the first step and wait for a code must start again."""
+    await session.execute(delete(SignInChallenge).where(SignInChallenge.user_id == user_id))
+    await session.commit()
+
+
 async def delete_user_sessions(session: AsyncSession, user_id: str) -> None:
+    await delete_challenges(session, user_id)
     await session.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
     await session.commit()
 

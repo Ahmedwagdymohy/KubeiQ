@@ -142,7 +142,12 @@ def test_no_write_route_is_open_to_tokens(client: TestClient) -> None:
     with an admin's token."""
     admin = with_token(client, new_token(client, "admin-token")["token"])
     schema = client.get("/openapi.json").json()["paths"]
-    public = ("/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/connect")
+    public = (
+        "/api/v1/auth/login",
+        "/api/v1/auth/login/code",
+        "/api/v1/auth/logout",
+        "/api/v1/connect",
+    )
     checked = 0
     for path, methods in schema.items():
         for method in methods:

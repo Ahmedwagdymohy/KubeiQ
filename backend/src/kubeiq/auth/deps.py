@@ -26,6 +26,7 @@ class Principal:
     role: Literal["admin", "user"]
     access: Access
     token: tokens.TokenRef | None = None  # set when the call uses a personal API token
+    setup_only: bool = False  # must set up two-factor before anything else (ADR 0022)
 
     @property
     def is_admin(self) -> bool:
@@ -63,6 +64,16 @@ def reads[F: Callable[..., Any]](endpoint: F) -> F:
     decides otherwise here. Goes under the router's decorator.
     """
     setattr(endpoint, _READS, True)
+    return endpoint
+
+
+_SETUP = "__kubeiq_before_two_factor__"
+
+
+def before_two_factor[F: Callable[..., Any]](endpoint: F) -> F:
+    """Mark a route that works for someone who must set up two-factor first. Every other route is
+    closed to them. Goes under the router's decorator."""
+    setattr(endpoint, _SETUP, True)
     return endpoint
 
 
@@ -112,10 +123,18 @@ async def current_principal(
             )
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid API key")
     token = request.cookies.get(COOKIE)
-    user = await repository.user_for_token(session, token) if token else None
-    if user is None:
+    found = await repository.session_for_token(session, token) if token else None
+    if found is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sign in to continue")
-    return await principal_for(session, user)
+    row, user = found
+    if not row.setup_only:
+        return await principal_for(session, user)
+    if not getattr(request.scope.get("endpoint"), _SETUP, False):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Set up two-factor sign-in to continue using KubeiQ"
+        )
+    # Knows who they are and nothing else: no projects, no admin rights.
+    return Principal(user.id, user.username, "user", Access(), setup_only=True)
 
 
 CurrentUser = Annotated[Principal, Depends(current_principal)]
@@ -180,3 +199,4 @@ class LoginThrottle:
 
 
 throttle = LoginThrottle()
+password_checks = LoginThrottle()  # a signed-in user confirming their password, by user id

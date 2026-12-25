@@ -21,6 +21,7 @@ from kubeiq.api.v1 import (
     projects,
     settings,
     tokens,
+    two_factor,
     users,
     watch,
 )
@@ -43,6 +44,7 @@ protected.include_router(clusters.router)
 protected.include_router(ai.router)
 protected.include_router(me.router)
 protected.include_router(tokens.router)
+protected.include_router(two_factor.router)
 protected.include_router(mcp.router)
 protected.include_router(connect.admin)
 protected.include_router(evidence.router)
