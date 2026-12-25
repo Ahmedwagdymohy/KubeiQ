@@ -413,7 +413,7 @@ class Intake:
                 cluster=cluster,
                 title=f"{plain_name(alert.title)}: {kind} {name} in {alert.namespace} on {cluster}",
                 text=diagnosis.root_cause
-                + (f"\nFix: {diagnosis.commands[0]}" if diagnosis.commands else "")
+                + (f"\nFix: {diagnosis.short_fix}" if diagnosis.short_fix else "")
                 + (f"\nAlert from {source.name}" if source else ""),
                 link=link(f"/doctor?id={investigation.id}&focus={diagnosis.workload}"),
             )

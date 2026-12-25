@@ -19,6 +19,11 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **Public links** to incident reports: share a cleaned, read-only copy with people who have no account. Off
+  until an admin allows it. Links expire after 1, 7 or 30 days, can be revoked and are recorded in
+  Activity (ADR 0029).
+- **Registry lookup**: when an image tag does not exist, KubeiQ can ask the public registry for the closest
+  tag that does and suggest it in the fix. Off by default. It never uses pull secrets (ADR 0030).
 - **EKS and AKS** clusters connect through the identity of the machine KubeiQ runs on, like GKE. KubeiQ finds
   the clusters of a region or subscription, stores no key, and shows the exact read-only commands for what
   is missing. AKS clusters need Microsoft Entra ID (ADR 0027).
@@ -76,6 +81,7 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - Resetting a user's password also revokes their API tokens.
 - Google Cloud, AWS and Azure share one **Cloud Identity** section in Settings and on the welcome page. Cloud
   clusters without access have **Fix**, with the commands.
+- If you run your own copy of `deploy/Caddyfile`, take `?Referrer-Policy` from the new one.
 - The read-only role adds `controllerrevisions` and `grpcroutes`. Apply it again on connected clusters
   to see changes of StatefulSets and DaemonSets from the first scan, and GRPCRoutes on the map.
 

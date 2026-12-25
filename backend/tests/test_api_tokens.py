@@ -156,6 +156,9 @@ def test_no_write_route_is_open_to_tokens(client: TestClient) -> None:
             if path == "/api/v1/alerts/{source_id}":  # takes an alert source's secret, no token
                 assert admin.post("/api/v1/alerts/x", json={}).status_code == 401
                 continue
+            if path == "/api/v1/shared-report":  # takes a link's token, whoever asks
+                assert admin.post(path, json={"token": "x"}).status_code == 404
+                continue
             if path in public and "code_id" not in path:
                 if path != "/api/v1/connect":
                     continue

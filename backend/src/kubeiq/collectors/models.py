@@ -239,6 +239,20 @@ class CertificateSnapshot(BaseModel):
     dns_names: list[str] = Field(default_factory=list)
 
 
+class NearbyTag(BaseModel):
+    """What a public registry has instead of a tag that does not exist (ADR 0030)."""
+
+    image: str  # as the pod names it
+    registry: str
+    repository: str
+    wanted: str
+    read: int  # how many tags were looked at
+    complete: bool  # False: the repository has more tags than KubeiQ reads
+    exists: bool = False  # the tag is there after all
+    tag: str | None = None  # the closest one, when any is close
+    compatible: bool = False  # False: another major version
+
+
 class Gap(BaseModel):
     collector: str
     error: str
@@ -263,6 +277,7 @@ class EvidenceBundle(BaseModel):
     # None: the classes could not be read, so nothing is concluded from their absence.
     storage_classes: list[str] | None = None
     default_storage_class: str | None = None
+    nearby_tags: list[NearbyTag] = Field(default_factory=list)  # only when an admin allows it
     gaps: list[Gap] = Field(default_factory=list)
 
     @property

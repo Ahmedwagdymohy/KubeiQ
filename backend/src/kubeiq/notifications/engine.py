@@ -350,7 +350,7 @@ async def investigation_finished(cluster_id: str, investigation_id: str, report:
         cluster=cluster_id.split(":", 1)[-1],
         title=f"Cluster Doctor: {first.title}",
         text=f"{first.root_cause}"
-        + (f"\nFix: {first.commands[0]}" if first.commands else "")
+        + (f"\nFix: {first.short_fix}" if first.short_fix else "")
         + (f"\n{len(critical) - 1} more critical issues" if len(critical) > 1 else ""),
         link=link(f"/doctor?id={investigation_id}"),
     )

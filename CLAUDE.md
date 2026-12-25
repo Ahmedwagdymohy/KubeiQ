@@ -53,6 +53,8 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0025 | Team Memory: signature from the rules, "fixed by" only with evidence, filtered by the reader's access in one place (memory/service.py), notes are untrusted text, rule candidates for admins |
 | 0026 | Several AI connections; one place picks the model by kind of task (`settings/ai.py`), optional fallback that is always named; daily budget in tokens or money, reserved before each call; private AI endpoints allowed, metadata and redirects refused |
 | 0027 | EKS and AKS through the machine's identity, like GKE: nothing stored, own SigV4 signer (no boto3), read access by EKS access entry or Azure roles; AKS needs Entra ID |
+| 0029 | Public report links: off by default, a cleaned copy (not a view), hashed token in the URL fragment, always expires, stands on its creator's access; one public route |
+| 0030 | Registry tag lookup: off by default, an evidence step before the rules, anonymous and public HTTPS only, connects to the checked address; a suggestion a person confirms |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -87,6 +89,9 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     watch/          Watch: scheduled scans, incident history (watch_incidents); alerts are built from it
     security/       redaction of secrets/PII before anything reaches an LLM
     notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine
+    sharing/        public links to a report: the cleaned copy, links, limits (api/v1/shares.py)
+    registries/     tags of a public registry and the nearest one; core/public_https.py = every GET to a host
+                    that a cluster or another server named
     settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env;
                     ai.py = AI connections and choices
     auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit;
@@ -110,6 +115,7 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
   src/app/timeline/, src/app/distribution/  Insights: the event timeline and pod distribution
   src/app/login/      Sign-in page; AuthGate (components/auth) sends signed-out users here
   src/app/welcome/    First sign-in: create the project, then add clusters (AuthGate sends new admins)
+  src/app/shared/     the page behind a public link: no app shell, no session
   src/app/settings/   Settings: AI model, clusters, cluster changes, users, projects, activity, account
   src/components/     UI building blocks (ui.tsx, icons.tsx), shell/ (sidebar, top bar, status bar,
                       command palette), overview/, doctor/ ...
@@ -183,6 +189,8 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
   to any model.
 - **One way to a model.** New AI features add a `Task` in `agent/connection.py` and call
   `agent.routing.get_llm`; never call LiteLLM directly.
+- **Public routes are listed.** A field added to a report stays off public links until it is named in
+  `sharing/models.py`; a route without sign-in must be added to the list in `tests/test_sharing.py`.
 - **Multi-tenant ready.** Every persisted entity carries `org_id`, even in single-tenant mode.
 - **Structured everything.** Pydantic models at every boundary; LLM output is schema-validated.
 - **Bounded evidence.** Collectors cap log lines/bytes; never dump an entire cluster into a prompt.

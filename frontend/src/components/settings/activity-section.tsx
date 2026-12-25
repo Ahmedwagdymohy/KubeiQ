@@ -67,6 +67,10 @@ const ACTIONS: Record<string, string> = {
   "alerts.source.delete": "Removed alert source",
   "alerts.refused": "Alert delivery",
   "settings.memory": "Changed how long Team Memory is kept",
+  "settings.sharing": "Changed public links",
+  "settings.registry_lookup": "Changed registry lookup",
+  "report.share.create": "Made a public link to",
+  "report.share.revoke": "Revoked a public link to",
   "memory.note": "Edited a note on",
   "memory.dismiss": "Dismissed a rule candidate",
   "k8s.scale": "Scaled",
@@ -97,6 +101,7 @@ const GROUPS: [string, string][] = [
   ["k8s.exec", "Terminals"],
   ["settings.", "Settings"],
   ["alerts.", "Alert intake"],
+  ["report.", "Public links"],
   ["user.", "Users"],
   ["project.", "Projects"],
 ];
@@ -110,7 +115,7 @@ function tone(e: AuditEvent): string {
   return "text-accent bg-accent/10";
 }
 
-const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP", alerts: "Alert intake", memory: "Team Memory" };
+const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP", alerts: "Alert intake", memory: "Team Memory", report: "Report" };
 
 /** An action nobody named yet, in words: "k8s.port-forward" reads "Cluster: port forward". */
 function humanise(action: string): string {
@@ -123,6 +128,8 @@ function humanise(action: string): string {
 function describe(event: AuditEvent) {
   if (event.action === "auth.login" && !event.ok) return "Failed sign-in";
   if (event.action === "settings.changes" && event.detail) return `Turned cluster changes ${event.detail}`;
+  if (event.action === "settings.sharing" && event.detail) return `Turned public links ${event.detail}`;
+  if (event.action === "settings.registry_lookup" && event.detail) return `Turned registry lookup ${event.detail}`;
   return ACTIONS[event.action] ?? humanise(event.action);
 }
 

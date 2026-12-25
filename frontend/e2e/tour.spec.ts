@@ -23,6 +23,9 @@ const PAGES: [string, string][] = [
   ["settings-license", "/settings#license"],
   ["settings-alerts", "/settings#alerts"],
   ["settings-memory", "/settings#memory"],
+  ["settings-sharing", "/settings#sharing"],
+  ["settings-registries", "/settings#registries"],
+  ["shared-dead-link", "/shared#nothing"],
   ["settings-activity", "/settings#activity"],
 ];
 

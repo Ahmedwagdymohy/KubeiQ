@@ -148,6 +148,14 @@ class ChangesSettings(BaseModel):
     enabled: bool
 
 
+class RegistrySettings(BaseModel):
+    enabled: bool
+
+
+class SharingSettings(BaseModel):
+    enabled: bool
+
+
 class AboutOut(BaseModel):
     version: str
     database: str

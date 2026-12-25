@@ -30,3 +30,5 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0025](0025-team-memory.md) | Team Memory: what ended an incident, told the next time to whoever may know | Accepted |
 | [0026](0026-ai-providers-and-routing.md) | Several AI connections, the model picked by kind of task, budgets in tokens or money | Accepted |
 | [0027](0027-eks-and-aks-through-the-machines-identity.md) | EKS and AKS through the machine's identity | Accepted |
+| [0029](0029-public-report-links.md) | Public links to a cleaned copy of an incident report | Accepted |
+| [0030](0030-registry-tag-lookup.md) | Registry tag lookup: a suggestion from a public registry | Accepted |

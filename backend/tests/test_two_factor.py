@@ -624,6 +624,9 @@ def test_required_users_can_do_nothing_until_they_set_it_up(
             if path == "/api/v1/alerts/{source_id}":  # takes an alert source's secret, no session
                 assert answer.status_code == 401
                 continue
+            if path == "/api/v1/shared-report":  # takes a public link's token, no session
+                assert answer.status_code == 422
+                continue
             assert answer.status_code == 403, f"{method} {path}: {answer.status_code}"
             assert "two-factor" in answer.json()["detail"], f"{method} {path}"
             checked += 1

@@ -203,7 +203,13 @@ export type Fix = {
 export type FixOffer = {
   available: boolean;
   /** A value only a person knows, asked for before the review. */
-  ask: { label: string; hint: string; secret: boolean } | null;
+  ask: {
+    label: string;
+    hint: string;
+    secret: boolean;
+    /** A suggestion to begin with. The person still has to send it. */
+    value?: string | null;
+  } | null;
   /** On a production cluster: the name to type before a change. */
   confirm_name: string | null;
   fixes: Fix[];
@@ -309,6 +315,22 @@ export type IncidentReport = {
   slack: string;
   markdown: string;
 };
+
+/** A public link to a report. `token` comes once, when the link is made. */
+export type Share = {
+  id: string;
+  title: string;
+  investigation_id: string;
+  incident_id: string | null;
+  created_by: string;
+  created_at: string;
+  expires_at: string;
+  last_opened_at: string | null;
+  /** false: whoever made it may no longer read the investigation, so it does not open */
+  works: boolean;
+  token?: string;
+};
+export type Shares = { enabled: boolean; items: Share[] };
 
 export type ChatMessage = {
   id: number;
@@ -1390,6 +1412,14 @@ export const api = {
     request<Impact>(`/api/v1/manager/impact?${query({ cluster_id: clusterId, action, ...ref, replicas })}`, { signal }),
   namespaceOverview: (clusterId: string, namespace: string) =>
     request<NamespaceOverview>(`/api/v1/manager/namespace?${query({ cluster_id: clusterId, namespace })}`),
+  shares: () => request<Shares>("/api/v1/shares"),
+  createShare: (investigationId: string, incidentId: string | null, days: number) =>
+    request<Share>(`/api/v1/investigations/${investigationId}/shares`, json("POST", { incident_id: incidentId, days })),
+  revokeShare: (id: string) => request<void>(`/api/v1/shares/${id}`, json("DELETE")),
+  saveSharingSetting: (enabled: boolean) => request<{ enabled: boolean }>("/api/v1/settings/sharing", json("PUT", { enabled })),
+  registrySetting: () => request<{ enabled: boolean }>("/api/v1/settings/registry-lookup"),
+  saveRegistrySetting: (enabled: boolean) =>
+    request<{ enabled: boolean }>("/api/v1/settings/registry-lookup", json("PUT", { enabled })),
   changesSetting: () => request<{ enabled: boolean }>("/api/v1/settings/changes"),
   saveChangesSetting: (enabled: boolean) =>
     request<{ enabled: boolean }>("/api/v1/settings/changes", json("PUT", { enabled })),

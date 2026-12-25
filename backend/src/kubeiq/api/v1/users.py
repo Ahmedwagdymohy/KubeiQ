@@ -26,6 +26,7 @@ from kubeiq.auth.passwords import generate_password, hash_password
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import DEFAULT_ORG, AuditEvent, ProjectMember, User
 from kubeiq.db.session import get_session
+from kubeiq.sharing import service as sharing
 
 router = APIRouter(tags=["users"])
 
@@ -186,6 +187,7 @@ async def update_user(
     if body.reset_password:  # often a lost or leaked account: nothing of theirs keeps working
         await repository.delete_user_sessions(session, user.id)
         await tokens.delete_user_tokens(session, user.id)
+        await sharing.forget_user(session, user.id)
     await repository.record(
         session,
         admin.username,
@@ -222,6 +224,7 @@ async def delete_user(
     username = user.username
     await repository.delete_user_sessions(session, user.id)
     await tokens.delete_user_tokens(session, user.id)
+    await sharing.forget_user(session, user.id)
     await two_factor.remove(session, user.id)
     await session.execute(delete(ProjectMember).where(ProjectMember.user_id == user.id))
     await session.delete(user)

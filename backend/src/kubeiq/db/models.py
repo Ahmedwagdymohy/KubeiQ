@@ -401,6 +401,32 @@ class ApiToken(Base):
     last_used_at: Mapped[datetime | None]
 
 
+class ReportShare(Base):
+    """A public link to an incident report (ADR 0029): a cleaned copy of the report and the hash
+    of the token that opens it. It works only while its creator may read the investigation."""
+
+    __tablename__ = "report_shares"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_report_shares_hash"),
+        Index("ix_report_shares_user", "user_id"),
+        Index("ix_report_shares_expires", "expires_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str | None] = mapped_column(String(255))  # of the investigation
+    investigation_id: Mapped[str] = mapped_column(String(36))
+    incident_id: Mapped[str | None] = mapped_column(String(512))  # None: the whole investigation
+    title: Mapped[str] = mapped_column(String(255))
+    token_hash: Mapped[str] = mapped_column(String(64))
+    report: Mapped[dict[str, Any]]
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime]
+    last_opened_at: Mapped[datetime | None]
+
+
 class Project(Base):
     """Access boundary: which clusters and namespaces its members can use."""
 

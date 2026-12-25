@@ -129,8 +129,8 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 ## Later — Cluster Doctor features
 - [x] "Explain" chat on each incident: ask follow-up questions with the incident's evidence as context
 - [x] Incident reports: Slack message, Markdown post-mortem and PDF from the browser
-- [ ] Public share page for an incident report
-- [ ] Registry tag lookup: when no running image of the same repository exists, suggest the nearest existing tag from the registry (optional, off in air-gapped installs)
+- [x] Public share page for an incident report (ADR 0029)
+- [x] Registry tag lookup for images that cannot be pulled: optional, public registries only (ADR 0030)
 - [x] One-command Job re-run, also for CronJobs and manual selectors (tested on Kubernetes 1.37)
 
 ## Later — LLM configuration

@@ -38,6 +38,12 @@ async def ensure_admin(session: AsyncSession, username: str) -> User:
     return user
 
 
+async def user_row(session: AsyncSession, user_id: str, username: str) -> User:
+    """The caller's own row, to hang things on. Calls with the master key act as the built-in
+    admin, who has one too."""
+    return await session.get(User, user_id) or await ensure_admin(session, username)
+
+
 async def list_users(session: AsyncSession) -> list[User]:
     query = select(User).where(User.org_id == DEFAULT_ORG).order_by(User.created_at)
     return list((await session.execute(query)).scalars())
