@@ -142,7 +142,7 @@ export function ClusterSecurity() {
               160 MB, checked against pinned checksums) and Trivy&apos;s vulnerability database. Scanning images also downloads their layers.
             </p>
           )}
-          {!canScan && <p className="text-sm text-subtle">Ask someone with access to the whole cluster to run the first scan.</p>}
+          {!canScan && <p className="text-sm text-subtle">Ask an admin, or someone who may investigate the whole cluster, to run the first scan.</p>}
         </section>
       )}
 
