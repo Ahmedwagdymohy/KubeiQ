@@ -230,6 +230,12 @@ main information the word is shown.
   Cancel and the action. Deleting requires typing the name; the delete button uses `bg-danger`.
 - **Sign-in**: one centered white card on the frame tint with the logo; the hint says the admin uses the master key.
   Generated passwords are shown once in a box with a copy button and "It will not be shown again".
+  With two-factor on, the same card turns into "Enter Your Code" (one field, "Use a backup code",
+  Start again).
+- **Two-factor** (`components/auth/two-factor.tsx`): password, then the QR code beside the key and the
+  code field, then the backup codes in two mono columns with I Saved Them, Copy and Download. Used in
+  Settings › Account and, when an admin requires it, alone on the frame tint before the app opens. The
+  QR code is black on white in both themes, because scanners need it.
 
 ## Website
 

@@ -32,7 +32,8 @@ A user shows as **Invited** until the first sign-in, then with the time of the l
 | Action on a user | Effect |
 |------------------|--------|
 | **Make Admin** / **Make User** | Changes between full access and project access |
-| **Reset Password** (or **New Password** for an invited user) | Signs them out, revokes their API tokens and shows a new password once |
+| **Reset Password** (or **New Password** for an invited user) | Signs them out, revokes their API tokens and shows a new password once. Two-factor sign-in stays on |
+| **Reset Two-Factor** | For a lost phone: signs them out and turns their two-factor sign-in off. See below |
 | **Copy Sign-In Link** | For Google users: the address to sign in at |
 | **Revoke Invitation** | For someone who has not signed in yet |
 | **Remove** | They lose access right away and are signed out |
@@ -59,6 +60,53 @@ Custom roles beyond viewer and editor are a planned paid feature.
   a few minutes.
 - Passwords are stored as scrypt hashes.
 - Sign-ins, failed ones included, are in **Settings › Activity**.
+
+## Two-Factor Sign-In
+
+Anyone who signs in with a password can add a second step: a code from an authenticator app on
+their phone. A stolen password is then not enough to get in.
+
+### Turn It On
+
+1. Open **Settings › Account** and, under **Two-Factor Sign-In**, select **Turn On**.
+2. Enter your password.
+3. Scan the QR code with an authenticator app such as Google Authenticator, 1Password or Authy.
+   Without a camera, add an account by hand with the key next to it.
+4. Type the 6 digits the app shows and select **Turn On**. Your other browsers are signed out.
+5. Save the 10 backup codes somewhere other than your phone. They are shown once.
+
+From then on KubeiQ asks for a code after your password. Each code works once.
+
+### Without Your Phone
+
+Select **Use a backup code** when KubeiQ asks for the code. Each backup code works once;
+**Settings › Account** shows how many are left, and **New Backup Codes** replaces them all.
+
+With no phone and no backup codes, ask an admin to select **Reset Two-Factor** on your row under
+**Settings › Users**. You are signed out, sign in with your password alone and can set it up again.
+If the phone was stolen, have the password reset too.
+
+An admin who is locked out signs in as `admin` with the master key, which never asks for a code,
+and resets their own account from there.
+
+### Require It
+
+Under **Settings › Sign-In**, admins can turn on **Require two-factor for everyone with a
+password**. At their next sign-in, people who do not have it yet set it up before they can do
+anything else. People who are signed in already stay signed in until their session ends, at most 7
+days later. While it is required, nobody can turn it off.
+
+### Who Is Not Asked
+
+| Who | Why |
+|-----|-----|
+| People who sign in with Google | Google has its own 2-Step Verification. Turn it on in the Google account |
+| `admin` with the master key | It is the way back in when everyone else is locked out |
+| [Personal API tokens](mcp.md) | Scripts cannot type a code. Tokens only read, and can be revoked |
+
+A user who has a password with two-factor on is asked for the code after Google too.
+
+Changing or resetting a password does not turn two-factor off.
 
 ## Projects
 
@@ -116,6 +164,8 @@ hosting. To ask for more, use **Join the Waitlist**, which opens
 | `The Free plan allows up to 3 users` | Remove a user or revoke an invitation, or join the waitlist |
 | `The Free plan allows 1 project` | Put the clusters and members in the existing project |
 | `Too many attempts. Try again in a few minutes.` | Five failed sign-ins for that user name. Wait, then sign in again |
+| `This code does not work. Each code works once, so wait for the next one` | A wrong or already used code. If every code fails, let your phone set its time automatically, and check the server's clock: more than 30 seconds apart is too much |
+| `Too many wrong codes. Try again in 5 minutes` | Five wrong codes in a row. Each further one doubles the wait, up to an hour. A new sign-in does not shorten it |
 | `Your projects do not allow you to view ... here` | The user's projects do not cover that cluster or namespace. Add it to a project they are in |
 | `Only admins can do this` | The action needs an admin |
 | A new user sees no clusters | They are in no project, or the project has no clusters |

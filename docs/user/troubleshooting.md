@@ -125,6 +125,16 @@ After 5 failed sign-ins for one user name within 5 minutes, KubeiQ answers
 `Too many attempts. Try again in a few minutes.` Wait and try again. The count is per user name
 and is cleared by restarting the API.
 
+## Two-Factor Codes Do Not Work
+
+- **One person:** their phone's clock is off. Let the phone set its time automatically. Meanwhile a
+  backup code works, or an admin selects **Reset Two-Factor** under **Settings › Users**.
+- **Everyone:** check the server's clock with `date -u`. It must be within 30 seconds of the real
+  time. The other cause is a changed `KUBEIQ_SECRET_KEY`: the log then says `A two-factor secret
+  cannot be decrypted`. Set the old key back, or reset two-factor for each person.
+
+`admin` with the master key never needs a code, so you can always get in to fix it.
+
 ## Where the Logs Are
 
 ```bash
