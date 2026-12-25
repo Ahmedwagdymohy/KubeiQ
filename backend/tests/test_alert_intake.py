@@ -638,7 +638,7 @@ def test_an_unreachable_cluster_is_not_healthy(kit: Kit, monkeypatch: pytest.Mon
     source = kit.source()
     assert kit.send(source, group(firing())).status_code == 202
     (alert,) = kit.settled(source)
-    assert alert["state"] == "failed" and alert["reason"] == "The cluster is unreachable. Timed out"
+    assert alert["state"] == "failed" and alert["reason"] == "Timed out"
     assert kit.scans.asked == []
 
     # It drops out during the scan: gaps are not good health.

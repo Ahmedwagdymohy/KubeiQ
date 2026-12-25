@@ -125,6 +125,6 @@ These, and refused deliveries (at most one line an hour per source and reason), 
 | "The signature is missing or wrong" | The signing secret is of another webhook. Enter the one PagerDuty showed for this one |
 | "... is not a cluster of this source" | The label's value is not the cluster's name in KubeiQ. Rename it under **Clusters**, or add a rule |
 | "No label names the namespace" | The alert is about a node or the cluster itself, or uses another label. Add the label under **Edit** |
-| "The cluster is unreachable" | KubeiQ could not look. It tries again when the alert is sent again |
+| "Cluster unreachable: ..." | KubeiQ could not look. It tries again when the alert is sent again |
 | "No problem found on ..." | The scan saw nothing wrong there: the alert may be about something KubeiQ cannot see, such as error rates, or it is over |
 | "This source started 20 investigations in the last hour" | The hourly limit. The alert is looked at when it is sent again |

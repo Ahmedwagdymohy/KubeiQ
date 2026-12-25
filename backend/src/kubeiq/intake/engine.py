@@ -304,7 +304,7 @@ class Intake:
         except ClusterNotFoundError:
             return "The cluster is no longer connected"
         if not status.reachable:
-            return f"The cluster is unreachable. {status.error or ''}".strip()
+            return status.error or "The cluster is unreachable"
         if status.can_read is False:
             return status.error or "KubeiQ may not read this cluster"
         return None
