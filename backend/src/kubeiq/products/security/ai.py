@@ -149,7 +149,8 @@ def summary_input(
         ],
         "top_findings": [
             {
-                "title": f.title,
+                # kube-bench's words come from a pod's log, which others may write.
+                "title": f.title if f.target.kind != "Node" else "A CIS Benchmark check of a node",
                 "severity": f.severity,
                 "object": f.target.ref,
                 "risk": f.risk,
