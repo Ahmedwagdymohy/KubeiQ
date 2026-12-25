@@ -174,6 +174,11 @@ main information the word is shown.
 - **Incident list**: one row per issue — severity dot, workload name, "Kind in namespace",
   short root cause, confidence number, chevron. Click to expand: How to fix → commands →
   Check that it worked → Why it happens → Prevent it next time → Impact → Affected resources.
+- **Apply Fix** (Cluster Doctor): under the command, an outlined "Review Fix" (only for fixes KubeiQ
+  can make and people who may change the namespace). The dialog asks for a missing value first, then
+  shows one sentence, amber boxes for Helm, Argo CD or Flux, the diff, the production name field and
+  the primary "Apply Fix". Afterwards a bordered block takes the button's place: a dot and a plain
+  result ("Fixed: the problem is gone"), who and when, Check Again and Undo.
 - **Share** (Cluster Doctor): an outlined "Share" menu beside Re-run for the whole investigation, and
   "Share this issue" at the end of each expanded issue: Copy for Slack, Copy as Markdown, Download
   Markdown, Print or Save as PDF. **On paper** (`report-sheet.tsx`, `.print-report`) the report stands
