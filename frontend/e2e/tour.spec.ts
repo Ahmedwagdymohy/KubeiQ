@@ -12,6 +12,7 @@ const PAGES: [string, string][] = [
   ["map", "/map?namespace=kubeiq-demo"],
   ["map-network", "/map?namespace=kubeiq-demo&layer=network"],
   ["manager", "/manager"],
+  ["helm", "/manager?kind=helm"],
   ["security", "/security"],
   ["security-findings", "/security#findings"],
   ["security-vulnerabilities", "/security#vulnerabilities"],

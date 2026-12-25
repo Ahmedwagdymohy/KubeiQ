@@ -1,5 +1,9 @@
+import Link from "next/link";
+
 import { age } from "@/components/manager/kinds";
-import type { KindInfo, KubeObject } from "@/lib/api";
+import { hasPlaceholder, Terminal } from "@/components/ui";
+import type { KindInfo, KubeObject, PortForward } from "@/lib/api";
+import { releaseHref } from "@/lib/helm";
 
 type Condition = { type: string; status: string; reason?: string; message?: string };
 type Container = { name: string; image?: string };
@@ -43,7 +47,44 @@ function containersOf(obj: KubeObject["object"]): Container[] {
   );
 }
 
-export function ObjectOverview({ detail, kind }: { detail: KubeObject; kind: KindInfo }) {
+/** Why an object's content is not shown: Secrets, and the releases Helm keeps in ConfigMaps. */
+export function hiddenText(kind: KindInfo): string {
+  return kind.kind === "Secret"
+    ? "Secret values are never read. Only names and metadata are shown."
+    : "Helm keeps a release here, and it can contain secret values, so it is not read. Only names and metadata are shown.";
+}
+
+/** Commands to reach the object's ports from the reader's own computer. KubeiQ forwards nothing. */
+function Forward({ forward }: { forward: PortForward }) {
+  const { ports, note } = forward;
+  const named = ports.filter((p) => p.port !== null);
+  return (
+    <Block title="Port-Forward">
+      {ports.length > 0 && (
+        <>
+          <p className="text-sm text-subtle">Opens {ports.length === 1 ? "the port" : "a port"} on your computer while the command runs, with your own access to the cluster</p>
+          <Terminal commands={ports.map((p) => p.command)} />
+        </>
+      )}
+      {named.length > 0 && (
+        <p className="break-words text-sm text-muted">
+          Then open{" "}
+          {named.map((p, i) => (
+            <span key={p.port}>
+              {i > 0 && ", "}
+              <code className="font-mono text-[13px]">localhost:{p.local}</code>
+              {(named.length > 1 || p.name) && ` for ${p.name ?? p.port}`}
+            </span>
+          ))}
+        </p>
+      )}
+      {note && <p className="text-sm text-muted">{note}</p>}
+      {ports.some((p) => hasPlaceholder(p.command)) && <p className="text-sm text-subtle">Replace the highlighted value</p>}
+    </Block>
+  );
+}
+
+export function ObjectOverview({ cluster, detail, kind }: { cluster: string; detail: KubeObject; kind: KindInfo }) {
   const obj = detail.object;
   const meta = obj.metadata ?? {};
   const status = (obj.status ?? {}) as {
@@ -55,6 +96,8 @@ export function ObjectOverview({ detail, kind }: { detail: KubeObject; kind: Kin
     podIP?: string;
   };
   const spec = (obj.spec ?? {}) as { replicas?: number; nodeName?: string; type?: string };
+  const release = meta.annotations?.["meta.helm.sh/release-name"];
+  const releaseNamespace = meta.annotations?.["meta.helm.sh/release-namespace"];
   const labels = Object.entries(meta.labels ?? {});
   const containers = containersOf(obj);
   const statuses = new Map((status.containerStatuses ?? []).map((s) => [s.name, s]));
@@ -82,13 +125,16 @@ export function ObjectOverview({ detail, kind }: { detail: KubeObject; kind: Kin
             {meta.ownerReferences.map((o) => `${o.kind} ${o.name}`).join(", ")}
           </Row>
         ) : null}
+        {release && releaseNamespace && (
+          <Row label="Helm release">
+            <Link href={releaseHref(cluster, releaseNamespace, release)} className="text-accent hover:underline">
+              {release}
+            </Link>
+          </Row>
+        )}
       </div>
 
-      {detail.values_hidden && (
-        <p className="text-sm text-muted">
-          Secret values are never read. Only names and metadata are shown.
-        </p>
-      )}
+      {detail.values_hidden && <p className="text-sm text-muted">{hiddenText(kind)}</p>}
 
       {containers.length > 0 && (
         <Block title="Containers">
@@ -114,6 +160,8 @@ export function ObjectOverview({ detail, kind }: { detail: KubeObject; kind: Kin
           </div>
         </Block>
       )}
+
+      {detail.port_forward && <Forward forward={detail.port_forward} />}
 
       {status.conditions?.length ? (
         <Block title="Conditions">

@@ -28,6 +28,6 @@ and printed times. It needs no browser and no KubeiQ:
 `pnpm exec playwright test e2e/map-graph.spec.ts`.
 
 `columns.spec.ts` (column widths) and `overview-layout.spec.ts` (the user's arrangement of the Overview)
-check their logic the same way.
+check their logic the same way, and `helm.spec.ts` checks how a Helm release and its objects are described.
 
 Set `KUBEIQ_SHOTS=/some/folder` to save a screenshot of every step.

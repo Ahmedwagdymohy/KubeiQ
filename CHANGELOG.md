@@ -24,6 +24,10 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - **Activity export, retention and live stream** (Enterprise license): download Activity as CSV or JSON Lines,
   choose how long it is kept, and send every new event to an HTTPS receiver (signed, retried until it
   arrives) or to KubeiQ's log. Without a license Activity is still kept until you clear it (ADR 0033).
+- **Helm releases** in Cluster Manager: status, revisions, chart, objects with their health, and the commands
+  to get out of a failed or stuck release. Values are never read. Without access to Secrets, releases are
+  recognised by their objects (ADR 0034).
+- **Port-forward**: a ready `kubectl port-forward` command for each port of a Service, pod or workload.
 - **Cluster Security, network coverage**: which workloads network policies and Istio mutual TLS cover, also as a
   Network layer on the Cluster Map. It says "not known" where it cannot tell. OPA Gatekeeper's rules and
   violations are listed too (ADR 0032).
@@ -105,6 +109,8 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 ### Fixed
 
 - Codes in sign-in addresses are no longer written to the server log.
+- Helm releases kept in ConfigMaps are treated like Secrets: Cluster Manager, the AI and MCP no longer return
+  their content.
 - On SQLite, event numbers are no longer reused after the activity log is cleared.
 - A sign-in name with control characters is refused instead of causing a server error on Postgres.
 - Quick changes to a saved preference could reach the server out of order.
