@@ -14,6 +14,7 @@ import { useToast } from "@/components/toast";
 import { Terminal } from "@/components/ui";
 import {
   api,
+  atLimit,
   apiOrigin,
   type Cluster,
   type ClusterMeta,
@@ -189,7 +190,7 @@ export function ProjectSwitch({ cluster }: { cluster: Cluster }) {
   }
   const project = list[0];
   const on = project.scopes.some((s) => s.cluster_id === cluster.id);
-  const full = Boolean(plan.data && plan.data.clusters.used >= plan.data.clusters.max);
+  const full = Boolean(plan.data && atLimit(plan.data.clusters));
   return (
     <span className="flex flex-wrap items-center gap-2">
       <label

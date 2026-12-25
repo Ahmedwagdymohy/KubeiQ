@@ -42,6 +42,8 @@ const ACTIONS: Record<string, string> = {
   "settings.clusters.remove-all": "Removed all clusters",
   "settings.reset": "Reset the workspace",
   "settings.google": "Changed Google sign-in",
+  "settings.license.add": "Added a license key",
+  "settings.license.remove": "Removed the license key",
   "settings.gke": "Changed Google Cloud projects",
   "k8s.scale": "Scaled",
   "k8s.restart": "Restarted",
