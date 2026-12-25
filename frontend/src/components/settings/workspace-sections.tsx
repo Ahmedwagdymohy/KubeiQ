@@ -101,7 +101,7 @@ const DANGERS: { action: "clear-activity" | "remove-clusters" | "reset"; title: 
   {
     action: "remove-clusters",
     title: "Remove all clusters",
-    text: "Removes every cluster added in Settings (kubeconfig files, tokens, GKE projects) and takes all clusters out of projects. Nothing changes in the clusters.",
+    text: "Removes every cluster added in Settings (kubeconfig files, tokens, cloud projects, regions and subscriptions) and takes all clusters out of projects. Nothing changes in the clusters.",
     phrase: "remove clusters",
   },
   {

@@ -8,6 +8,7 @@ import { openAssistant } from "@/components/assistant/assistant-panel";
 import { CloseIcon, SparkleIcon } from "@/components/icons";
 import { KindIcon } from "@/components/manager/kind-icons";
 import { kindResource, objectHref, SeverityPill, targetLabel } from "@/components/security/shared";
+import { AnsweredBy } from "@/components/shared/answered-by";
 import { CodeBlock, RichText, Terminal } from "@/components/ui";
 import { api, type SecurityFinding } from "@/lib/api";
 
@@ -117,6 +118,7 @@ export function FindingPanel({
                 <RichText text={fix.data.caution} />
               </p>
             )}
+            <AnsweredBy answer={fix.data} />
             <p className="text-xs text-subtle">
               Review it before running. KubeiQ does not apply it: changes go through Cluster Manager, where cluster changes need the admin
               switch and a confirmation.

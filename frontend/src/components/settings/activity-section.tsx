@@ -33,7 +33,10 @@ const ACTIONS: Record<string, string> = {
   "project.create": "Added project",
   "project.update": "Updated project",
   "project.delete": "Deleted project",
-  "settings.ai": "Changed the AI model",
+  "settings.ai": "Changed the AI settings",
+  "settings.ai.connection.add": "Added AI connection",
+  "settings.ai.connection.edit": "Edited AI connection",
+  "settings.ai.connection.remove": "Removed AI connection",
   "settings.kubeconfig.add": "Added kubeconfig",
   "settings.kubeconfig.delete": "Removed a kubeconfig",
   "settings.kubeconfig.connect": "Connected a cluster",
@@ -56,11 +59,16 @@ const ACTIONS: Record<string, string> = {
   "settings.license.remove": "Removed the license key",
   "settings.two_factor": "Changed the two-factor rule",
   "settings.gke": "Changed Google Cloud projects",
+  "settings.eks": "Changed AWS regions",
+  "settings.aks": "Changed Azure subscriptions",
   "alerts.source.create": "Added alert source",
   "alerts.source.update": "Changed alert source",
   "alerts.source.secret": "Replaced the secret of alert source",
   "alerts.source.delete": "Removed alert source",
   "alerts.refused": "Alert delivery",
+  "settings.memory": "Changed how long Team Memory is kept",
+  "memory.note": "Edited a note on",
+  "memory.dismiss": "Dismissed a rule candidate",
   "k8s.scale": "Scaled",
   "k8s.restart": "Restarted",
   "k8s.delete": "Deleted",
@@ -102,7 +110,7 @@ function tone(e: AuditEvent): string {
   return "text-accent bg-accent/10";
 }
 
-const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP", alerts: "Alert intake" };
+const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP", alerts: "Alert intake", memory: "Team Memory" };
 
 /** An action nobody named yet, in words: "k8s.port-forward" reads "Cluster: port forward". */
 function humanise(action: string): string {

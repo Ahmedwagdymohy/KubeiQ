@@ -17,8 +17,9 @@ from kubeiq.agent.evidence import EvidenceItem
 from kubeiq.db.models import Investigation, WatchIncident
 from kubeiq.detectors.commands import is_fix
 from kubeiq.investigations import report_text
+from kubeiq.memory.models import Recall
 from kubeiq.notifications.engine import link
-from kubeiq.security.redaction import redact
+from kubeiq.security.text import tidy
 from kubeiq.watch.service import times_text
 
 _CHECKED = [
@@ -29,12 +30,6 @@ _CHECKED = [
     ("events", "warning event"),
 ]
 _NAMES = 6  # names per timeline entry
-_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-# Control characters, and the invisible ones that reorder or hide text.
-_HIDDEN = re.compile(
-    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]"
-)
-_PLACEHOLDER = re.compile(r"(<[a-z][a-z0-9-]*>)")
 
 
 class Fact(BaseModel):
@@ -60,6 +55,9 @@ class IssueReport(BaseModel):
     recurrence: str | None  # "Third time in 7 days"
     resolved: str | None
     state: str | None  # one line on whether it is over, when Watch knows
+    history: str | None  # "Seen 3 times before. Last fixed on 12 Nov by ..."
+    note: str | None  # what somebody wrote down last time
+    note_by: str | None
     root_cause: str
     explanation: str
     evidence: list[EvidenceItem]
@@ -91,14 +89,6 @@ class IncidentReport(BaseModel):
     markdown: str = ""
 
 
-def tidy(text: str) -> str:
-    """Redacted once more on the way out (a model wrote some of this), with nothing invisible in
-    it. Placeholders such as ``DB_PASSWORD=<db-password>`` are not secrets and stay."""
-    text = _ANSI.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
-    parts = _PLACEHOLDER.split(_HIDDEN.sub("", text))
-    return "".join(part if i % 2 else redact(part) for i, part in enumerate(parts)).strip()
-
-
 def _utc(value: datetime) -> datetime:
     return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC)
 
@@ -120,13 +110,18 @@ def build(
     incidents: Mapping[str, WatchIncident],
     now: datetime,
     incident_id: str | None = None,
+    earlier: Mapping[str, Recall] | None = None,
 ) -> IncidentReport:
-    """``incidents`` holds what Watch knows per workload, already limited to what the reader may
-    see. With ``incident_id`` the report covers that diagnosis alone."""
+    """``incidents`` holds what Watch knows per workload and ``earlier`` what Team Memory does per
+    incident, both already limited to what the reader may see. With ``incident_id`` the report
+    covers that diagnosis alone."""
     single = incident_id is not None
     diagnoses = [d for d in found.diagnoses if not single or d.incident_id == incident_id]
     scanned = scan_time(investigation)
-    issues = [_issue(d, incidents.get(d.workload), scanned) for d in diagnoses]
+    issues = [
+        _issue(d, incidents.get(d.workload), scanned, (earlier or {}).get(d.incident_id))
+        for d in diagnoses
+    ]
     scope = f"namespace {found.namespace}" if found.namespace else "all namespaces"
     checked = ", ".join(
         f"{found.checked[key]} {name}{'' if found.checked[key] == 1 else 's'}"
@@ -178,7 +173,10 @@ def build(
     return report
 
 
-def _issue(d: Diagnosis, incident: WatchIncident | None, scanned: datetime) -> IssueReport:
+def _issue(
+    d: Diagnosis, incident: WatchIncident | None, scanned: datetime, earlier: Recall | None
+) -> IssueReport:
+    noted = next((e for e in earlier.episodes if e.note), None) if earlier else None
     parts = d.workload.split("/")
     since = resolved = state = again = None
     if incident is not None:
@@ -201,6 +199,9 @@ def _issue(d: Diagnosis, incident: WatchIncident | None, scanned: datetime) -> I
         recurrence=again,
         resolved=resolved,
         state=state,
+        history=tidy(earlier.text) if earlier and earlier.text else None,
+        note=tidy(noted.note) if noted and noted.note else None,
+        note_by=tidy(noted.note_by) if noted and noted.note_by else None,
         root_cause=tidy(d.root_cause),
         explanation=tidy(d.explanation),
         evidence=[

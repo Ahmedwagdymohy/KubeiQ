@@ -19,9 +19,11 @@ from sse_starlette.sse import EventSourceResponse
 
 from kubeiq.agent import chat
 from kubeiq.agent.agent import AgentFailedError
-from kubeiq.agent.llm import LLMClient, LLMError, get_llm
+from kubeiq.agent.connection import Task
+from kubeiq.agent.llm import AnsweredBy, LLMError
 from kubeiq.agent.log_analysis import AnalyzedLogs, analyze
 from kubeiq.agent.prompts import ASSISTANT_SYSTEM_PROMPT, build_assistant_context
+from kubeiq.agent.routing import get_llm
 from kubeiq.agent.scoped import ASSISTANT_TOOL_SPECS, ScopedTools
 from kubeiq.agent.tools import AgentTools
 from kubeiq.auth.deps import CurrentUser, Principal, check
@@ -32,7 +34,7 @@ from kubeiq.core.config import get_settings
 from kubeiq.db.models import DEFAULT_ORG, AssistantConversation, AssistantMessage
 from kubeiq.db.session import get_session, get_sessionmaker
 from kubeiq.security.redaction import redact
-from kubeiq.settings.service import effective_settings
+from kubeiq.settings.ai import effective_settings
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -45,12 +47,12 @@ class AIStatus(BaseModel):
     enabled: bool
 
 
-async def _llm(session: AsyncSession) -> tuple[LLMClient, int]:
-    settings = await effective_settings(session, get_settings())
-    llm = get_llm(settings)
+async def _llm(session: AsyncSession, task: Task) -> tuple[AnsweredBy, int]:
+    base = get_settings()
+    llm = await get_llm(session, base, task)
     if llm is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Connect an AI model in Settings first")
-    return llm, settings.agent_max_steps
+    return AnsweredBy(llm), (await effective_settings(session, base)).agent_max_steps
 
 
 def _see(user: Principal, cluster_id: str) -> set[str] | None:
@@ -126,13 +128,14 @@ async def analyze_logs(
     body: AnalyzeIn, session: Session, registry: Registry, user: CurrentUser
 ) -> AnalyzedLogs:
     check(user, "read", body.cluster_id, body.namespace)
-    llm, _ = await _llm(session)
+    llm, _ = await _llm(session, Task.LOGS)
     try:
         api = registry.api_client(body.cluster_id)
     except ClusterNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
     try:
-        return await analyze(api, body.namespace, body.pod, body.container, body.previous, llm)
+        found = await analyze(api, body.namespace, body.pod, body.container, body.previous, llm)
+        return found.model_copy(update={"model": llm.model, "fell_back": llm.fell_back})
     except (LLMError, AgentFailedError) as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
     except ValueError as exc:
@@ -160,7 +163,7 @@ async def ask_about_logs(
 ) -> EventSourceResponse:
     """A follow-up question on a log analysis, with the same read-only tools as the assistant."""
     check(user, "read", body.cluster_id, body.namespace)
-    llm, max_steps = await _llm(session)
+    llm, max_steps = await _llm(session, Task.CHAT)
     namespaces = _see(user, body.cluster_id)
     tools = _tools(registry, body.cluster_id, namespaces)
     extra = (
@@ -188,7 +191,12 @@ async def ask_about_logs(
         )
 
     async def done(reply: str, steps: list[str]) -> dict[str, Any]:
-        return {"answer": reply, "steps": steps}
+        return {
+            "answer": reply,
+            "steps": steps,
+            "model": llm.model,
+            "fell_back": llm.fell_back,
+        }
 
     return EventSourceResponse(_stream(run, done), ping=15)
 
@@ -211,6 +219,8 @@ class MessageOut(BaseModel):
     role: str
     content: str
     steps: list[str]
+    model: str | None = None  # which model answered
+    fell_back: bool = False  # in place of the one chosen for this
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -318,7 +328,7 @@ async def ask_assistant(
     then `messages` (the stored question and answer) or `error`."""
     row = await _own(session, user, conversation_id)
     namespaces = _see(user, row.cluster_id)
-    llm, max_steps = await _llm(session)
+    llm, max_steps = await _llm(session, Task.CHAT)
     tools = _tools(registry, row.cluster_id, namespaces)
     history = [{"role": m.role, "content": m.content} for m in await _messages(session, row.id)]
     context = build_assistant_context(
@@ -347,7 +357,12 @@ async def ask_assistant(
                 conversation_id=conversation_id, role="user", content=question, steps=[]
             )
             answered = AssistantMessage(
-                conversation_id=conversation_id, role="assistant", content=reply, steps=steps
+                conversation_id=conversation_id,
+                role="assistant",
+                content=reply,
+                steps=steps,
+                model=llm.model[:255],
+                fell_back=llm.fell_back,
             )
             store.add_all([asked, answered])
             if convo is not None:

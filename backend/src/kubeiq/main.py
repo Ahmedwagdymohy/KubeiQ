@@ -4,8 +4,10 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from loguru import logger
 
 from kubeiq import __version__
@@ -30,13 +32,20 @@ from kubeiq.notifications import engine as alerts
 from kubeiq.products.security import service as security
 from kubeiq.settings import crypto
 from kubeiq.settings.service import (
-    refresh_gke_forever,
-    sync_gke,
+    refresh_clouds_forever,
+    sync_clouds,
     sync_token_clusters,
     sync_uploaded_clusters,
 )
 from kubeiq.usage.history import sample_forever
 from kubeiq.watch import engine as watch
+
+
+async def invalid_request(_: Request, exc: Exception) -> JSONResponse:
+    """FastAPI's 422, without repeating what was sent: that can hold a password or a key."""
+    found = exc.errors() if isinstance(exc, RequestValidationError) else []
+    errors = [{k: e[k] for k in ("type", "loc", "msg")} for e in found]
+    return JSONResponse({"detail": errors}, status_code=422)
 
 
 def create_app(settings: Settings | None = None, extensions: Extensions | None = None) -> FastAPI:
@@ -58,14 +67,14 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             await security.fail_interrupted(session)
             await fixes.fail_interrupted(session)
             await sync_uploaded_clusters(session)
-            await sync_gke(session)
+            await sync_clouds(session)
             await sync_token_clusters(session)
         if interrupted:
             logger.warning("Marked {} interrupted investigation(s) as failed", interrupted)
         for investigation in resumed:
             logger.info("Starting interrupted investigation {} again", investigation.id)
             get_runner().start(investigation)
-        tasks = [asyncio.create_task(refresh_gke_forever())]
+        tasks = [asyncio.create_task(refresh_clouds_forever())]
         if settings.usage_sample_seconds > 0:
             tasks.append(
                 asyncio.create_task(sample_forever(get_registry(), settings.usage_sample_seconds))
@@ -97,6 +106,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health.router)
     app.include_router(v1_router)
     for router in extensions.routers:

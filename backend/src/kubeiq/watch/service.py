@@ -9,12 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.changes.models import Change, problem
 from kubeiq.db.models import DEFAULT_ORG, WatchIncident
+from kubeiq.memory.signature import Signature
 from kubeiq.settings import repository
 from kubeiq.watch.models import WatchSettings
 
 KEY = "watch"
 RECURRENCE_WINDOW = timedelta(days=7)
 KEEP_RESOLVED = timedelta(days=30)
+MAX_PROBLEMS = 20  # remembered per incident
 # Without these the scan did not really see the workloads: nothing may be called resolved.
 _ESSENTIAL = {"pods", "workloads"}
 
@@ -78,6 +80,7 @@ async def sync(
 
 def _update(incident: WatchIncident, diagnosis: Diagnosis, now: datetime) -> None:
     incident.last_seen = now
+    signed = _signed(incident, diagnosis, now)
     incident.severity = diagnosis.severity
     # A model's answer for this incident stays until the problem itself changes.
     kept = (
@@ -90,14 +93,50 @@ def _update(incident: WatchIncident, diagnosis: Diagnosis, now: datetime) -> Non
     if changes is None and problem(incident.title or "") == problem(diagnosis.title):
         changes = (incident.diagnosis or {}).get("changes")
     if kept:
-        incident.diagnosis = {**(incident.diagnosis or {}), "changes": changes}
+        incident.diagnosis = {**(incident.diagnosis or {}), "changes": changes, **signed}
         return
     incident.type = _type(diagnosis)
     incident.title = diagnosis.title[:512]
     incident.root_cause = diagnosis.root_cause
     incident.command = diagnosis.commands[0] if diagnosis.commands else None
     incident.source = diagnosis.source
-    incident.diagnosis = {**diagnosis.model_dump(mode="json"), "changes": changes}
+    incident.diagnosis = {**diagnosis.model_dump(mode="json"), "changes": changes, **signed}
+
+
+def _signed(incident: WatchIncident, diagnosis: Diagnosis, now: datetime) -> dict[str, Any]:
+    """The signature this incident is remembered by, and since when each problem it went through
+    was seen. A later scan that knows less (events and logs expire) does not change it."""
+    saved = incident.diagnosis or {}
+    known, found = signature_of(incident), diagnosis.signature
+    if found is None:
+        return {key: saved[key] for key in ("signature", "problems") if key in saved}
+    less = (
+        known is not None
+        and (known.type, known.container) == (found.type, found.container)
+        and found.certainty < known.certainty
+    )
+    signature = known if known is not None and less else found
+    problems = dict(saved.get("problems") or {})
+    problems.setdefault(signature.id, now.isoformat())
+    return {
+        "signature": signature.model_dump(mode="json"),
+        "problems": dict(list(problems.items())[-MAX_PROBLEMS:]),
+    }
+
+
+def signature_of(incident: WatchIncident) -> Signature | None:
+    saved = (incident.diagnosis or {}).get("signature")
+    return Signature.model_validate(saved) if saved else None
+
+
+def began(incident: WatchIncident) -> datetime:
+    """When the problem it has now was first seen. One incident can go through several: a wrong
+    image tag, then, once that is right, a missing variable."""
+    signature = signature_of(incident)
+    since = ((incident.diagnosis or {}).get("problems") or {}).get(
+        signature.id if signature else ""
+    )
+    return datetime.fromisoformat(since) if since else _aware(incident.first_seen)
 
 
 def changes_of(incident: WatchIncident) -> list[Change] | None:

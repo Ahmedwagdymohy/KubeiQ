@@ -10,6 +10,7 @@ from kubeiq.collectors.models import EvidenceBundle, Gap
 from kubeiq.detectors.changes import Change as FixChange
 from kubeiq.detectors.commands import arrange, is_fix, verify_commands
 from kubeiq.detectors.models import Certainty, Incident, Severity
+from kubeiq.memory.signature import Signature, signature_of
 
 
 class AgentAnswer(BaseModel):
@@ -52,11 +53,15 @@ class Diagnosis(BaseModel):
     source: Literal["rules", "ai"]
     agent_steps: list[ToolStep] = Field(default_factory=list)
     note: str | None = None
+    model: str | None = None  # which model answered, when one did
+    fell_back: bool = False  # in place of the one chosen for investigations
     # What changed before it started, most likely first. None: not looked at.
     changes: list[Change] | None = None
     # The first command as a change KubeiQ can make itself (ADR 0023), and the problem it is for.
     change: FixChange | None = None
     problem: str | None = None
+    # What makes this the same problem as an earlier one (Team Memory).
+    signature: Signature | None = None
 
 
 class DiagnosisReport(BaseModel):
@@ -175,11 +180,17 @@ def from_rules(incident: Incident, bundle: EvidenceBundle, note: str | None = No
         note=note,
         change=_change(incident, commands),
         problem=incident.root.type,
+        signature=signature_of(incident),
     )
 
 
 def from_agent(
-    incident: Incident, bundle: EvidenceBundle, answer: AgentAnswer, steps: list[ToolStep]
+    incident: Incident,
+    bundle: EvidenceBundle,
+    answer: AgentAnswer,
+    steps: list[ToolStep],
+    model: str | None = None,
+    fell_back: bool = False,
 ) -> Diagnosis:
     confidence, reasons = score_confidence(incident, bundle, answer, tool_calls=len(steps))
     commands, verify = _commands(incident, bundle, answer.commands or incident.root.commands)
@@ -205,4 +216,7 @@ def from_agent(
         agent_steps=steps,
         change=_change(incident, commands),
         problem=incident.root.type,
+        signature=signature_of(incident),
+        model=model,
+        fell_back=fell_back,
     )

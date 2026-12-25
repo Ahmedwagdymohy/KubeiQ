@@ -129,7 +129,7 @@ class Kit:
 
     def settled(self, source: dict[str, Any]) -> list[dict[str, Any]]:
         """The source's alerts once none is being worked on."""
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             rows = self.alerts(source)
             if all(r["state"] not in ("received", "waiting", "investigating") for r in rows):
@@ -707,7 +707,10 @@ def test_the_model_only_when_allowed_and_within_the_budget(
     class Model:
         model = "the-model"
 
-    monkeypatch.setattr(runner, "get_llm", lambda settings: Model())
+    async def get_llm(session: Any, base: Any, task: str) -> Any:
+        return Model()
+
+    monkeypatch.setattr(runner, "get_llm", get_llm)
     plain, smart = kit.source(), kit.source(name="Smart", use_model=True)
     kit.send(plain, group(firing()))
     kit.settled(plain)

@@ -187,6 +187,8 @@ async def add_exchange(
     question: str,
     reply: str,
     org_id: str = DEFAULT_ORG,
+    model: str | None = None,
+    fell_back: bool = False,
 ) -> list[IncidentMessage]:
     """Store a question with its answer together, so a thread never holds an unanswered one."""
     rows = [
@@ -200,6 +202,7 @@ async def add_exchange(
         )
         for role, who, content in (("user", author, question), ("assistant", None, reply))
     ]
+    rows[1].model, rows[1].fell_back = (model[:255] if model else None), fell_back
     session.add_all(rows)
     await session.commit()
     return rows

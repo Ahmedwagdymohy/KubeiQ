@@ -255,3 +255,26 @@ def test_settings_that_cannot_work_are_refused(setting: str, reason: str) -> Non
     done = helm("template", "kubeiq", str(CHART), "--set", setting)
     assert done.returncode != 0
     assert reason in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("answer", "code", "deleted"),
+    [("exit 1", 1, False), ("echo persistentvolumeclaim/data-kubeiq-0", 0, False), ("", 0, True)],
+)
+def test_removing_access_never_deletes_kubeiq_itself(
+    tmp_path: Path, answer: str, code: int, deleted: bool
+) -> None:
+    """The namespace goes only when connect.sh knows that KubeiQ and its data are not in it."""
+    log, kubectl = tmp_path / "log", tmp_path / "kubectl"
+    kubectl.write_text(
+        f'#!/bin/sh\necho "$@" >>"{log}"\ncase "$*" in *"get statefulsets"*) {answer or ":"} ;; esac\n'
+    )
+    kubectl.chmod(0o755)
+    done = subprocess.run(  # noqa: S603
+        ["/bin/sh", str(REPO / "deploy/connect.sh"), "--context", "test", "--remove"],
+        capture_output=True,
+        text=True,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+    )
+    assert done.returncode == code, done.stderr
+    assert ("delete namespace" in log.read_text()) is deleted

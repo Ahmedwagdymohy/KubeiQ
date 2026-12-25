@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Dialog, useConfirm } from "@/components/dialog";
 import { AnswerText } from "@/components/doctor/answer-text";
 import { CloseIcon, PlusIcon, SparkleIcon } from "@/components/icons";
+import { AnsweredBy } from "@/components/shared/answered-by";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
@@ -476,6 +477,7 @@ function Thread({ cluster, assistant, onNavigate }: { cluster: string; assistant
             <div key={m.id} className="flex flex-col gap-2 text-sm">
               {m.steps.length > 0 && <p className="text-xs text-subtle">Looked at: {m.steps.join(" · ")}</p>}
               <AnswerText text={m.content} cluster={cluster} onNavigate={onNavigate} />
+              <AnsweredBy answer={m} />
             </div>
           ),
         )}

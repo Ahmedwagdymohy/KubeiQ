@@ -96,6 +96,18 @@ function Issue({ issue, number }: { issue: IssueReport; number: number | null })
         </p>
       )}
 
+      {(issue.history || issue.note) && (
+        <Part title="Seen Before">
+          {issue.history && <p className="[overflow-wrap:anywhere]">{issue.history}</p>}
+          {/* Typed by a person: plain text, no markup. */}
+          {issue.note && (
+            <p className="text-muted [overflow-wrap:anywhere]">
+              Note from {issue.note_by ?? "the team"}: {issue.note}
+            </p>
+          )}
+        </Part>
+      )}
+
       <Part title="Evidence">
         {issue.evidence.map((item, i) => (
           <div key={`${item.ref}:${i}`} className="mb-2 break-inside-avoid">

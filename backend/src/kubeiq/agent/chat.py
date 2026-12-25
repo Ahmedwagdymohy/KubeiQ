@@ -27,12 +27,13 @@ async def answer(
     tools: Tools | None,
     max_steps: int,
     on_step: StepCallback | None = None,
+    earlier: dict[str, Any] | None = None,
 ) -> str:
     """Answer one question. ``history`` holds earlier ``{"role", "content"}`` turns, oldest first.
     Without ``tools`` (cluster unreachable) the model answers from the diagnosis alone."""
     return await converse(
         CHAT_SYSTEM_PROMPT,
-        build_chat_context(diagnosis, cluster_id),
+        build_chat_context(diagnosis, cluster_id, earlier),
         history,
         question,
         llm,

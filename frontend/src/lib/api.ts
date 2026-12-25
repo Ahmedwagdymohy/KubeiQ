@@ -10,7 +10,7 @@ export type Health = {
 export type Cluster = {
   id: string;
   name: string;
-  method: "kubeconfig" | "upload" | "gke" | "token" | "in-cluster" | "agent";
+  method: "kubeconfig" | "upload" | "gke" | "eks" | "aks" | "token" | "in-cluster" | "agent";
   server: string | null;
   namespace: string | null;
   is_default: boolean;
@@ -96,6 +96,67 @@ export type Change = {
   rollback_note: string | null;
 };
 
+/** A change made while an earlier incident was open. */
+export type MemoryStep = {
+  ref: string;
+  namespace: string | null;
+  at: string;
+  since: string | null;
+  title: string;
+  how: string; // "raising the memory limit of app to 512Mi"
+  details: ChangeDetail[];
+  by: string | null;
+  via: string | null;
+  fixed_it: boolean;
+};
+
+/** One earlier time a problem was seen, and how it ended. */
+export type Episode = {
+  id: string;
+  cluster_id: string;
+  namespace: string | null;
+  workload: string;
+  started_at: string;
+  resolved_at: string;
+  outcome: "fixed" | "changed" | "removed" | "unknown";
+  came_back: boolean;
+  summary: string; // "Fixed by raising the memory limit of app to 512Mi"
+  steps: MemoryStep[];
+  note: string | null; // typed by a person: plain text, never markup
+  note_by: string | null;
+  note_at: string | null;
+  can_edit: boolean;
+};
+
+/** What earlier times of a problem say, as far as the reader may see them. */
+export type Recall = {
+  times: number;
+  text: string | null; // "Seen 3 times before. Last fixed on 12 Nov by ..."
+  episodes: Episode[];
+  elsewhere: { text: string; episode: Episode }[];
+};
+
+/** An AI conclusion that keeps coming back for the same problem. */
+export type RuleCandidate = {
+  cluster_id: string;
+  cluster: string;
+  workload: string;
+  signature: string;
+  type: string;
+  reason: string;
+  conclusion: string;
+  times: number;
+  asked: number;
+  first_at: string;
+  last_at: string;
+  confidence: number;
+  fix: string[];
+  evidence: string[];
+  others: string[];
+  resolved: string | null;
+  text: string; // Markdown to paste into an issue
+};
+
 export type Diagnosis = {
   incident_id: string;
   title: string;
@@ -119,7 +180,7 @@ export type Diagnosis = {
   note: string | null;
   /** The first command as a change KubeiQ can make itself; missing when it cannot. */
   change?: { type: string; target: { kind: string; namespace: string; name: string } } | null;
-};
+} & AnsweredBy;
 
 /** One applied (or attempted) fix of an incident, and whether it worked. */
 export type Fix = {
@@ -201,6 +262,7 @@ export type InvestigationSummary = {
 export type Investigation = InvestigationSummary & {
   report: Report | null;
   events: ProgressEvent[];
+  memory: Record<string, Recall>; // by incident id
 };
 
 /** One diagnosis in a report; the times come from Watch and are null when it has no record. */
@@ -216,6 +278,9 @@ export type IssueReport = {
   recurrence: string | null;
   resolved: string | null;
   state: string | null;
+  history: string | null; // "Seen 3 times before. ..."
+  note: string | null;
+  note_by: string | null;
   root_cause: string;
   explanation: string;
   evidence: EvidenceItem[];
@@ -251,7 +316,7 @@ export type ChatMessage = {
   author: string | null;
   content: string;
   created_at: string;
-};
+} & AnsweredBy;
 
 export type ChatThread = { ai_enabled: boolean; messages: ChatMessage[] };
 
@@ -327,33 +392,72 @@ export type Provider = {
   help: string | null;
 };
 
-export type AISettings = {
-  enabled: boolean;
-  provider: string;
+/** Which model gave an AI answer, and whether it stood in for the one chosen for the work. */
+export type AnsweredBy = { model?: string | null; fell_back?: boolean };
+
+/** One way to reach an AI model. "environment" is the one set on the server, not edited here. */
+export type AIConnection = {
+  id: string;
+  name: string;
+  provider: string | null;
   model: string;
+  litellm_model: string;
   api_base: string | null;
   api_version: string | null;
   api_key_set: boolean;
   api_key_hint: string | null;
+  price_known: boolean;
+  problem: string | null;
+};
+
+/** Which connection does what, and the limits. A null id means the default. */
+export type AIChoices = {
+  enabled: boolean;
+  default_id: string | null;
+  investigation_id: string | null;
+  simple_id: string | null;
+  fallback: boolean;
   max_incidents: number;
   max_steps: number;
-  daily_tokens: number; // model tokens per day (UTC); 0 = no cap
+  daily_tokens: number; // per day (UTC); 0 = no cap
+  daily_cost: number; // US dollars per day; 0 = no cap
+};
+
+export type AISettings = AIChoices & {
+  connections: AIConnection[];
   tokens_today: number;
-  active_source: "settings" | "environment" | "none";
+  cost_today: number;
+  unpriced_today: number;
   active_model: string | null;
+  simple_model: string | null;
 };
 
 /** What the form sends. api_key: undefined keeps the saved key, "" removes it. */
-export type AISettingsInput = {
-  enabled: boolean;
+export type AIConnectionInput = {
+  name: string;
   provider: string;
   model: string;
   api_base: string | null;
   api_version: string | null;
   api_key?: string;
-  max_incidents: number;
-  max_steps: number;
-  daily_tokens: number;
+};
+
+/** `cost` is in US dollars and covers only tokens whose price is known. */
+export type Used = { calls: number; tokens: number; cost: number; unpriced_tokens: number };
+export type AIUsage = {
+  today: Used;
+  days: (Used & { day: string })[];
+  connections: (Used & { id: string; name: string; model: string; fallbacks: number })[];
+  tasks: (Used & { task: string })[];
+  investigations: {
+    id: string;
+    cluster_id: string;
+    namespace: string | null;
+    created_at: string;
+    model: string | null;
+    tokens: number;
+    cost: number | null;
+  }[];
 };
 
 /** A problem Watch found and follows: open while scans keep seeing it, then resolved. */
@@ -374,6 +478,8 @@ export type WatchIncident = {
   resolved_at: string | null;
   recurrence: number; // times in the last 7 days, this one included
   changes: Change[]; // what changed before it started, only what the reader may see
+  memory: Recall | null; // earlier times of the same problem
+  resolution: Episode | null; // how this one ended, once resolved
 };
 
 export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie";
@@ -474,6 +580,43 @@ export type GkeProjectCheck = {
     can_read: boolean | null;
     error: string | null;
   }[];
+};
+
+/** What a check found in a project, region or subscription, with the commands that fix it. */
+export type CloudCheck = {
+  error: string | null;
+  commands: string[];
+  clusters: (GkeProjectCheck["clusters"][number] & { commands: string[] })[];
+};
+type CloudScope = {
+  clusters: number;
+  error: string | null;
+  skipped: { name: string; location: string; reason: string }[];
+};
+
+export type EksScope = { region: string; role_arn: string | null };
+export type EksSettings = {
+  identity: {
+    role_arn: string | null;
+    account: string | null;
+    region: string | null;
+    error: string | null;
+    commands: string[];
+  };
+  scopes: (EksScope & CloudScope)[];
+};
+
+export type AksScope = { subscription_id: string; client_id: string | null };
+export type AksSettings = {
+  identity: {
+    principal_id: string | null;
+    client_id: string | null;
+    name: string | null;
+    subscription_id: string | null;
+    error: string | null;
+    commands: string[];
+  };
+  scopes: (AksScope & CloudScope)[];
 };
 
 /** A one-time code for connect.sh (ADR 0014). `code` is only returned when it is created. */
@@ -768,9 +911,9 @@ export type LogAnalysis = {
   commands: string[];
   watch: string[];
 };
-export type AnalyzedLogs = { pod: string; namespace: string; container: string; previous: boolean; lines: string[]; analysis: LogAnalysis };
+export type AnalyzedLogs = { pod: string; namespace: string; container: string; previous: boolean; lines: string[]; analysis: LogAnalysis } & AnsweredBy;
 export type Conversation = { id: string; cluster_id: string; title: string; created_at: string; updated_at: string };
-export type AssistantMessage = { id: number; role: "user" | "assistant"; content: string; steps: string[]; created_at: string };
+export type AssistantMessage = { id: number; role: "user" | "assistant"; content: string; steps: string[]; created_at: string } & AnsweredBy;
 
 export type TimelineItem = {
   id: string;
@@ -827,6 +970,7 @@ export type AlertRules = {
   cooldown_minutes: number;
   quiet_start: number | null;
   quiet_end: number | null;
+  ai_summary: boolean; // one AI sentence in each alert
 };
 export type Notifications = { channels: Channel[]; rules: AlertRules; available: { id: string; label: string }[] };
 export type ClusterAlerts = { channels: string[] | null; events: string[] | null };
@@ -923,7 +1067,7 @@ export type PostureSummary = {
   summary: string;
   priorities: { title: string; why: string; target: string | null }[];
   quick_wins: string[];
-};
+} & AnsweredBy;
 export type SecurityOverview = {
   scan: SecurityScan;
   cluster_wide: boolean;
@@ -944,7 +1088,7 @@ export type FindingFix = {
   command: string | null;
   steps: string[];
   caution: string | null;
-};
+} & AnsweredBy;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
@@ -1045,6 +1189,15 @@ export const api = {
   removeLicense: () => request<void>("/api/v1/settings/license", json("DELETE")),
   /** Open incidents and the ones resolved in the last `hours`, within the caller's access. */
   incidents: (hours = 24) => request<WatchIncident[]>(`/api/v1/incidents?hours=${hours}`),
+  /** An empty note removes it. */
+  saveNote: (id: string, note: string) =>
+    request<Episode>(`/api/v1/memory/${encodeURIComponent(id)}/note`, json("PUT", { note })),
+  memorySettings: () => request<{ days: number }>("/api/v1/memory/settings"),
+  saveMemorySettings: (days: number) =>
+    request<{ days: number }>("/api/v1/memory/settings", json("PUT", { days })),
+  ruleCandidates: () => request<RuleCandidate[]>("/api/v1/memory/candidates"),
+  dismissCandidate: (cluster_id: string, signature: string) =>
+    request<void>("/api/v1/memory/candidates/dismiss", json("POST", { cluster_id, signature })),
   watch: () => request<WatchStatus>("/api/v1/watch"),
   saveWatch: (body: WatchSettings) => request<WatchStatus>("/api/v1/watch", json("PUT", body)),
   clusterSummary: (clusterId: string) =>
@@ -1130,10 +1283,15 @@ export const api = {
     ),
   providers: () => request<Provider[]>("/api/v1/settings/providers"),
   aiSettings: () => request<AISettings>("/api/v1/settings/ai"),
-  saveAISettings: (body: AISettingsInput) =>
-    request<AISettings>("/api/v1/settings/ai", { method: "PUT", body: JSON.stringify(body) }),
-  testAISettings: (body: AISettingsInput) =>
-    request<TestResult>("/api/v1/settings/ai/test", { method: "POST", body: JSON.stringify(body) }),
+  saveAISettings: (body: AIChoices) => request<AISettings>("/api/v1/settings/ai", json("PUT", body)),
+  addAIConnection: (body: AIConnectionInput) => request<AISettings>("/api/v1/settings/ai/connections", json("POST", body)),
+  updateAIConnection: (id: string, body: AIConnectionInput) =>
+    request<AISettings>(`/api/v1/settings/ai/connections/${id}`, json("PUT", body)),
+  removeAIConnection: (id: string) => request<AISettings>(`/api/v1/settings/ai/connections/${id}`, json("DELETE")),
+  testAIConnection: (id: string) => request<TestResult>(`/api/v1/settings/ai/connections/${id}/test`, json("POST")),
+  testAIValues: (body: AIConnectionInput & { id?: string }) =>
+    request<TestResult>("/api/v1/settings/ai/connections/test", json("POST", body)),
+  aiUsage: (days: number) => request<AIUsage>(`/api/v1/settings/ai/usage?days=${days}`),
   kubeconfigs: () => request<StoredKubeconfig[]>("/api/v1/settings/kubeconfigs"),
   addKubeconfig: (name: string, content: string) =>
     request<StoredKubeconfig>("/api/v1/settings/kubeconfigs", {
@@ -1148,6 +1306,12 @@ export const api = {
     request<GkeSettings>("/api/v1/settings/gke", { method: "PUT", body: JSON.stringify({ projects }) }),
   checkGke: (project: GkeProject) =>
     request<GkeProjectCheck>("/api/v1/settings/gke/check", json("POST", project)),
+  eks: () => request<EksSettings>("/api/v1/settings/eks"),
+  putEks: (scopes: EksScope[]) => request<EksSettings>("/api/v1/settings/eks", json("PUT", { scopes })),
+  checkEks: (scope: EksScope) => request<CloudCheck>("/api/v1/settings/eks/check", json("POST", scope)),
+  aks: () => request<AksSettings>("/api/v1/settings/aks"),
+  putAks: (scopes: AksScope[]) => request<AksSettings>("/api/v1/settings/aks", json("PUT", { scopes })),
+  checkAks: (scope: AksScope) => request<CloudCheck>("/api/v1/settings/aks/check", json("POST", scope)),
   /** `replaces`: Fix a cluster KubeiQ cannot use; the new one takes its place in its projects. */
   createConnectCode: (projectId: string | null, replaces?: string) =>
     request<ConnectCode>(

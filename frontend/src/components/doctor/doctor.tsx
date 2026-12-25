@@ -29,6 +29,7 @@ import {
   type Investigation,
   type InvestigationStatus,
   type ProgressEvent,
+  type Recall,
   type Report,
 } from "@/lib/api";
 import { resolveCluster, setClusterScope, useClusterPicked, useClusterScope } from "@/lib/scope";
@@ -505,6 +506,7 @@ function Results({ investigation, focus }: { investigation: Investigation; focus
         key={investigation.id}
         investigationId={investigation.id}
         report={report}
+        memory={investigation.memory}
         focus={focus}
       />
     </>
@@ -515,10 +517,12 @@ function Results({ investigation, focus }: { investigation: Investigation; focus
 function Issues({
   investigationId,
   report,
+  memory,
   focus,
 }: {
   investigationId: string;
   report: Report;
+  memory: Record<string, Recall>;
   focus: string | null;
 }) {
   const [asking, setAsking] = useState(() => initialIncident(report.diagnoses, focus));
@@ -528,6 +532,7 @@ function Issues({
       <IncidentList
         investigationId={investigationId}
         diagnoses={report.diagnoses}
+        memory={memory}
         clusterId={report.cluster_id}
         focus={focus}
         onOpen={setAsking}

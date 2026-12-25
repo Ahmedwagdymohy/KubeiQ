@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { SparkleIcon } from "@/components/icons";
 import { SeverityCounts, SeverityPill, targetLabel } from "@/components/security/shared";
+import { AnsweredBy } from "@/components/shared/answered-by";
 import { RichText } from "@/components/ui";
 import { api, type SecurityFinding, type SecurityOverview } from "@/lib/api";
 
@@ -169,6 +170,7 @@ export function OverviewView({
                   </ul>
                 </div>
               )}
+              <AnsweredBy answer={ai} />
             </>
           ) : (
             <div className="flex flex-wrap items-center gap-3">

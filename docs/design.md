@@ -145,6 +145,13 @@ main information the word is shown.
   dot, the title, what it is about, then the root cause or the reason there is none, and Open Diagnosis.
   Setup: the secret once, then the tool's config with everything filled in. The last line says whether
   diagnoses are posted and links to Notifications.
+- **AI Model** (Settings): Connections as bordered rows (name with a grey Default pill, the model in
+  mono, then provider, endpoint, key hint and "Price not known" in one quiet line; Test, Edit and
+  Remove as text actions; the test's answer under the row). Edit opens the form in the row's place.
+  Below: the switch, Which Model Does What (three selects, only with more than one connection),
+  Limits and one Save; then Usage as plain tables (tokens and cost, right-aligned). A cost that is
+  not known is said in words, never shown as $0. Where another model stood in, one quiet line under
+  the result: "Answered by ...".
 - **API Tokens** (Settings, every user): the user's tokens as rows (name, mono hint, expiry, last
   use, Revoke), the new token shown once, the create form with expiry choices; below it, Connect an
   AI Tool: a choice of tool and its command or config with this KubeiQ's address and the new token
@@ -160,17 +167,19 @@ main information the word is shown.
   Cluster. One bordered list, a row per cluster: status dot (pulses while testing), mono name, label
   chips, "Not in a project" in amber when no project holds it; the line under it says Connected ·
   version, the method, namespace and when it was added; the reason wraps under broken rows. Row
-  actions are text: Test, Fix (login contexts), Edit, Remove (token and added files) or Hide. Each row
-  tests itself, so a slow cluster never holds the page. Sources (server kubeconfig, files, GKE
-  projects) fold under "Where clusters come from". **Edit** is a dialog with tabs General, Connection,
-  Usage; **Add** is a dialog with method cards (Command recommended, Kubeconfig, Token, Google Cloud,
-  Agent planned). Labels are pills in `--label-*` colours (soft background, coloured text).
-- **Add a cluster** (Welcome, and the Command card): two choices, Kubeconfig and Google Cloud.
+  actions are text: Test, Fix (login contexts, and cloud clusters without access), Edit, Remove (token and added files) or Hide. Each row
+  tests itself, so a slow cluster never holds the page. Sources (server kubeconfig, files,
+  cloud projects, regions and subscriptions, each with Check Access) fold under "Where clusters come from". **Edit** is a dialog with tabs General, Connection,
+  Usage; **Add** is a dialog with method cards (Command recommended, Kubeconfig, Token, Cloud
+  Identity, Agent planned). Labels are pills in `--label-*` colours (soft background, coloured text).
+- **Add a cluster** (Welcome, and the Command card): two choices, Kubeconfig and Cloud Identity.
   Kubeconfig is three steps: where it runs (GKE, EKS, AKS, minikube, kind, Other; clouds show their
   login command and what to replace), one command with the one-time code (Options: name, context,
   project, allow changes), then a live line that waits, shows why it failed, or turns into
-  "<name> is connected" with Done. "Add a kubeconfig file instead" is the quiet fallback. Google
-  Cloud fills in the VM's project, then Check Access lists each cluster with its state and the exact
+  "<name> is connected" with Done. "Add a kubeconfig file instead" is the quiet fallback. Cloud
+  Identity has tabs for Google Cloud, AWS and Azure and opens on the one KubeiQ runs in. Each has the
+  same four steps, filled in from the machine: the project, region or subscription, the identity,
+  Check Access, Add. Check Access lists each cluster with its state and the exact
   commands for what is missing. Connected clusters that KubeiQ reaches but cannot read are amber,
   with their fix underneath; errors wrap, never overflow. Each row ends with "In <project>" (a
   checkbox; with several projects, a link to Projects). Server kubeconfig rows add Hide, and Fix
@@ -191,6 +200,12 @@ main information the word is shown.
   shows one sentence, amber boxes for Helm, Argo CD or Flux, the diff, the production name field and
   the primary "Apply Fix". Afterwards a bordered block takes the button's place: a dot and a plain
   result ("Fixed: the problem is gone"), who and when, Check Again and Undo.
+- **Seen Before** (`components/shared/seen-before.tsx`): the same fold, first in an expanded issue and
+  under each row of Needs Attention, always closed. Its summary line is one plain sentence, no label.
+  Inside, per earlier time: how it ended, the changes with when and by whom, the note. A hint from
+  another place is muted and headed "Elsewhere, <namespace> on <cluster>". Notes are plain text, never
+  `RichText`. "Add Note" is a quiet text action that opens a textarea in place. Nothing to tell renders
+  nothing.
 - **Share** (Cluster Doctor): an outlined "Share" menu beside Re-run for the whole investigation, and
   "Share this issue" at the end of each expanded issue: Copy for Slack, Copy as Markdown, Download
   Markdown, Print or Save as PDF. **On paper** (`report-sheet.tsx`, `.print-report`) the report stands
