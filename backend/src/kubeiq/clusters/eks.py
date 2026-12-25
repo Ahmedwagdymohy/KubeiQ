@@ -158,7 +158,7 @@ class EksSource(CloudSource[EksScope, EksCluster]):
     def _no_access(self, cluster: EksCluster) -> str:
         return (
             "The cluster does not let KubeiQ's IAM role read it: an access entry with the view "
-            "policy is missing. An admin finds the commands under Check Access"
+            "policy is missing. Fix, in Settings under Clusters, shows the commands"
         )
 
     def _private(self, cluster: EksCluster) -> str:

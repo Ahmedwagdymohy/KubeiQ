@@ -243,8 +243,8 @@ class AksSource(CloudSource[AksScope, AksCluster]):
             else "KubeiQ's read-only role is not bound to it"
         )
         return (
-            f"The cluster does not let KubeiQ's managed identity read it: {missing}. An admin "
-            "finds the commands under Check Access"
+            f"The cluster does not let KubeiQ's managed identity read it: {missing}. Fix, in "
+            "Settings under Clusters, shows the commands"
         )
 
     def _private(self, cluster: AksCluster) -> str:
