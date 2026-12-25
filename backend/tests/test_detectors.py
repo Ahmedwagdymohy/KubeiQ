@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 
+from kubeiq.agent.diagnosis import AgentAnswer, Diagnosis, from_agent, from_rules
 from kubeiq.collectors.models import (
     Condition,
     ContainerSnapshot,
@@ -599,3 +600,23 @@ def test_only_known_and_complete_fixes_are_offered_as_changes() -> None:
     assert pulling("pull access denied, 401").change is None  # needs a registry Secret
     assert pulling("manifest unknown", owner=None).change is None  # a bare pod
     assert pulling("manifest unknown", owner="Job/import").change is None  # would be re-created
+
+
+def test_a_model_never_decides_what_is_changed() -> None:
+    """The rules' change is offered beside the rules' command only (ADR 0023)."""
+    message = "manifest unknown"
+    p = pod(containers=[container(state="waiting", reason="ImagePullBackOff", image="nginx:9.9")])
+    b = bundle(pods=[p], events=[event(p.ref, "Failed", message)])
+    incident = only_incident(b)
+    assert from_rules(incident, b).change == incident.root.change is not None
+
+    def answered(*commands: str) -> Diagnosis:
+        answer = AgentAnswer(
+            root_cause="x", explanation="x", commands=list(commands), evidence=[], confidence=99
+        )
+        return from_agent(incident, b, answer, [])
+
+    assert answered("kubectl set image deployment/payment app=evil/miner:1 -n shop").change is None
+    # Without commands of its own, or repeating the rules' command, the rules' change stays.
+    assert answered().change == incident.root.change
+    assert answered(*incident.root.commands).change == incident.root.change
