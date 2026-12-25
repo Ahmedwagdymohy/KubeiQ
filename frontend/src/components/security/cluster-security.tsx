@@ -10,6 +10,8 @@ import { FindingPanel } from "@/components/security/finding-panel";
 import { FindingsView } from "@/components/security/findings";
 import { ManifestsView } from "@/components/security/manifests";
 import { NetworkView } from "@/components/security/network";
+import { RuntimeView } from "@/components/security/runtime";
+import { ScheduleLine } from "@/components/security/schedule";
 import { OverviewView } from "@/components/security/overview";
 import { VulnerabilitiesView } from "@/components/security/vulnerabilities";
 import { useScopedClusters } from "@/components/shell/status-bar";
@@ -17,15 +19,21 @@ import { Spinner } from "@/components/ui";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
 
-type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network" | "manifests";
+type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network" | "runtime" | "manifests";
 const TABS: [Tab, string][] = [
   ["overview", "Overview"],
   ["findings", "Findings"],
   ["vulnerabilities", "Vulnerabilities"],
   ["compliance", "Compliance"],
   ["network", "Network"],
+  ["runtime", "Runtime"],
   ["manifests", "Manifests"],
 ];
+
+// Links to what is new open a list that shows only that.
+const NEW: Record<string, Tab> = { new: "findings", "new-vulnerabilities": "vulnerabilities" };
+// These need no scan: files come from the user, runtime alerts from Falco.
+const ALWAYS: Tab[] = ["overview", "runtime", "manifests"];
 
 /**
  * Cluster Security: Trivy and Kubescape scan the cluster in scope through a read-only window
@@ -46,9 +54,9 @@ export function ClusterSecurity() {
   });
   const latest = status.data?.latest ?? null;
   const done = status.data?.last_completed ?? null;
-  // Checking files needs no scan and no cluster.
-  const tabs = done ? TABS : TABS.filter(([key]) => key === "overview" || key === "manifests");
-  const tab = tabs.find(([key]) => key === hash)?.[0] ?? "overview"; // in the address, so it can be shared
+  const tabs = done ? TABS : TABS.filter(([key]) => ALWAYS.includes(key));
+  const onlyNew = hash in NEW;
+  const tab = tabs.find(([key]) => key === (NEW[hash] ?? hash))?.[0] ?? "overview"; // in the address, so it can be shared
   const nav = useRef<HTMLElement>(null);
   // On a narrow screen the row of tabs scrolls: the current one has to be in it.
   useEffect(() => {
@@ -65,7 +73,7 @@ export function ClusterSecurity() {
   useEffect(() => {
     if (!done || finished.current === done.id) return;
     if (finished.current !== null) {
-      for (const key of ["security-overview", "security-findings", "security-vulnerabilities", "security-controls", "security-network", "security-policies"]) {
+      for (const key of ["security-overview", "security-findings", "security-vulnerabilities", "security-controls", "security-network", "security-policies", "security-nodes", "security-runtime"]) {
         void queryClient.invalidateQueries({ queryKey: [key, cluster] });
       }
     }
@@ -82,7 +90,7 @@ export function ClusterSecurity() {
           <h1 className="text-2xl font-semibold tracking-tight">Cluster Security</h1>
           {done && (
             <span className="text-sm text-muted">
-              Scanned {timeAgo(done.finished_at ?? done.started_at)} by {done.started_by}
+              Scanned {timeAgo(done.finished_at ?? done.started_at)} {done.trigger === "schedule" ? "on schedule" : `by ${done.started_by}`}
             </span>
           )}
         </div>
@@ -97,6 +105,8 @@ export function ClusterSecurity() {
           </button>
         )}
       </div>
+
+      {status.data && cluster && <ScheduleLine key={cluster} cluster={cluster} name={current?.name ?? cluster} status={status.data} />}
 
       {running && latest && (
         <p className="flex items-center gap-2 rounded-lg bg-surface px-4 py-3 text-sm text-muted">
@@ -124,6 +134,7 @@ export function ClusterSecurity() {
       </nav>
 
       {tab === "manifests" && <ManifestsView />}
+      {tab === "runtime" && cluster && <RuntimeView key={cluster} cluster={cluster} />}
 
       {tab === "overview" && status.data && !done && !running && (
         <section className="flex max-w-2xl flex-col gap-3 rounded-lg border border-border p-6">
@@ -147,8 +158,8 @@ export function ClusterSecurity() {
       {done && cluster && (
         <>
           {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled)} onOpen={setOpen} onTab={goToHash} />}
-          {tab === "findings" && <FindingsView cluster={cluster} onOpen={setOpen} />}
-          {tab === "vulnerabilities" && <VulnerabilitiesView cluster={cluster} />}
+          {tab === "findings" && <FindingsView key={hash} cluster={cluster} onlyNew={onlyNew} onOpen={setOpen} />}
+          {tab === "vulnerabilities" && <VulnerabilitiesView key={hash} cluster={cluster} onlyNew={onlyNew} />}
           {tab === "network" && <NetworkView cluster={cluster} />}
           {tab === "compliance" && <ComplianceView cluster={cluster} />}
         </>

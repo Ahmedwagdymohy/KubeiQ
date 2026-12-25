@@ -71,6 +71,8 @@ const ACTIONS: Record<string, string> = {
   "alerts.refused": "Alert delivery",
   "settings.memory": "Changed how long Team Memory is kept",
   "settings.sharing": "Changed public links",
+  "security.scan": "Scanned",
+  "security.schedule": "Changed the scan schedule of",
   "settings.registry_lookup": "Changed registry lookup",
   "report.share.create": "Made a public link to",
   "report.share.revoke": "Revoked a public link to",

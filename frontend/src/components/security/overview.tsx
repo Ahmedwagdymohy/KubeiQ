@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { SparkleIcon } from "@/components/icons";
+import { Changes } from "@/components/security/changes";
 import { SeverityCounts, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
 import { AnsweredBy } from "@/components/shared/answered-by";
 import { RichText } from "@/components/ui";
@@ -29,9 +30,9 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-/** Score history as a small line on a fixed 0-100 scale, one point per scan. */
+/** Score history as a small line on a fixed 0-100 scale. The newest 10 scans, then the last one of each day for 90 days. */
 function Trend({ history }: { history: SecurityOverview["history"] }) {
-  const points = history.filter((p): p is { at: string; score: number } => p.score !== null);
+  const points = history.flatMap((p) => (p.score === null ? [] : [{ at: p.at, score: p.score }]));
   if (points.length < 2) return <span className="text-xs text-subtle">The trend appears after the next scan</span>;
   const width = 200;
   const height = 36;
@@ -45,7 +46,8 @@ function Trend({ history }: { history: SecurityOverview["history"] }) {
         <path d={line} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
       </svg>
       <span className="text-xs text-muted">
-        {change === 0 ? "No change" : `${change > 0 ? "+" : ""}${change}`} over {points.length} scans
+        {change === 0 ? "No change" : `${change > 0 ? "+" : ""}${change}`} since{" "}
+        {new Date(points[0].at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
       </span>
     </span>
   );
@@ -60,7 +62,7 @@ export function OverviewView({
   cluster: string;
   aiEnabled: boolean;
   onOpen: (f: SecurityFinding) => void;
-  onTab: (tab: "findings" | "vulnerabilities" | "compliance" | "network") => void;
+  onTab: (hash: string) => void;
 }) {
   const queryClient = useQueryClient();
   const data = useQuery({ queryKey: ["security-overview", cluster], queryFn: () => api.securityOverview(cluster) });
@@ -129,6 +131,8 @@ export function OverviewView({
           )}
         </Card>
       </div>
+
+      {o.changes && <Changes changes={o.changes} onOpen={onOpen} onTab={onTab} />}
 
       {o.cluster_wide && (aiEnabled || ai) && (
         <section className="flex flex-col gap-3 rounded-lg border border-border p-5">

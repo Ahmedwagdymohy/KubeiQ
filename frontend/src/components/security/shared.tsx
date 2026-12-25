@@ -25,6 +25,7 @@ const TOOLS: Record<SecurityTool, string> = {
   kubelinter: "KubeLinter",
   gatekeeper: "Gatekeeper",
   kubeiq: "KubeiQ",
+  "kube-bench": "kube-bench",
 };
 
 export const toolLabel = (tool: SecurityTool) => TOOLS[tool] ?? tool;
@@ -40,6 +41,7 @@ const KINDS: Record<string, string> = {
   ConfigMap: "core/v1/configmaps",
   ServiceAccount: "core/v1/serviceaccounts",
   Namespace: "core/v1/namespaces",
+  Node: "core/v1/nodes",
   Role: "rbac.authorization.k8s.io/v1/roles",
   RoleBinding: "rbac.authorization.k8s.io/v1/rolebindings",
   ClusterRole: "rbac.authorization.k8s.io/v1/clusterroles",
@@ -66,6 +68,11 @@ export function objectHref(cluster: string, target: SecurityTarget): string | nu
 
 export function targetLabel(target: SecurityTarget): string {
   return target.namespace && target.kind !== "Namespace" ? `${target.namespace}/${target.name}` : target.name;
+}
+
+/** Not there in the scan before. */
+export function NewTag() {
+  return <span className="inline-flex h-5 w-fit shrink-0 items-center rounded px-1.5 text-xs font-semibold text-accent ring-1 ring-inset ring-accent/40">New</span>;
 }
 
 export const SYSTEM_REASON = "Part of Kubernetes or the cluster's own add-ons";

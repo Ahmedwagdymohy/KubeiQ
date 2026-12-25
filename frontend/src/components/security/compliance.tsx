@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
+import { NodeChecks } from "@/components/security/node-checks";
 import { SeverityPill } from "@/components/security/shared";
 import { api, type SecurityControl } from "@/lib/api";
 
@@ -47,12 +48,13 @@ export function ComplianceView({ cluster }: { cluster: string }) {
   return (
     <div className="flex flex-col gap-8">
       <Controls cluster={cluster} />
+      <NodeChecks key={cluster} cluster={cluster} />
       <Policies cluster={cluster} />
     </div>
   );
 }
 
-/** NSA-CISA, MITRE ATT&CK and CIS (Kubescape): each control, pass or fail, and why some are skipped. */
+/** NSA-CISA, MITRE ATT&CK and CIS (Kubescape), CIS Nodes (kube-bench): each control, pass or fail, and why some are skipped. */
 function Controls({ cluster }: { cluster: string }) {
   const data = useQuery({ queryKey: ["security-controls", cluster], queryFn: () => api.securityControls(cluster), retry: false });
   const frameworks = useMemo(() => [...new Set((data.data ?? []).map((c) => c.framework))], [data.data]);
@@ -70,7 +72,7 @@ function Controls({ cluster }: { cluster: string }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex rounded-lg border border-control p-0.5 text-sm" role="group" aria-label="Framework">
+        <div className="flex flex-wrap rounded-lg border border-control p-0.5 text-sm" role="group" aria-label="Framework">
           {frameworks.map((f) => (
             <button
               key={f}
