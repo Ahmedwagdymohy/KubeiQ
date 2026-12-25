@@ -4,7 +4,7 @@ People you allow can sign in with their Google account instead of a password. It
 free core and is invite only: KubeiQ never creates an account at sign-in. Each install uses its
 own Google OAuth client; KubeiQ ships no shared one.
 
-Generic OIDC, LDAP and SAML are planned Enterprise features and are not part of this.
+To use another identity provider, see [Company Sign-In](company-sign-in.md).
 
 ## Before You Start
 

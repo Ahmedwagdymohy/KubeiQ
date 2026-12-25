@@ -19,6 +19,8 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **Company sign-in** (Enterprise license): OpenID Connect, SAML and LDAP / Active Directory, with groups mapped
+  to roles and projects. People can connect the account they already have under Settings › Account (ADR 0031).
 - **Cluster Security, network coverage**: which workloads network policies and Istio mutual TLS cover, also as a
   Network layer on the Cluster Map. It says "not known" where it cannot tell. OPA Gatekeeper's rules and
   violations are listed too (ADR 0032).
@@ -99,6 +101,8 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ### Fixed
 
+- Codes in sign-in addresses are no longer written to the server log.
+- A sign-in name with control characters is refused instead of causing a server error on Postgres.
 - Quick changes to a saved preference could reach the server out of order.
 - AI work running at the same moment could pass the daily token budget together.
 - AI endpoints on cloud metadata addresses are refused, redirects are not followed, and refused forms are

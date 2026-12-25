@@ -24,7 +24,14 @@ from kubeiq.auth.models import (
 )
 from kubeiq.auth.passwords import generate_password, hash_password
 from kubeiq.core.config import Settings, get_settings
-from kubeiq.db.models import DEFAULT_ORG, AuditEvent, ProjectMember, User
+from kubeiq.db.models import (
+    DEFAULT_ORG,
+    AuditEvent,
+    ExternalIdentity,
+    GroupMembership,
+    ProjectMember,
+    User,
+)
 from kubeiq.db.session import get_session
 from kubeiq.sharing import service as sharing
 
@@ -58,9 +65,10 @@ async def _out(
     return UserOut(
         id=user.id,
         username=user.username,
-        role=user.role,
+        role=user.effective_role,
+        group_admin=user.group_role == "admin",
         builtin=_builtin(user, base),
-        auth_provider="google" if user.auth_provider == "google" else "password",
+        auth_provider=user.auth_provider,
         created_at=user.created_at,
         projects=projects,
         status="active" if _builtin(user, base) or user.username in (sign_ins or {}) else "invited",
@@ -170,6 +178,12 @@ async def create_user(
     return UserCreated(**out.model_dump(), password=None if body.password else password)
 
 
+def _what_changed(user: User, body: UserUpdate, was_external: bool) -> str:
+    if not body.reset_password:
+        return f"role {user.role}"
+    return "password instead of the company sign-in" if was_external else "password reset"
+
+
 @router.patch("/users/{user_id}", response_model=UserCreated)
 async def update_user(
     user_id: str, body: UserUpdate, admin: AdminUser, session: SessionDep, base: SettingsDep
@@ -177,12 +191,20 @@ async def update_user(
     user = await _get(session, user_id)
     if _builtin(user, base):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The built-in admin cannot be changed")
-    password = None
+    if body.role == "user" and user.group_role == "admin":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{user.username} is an admin through a company group. Take them out of the group, "
+            "or change the group's role under Sign-In",
+        )
+    password, was_external = None, user.external
     if body.role:
         user.role = body.role
     if body.reset_password:
         password = generate_password()
         user.password_hash = hash_password(password)
+        if was_external:  # the way back in when the identity provider or the license is gone
+            await repository.make_local(session, user)
     await session.commit()
     if body.reset_password:  # often a lost or leaked account: nothing of theirs keeps working
         await repository.delete_user_sessions(session, user.id)
@@ -193,7 +215,7 @@ async def update_user(
         admin.username,
         "user.update",
         target=user.username,
-        detail="password reset" if body.reset_password else f"role {user.role}",
+        detail=_what_changed(user, body, was_external),
     )
     out = await _out(session, user, base)
     return UserCreated(**out.model_dump(), password=password)
@@ -226,7 +248,8 @@ async def delete_user(
     await tokens.delete_user_tokens(session, user.id)
     await sharing.forget_user(session, user.id)
     await two_factor.remove(session, user.id)
-    await session.execute(delete(ProjectMember).where(ProjectMember.user_id == user.id))
+    for model in (ProjectMember, GroupMembership, ExternalIdentity):
+        await session.execute(delete(model).where(model.user_id == user.id))
     await session.delete(user)
     await session.commit()
     await repository.record(session, admin.username, "user.delete", target=username)

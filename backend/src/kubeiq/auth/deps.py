@@ -38,7 +38,7 @@ async def admin_access(session: AsyncSession) -> Access:
 
 
 async def principal_for(session: AsyncSession, user: User) -> Principal:
-    if user.role == "admin":
+    if user.effective_role == "admin":
         return Principal(user.id, user.username, "admin", await admin_access(session))
     grants = []
     for member, project in await repository.memberships(session, user.id):

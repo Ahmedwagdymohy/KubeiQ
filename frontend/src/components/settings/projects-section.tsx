@@ -163,11 +163,17 @@ function ProjectCard({
         </div>
         <div className="flex flex-col gap-1">
           <span className="text-xs text-subtle">Members</span>
-          {project.members.length === 0 && <span className="text-muted">No members yet</span>}
+          {project.members.length + project.group_members.length === 0 && <span className="text-muted">No members yet</span>}
           {project.members.map((m) => (
             <span key={m.user_id}>
               {m.username}
               <span className="text-muted"> · {m.role === "editor" ? "Editor" : "Viewer"}</span>
+            </span>
+          ))}
+          {project.group_members.map((m) => (
+            <span key={`group ${m.user_id}`}>
+              {m.username}
+              <span className="text-muted"> · {m.role === "editor" ? "Editor" : "Viewer"} through a company group</span>
             </span>
           ))}
         </div>

@@ -151,6 +151,7 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [ ] Final text of `ee/LICENSE`, then ship `ee/` in the published backend image
 - [ ] Custom roles and fine-grained access beyond viewer/editor
 - [x] Sign in with Google (core, ADR 0013), invite only: admins allow an email with a role (Admin, Editor, Viewer)
-- [ ] OIDC / LDAP SSO, group → role mapping
+- [x] SSO: OpenID Connect, SAML, LDAP / Active Directory, group to role and project mapping (ADR 0031)
+- [ ] Try SSO with real providers: Entra ID, Okta, Keycloak, Active Directory, OpenLDAP
 - [ ] Audit log export and retention
 - [ ] Managed multi-tenant hosting

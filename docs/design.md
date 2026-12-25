@@ -166,6 +166,10 @@ main information the word is shown.
   use, Revoke), the new token shown once, the create form with expiry choices; below it, Connect an
   AI Tool: a choice of tool and its command or config with this KubeiQ's address and the new token
   filled in.
+- **Company Sign-In** (Settings › Sign-In): a choice of kind (a dot marks the ones that are on), the switch,
+  what to enter at the provider as copyable blocks, the kind's fields, Groups as bordered rows (group in mono,
+  role, project, Remove), More Options, then Save and Test Connection with the answer under them. Without the
+  license one line says so and links to License; after it ended, an amber notice and Turn Off per provider.
 - **Activity** (Settings): filter selects and search above a list of entries, each with a coloured
   action pill (red deletes and failures, amber cluster changes, grey sign-ins, cyan settings), the
   target in mono, time, who and where; a details panel on wide screens; "Showing 1 to 25 of 259" with

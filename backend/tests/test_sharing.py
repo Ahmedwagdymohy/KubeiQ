@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 from kubeiq.agent.evidence import EvidenceItem
-from kubeiq.db.models import IncidentMemory, ReportShare
+from kubeiq.db.models import IncidentMemory, ReportShare, User
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.security.redaction import redact
 from kubeiq.sharing import service
@@ -459,6 +459,29 @@ def test_a_link_ends_with_its_creators_access(client: TestClient) -> None:
     assert not listed["works"]
 
 
+def test_a_link_waits_for_the_company_to_vouch_for_its_creator_again(client: TestClient) -> None:
+    user_id = member(client, "vera", ["shop"])
+    allow(client)
+    vera = sign_in(client, "vera", "vera-password")
+    token = share(vera, investigated(diagnosis(), namespace="shop"))["token"]
+
+    def vouched_until(minutes: int) -> None:
+        async def run() -> None:
+            async with get_sessionmaker()() as session:
+                until = datetime.now(UTC) + timedelta(minutes=minutes)
+                await session.execute(
+                    update(User).where(User.id == user_id).values(access_until=until)
+                )
+                await session.commit()
+
+        asyncio.run(run())
+
+    vouched_until(-1)
+    assert opened(client, token).json() == DEAD
+    vouched_until(5)
+    assert opened(client, token).status_code == 200
+
+
 @pytest.mark.parametrize("how", ["removed", "password reset"])
 def test_a_link_ends_with_its_creator(client: TestClient, how: str) -> None:
     user_id = member(client, "vera", ["shop"])
@@ -534,6 +557,12 @@ def test_everything_else_needs_a_sign_in(client: TestClient) -> None:
         ("get", "/api/v1/auth/google/start"),
         ("get", "/api/v1/auth/google/callback"),
         ("get", "/api/v1/connect.sh"),
+        # Company sign-in, added by ee/ (ADR 0031).
+        ("get", "/api/v1/auth/sso/{kind}/start"),
+        ("get", "/api/v1/auth/sso/oidc/callback"),
+        ("post", "/api/v1/auth/sso/saml/acs"),
+        ("get", "/api/v1/auth/sso/saml/finish"),
+        ("post", "/api/v1/auth/sso/ldap/login"),
     }
     paths = client.get("/openapi.json").json()["paths"]
     outside = stranger(client)

@@ -55,6 +55,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0027 | EKS and AKS through the machine's identity, like GKE: nothing stored, own SigV4 signer (no boto3), read access by EKS access entry or Azure roles; AKS needs Entra ID |
 | 0029 | Public report links: off by default, a cleaned copy (not a view), hashed token in the URL fragment, always expires, stands on its creator's access; one public route |
 | 0030 | Registry tag lookup: off by default, an evidence step before the rules, anonymous and public HTTPS only, connects to the checked address; a suggestion a person confirms |
+| 0031 | Company sign-in (`ee/`): OIDC, SAML, LDAP; matched on the provider's lasting id, never email; group access stored apart from hand-set; tables in core |
 | 0032 | Network coverage read from cluster state (`network/`, "not known" is an answer); uploads checked by Trivy confined by the kernel, no Checkov or Git source; registry logins only to their own host |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
@@ -130,7 +131,8 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
   src/lib/columns.ts  column choices per kind; overview-layout.ts = the user's arrangement of Overview (a new
                       card goes in CARDS in components/overview/overview.tsx)
 website/            Marketing site (live at kubeiq.pages.dev): landing, product pages, pricing, install. Static export
-ee/                 Commercial features (separate license): src/kubeiq_ee (license keys), tools/license_tool.py
+ee/                 Commercial features (separate license): src/kubeiq_ee (license keys, sso/ company sign-in), tools/license_tool.py;
+                    its packages are the "ee" dependency group
                     (vendor signing tool), tests/
 deploy/             install.sh (the one-line installer), uninstall.sh (removes only what it set up), connect.sh (read-only cluster access; edit here, then
                     `make sync-connect`), Caddyfile, rbac/

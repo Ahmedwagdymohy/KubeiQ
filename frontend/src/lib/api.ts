@@ -709,13 +709,31 @@ export type Me = {
   access: { cluster_id: string; namespaces: string[] | null; role: ProjectRole }[];
   changes_enabled: boolean;
   setup_needed: boolean;
-  auth_provider: "password" | "google";
+  auth_provider: AuthProvider;
   /** an admin requires two-factor sign-in, and nothing else works until it is set up */
   two_factor_setup: boolean;
 };
 
+/** Where an account signs in. The last three are the company's identity provider (ADR 0031). */
+export type AuthProvider = "password" | "google" | SsoKind;
+export type SsoKind = "oidc" | "saml" | "ldap";
+/** One more way in on the login page. `form` asks for a name and password here. */
+export type SsoOption = { id: SsoKind; label: string; path: string; form: boolean };
+export type SsoRule = { group: string; role: "admin" | "editor" | "viewer"; project_id: string | null };
+/** One provider: these fields, and those of its kind as text or numbers. */
+export type SsoProvider = {
+  enabled: boolean;
+  rules: SsoRule[];
+  secret_set?: boolean;
+  [field: string]: unknown;
+};
+export type SsoSettings = { licensed: boolean; providers: Record<SsoKind, SsoProvider> };
+export type SsoTest = { ok: boolean; message: string; member_of: string[] };
+/** Proof that it is the account's owner; for LDAP also who they are in the directory. */
+export type SsoConnect = { password?: string; code?: string; directory_username?: string; directory_password?: string };
+
 export type TwoFactor = {
-  /** false for accounts without a password: Google, the master key */
+  /** false where KubeiQ sees no password: Google, OpenID Connect, SAML, the master key */
   available: boolean;
   enabled: boolean;
   enabled_at: string | null;
@@ -731,7 +749,9 @@ export type User = {
   username: string;
   role: Role;
   builtin: boolean;
-  auth_provider: "password" | "google";
+  /** admin through a company group, so not to be changed here */
+  group_admin: boolean;
+  auth_provider: AuthProvider;
   created_at: string;
   projects: ProjectAccess[];
   password?: string | null; // only right after it was generated
@@ -764,10 +784,12 @@ export type Project = {
   description: string | null;
   scopes: ProjectScope[];
   members: ProjectMember[];
+  /** through their company groups; changed at the identity provider */
+  group_members: ProjectMember[];
   created_at: string;
 };
 
-export type ProjectInput = Omit<Project, "id" | "created_at">;
+export type ProjectInput = Omit<Project, "id" | "created_at" | "group_members">;
 
 export type AuditEvent = {
   id: number;
@@ -1206,7 +1228,16 @@ export const api = {
   /** The second step. The first one left a short-lived cookie that says who is signing in. */
   loginCode: (code: string) => request<Me>("/api/v1/auth/login/code", json("POST", { code })),
   logout: () => request<void>("/api/v1/auth/logout", json("POST")),
-  signInMethods: () => request<{ google: boolean }>("/api/v1/auth/providers"),
+  signInMethods: () => request<{ google: boolean; sso: SsoOption[] }>("/api/v1/auth/providers"),
+  directoryLogin: (username: string, password: string) =>
+    request<Me | { two_factor_required: true }>("/api/v1/auth/sso/ldap/login", json("POST", { username, password })),
+  connectSso: (kind: SsoKind, proof: SsoConnect) =>
+    request<{ url: string | null }>(`/api/v1/me/sso/${kind}/connect`, json("POST", proof)),
+  ssoSettings: () => request<SsoSettings>("/api/v1/settings/sso"),
+  saveSso: (kind: SsoKind, body: Record<string, unknown>) =>
+    request<SsoSettings>(`/api/v1/settings/sso/${kind}`, json("PUT", body)),
+  testSso: (kind: SsoKind, settings: Record<string, unknown>, username?: string) =>
+    request<SsoTest>(`/api/v1/settings/sso/${kind}/test`, json("POST", { settings, username: username || null })),
   googleSettings: () => request<GoogleSettings>("/api/v1/settings/google"),
   saveGoogleSettings: (body: GoogleSettingsInput) =>
     request<GoogleSettings>("/api/v1/settings/google", json("PUT", body)),

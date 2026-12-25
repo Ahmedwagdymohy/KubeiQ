@@ -35,7 +35,7 @@ def sign_in(
 
 
 def test_settings_keep_the_secret_write_only(client: TestClient) -> None:
-    assert client.get("/api/v1/auth/providers").json() == {"google": False}
+    assert client.get("/api/v1/auth/providers").json() == {"google": False, "sso": []}
     off = client.put("/api/v1/settings/google", json={"enabled": True, "client_id": "client-123"})
     assert off.status_code == 422
 
@@ -44,7 +44,7 @@ def test_settings_keep_the_secret_write_only(client: TestClient) -> None:
     assert body["client_secret_hint"] == "abcd"  # noqa: S105 - last 4 of a test value
     assert "secret-abcd" not in str(body)
     assert body["redirect_uri"].endswith("/api/v1/auth/google/callback")
-    assert client.get("/api/v1/auth/providers").json() == {"google": True}
+    assert client.get("/api/v1/auth/providers").json() == {"google": True, "sso": []}
 
     kept = client.put("/api/v1/settings/google", json={**SETTINGS, "client_secret": None})
     assert kept.json()["client_secret_hint"] == "abcd"  # noqa: S105

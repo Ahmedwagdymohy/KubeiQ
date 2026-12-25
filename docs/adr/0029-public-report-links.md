@@ -61,7 +61,8 @@ it does not know, with text from inside a cluster.
 ### Losing access
 18. **A link stands on its creator's access**, checked each time it is opened. Taken out of the project,
     or the project loses the namespace: the link stops, and works again if the access comes back before
-    it expires. The list says that it does not open.
+    it expires. The list says that it does not open. The same goes for a company account whose identity
+    provider has to vouch for it again (ADR 0031).
 19. **Removing the person or resetting their password deletes their links**, as it does their sessions
     and API tokens. **Removing the cluster deletes the links about it**, as it does Team Memory.
 

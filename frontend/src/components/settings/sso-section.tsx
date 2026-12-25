@@ -1,0 +1,466 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent, type ReactNode } from "react";
+
+import { Choice, control, dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Section, Switch, textAction } from "@/components/settings/fields";
+import { useToast } from "@/components/toast";
+import { CodeBlock, Dot } from "@/components/ui";
+import { api, type Project, type SsoKind, type SsoProvider, type SsoRule, type SsoSettings } from "@/lib/api";
+import { SSO_NAMES } from "@/lib/sso";
+
+const KEY = ["settings", "sso"];
+const KINDS: SsoKind[] = ["oidc", "saml", "ldap"];
+
+type FieldSpec = {
+  name: string;
+  label: string;
+  hint?: string;
+  placeholder?: string;
+  as?: "secret" | "certificate" | "number";
+  options?: [value: string, label: string][];
+};
+type KindSpec = {
+  intro: string;
+  /** what to enter at the provider, below KubeiQ's address */
+  give: [label: string, path: string][];
+  fields: FieldSpec[];
+  more: FieldSpec[];
+  groupPlaceholder: string;
+};
+
+const ADDRESS: FieldSpec = {
+  name: "address",
+  label: "Address of KubeiQ",
+  hint: "As people type it in their browser. Your provider sends them back here",
+  placeholder: "https://kubeiq.example.com",
+};
+const COMMON: FieldSpec[] = [
+  { name: "label", label: "Name on the Sign-In Page" },
+  {
+    name: "recheck_hours",
+    label: "Sign in Again After (Hours)",
+    hint: "Someone who leaves a group keeps their access until then, at most",
+    as: "number",
+  },
+];
+const AUTHORITY: FieldSpec = {
+  name: "ca_certificate",
+  label: "Certificate Authority",
+  hint: "Only when the server's certificate comes from your own authority",
+  placeholder: "-----BEGIN CERTIFICATE-----",
+  as: "certificate",
+};
+
+const SPECS: Record<SsoKind, KindSpec> = {
+  oidc: {
+    intro: "Create a web application with your provider (Entra ID, Okta, Keycloak and others) and add this redirect URI",
+    give: [["Redirect URI", "/api/v1/auth/sso/oidc/callback"]],
+    fields: [
+      ADDRESS,
+      { name: "issuer", label: "Issuer", placeholder: "https://login.example.com/realms/acme" },
+      { name: "client_id", label: "Client ID" },
+      { name: "client_secret", label: "Client Secret", as: "secret" },
+    ],
+    more: [
+      ...COMMON,
+      { name: "scopes", label: "Scopes" },
+      { name: "groups_claim", label: "Groups Claim", hint: "The part of the ID token that lists the person's groups" },
+      AUTHORITY,
+    ],
+    groupPlaceholder: "Group name or ID, as in the token",
+  },
+  saml: {
+    intro: "Create a SAML application with your provider and enter these two. Choose signed assertions and a persistent name ID",
+    give: [
+      ["Entity ID (Audience)", "/api/v1/auth/sso/saml"],
+      ["Reply URL (ACS)", "/api/v1/auth/sso/saml/acs"],
+    ],
+    fields: [
+      ADDRESS,
+      { name: "entity_id", label: "Provider's Entity ID" },
+      { name: "sso_url", label: "Provider's Sign-On URL", placeholder: "https://login.example.com/saml/sso" },
+      {
+        name: "certificate",
+        label: "Signing Certificate",
+        hint: "Before your provider changes it, paste the next one below this one",
+        placeholder: "-----BEGIN CERTIFICATE-----",
+        as: "certificate",
+      },
+    ],
+    more: [
+      ...COMMON,
+      { name: "groups_attribute", label: "Groups Attribute" },
+      { name: "name_attribute", label: "Name Attribute", hint: "What KubeiQ calls the person, usually their email" },
+      {
+        name: "subject_attribute",
+        label: "ID Attribute",
+        hint: "Only when your provider has no persistent name ID: an attribute that never changes and never passes to someone else",
+      },
+    ],
+    groupPlaceholder: "Group name or ID, as in the assertion",
+  },
+  ldap: {
+    intro: "People type their directory password on the KubeiQ sign-in page. The connection is always encrypted",
+    give: [],
+    fields: [
+      {
+        name: "directory",
+        label: "Directory",
+        options: [
+          ["ad", "Active Directory"],
+          ["ldap", "Other LDAP"],
+        ],
+      },
+      {
+        name: "security",
+        label: "Encryption",
+        options: [
+          ["ldaps", "LDAPS"],
+          ["starttls", "StartTLS"],
+        ],
+      },
+      { name: "host", label: "Server", placeholder: "ldap.example.com" },
+      { name: "port", label: "Port", hint: "Usually 636 for LDAPS, 389 for StartTLS", as: "number" },
+      {
+        name: "bind_dn",
+        label: "Service Account",
+        hint: "An account that can only read",
+        placeholder: "cn=kubeiq,ou=services,dc=example,dc=com",
+      },
+      { name: "bind_password", label: "Service Account's Password", as: "secret" },
+      { name: "base_dn", label: "Search Base", hint: "People and groups are looked for below it", placeholder: "dc=example,dc=com" },
+      { name: "login_attribute", label: "Username Attribute", hint: "sAMAccountName or userPrincipalName in Active Directory, often uid elsewhere" },
+    ],
+    more: [...COMMON, AUTHORITY],
+    groupPlaceholder: "cn=kubeiq-admins,ou=groups,dc=example,dc=com",
+  },
+};
+
+/** Settings › Sign-In: the company's identity provider (ADR 0031). A licensed feature. */
+export function SsoSection() {
+  const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
+  // Only an installation that takes license keys has these settings at all.
+  const sso = useQuery({ queryKey: KEY, queryFn: api.ssoSettings, enabled: !!plan.data?.accepts_keys });
+  const query = plan.data && !plan.data.accepts_keys ? plan : plan.data ? sso : plan;
+  const on = KINDS.filter((kind) => sso.data?.providers[kind].enabled);
+
+  return (
+    <Section
+      id="sso"
+      title="Company Sign-In"
+      description="People sign in with your identity provider, and their groups there decide what they can do here"
+    >
+      <QueryState query={query} rows={4} title="The company sign-in settings did not load" />
+      {plan.data && query.data !== undefined && (
+        sso.data?.licensed ? (
+          <Providers data={sso.data} />
+        ) : on.length ? (
+          <Ended data={sso.data!} on={on} />
+        ) : (
+          <p className="text-sm text-muted">
+            OpenID Connect, SAML and LDAP are not part of the {plan.data.plan} plan.{" "}
+            <a href="#license" className="font-medium text-accent hover:underline">
+              Open License
+            </a>
+          </p>
+        )
+      )}
+    </Section>
+  );
+}
+
+function useSaved() {
+  const queryClient = useQueryClient();
+  return (data: SsoSettings) => {
+    queryClient.setQueryData(KEY, data);
+    queryClient.invalidateQueries({ queryKey: ["auth", "providers"] });
+  };
+}
+
+/** The license ended. Whoever has an account keeps signing in; all there is to do is turn it off. */
+function Ended({ data, on }: { data: SsoSettings; on: SsoKind[] }) {
+  const saved = useSaved();
+  const off = useMutation({ mutationFn: (kind: SsoKind) => api.saveSso(kind, { enabled: false }), onSuccess: saved });
+  return (
+    <div className="flex flex-col gap-4">
+      <p role="status" className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-sm">
+        The license ended. People who signed in before still can, with the access they have now or less. New people
+        cannot, and these settings cannot be changed.{" "}
+        <a href="#license" className="font-medium text-accent hover:underline">
+          Open License
+        </a>
+      </p>
+      {on.map((kind) => (
+        <div key={kind} className="flex items-center justify-between gap-3 text-sm">
+          <span>
+            {String(data.providers[kind].label)} <span className="text-muted">· {SSO_NAMES[kind]}</span>
+          </span>
+          <button type="button" className={dangerAction} disabled={off.isPending} onClick={() => off.mutate(kind)}>
+            Turn Off
+          </button>
+        </div>
+      ))}
+      <p className="text-[13px] text-muted">To give someone a KubeiQ password instead, use Give a Password under Users.</p>
+      {off.error && <p role="alert" className="text-sm text-danger">{off.error.message}</p>}
+    </div>
+  );
+}
+
+function Providers({ data }: { data: SsoSettings }) {
+  const [kind, setKind] = useState<SsoKind>(KINDS.find((k) => data.providers[k].enabled) ?? "oidc");
+  return (
+    <div className="flex flex-col gap-6">
+      <div role="radiogroup" aria-label="Kind of identity provider" className="flex flex-wrap gap-2">
+        {KINDS.map((k) => (
+          <Choice key={k} selected={k === kind} onSelect={() => setKind(k)}>
+            <span className="flex items-center gap-2">
+              {SSO_NAMES[k]}
+              {data.providers[k].enabled && <Dot tone="healthy" label="On" />}
+            </span>
+          </Choice>
+        ))}
+      </div>
+      <ProviderForm key={kind} kind={kind} saved={data.providers[kind]} />
+    </div>
+  );
+}
+
+function ProviderForm({ kind, saved }: { kind: SsoKind; saved: SsoProvider }) {
+  const spec = SPECS[kind];
+  const all = [...spec.fields, ...spec.more];
+  const onSaved = useSaved();
+  const toast = useToast();
+  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
+  const [enabled, setEnabled] = useState(saved.enabled);
+  const [rules, setRules] = useState<SsoRule[]>(saved.rules);
+  const [values, setValues] = useState<Record<string, string>>(
+    Object.fromEntries(all.map((f) => [f.name, f.as === "secret" ? "" : String(saved[f.name] ?? "")])),
+  );
+  const [username, setUsername] = useState("");
+
+  const body = () => ({
+    enabled,
+    rules: rules.filter((r) => r.group.trim()),
+    ...Object.fromEntries(
+      all.map((f) => {
+        const value = values[f.name];
+        if (f.as === "number") return [f.name, Number(value)];
+        if (f.as === "secret") return [f.name, value || null]; // null keeps the saved one
+        return [f.name, value.trim()];
+      }),
+    ),
+  });
+  const save = useMutation({
+    mutationFn: () => api.saveSso(kind, body()),
+    onSuccess: (data) => {
+      onSaved(data);
+      setRules(data.providers[kind].rules);
+      setValues((v) => ({ ...v, ...Object.fromEntries(all.filter((f) => f.as === "secret").map((f) => [f.name, ""])) }));
+      toast("Company sign-in saved");
+    },
+  });
+  const test = useMutation({ mutationFn: () => api.testSso(kind, body(), username.trim()) });
+  const field = (f: FieldSpec) => (
+    <SpecField
+      key={f.name}
+      spec={f}
+      value={values[f.name]}
+      secretSet={!!saved.secret_set}
+      onChange={(value) => {
+        setValues((v) => ({ ...v, [f.name]: value }));
+        // The usual port goes with the encryption, unless someone chose another one.
+        if (f.name === "security") setValues((v) => (["636", "389"].includes(v.port) ? { ...v, port: value === "ldaps" ? "636" : "389" } : v));
+      }}
+    />
+  );
+  const found = test.data?.member_of.filter((g) => !rules.some((r) => r.group.toLowerCase() === g.toLowerCase())) ?? [];
+
+  return (
+    <form
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+      className="flex flex-col gap-6"
+    >
+      <Switch checked={enabled} onChange={setEnabled} label={`Sign in with ${SSO_NAMES[kind]}`} />
+      <div className="flex flex-col gap-3">
+        <p className="text-[13px] text-muted">{spec.intro}</p>
+        {spec.give.map(([label, path]) => (
+          <div key={label} className="flex flex-col gap-2">
+            <span className="text-sm font-medium">{label}</span>
+            <CodeBlock text={`${values.address.trim().replace(/\/+$/, "")}${path}`} />
+          </div>
+        ))}
+      </div>
+      <div className={`grid items-start gap-5 ${kind === "ldap" ? "sm:grid-cols-2" : ""}`}>{spec.fields.map(field)}</div>
+
+      <Rules rules={rules} onChange={setRules} projects={projects.data ?? []} placeholder={spec.groupPlaceholder} />
+
+      <details className="group">
+        <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">More Options</summary>
+        <div className="mt-4 grid items-start gap-5 sm:grid-cols-2">{spec.more.map(field)}</div>
+      </details>
+
+      <div className="flex flex-col gap-3 border-t border-border pt-5">
+        {kind === "ldap" && (
+          <Field label="Look Up Someone" hint="Optional. Test Connection then shows their groups and what they would get. No password needed">
+            <input
+              className={input}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Their username"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </Field>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="submit" className={primaryButton} disabled={save.isPending}>
+            {save.isPending ? "Saving" : "Save"}
+          </button>
+          <button type="button" className={secondaryButton} disabled={test.isPending} onClick={() => test.mutate()}>
+            {test.isPending ? "Testing" : "Test Connection"}
+          </button>
+        </div>
+        {save.error && <p role="alert" className="text-sm text-danger">{save.error.message}</p>}
+        {test.error && <p role="alert" className="text-sm text-danger">{test.error.message}</p>}
+        {test.data && !test.isPending && (
+          <p role="status" className="flex items-start gap-2 text-sm">
+            <span className="pt-1.5">
+              <Dot tone={test.data.ok ? "healthy" : "critical"} label={test.data.ok ? "Works" : "Does not work"} />
+            </span>
+            <span className="min-w-0 break-words">{test.data.message}</span>
+          </p>
+        )}
+        {found.length > 0 && (
+          <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-bg">
+            {found.map((group) => (
+              <li key={group} className="flex items-center justify-between gap-3 px-3 py-2">
+                <code className="min-w-0 break-all font-mono text-xs">{group}</code>
+                <button
+                  type="button"
+                  className={`${textAction} shrink-0`}
+                  onClick={() => setRules([...rules, { group, role: "viewer", project_id: projects.data?.[0]?.id ?? null }])}
+                >
+                  Add Group
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </form>
+  );
+}
+
+function SpecField({ spec, value, secretSet, onChange }: { spec: FieldSpec; value: string; secretSet: boolean; onChange: (value: string) => void }) {
+  let box: ReactNode;
+  if (spec.options)
+    box = (
+      <select className={input} value={value} onChange={(e) => onChange(e.target.value)}>
+        {spec.options.map(([id, label]) => (
+          <option key={id} value={id}>
+            {label}
+          </option>
+        ))}
+      </select>
+    );
+  else if (spec.as === "certificate")
+    box = (
+      <textarea
+        className={`${input} h-28 resize-y py-2 font-mono !text-xs`}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={spec.placeholder}
+        spellCheck={false}
+      />
+    );
+  else
+    box = (
+      <input
+        className={input}
+        type={spec.as === "secret" ? "password" : spec.as === "number" ? "number" : "text"}
+        min={spec.as === "number" ? 1 : undefined}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={spec.as === "secret" && secretSet ? "••••••••" : spec.placeholder}
+        autoComplete={spec.as === "secret" ? "new-password" : "off"}
+        spellCheck={false}
+      />
+    );
+  const hint = spec.as !== "secret" ? spec.hint : secretSet ? "Saved. Type a new one to replace it" : "Encrypted when saved, and never shown again";
+  return (
+    <Field label={spec.label} hint={hint}>
+      {box}
+    </Field>
+  );
+}
+
+/** Which group gets which role. Admin counts everywhere, the others in one project. */
+function Rules({ rules, onChange, projects, placeholder }: { rules: SsoRule[]; onChange: (rules: SsoRule[]) => void; projects: Project[]; placeholder: string }) {
+  const set = (index: number, patch: Partial<SsoRule>) => onChange(rules.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  const first = projects[0]?.id ?? null;
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="mb-1 text-sm font-medium">Groups</legend>
+      <p className="text-[13px] text-muted">
+        Only people in one of these groups can sign in. Someone in several gets all of it. What you set by hand under
+        Users and Projects is kept
+      </p>
+      {rules.map((rule, index) => (
+        <div
+          key={index}
+          className="grid grid-cols-2 items-center gap-2 rounded-lg border border-border bg-bg p-2 sm:grid-cols-[minmax(0,1fr)_104px_minmax(0,160px)_auto]"
+        >
+          <input
+            className={`${control} col-span-2 w-full font-mono !text-xs sm:col-span-1`}
+            value={rule.group}
+            onChange={(e) => set(index, { group: e.target.value })}
+            placeholder={placeholder}
+            aria-label="Group"
+            spellCheck={false}
+          />
+          <select
+            className={control}
+            value={rule.role}
+            aria-label="Role"
+            onChange={(e) => {
+              const role = e.target.value as SsoRule["role"];
+              set(index, { role, project_id: role === "admin" ? null : (rule.project_id ?? first) });
+            }}
+          >
+            <option value="viewer">Viewer</option>
+            <option value="editor">Editor</option>
+            <option value="admin">Admin</option>
+          </select>
+          {rule.role === "admin" ? (
+            <span className="px-2.5 text-sm text-muted">Everywhere</span>
+          ) : (
+            <select className={`${control} w-full`} value={rule.project_id ?? ""} aria-label="Project" onChange={(e) => set(index, { project_id: e.target.value || null })}>
+              {!projects.some((p) => p.id === rule.project_id) && <option value="">Choose a project</option>}
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <button type="button" className={`px-2 text-left ${dangerAction}`} onClick={() => onChange(rules.filter((_, i) => i !== index))}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <div>
+        <button
+          type="button"
+          className="text-sm text-accent hover:underline"
+          onClick={() => onChange([...rules, { group: "", role: first ? "viewer" : "admin", project_id: first }])}
+        >
+          Add Group
+        </button>
+      </div>
+    </fieldset>
+  );
+}

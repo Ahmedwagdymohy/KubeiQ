@@ -614,6 +614,10 @@ def test_required_users_can_do_nothing_until_they_set_it_up(
     # Every route is closed unless marked, so one added tomorrow is closed too.
     allowed = {ME, MINE, f"{MINE}/setup", f"{MINE}/confirm"}
     public = (LOGIN, "/api/v1/auth/logout", "/api/v1/auth/google", "/api/v1/auth/providers")
+    # Ways to sign in that ee/ adds. Spelled out, so another route there is checked like any other.
+    sso = "/api/v1/auth/sso"
+    allowed |= {f"{sso}/{{kind}}/start", f"{sso}/oidc/callback", f"{sso}/ldap/login"}
+    allowed |= {f"{sso}/saml/acs", f"{sso}/saml/finish"}
     checked = 0
     for path, methods in client.get("/openapi.json").json()["paths"].items():
         if path in allowed or path.startswith((*public, "/healthz", "/readyz", "/api/v1/connect")):

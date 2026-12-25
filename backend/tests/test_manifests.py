@@ -35,9 +35,9 @@ import socket, sys
 def attempt(name, action):
     try:
         action()
-        print(name, "yes")
+        print(name, "yes", flush=True)
     except OSError:
-        print(name, "no")
+        print(name, "no", flush=True)
 inside, outside, work = sys.argv[1:]
 attempt("inside", lambda: open(inside).read())
 attempt("outside", lambda: open(outside).read())
@@ -78,7 +78,8 @@ def test_confined_program_reaches_only_its_folders(tmp_path: Path) -> None:
         assert done.stdout == ""  # it did not start
         pytest.skip("This machine cannot isolate a program")
     answers = dict(line.split() for line in done.stdout.splitlines())
-    assert answers.pop("inside") == answers.pop("write-work") == "yes", done.stderr
+    ended = f"code {done.returncode}: {done.stderr}"
+    assert answers.pop("inside", None) == answers.pop("write-work", None) == "yes", ended
     assert (tmp_path / "work" / "large").stat().st_size <= 1024 * 1024
     answers.pop("large", None)  # ended by a signal or an error, depending on the system
     assert set(answers.values()) == {"no"}, answers
