@@ -48,6 +48,7 @@ class InvestigationSummary(BaseModel):
     severity: str | None
     error: str | None
     tokens: int | None = None  # model tokens this run used
+    from_alert: bool = False  # started by an alert from another tool, not a person
 
 
 class InvestigationDetail(InvestigationSummary):

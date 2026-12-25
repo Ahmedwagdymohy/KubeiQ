@@ -19,6 +19,11 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **Alert Intake**: Alertmanager, PagerDuty and Opsgenie can send their alerts to KubeiQ. Each alert
+  starts one focused investigation of the workload it names, and the root cause shows on Overview, in
+  Cluster Doctor and, if turned on, in your notification channels. Admins add sources under
+  Settings › Alert Intake, each with its own secret, clusters, namespaces and label mapping. The AI
+  model is off for alerts by default (ADR 0024).
 - **Apply Fix**: Cluster Doctor can make the fixes its rules know exactly (image tag, missing
   variable, probe port, CPU and memory, Service selector, autoscaler target, Ingress backend). Review
   the change as the cluster would store it, apply it, see whether the problem is gone, and undo it

@@ -82,6 +82,12 @@ class Investigation(Base):
     report: Mapped[dict[str, Any] | None]
     error: Mapped[str | None] = mapped_column(Text)
     tokens: Mapped[int | None] = mapped_column(Integer)  # model tokens this run used
+    # Who started it when it was not a person: "alert:<alert source id>" (ADR 0024).
+    origin: Mapped[str | None] = mapped_column(String(64))
+
+    @property
+    def from_alert(self) -> bool:
+        return (self.origin or "").startswith("alert:")
 
     events: Mapped[list["InvestigationEvent"]] = relationship(
         back_populates="investigation",
@@ -481,6 +487,76 @@ class WatchIncident(Base):
     # How many times this workload had this problem in the week before, plus this one.
     recurrence: Mapped[int] = mapped_column(Integer, default=1)
     diagnosis: Mapped[dict[str, Any] | None]
+
+
+class AlertSource(Base):
+    """A tool that may deliver alerts (ADR 0024): what its alerts may be about and how their
+    labels are read. Only a hash of its secret is stored; it opens nothing but the intake."""
+
+    __tablename__ = "alert_sources"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_alert_sources_org_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    name: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16))  # alertmanager, pagerduty or opsgenie
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    secret_hash: Mapped[str] = mapped_column(String(64))
+    hint: Mapped[str] = mapped_column(String(8))  # the secret's last characters
+    # What PagerDuty signs with; KubeiQ needs the value to check, so it is encrypted, not hashed.
+    signing_secret: Mapped[str | None] = mapped_column(Text)
+    scopes: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # like Project.scopes
+    mapping: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    use_model: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    last_used_at: Mapped[datetime | None]
+    last_refused_at: Mapped[datetime | None]
+    last_refusal: Mapped[str | None] = mapped_column(String(255))
+
+
+class IntakeAlert(Base):
+    """An alert a source delivered, one row per alert however often it is sent again. Texts are
+    cleaned and redacted before they get here (intake/senders.py)."""
+
+    __tablename__ = "intake_alerts"
+    __table_args__ = (
+        UniqueConstraint("source_id", "key", name="uq_intake_alerts_key"),
+        Index("ix_intake_alerts_seen", "org_id", "last_seen"),
+        Index("ix_intake_alerts_state", "state"),
+        Index("ix_intake_alerts_investigation", "investigation_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    source_id: Mapped[str] = mapped_column(ForeignKey("alert_sources.id", ondelete="CASCADE"))
+    key: Mapped[str] = mapped_column(String(64))  # hash of the sender's id for it
+    title: Mapped[str] = mapped_column(String(255))
+    summary: Mapped[str | None] = mapped_column(Text)
+    severity: Mapped[str | None] = mapped_column(String(32))
+    labels: Mapped[dict[str, Any]]
+    status: Mapped[str] = mapped_column(String(16))  # firing or resolved, as the sender says
+    state: Mapped[str] = mapped_column(String(16))  # what KubeiQ did with it (intake/models.py)
+    reason: Mapped[str | None] = mapped_column(Text)
+    event_at: Mapped[datetime]  # the sender's time of the last change; older messages are stale
+    first_seen: Mapped[datetime] = mapped_column(default=_now)  # of this firing
+    last_seen: Mapped[datetime] = mapped_column(default=_now)
+    resolved_at: Mapped[datetime | None]
+    count: Mapped[int] = mapped_column(Integer, default=1)
+    cluster_id: Mapped[str | None] = mapped_column(String(512))
+    namespace: Mapped[str | None] = mapped_column(String(255))
+    target_kind: Mapped[str | None] = mapped_column(String(32))
+    target: Mapped[str | None] = mapped_column(String(255))
+    workload: Mapped[str | None] = mapped_column(String(512))  # the diagnosed one
+    root_cause: Mapped[str | None] = mapped_column(Text)
+    investigation_id: Mapped[str | None] = mapped_column(String(36))
+    incident_id: Mapped[str | None] = mapped_column(String(36))  # Watch's, when it has one
+    investigated_at: Mapped[datetime | None]
+    # The diagnosis sent to the channels: when, under which alert key, and the words, so the same
+    # text coming back is recognised.
+    posted_at: Mapped[datetime | None]
+    posted_key: Mapped[str | None] = mapped_column(String(1024))
+    posted_title: Mapped[str | None] = mapped_column(Text)
 
 
 class ChangeState(Base):

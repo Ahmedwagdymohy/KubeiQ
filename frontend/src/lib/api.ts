@@ -194,6 +194,8 @@ export type InvestigationSummary = {
   summary: string | null;
   severity: Severity | null;
   error: string | null;
+  /** started by an alert from another tool, not by a person */
+  from_alert?: boolean;
 };
 
 export type Investigation = InvestigationSummary & {
@@ -372,6 +374,58 @@ export type WatchIncident = {
   resolved_at: string | null;
   recurrence: number; // times in the last 7 days, this one included
   changes: Change[]; // what changed before it started, only what the reader may see
+};
+
+export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie";
+/** An alert another tool delivered, and what KubeiQ made of it. */
+export type IntakeAlert = {
+  id: string;
+  source: string; // the alert source's name
+  kind: AlertSender;
+  title: string;
+  summary: string | null;
+  severity: string | null; // the sender's word for it
+  status: "firing" | "resolved";
+  state: "received" | "waiting" | "investigating" | "diagnosed" | "clear" | "unmatched" | "skipped" | "ignored" | "failed";
+  reason: string | null; // why there is no diagnosis
+  cluster_id: string | null;
+  namespace: string | null;
+  target: string | null; // the workload its labels name
+  workload: string | null; // the diagnosed one, "Deployment/shop/payment"
+  root_cause: string | null;
+  count: number;
+  first_seen: string;
+  last_seen: string;
+  resolved_at: string | null;
+  investigation_id: string | null;
+  incident_id: string | null; // the Watch incident on the same workload
+};
+export type SourceAlert = IntakeAlert & { labels: Record<string, string> };
+export type AlertRule = { label: string; value: string; cluster_id: string | null; namespace: string | null; workload: string | null };
+export type AlertMapping = { cluster: string[]; namespace: string[]; workload: string[]; rules: AlertRule[] };
+export type AlertSourceInput = {
+  name: string;
+  kind: AlertSender;
+  scopes: ProjectScope[];
+  mapping?: AlertMapping;
+  use_model: boolean;
+  enabled: boolean;
+  /** PagerDuty's signing secret. Left out keeps the saved one, "" removes it. */
+  signing_secret?: string;
+};
+export type AlertSource = Omit<AlertSourceInput, "signing_secret" | "mapping"> & {
+  id: string;
+  mapping: AlertMapping;
+  signed: boolean;
+  hint: string;
+  created_by: string;
+  created_at: string;
+  last_used_at: string | null;
+  last_refused_at: string | null;
+  last_refusal: string | null;
+  firing: number;
+  unmatched: number;
+  secret?: string; // only right after it was made
 };
 
 export type WatchSettings = { enabled: boolean; interval_minutes: number; use_model: boolean };
@@ -1034,6 +1088,14 @@ export const api = {
   deleteChannel: (id: string) => request<Notifications>(`/api/v1/settings/notifications/channels/${id}`, json("DELETE")),
   saveAlertRules: (body: AlertRules) => request<Notifications>("/api/v1/settings/notifications/rules", json("PUT", body)),
   testChannel: (id: string) => request<TestResult>("/api/v1/settings/notifications/test", json("POST", { channel_id: id })),
+  alertSources: () => request<AlertSource[]>("/api/v1/settings/alert-sources"),
+  createAlertSource: (body: AlertSourceInput) => request<AlertSource>("/api/v1/settings/alert-sources", json("POST", body)),
+  saveAlertSource: (id: string, body: AlertSourceInput) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}`, json("PUT", body)),
+  replaceAlertSecret: (id: string) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}/secret`, json("POST")),
+  deleteAlertSource: (id: string) => request<void>(`/api/v1/settings/alert-sources/${id}`, json("DELETE")),
+  sourceAlerts: (id: string) => request<SourceAlert[]>(`/api/v1/settings/alert-sources/${id}/alerts`),
+  /** Alerts of the last day, or those of one investigation: only what the reader may see. */
+  alerts: (investigationId?: string) => request<IntakeAlert[]>(`/api/v1/alerts?${query({ investigation_id: investigationId })}`),
   clusterAlerts: (clusterId: string) => request<ClusterAlerts>(`/api/v1/settings/clusters/alerts?${query({ cluster_id: clusterId })}`),
   saveClusterAlerts: (clusterId: string, body: ClusterAlerts) =>
     request<ClusterAlerts>("/api/v1/settings/clusters/alerts", json("PUT", { cluster_id: clusterId, ...body })),

@@ -621,6 +621,9 @@ def test_required_users_can_do_nothing_until_they_set_it_up(
         for method in methods:
             url = path.replace("{", "").replace("}", "")
             answer = browser.request(method, url, **({} if method == "get" else {"json": {}}))
+            if path == "/api/v1/alerts/{source_id}":  # takes an alert source's secret, no session
+                assert answer.status_code == 401
+                continue
             assert answer.status_code == 403, f"{method} {path}: {answer.status_code}"
             assert "two-factor" in answer.json()["detail"], f"{method} {path}"
             checked += 1

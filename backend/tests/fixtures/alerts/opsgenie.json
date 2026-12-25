@@ -1,0 +1,23 @@
+{
+  "source": {"name": "Prometheus", "type": "API"},
+  "alert": {
+    "tags": ["prod", "cluster: staging"],
+    "message": "Payment is down",
+    "username": "System",
+    "alertId": "052652ac-5d1c-464a-812a-7dd18bbfba8c",
+    "source": "Prometheus",
+    "alias": "payment-down",
+    "tinyId": "23",
+    "createdAt": 1797844440000,
+    "updatedAt": 1797844440000000000,
+    "userId": "",
+    "entity": "payment",
+    "priority": "P1",
+    "description": "Nobody can pay.\nnamespace = shop",
+    "details": {"deployment": "payment", "runbook": "https://runbooks.example.com/payment"}
+  },
+  "action": "Create",
+  "integrationId": "37c8f316-17c6-49d7-899b-9c7e540c048d",
+  "integrationName": "KubeiQ",
+  "integrationType": "Webhook"
+}

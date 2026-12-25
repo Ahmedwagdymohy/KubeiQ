@@ -21,10 +21,17 @@ from kubeiq.core.config import Settings
 from kubeiq.detectors.correlate import correlate
 from kubeiq.detectors.models import Incident
 from kubeiq.detectors.registry import run_detectors
+from kubeiq.intake.match import about
+from kubeiq.intake.models import Brief
 
 _Emit = Callable[[str, Literal["started", "completed", "failed"], str | None], Awaitable[None]]
 
 NO_LLM_NOTE = "Rules could not pin down the cause. Configure an LLM for a deeper AI investigation"
+
+NOT_IN_ALERT = (
+    "Rules could not pin down the cause. This scan was for an alert about another workload; "
+    "investigate again for a deeper look"
+)
 
 
 async def diagnose(
@@ -36,9 +43,11 @@ async def diagnose(
     skip_ai: set[str] | None = None,
     no_llm_note: str = NO_LLM_NOTE,
     changes: ChangeFinder | None = None,
+    brief: Brief | None = None,
 ) -> DiagnosisReport:
     """``skip_ai``: workloads the model has already looked at (Watch asks once per incident).
-    ``changes``: finds what changed before each incident; None leaves that out."""
+    ``changes``: finds what changed before each incident; None leaves that out.
+    ``brief``: the alerts this scan is for. The model looks only at what they are about."""
     started = time.monotonic()
 
     async def emit(
@@ -71,6 +80,8 @@ async def diagnose(
             diagnoses[index] = from_rules(incident, bundle, note=no_llm_note)
         elif skip_ai and incident.workload in skip_ai:
             diagnoses[index] = from_rules(incident, bundle)
+        elif brief and brief.targets and not _wanted(incident, brief):
+            diagnoses[index] = from_rules(incident, bundle, note=NOT_IN_ALERT)
         elif len(ai_jobs) >= settings.agent_max_incidents:
             diagnoses[index] = from_rules(
                 incident, bundle, note="AI investigation limit reached for this run"
@@ -91,6 +102,7 @@ async def diagnose(
                     emit,
                     on_progress,
                     changes.for_model(incident, changed.get(incident.id, [])) if changes else [],
+                    brief.alerts if brief else [],
                 )
                 for _, incident in ai_jobs
             )
@@ -120,6 +132,10 @@ async def diagnose(
     )
 
 
+def _wanted(incident: Incident, brief: Brief) -> bool:
+    return any(about(target, incident.workload, incident.affected) for target in brief.targets)
+
+
 async def _investigate_one(
     incident: Incident,
     bundle: EvidenceBundle,
@@ -129,12 +145,13 @@ async def _investigate_one(
     emit: _Emit,
     on_progress: ProgressCallback | None,
     changes: list[Change],
+    alerts: list[dict[str, str]],
 ) -> Diagnosis:
     name = incident.workload.split("/")[-1]
     await emit("agent", "started", f"{name}: investigating")
     try:
         answer, steps = await investigate(
-            incident, bundle, llm, tools, settings.agent_max_steps, on_progress, changes
+            incident, bundle, llm, tools, settings.agent_max_steps, on_progress, changes, alerts
         )
     except (LLMError, AgentFailedError) as exc:
         logger.warning("AI investigation failed for {}: {}", incident.id, exc)

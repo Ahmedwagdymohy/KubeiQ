@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 
 import { AboutSection } from "@/components/settings/about-section";
+import { AlertsSection } from "@/components/settings/alerts-section";
 import { NotificationsSection } from "@/components/settings/notifications-section";
 import { AppearanceSection, DangerSection, GeneralSection } from "@/components/settings/workspace-sections";
 import { LicenseSection } from "@/components/settings/license-section";
@@ -24,6 +25,7 @@ import { areaFromHash, settingsAreas, type SettingsArea } from "@/lib/settings-n
 const VIEWS: Record<SettingsArea, () => ReactNode> = {
   general: () => <GeneralSection />,
   notifications: () => <NotificationsSection />,
+  alerts: () => <AlertsSection />,
   appearance: () => <AppearanceSection />,
   license: () => <LicenseSection />,
   danger: () => <DangerSection />,

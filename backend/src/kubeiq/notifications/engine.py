@@ -19,8 +19,9 @@ from kubeiq.core.config import get_settings
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.db.models import DEFAULT_ORG, AlertState
 from kubeiq.db.session import get_sessionmaker
+from kubeiq.intake import service as intake
 from kubeiq.notifications import service
-from kubeiq.notifications.models import Alert, Rules
+from kubeiq.notifications.models import Alert, Rules, failing_key
 from kubeiq.security.redaction import redact
 from kubeiq.watch import service as watch
 
@@ -102,7 +103,7 @@ async def incident_alerts(
         lines.append(f"Failing {watch.since_text(incident, now)}" + (f". {times}" if times else ""))
         alerts.append(
             Alert(
-                key=f"workload.failing:{incident.cluster_id}:{namespace}/{kind}/{what}",
+                key=failing_key(incident.cluster_id, incident.workload),
                 rule="workload.failing",
                 cluster_id=incident.cluster_id,
                 cluster=name,
@@ -253,9 +254,13 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
     sent: list[Alert] = []
     async with get_sessionmaker()() as session:
         live = {a.key for a in current}
+        # A diagnosis Alert Intake posted counts as the first message about that workload.
+        said = await intake.posted_since(session, now - cooldown)
         for alert in current:
             previous = STATE.firing.get(alert.key)
             last = previous[1] if previous else None
+            if last is None:
+                last = said.get(alert.key)
             if last is None or (now - last >= cooldown and alert.rule not in ONCE):
                 count = await service.dispatch(session, alert, now)
                 STATE.firing[alert.key] = (alert, now if count else last)

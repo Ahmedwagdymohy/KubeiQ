@@ -22,6 +22,7 @@ from kubeiq.db.migrate import upgrade_database
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes import service as fixes
 from kubeiq.fixes.verify import checker
+from kubeiq.intake.engine import Intake
 from kubeiq.investigations import repository
 from kubeiq.investigations.runner import get_runner
 from kubeiq.mcp.server import create_manager
@@ -73,6 +74,9 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             )
         if settings.watch:
             tasks.append(asyncio.create_task(watch.run_forever(get_registry())))
+        # Before the resumed investigations end, so none of them ends unheard.
+        app.state.intake = Intake(get_registry(), get_runner())
+        await app.state.intake.start()
         app.state.mcp = create_manager()
         async with app.state.mcp.run():
             yield
@@ -80,6 +84,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         for task in tasks:
             task.cancel()
         await checker.shutdown()
+        await app.state.intake.shutdown()
         await get_runner().shutdown()
 
     app = FastAPI(title="KubeiQ", version=__version__, lifespan=lifespan)

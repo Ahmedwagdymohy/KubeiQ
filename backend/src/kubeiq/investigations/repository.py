@@ -20,9 +20,15 @@ _SEVERITY_ORDER = [Severity.CRITICAL, Severity.WARNING, Severity.INFO]
 
 
 async def create(
-    session: AsyncSession, cluster_id: str, namespace: str | None, org_id: str = DEFAULT_ORG
+    session: AsyncSession,
+    cluster_id: str,
+    namespace: str | None,
+    org_id: str = DEFAULT_ORG,
+    origin: str | None = None,
 ) -> Investigation:
-    investigation = Investigation(cluster_id=cluster_id, namespace=namespace, org_id=org_id)
+    investigation = Investigation(
+        cluster_id=cluster_id, namespace=namespace, org_id=org_id, origin=origin
+    )
     session.add(investigation)
     await session.commit()
     return investigation

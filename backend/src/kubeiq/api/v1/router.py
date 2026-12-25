@@ -2,13 +2,15 @@
 
 Everything except sign-in and connect.sh needs a signed-in user: a session cookie,
 ``Bearer <master key>`` or ``Bearer <personal API token>`` (reads only, ADR 0018).
-connect.sh hands over a kubeconfig with a one-time code (ADR 0014).
+connect.sh hands over a kubeconfig with a one-time code (ADR 0014). Other tools deliver alerts
+with their source's own secret, which opens nothing else (ADR 0024).
 """
 
 from fastapi import APIRouter, Depends
 
 from kubeiq.api.v1 import (
     ai,
+    alerts,
     auth,
     clusters,
     connect,
@@ -37,6 +39,8 @@ router = APIRouter(prefix="/api/v1")
 router.include_router(auth.router)
 # connect.sh and the kubeconfig it hands over: authorized by a one-time code, not a session.
 router.include_router(connect.public)
+# Alerts from Alertmanager, PagerDuty and Opsgenie: authorized by the alert source's secret.
+router.include_router(alerts.public)
 # The terminal is a WebSocket: it checks the session cookie and the page's origin itself.
 router.include_router(terminal.router)
 
@@ -57,6 +61,8 @@ protected.include_router(settings.router)
 protected.include_router(users.router)
 protected.include_router(projects.router)
 protected.include_router(watch.router)
+protected.include_router(alerts.router)
+protected.include_router(alerts.admin)
 protected.include_router(map_api.router)
 protected.include_router(manager_api.router)
 protected.include_router(insights_api.router)

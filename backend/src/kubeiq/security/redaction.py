@@ -42,7 +42,7 @@ _KNOWN_TOKENS = (
     r"|sk-[A-Za-z0-9_-]{20,}"  # OpenAI and Anthropic style keys
     r"|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{8,}"  # Stripe
     r"|AIza[0-9A-Za-z_-]{30,}|ya29\.[0-9A-Za-z_-]{20,}"  # Google API key, OAuth token
-    r"|kiqpat_[A-Za-z0-9]{20,}"  # our own API tokens
+    r"|(?:kiqpat|kiqalr)_[A-Za-z0-9]{20,}"  # our own API tokens and alert source secrets
     r"|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"  # SendGrid
     r"|npm_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|dop_v1_[a-f0-9]{40,}|shp(?:at|ss)_[a-f0-9]{30,}"
 )

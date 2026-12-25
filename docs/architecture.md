@@ -178,6 +178,9 @@ The same collect, detect and correlate steps run outside an investigation:
   its connection, NotReady nodes and chosen warning events. It sends an alert when it starts,
   again after the cooldown, and when it is resolved. Its state is persisted (`alert_states`), so
   a restart neither repeats nor loses alerts.
+- **Alert Intake** (`intake/`): alerts from Alertmanager, PagerDuty and Opsgenie, delivered with a
+  source's own secret, are stored, matched to a workload by their labels and answered by one scan of its
+  namespace. Their text is untrusted from end to end (ADR 0024).
 
 ## Confidence
 

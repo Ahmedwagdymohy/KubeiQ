@@ -49,6 +49,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0021 | Relations between objects are platform code (`relations/`), used by Cluster Map and by the impact check before a change |
 | 0022 | Two-factor sign-in is core: TOTP + backup codes for password users, attempts counted in the DB, never for the master key or API tokens; admins can require it (setup-only sessions) |
 | 0023 | Apply Fix: typed changes from the rules only (never a command or a model's), dry-run review bound to uid + resourceVersion, ADR 0009 gate, rules re-check the result, undo for 24 h |
+| 0024 | Alert Intake: other tools' alerts start one bounded, focused investigation; a secret per source (not an API token), untrusted text, rules only by default, posting is opt-in |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -73,6 +74,7 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     relations/      what depends on what between objects (ported from Headlamp), shared by the map and
                     Cluster Manager
     changes/        What Changed: cluster memory + change journal, correlation with incidents, undo commands
+    intake/         Alert Intake: sources and their secrets, sender formats, matching alerts to workloads, engine
     investigations/ orchestration, async jobs, progress events, reports to share (report.py facts,
                     report_text.py Slack and Markdown; cluster text is always escaped there)
     watch/          Watch: scheduled scans, incident history (watch_incidents); alerts are built from it

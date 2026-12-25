@@ -134,6 +134,7 @@ Tick the rules you want under **When to Alert**, then **Save**.
 | Cluster Doctor finds a critical issue | Sent when an investigation someone started finishes with a critical finding | Yes |
 | A warning event with one of the chosen reasons | Type the reasons, for example `OOMKilling, FailedMount, Evicted` | No |
 | The plan's user, project or cluster limit is reached | Sent once | No |
+| An alert from another tool was diagnosed (Alert Intake) | The root cause and the fix for an alert from Alertmanager, PagerDuty or Opsgenie, once per workload and cooldown. Not sent when a failing-workload alert already was. See [Alert Intake](alert-intake.md) | No |
 
 The engine looks at every cluster once a minute (`KUBEIQ_ALERT_SECONDS`, `0` turns alerts off).
 It does nothing while no channel is enabled.
