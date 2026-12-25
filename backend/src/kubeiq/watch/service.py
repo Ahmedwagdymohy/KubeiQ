@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
+from kubeiq.changes.models import Change, problem
 from kubeiq.db.models import DEFAULT_ORG, WatchIncident
 from kubeiq.settings import repository
 from kubeiq.watch.models import WatchSettings
@@ -84,14 +85,25 @@ def _update(incident: WatchIncident, diagnosis: Diagnosis, now: datetime) -> Non
         and diagnosis.source == "rules"
         and (incident.type == _type(diagnosis))
     )
+    # What changed before it is looked up once, and stays true while the problem is the same.
+    changes = diagnosis.model_dump(mode="json")["changes"]
+    if changes is None and problem(incident.title or "") == problem(diagnosis.title):
+        changes = (incident.diagnosis or {}).get("changes")
     if kept:
+        incident.diagnosis = {**(incident.diagnosis or {}), "changes": changes}
         return
     incident.type = _type(diagnosis)
     incident.title = diagnosis.title[:512]
     incident.root_cause = diagnosis.root_cause
     incident.command = diagnosis.commands[0] if diagnosis.commands else None
     incident.source = diagnosis.source
-    incident.diagnosis = diagnosis.model_dump(mode="json")
+    incident.diagnosis = {**diagnosis.model_dump(mode="json"), "changes": changes}
+
+
+def changes_of(incident: WatchIncident) -> list[Change] | None:
+    """What changed before it started. None: not looked up yet."""
+    saved = (incident.diagnosis or {}).get("changes")
+    return None if saved is None else [Change.model_validate(c) for c in saved]
 
 
 def _type(diagnosis: Diagnosis) -> str:

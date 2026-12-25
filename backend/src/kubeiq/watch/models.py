@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from kubeiq.changes.models import Change
 from kubeiq.investigations.models import UtcDatetime
 
 
@@ -38,3 +39,5 @@ class IncidentOut(BaseModel):
     last_seen: UtcDatetime
     resolved_at: UtcDatetime | None
     recurrence: int
+    # What changed before it started, most likely first: only what the reader may see.
+    changes: list[Change] = Field(default_factory=list)

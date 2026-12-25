@@ -69,5 +69,12 @@ async def list_incidents(
             when = resolved_at if resolved_at.tzinfo else resolved_at.replace(tzinfo=UTC)
             if when < since:
                 continue
-        visible.append(IncidentOut.model_validate(row))
+        incident = IncidentOut.model_validate(row)
+        # A node, or another namespace, may be outside what this reader is allowed to see.
+        incident.changes = [
+            c
+            for c in service.changes_of(row) or []
+            if user.access.can("read", row.cluster_id, c.namespace)
+        ]
+        visible.append(incident)
     return visible[:limit]
