@@ -138,6 +138,8 @@ export function LoginForm() {
               )}
               <Field label="Username">
                 <input
+                  key={directory?.id} // a new field, so the cursor moves to it
+                  autoFocus={!!directory}
                   className={input}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}

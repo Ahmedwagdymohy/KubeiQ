@@ -166,7 +166,7 @@ def test_ldap_connection(office: Office, ldap: FakeLdap) -> None:
     found = run("alice")
     assert "alice gets: viewer of Shop" in found["message"]
     assert found["member_of"] == [viewers]
-    assert "in none of the groups" in run("alice", rules=[])["message"]
+    assert "in none of the listed groups" in run("alice", rules=[])["message"]
     assert "nobody named bob" in run("bob")["message"]
     assert "refused the service account" in run(bind_password="wrong")["message"]  # noqa: S106
     assert "search base does not exist" in run(base_dn="dc=nowhere")["message"]

@@ -147,7 +147,7 @@ async def test_sso(kind: Kind, body: TestIn, session: SessionDep, admin: AdminUs
                 message += (
                     f". {username} gets: {await accounts.describe(session, access)}"
                     if access
-                    else f". {username} is in none of the groups below and cannot sign in"
+                    else f". {username} is in none of the listed groups and cannot sign in"
                 )
     except SignInError as exc:
         return TestOut(ok=False, message=exc.reason)

@@ -412,10 +412,10 @@ function Rules({ rules, onChange, projects, placeholder }: { rules: SsoRule[]; o
       {rules.map((rule, index) => (
         <div
           key={index}
-          className="grid items-center gap-2 rounded-lg border border-border bg-bg p-2 sm:grid-cols-[minmax(0,1fr)_104px_minmax(0,160px)_auto]"
+          className="grid grid-cols-2 items-center gap-2 rounded-lg border border-border bg-bg p-2 sm:grid-cols-[minmax(0,1fr)_104px_minmax(0,160px)_auto]"
         >
           <input
-            className={`${control} w-full font-mono !text-xs`}
+            className={`${control} col-span-2 w-full font-mono !text-xs sm:col-span-1`}
             value={rule.group}
             onChange={(e) => set(index, { group: e.target.value })}
             placeholder={placeholder}
