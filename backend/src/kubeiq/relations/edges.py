@@ -71,7 +71,7 @@ class _Pods:
         return [p for p in few if matches_labels(labels, p.labels)]
 
 
-def _claim_of(claim: str, stateful_set: Resource) -> bool:
+def claim_of(claim: str, stateful_set: Resource) -> bool:
     """A StatefulSet's claims are named <template>-<set>-<ordinal>."""
     return any(
         re.fullmatch(rf"{re.escape(f'{template}-{stateful_set.name}')}-\d+", claim)
@@ -146,7 +146,7 @@ def build_edges(resources: Iterable[Resource]) -> list[Edge]:
             sets[r.namespace].append(r)
     for r in items:
         if r.kind == "PersistentVolumeClaim" and r.ref not in mounted:
-            edges.extend(_edge(r, s) for s in sets.get(r.namespace, []) if _claim_of(r.name, s))
+            edges.extend(_edge(r, s) for s in sets.get(r.namespace, []) if claim_of(r.name, s))
 
     unique: dict[str, Edge] = {}
     for edge in edges:

@@ -107,7 +107,7 @@ def trigger(api: ApiClient, action: Action) -> str:
     return f"Started Job {name}"
 
 
-def _evictable(pod: dict[str, Any]) -> bool:
+def evictable(pod: dict[str, Any]) -> bool:
     meta = pod.get("metadata") or {}
     if "kubernetes.io/config.mirror" in (meta.get("annotations") or {}):
         return False  # static pods are managed by the kubelet
@@ -131,7 +131,7 @@ def drain(api: ApiClient, node: str) -> str:
     evicted, skipped, blocked = 0, 0, []
     for pod in pods:
         meta = pod.get("metadata") or {}
-        if not _evictable(pod):
+        if not evictable(pod):
             skipped += 1
             continue
         eviction = {

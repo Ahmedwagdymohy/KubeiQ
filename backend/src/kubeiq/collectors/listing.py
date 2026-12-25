@@ -132,7 +132,13 @@ def list_gateway_api(
     limit: int | None = None,
     timeout: Timeout = REQUEST_TIMEOUT,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[Gap]]:
-    """Gateways and routes. A cluster without the Gateway API simply has none: no gap."""
+    """Gateways and routes. A cluster without the Gateway API simply has none: no gap.
+
+    Credentials without the permission get "forbidden" also when the API is not installed. When one
+    of its kinds is not served the rest are taken as absent, not as unreadable.
+    """
+
+    absent: list[str] = []
 
     def read(name: str) -> tuple[list[dict[str, Any]], Gap | None]:
         custom = CustomObjectsApi(api)
@@ -147,7 +153,10 @@ def list_gateway_api(
             else:
                 result = custom.list_cluster_custom_object(*at, name, **kw)
         except ApiException as exc:
-            return [], None if exc.status == 404 else _gap(name, exc)
+            if exc.status == 404:
+                absent.append(name)
+                return [], None
+            return [], _gap(name, exc)
         except Exception as exc:
             return [], _gap(name, exc)
         more = limit and (result.get("metadata") or {}).get("continue")
@@ -158,7 +167,7 @@ def list_gateway_api(
         results = dict(zip(names, pool.map(read, names), strict=True))
     return (
         {name: items for name, (items, _) in results.items()},
-        [gap for _, gap in results.values() if gap],
+        [] if absent else [gap for _, gap in results.values() if gap],
     )
 
 

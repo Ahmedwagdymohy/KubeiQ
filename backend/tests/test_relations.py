@@ -188,12 +188,19 @@ def test_a_cluster_without_the_gateway_api_has_no_gap(monkeypatch: pytest.Monkey
     status = {"gateways": 404, "httproutes": 404, "grpcroutes": 403}
 
     def missing(self: Any, group: str, version: str, plural: str, **kw: Any) -> Any:
+        if status[plural] == 200:
+            return {"items": [ROUTE]}
         raise ApiException(status=status[plural], reason="no")
 
     monkeypatch.setattr(listing.CustomObjectsApi, "list_cluster_custom_object", missing)
     found, gaps = listing.list_gateway_api(ApiClient(), Scope(cluster_id="c"))
     assert found == {"gateways": [], "httproutes": [], "grpcroutes": []}
-    assert [g.collector for g in gaps] == ["grpcroutes"]  # not allowed is worth saying
+    assert gaps == []  # "forbidden" is also the answer for a kind that is not installed
+
+    status |= {"gateways": 403, "httproutes": 200, "grpcroutes": 403}
+    found, gaps = listing.list_gateway_api(ApiClient(), Scope(cluster_id="c"))
+    assert found["httproutes"] == [ROUTE]
+    assert [g.collector for g in gaps] == ["gateways", "grpcroutes"]
 
 
 def test_the_map_collects_routes_and_policies(monkeypatch: pytest.MonkeyPatch) -> None:
