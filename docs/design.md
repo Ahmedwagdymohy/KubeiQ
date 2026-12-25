@@ -139,6 +139,12 @@ main information the word is shown.
   type chips and the type's fields (secrets show "Configured"); "When to alert" as checkboxes with
   inline parameters, cooldown and quiet hours, one Save. Edit Cluster has an Alerts tab (channels and
   rules for that cluster; all checked means all).
+- **Alert Intake** (Settings): alert sources as bordered cards (name, tool, then Alerts, Setup, Edit, Pause,
+  Remove as text actions that open one panel in the card). The line under the name says what it covers, the
+  last alert, how many fire and, in amber, how many were not matched; a refused delivery is red. Alerts: a
+  dot, the title, what it is about, then the root cause or the reason there is none, and Open Diagnosis.
+  Setup: the secret once, then the tool's config with everything filled in. The last line says whether
+  diagnoses are posted and links to Notifications.
 - **API Tokens** (Settings, every user): the user's tokens as rows (name, mono hint, expiry, last
   use, Revoke), the new token shown once, the create form with expiry choices; below it, Connect an
   AI Tool: a choice of tool and its command or config with this KubeiQ's address and the new token
