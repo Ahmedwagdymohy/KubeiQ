@@ -61,7 +61,8 @@ async def add_to_project(
     for cluster_id in cluster_ids:
         if cluster_id in present:
             continue
-        if len(used | {cluster_id}) > plan.max_clusters():
+        # A cluster another project holds already has its place in the plan.
+        if cluster_id not in used and plan.reached(len(used), plan.max_clusters()):
             skipped += 1
             continue
         added.append({"cluster_id": cluster_id, "namespaces": []})

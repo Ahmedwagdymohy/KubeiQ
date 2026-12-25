@@ -235,7 +235,7 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
         ("clusters", len(auth_repository.clusters_of(projects)), plan.max_clusters()),
     ]
     for what, used, most in limits:
-        if used >= most:
+        if plan.reached(used, most):
             current.append(
                 Alert(
                     key=f"plan.limit:{what}",
@@ -243,7 +243,7 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
                     cluster_id=None,
                     cluster=None,
                     title=f"The {plan.plan_name()} plan's {what} limit is reached",
-                    text=f"{used} of {most} {what}. {plan.UPGRADE_HINT}",
+                    text=f"{used} of {most} {what}. {plan.upgrade_hint()}",
                     link=link("/settings#license"),
                 )
             )

@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     # Encrypts API keys and uploaded kubeconfigs at rest. Generated into data_dir when unset.
     secret_key: SecretStr | None = None
 
+    # A Pro or Enterprise license key (ADR 0020). One saved in Settings wins over this.
+    license_key: SecretStr | None = None
+
     # Admin sign-in (like LiteLLM): username "admin" + master key. Generated when unset.
     master_key: SecretStr | None = None
     admin_username: str = "admin"

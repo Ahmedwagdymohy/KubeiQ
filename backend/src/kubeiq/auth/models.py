@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from kubeiq.auth.plan import LicenseInfo
+
 USERNAME = r"^[a-z0-9]([a-z0-9._@+-]*[a-z0-9])?$"  # an email address works too
 
 
@@ -82,7 +84,7 @@ class UserCreated(UserOut):
 
 class Usage(BaseModel):
     used: int
-    max: int
+    max: int | None  # None = unlimited
 
 
 class PlanOut(BaseModel):
@@ -90,12 +92,15 @@ class PlanOut(BaseModel):
     users: Usage
     projects: Usage
     clusters: Usage
-    waitlist_url: str  # where to ask for a bigger plan
+    waitlist_url: str  # where to ask for a bigger plan; empty once there is a license
+    features: list[str] = Field(default_factory=list)  # paid features that are on
+    license: LicenseInfo | None = None
+    accepts_keys: bool = False  # whether a license key can be added in Settings
 
 
 class UsersOut(BaseModel):
     users: list[UserOut]
-    max_users: int
+    max_users: int | None  # None = unlimited
     plan: str
 
 

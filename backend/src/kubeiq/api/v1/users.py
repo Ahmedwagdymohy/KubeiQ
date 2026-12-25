@@ -1,4 +1,4 @@
-"""User management (admins only). The free plan allows up to 3 users."""
+"""User management (admins only). The plan limits how many users can be added."""
 
 from datetime import datetime
 from typing import Annotated
@@ -78,12 +78,16 @@ async def _get(session: AsyncSession, user_id: str) -> User:
 async def plan_usage(admin: AdminUser, session: SessionDep) -> PlanOut:
     """What the plan allows and what this install uses."""
     projects = await repository.list_projects(session)
+    now = plan.current()
     return PlanOut(
-        plan=plan.plan_name(),
+        plan=now.plan,
         users=Usage(used=await repository.count_users(session), max=plan.max_users()),
         projects=Usage(used=len(projects), max=plan.max_projects()),
         clusters=Usage(used=len(repository.clusters_of(projects)), max=plan.max_clusters()),
-        waitlist_url=plan.WAITLIST_URL,
+        waitlist_url=plan.WAITLIST_URL if now.hint == plan.UPGRADE_HINT else "",
+        features=sorted(now.features),
+        license=now.license,
+        accepts_keys=plan.accepts_keys(),
     )
 
 
@@ -96,11 +100,11 @@ async def list_users(admin: AdminUser, session: SessionDep, base: SettingsDep) -
 
 
 async def _check_room(session: AsyncSession) -> None:
-    if await repository.count_users(session) >= plan.max_users():
+    if plan.reached(await repository.count_users(session), plan.max_users()):
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
             f"The {plan.plan_name()} plan allows up to {plan.max_users()} users. "
-            f"{plan.UPGRADE_HINT}",
+            f"{plan.upgrade_hint()}",
         )
 
 

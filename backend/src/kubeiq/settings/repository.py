@@ -14,6 +14,7 @@ CHANGES_KEY = "changes"
 GKE_KEY = "gke"
 GOOGLE_KEY = "google"
 GENERAL_KEY = "general"
+LICENSE_KEY = "license"  # written by the license extension; the key inside is encrypted
 TOKEN_KEY = "token_clusters"  # noqa: S105 - a settings key, not a secret
 
 
