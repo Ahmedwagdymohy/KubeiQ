@@ -17,6 +17,23 @@ so a link opens the same view.
 The map also shows NetworkPolicies, Gateways, HTTPRoutes and GRPCRoutes, and the volume claims of a
 StatefulSet. A cluster without the Gateway API simply has none of those.
 
+## Show What Limits Network Traffic
+
+**Network** in the toolbar turns on a layer: the second line of each card says who can reach the
+workload.
+
+| Label | Meaning |
+|-------|---------|
+| Open to all | No network policy selects it, or one does and allows everything |
+| Outgoing open | Incoming traffic is limited, outgoing is not |
+| Partly open | Policies cover only some of its pods |
+| Limited, Closed | Only what its policies allow, or nothing |
+| Node network | It uses the node's network, which network policies do not cover |
+| Not known | KubeiQ cannot tell. The line under the toolbar says why |
+
+Click a workload for both directions, the policies by name and, with Istio, mutual TLS. The same data
+is a table in [Cluster Security](cluster-security.md#network).
+
 ## Large Clusters
 
 With more than 1,000 objects, **All namespaces** opens grouped by namespace and refreshes every 30

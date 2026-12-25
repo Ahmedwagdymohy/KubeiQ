@@ -22,6 +22,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | [Sign In with Google](google-sign-in.md) | The OAuth client, the redirect URI, allowing people by email |
 | [Cluster Changes](cluster-changes.md) | The admin switch, the changes role, applying a fix from Cluster Doctor, confirmations, production clusters, the terminal and files |
 | [Map and Namespaces](map-and-manager.md) | Grouping the Cluster Map, large clusters, the namespace overview |
+| [Cluster Security](cluster-security.md) | Scans and findings, network coverage, Gatekeeper, checking manifests before they are applied, private image registries |
 | [API Tokens and MCP](mcp.md) | Personal tokens, connecting Claude Code, Cursor and other AI tools, what they can read |
 | [Backup and Upgrade](backup-and-upgrade.md) | What to back up, how to upgrade, upgrading from 0.3.0 |
 

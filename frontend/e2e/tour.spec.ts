@@ -10,11 +10,14 @@ const PAGES: [string, string][] = [
   ["overview", "/"],
   ["doctor", "/doctor"],
   ["map", "/map?namespace=kubeiq-demo"],
+  ["map-network", "/map?namespace=kubeiq-demo&layer=network"],
   ["manager", "/manager"],
   ["security", "/security"],
   ["security-findings", "/security#findings"],
   ["security-vulnerabilities", "/security#vulnerabilities"],
   ["security-compliance", "/security#compliance"],
+  ["security-network", "/security#network"],
+  ["security-manifests", "/security#manifests"],
   ["timeline", "/timeline"],
   ["distribution", "/distribution"],
   ["settings-ai", "/settings#ai"],
@@ -23,6 +26,7 @@ const PAGES: [string, string][] = [
   ["settings-license", "/settings#license"],
   ["settings-alerts", "/settings#alerts"],
   ["settings-memory", "/settings#memory"],
+  ["settings-registries", "/settings#registries"],
   ["settings-activity", "/settings#activity"],
 ];
 

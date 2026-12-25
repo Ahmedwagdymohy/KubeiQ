@@ -21,7 +21,7 @@ from kubernetes.client import ApiClient, Configuration
 
 from kubeiq.agent.llm import LLMReply
 from kubeiq.products.security import ai, kubescape, merge, runner, service, tools, trivy
-from kubeiq.products.security.models import Finding, ScanResult, Target, ToolRun
+from kubeiq.products.security.models import Check, Finding, ScanResult, Target, ToolRun
 from kubeiq.products.security.proxy import ScanProxy, forward_target, refusal
 
 FIXTURES = Path(__file__).parent / "fixtures" / "security"
@@ -515,3 +515,13 @@ def test_patch_command_quotes_safely() -> None:
     command = ai.patch_command(target, {"metadata": {"annotations": {"note": "it's"}}})
     assert command.startswith("kubectl patch clusterrole reader --type=strategic -p '")
     assert "'\\''" in command and " -n " not in command
+
+
+def test_a_missing_policy_is_never_a_patch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ai, "read_object", lambda *_: json.loads(json.dumps(DEPLOYMENT)))
+    finding = _finding().model_copy(
+        update={"checks": [Check(tool="kubeiq", id="NET-INGRESS", name="No network policy")]}
+    )
+    llm = _LLM({"summary": "x", "patch": {"spec": {"replicas": 1}}, "steps": ["Add a policy"]})
+    result = asyncio.run(ai.fix(llm, None, finding))  # type: ignore[arg-type]
+    assert (result.patch, result.command, result.steps) == (None, None, ["Add a policy"])
