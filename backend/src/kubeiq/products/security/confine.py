@@ -25,6 +25,8 @@ CANNOT_CONFINE = 78  # EX_CONFIG: this machine cannot isolate the program
 MB = 1024 * 1024
 # Shared libraries, for a scanner binary that is not static. Nothing private lives there.
 _LIBRARIES = ("/lib", "/lib64", "/usr/lib", "/usr/lib64")
+# Programs built for old systems read their random numbers here and do not start without it.
+_RANDOM = "/dev/urandom"
 
 _PR_SET_SECCOMP, _PR_SET_NO_NEW_PRIVS, _FILTER_MODE = 22, 38, 2
 _LANDLOCK = {"create": 444, "add": 445, "restrict": 446}  # the same on every architecture
@@ -75,6 +77,8 @@ def files_only(read: list[str], write: list[str], program: str) -> None:
     rules = [(p, _READ) for p in read] + [(p, rights) for p in write]
     rules += [(program, _EXECUTE | 1 << 2)]
     rules += [(p, _READ | _EXECUTE) for p in _LIBRARIES if os.path.isdir(p)]
+    if os.path.exists(_RANDOM):
+        rules.append((_RANDOM, _READ))
     for path, allowed in rules:
         fd = os.open(path, os.O_PATH | os.O_CLOEXEC)  # type: ignore[attr-defined,unused-ignore]
         try:
