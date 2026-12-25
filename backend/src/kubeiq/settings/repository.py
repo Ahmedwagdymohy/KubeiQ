@@ -12,8 +12,12 @@ __all__ = ["StoredKubeconfig"]
 AI_KEY = "ai"
 CHANGES_KEY = "changes"
 GKE_KEY = "gke"
+EKS_KEY = "eks"
+AKS_KEY = "aks"
 GOOGLE_KEY = "google"
 GENERAL_KEY = "general"
+LICENSE_KEY = "license"  # written by the license extension; the key inside is encrypted
+TWO_FACTOR_KEY = "two_factor"
 TOKEN_KEY = "token_clusters"  # noqa: S105 - a settings key, not a secret
 
 

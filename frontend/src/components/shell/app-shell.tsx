@@ -16,11 +16,12 @@ import { Sidebar } from "@/components/shell/sidebar";
 import { ClusterSwitcher, StatusBar, useScopedClusters } from "@/components/shell/status-bar";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useToast } from "@/components/toast";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
 import { usePreference, usePreferences } from "@/hooks/use-preferences";
 import { api } from "@/lib/api";
-import { findResource } from "@/lib/navigation";
+import { findResource, NAMESPACE_OVERVIEW } from "@/lib/navigation";
 import { INSIGHTS, PRODUCTS } from "@/lib/products";
 import { restoreClusterScope, setClusterScope, useClusterScope, resolveCluster } from "@/lib/scope";
 import { areaFromHash, SETTINGS_AREAS } from "@/lib/settings-nav";
@@ -46,6 +47,7 @@ function LocationWatcher({ onChange }: { onChange: (l: Location) => void }) {
  * the menu opens the navigation as a sheet.
  */
 export function AppShell({ children }: { children: ReactNode }) {
+  const hydrated = useHydrated();
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
   const [location, setLocation] = useState<Location>(NOWHERE);
@@ -97,7 +99,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden bg-bg lg:mb-2 lg:mr-2 lg:rounded-2xl lg:border lg:border-border">
         {!pathname.startsWith("/settings") && <StatusBar />}
         <div id="sheet" className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {children}
+          {/* A page's code can arrive after the shell's requests are answered: rendering it only in
+              the browser keeps data on its first render from clashing with the server's HTML. */}
+          {hydrated && children}
         </div>
       </main>
 
@@ -210,7 +214,7 @@ function Breadcrumb({ pathname, location, kind }: { pathname: string; location: 
     const query = scope.toString();
     parts[0].href = query ? `/manager?${query}` : "/manager";
     scope.set("kind", kind);
-    parts.push({ label: findResource(kind)?.item.label ?? served?.label ?? r, href: `/manager?${scope.toString()}` });
+    parts.push({ label: kind === NAMESPACE_OVERVIEW ? "Namespace Overview" : (findResource(kind)?.item.label ?? served?.label ?? r ?? kind), href: `/manager?${scope.toString()}` });
     if (location.name) leaf = { name: location.name, sub: location.namespace };
   }
 

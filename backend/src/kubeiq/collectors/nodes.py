@@ -30,4 +30,6 @@ def to_snapshot(node: Any) -> NodeSnapshot:
         allocatable={
             k: v for k, v in (node.status.allocatable or {}).items() if k in {"cpu", "memory"}
         },
+        created_at=node.metadata.creation_timestamp,
+        uid=node.metadata.uid,
     )

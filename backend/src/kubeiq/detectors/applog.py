@@ -37,9 +37,14 @@ def error_line(lines: list[str]) -> tuple[int, str] | None:
     return None
 
 
+def message(line: str) -> str:
+    """A log line without its timestamp and level."""
+    return _PREFIX.sub("", line.strip(), count=1).strip() or line.strip()
+
+
 def quote(line: str) -> str:
-    """The message of a log line without its timestamp and level, shortened."""
-    text = _PREFIX.sub("", line.strip(), count=1).strip() or line.strip()
+    """The message of a log line, shortened."""
+    text = message(line)
     return text if len(text) <= MAX_QUOTE else text[: MAX_QUOTE - 1].rstrip() + "…"
 
 

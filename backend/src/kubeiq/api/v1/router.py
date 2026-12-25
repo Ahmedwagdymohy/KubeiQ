@@ -1,7 +1,9 @@
 """Versioned API router. Feature routers are included here.
 
-Everything except sign-in and connect.sh needs a signed-in user (session cookie or
-``Bearer <master key>``). connect.sh hands over a kubeconfig with a one-time code (ADR 0014).
+Everything except sign-in and connect.sh needs a signed-in user: a session cookie,
+``Bearer <master key>`` or ``Bearer <personal API token>`` (reads only, ADR 0018).
+connect.sh hands over a kubeconfig with a one-time code (ADR 0014). Other tools deliver alerts
+with their source's own secret, which opens nothing else (ADR 0024).
 """
 
 from fastapi import APIRouter, Depends
@@ -9,16 +11,22 @@ from fastapi import APIRouter, Depends
 from kubeiq.api.v1 import (
     agent,
     ai,
+    alerts,
     auth,
     clusters,
     connect,
     diagnose,
     evidence,
+    fixes,
     fleet,
     investigations,
+    mcp,
     me,
+    memory,
     projects,
     settings,
+    tokens,
+    two_factor,
     users,
     watch,
 )
@@ -35,6 +43,8 @@ router.include_router(auth.router)
 router.include_router(connect.public)
 # The KubeiQ Agent: install manifest, registration and tunnel, authorized by a code or token.
 router.include_router(agent.public)
+# Alerts from Alertmanager, PagerDuty and Opsgenie: authorized by the alert source's secret.
+router.include_router(alerts.public)
 # The terminal is a WebSocket: it checks the session cookie and the page's origin itself.
 router.include_router(terminal.router)
 
@@ -42,16 +52,23 @@ protected = APIRouter(dependencies=[Depends(current_principal)])
 protected.include_router(clusters.router)
 protected.include_router(ai.router)
 protected.include_router(me.router)
+protected.include_router(tokens.router)
+protected.include_router(two_factor.router)
+protected.include_router(mcp.router)
 protected.include_router(connect.admin)
 protected.include_router(agent.admin)
 protected.include_router(evidence.router)
 protected.include_router(fleet.router)
 protected.include_router(diagnose.router)
 protected.include_router(investigations.router)
+protected.include_router(fixes.router)
 protected.include_router(settings.router)
 protected.include_router(users.router)
 protected.include_router(projects.router)
 protected.include_router(watch.router)
+protected.include_router(alerts.router)
+protected.include_router(alerts.admin)
+protected.include_router(memory.router)
 protected.include_router(map_api.router)
 protected.include_router(manager_api.router)
 protected.include_router(insights_api.router)

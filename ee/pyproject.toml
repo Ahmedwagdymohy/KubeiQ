@@ -1,0 +1,35 @@
+# Tool settings only. ee/ is not installed on its own: the backend loads ee/src when it is there
+# (backend/src/kubeiq/core/extensions.py), and it uses only packages the backend already has.
+# Run the checks from backend/, so they use its environment: see `make check-ee`.
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tools", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "S", "ASYNC", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["kubeiq", "kubeiq_ee"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "$MYPY_CONFIG_FILE_DIR/src:$MYPY_CONFIG_FILE_DIR/../backend/src"
+untyped_calls_exclude = ["kubernetes"]
+
+[[tool.mypy.overrides]]
+module = ["kubernetes.*", "yaml"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# ../backend: the shared fixtures in backend/tests/conftest.py.
+pythonpath = ["src", "tools", "../backend"]
+addopts = "-ra"
+asyncio_mode = "auto"

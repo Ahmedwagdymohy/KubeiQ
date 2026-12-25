@@ -16,14 +16,27 @@ import { exactTime } from "@/lib/time";
 const ACTIONS: Record<string, string> = {
   "auth.login": "Signed in",
   "auth.password": "Changed their password",
+  "auth.two_factor.asked": "Gave the right password, asked for a code",
+  "auth.two_factor.on": "Turned on two-factor sign-in",
+  "auth.two_factor.off": "Turned off two-factor sign-in",
+  "auth.two_factor.backup_codes": "Created new backup codes",
+  "auth.token.create": "Created an API token",
+  "auth.token.revoke": "Revoked an API token",
+  "auth.token.refused": "Tried a change with an API token",
+  "mcp.investigate": "Investigated over MCP",
+  "mcp.get_pod_logs": "Read logs over MCP",
   "user.create": "Added user",
   "user.invite": "Invited",
   "user.update": "Updated user",
   "user.delete": "Removed user",
+  "user.two_factor.reset": "Reset two-factor sign-in for",
   "project.create": "Added project",
   "project.update": "Updated project",
   "project.delete": "Deleted project",
-  "settings.ai": "Changed the AI model",
+  "settings.ai": "Changed the AI settings",
+  "settings.ai.connection.add": "Added AI connection",
+  "settings.ai.connection.edit": "Edited AI connection",
+  "settings.ai.connection.remove": "Removed AI connection",
   "settings.kubeconfig.add": "Added kubeconfig",
   "settings.kubeconfig.delete": "Removed a kubeconfig",
   "settings.kubeconfig.connect": "Connected a cluster",
@@ -42,7 +55,20 @@ const ACTIONS: Record<string, string> = {
   "settings.clusters.remove-all": "Removed all clusters",
   "settings.reset": "Reset the workspace",
   "settings.google": "Changed Google sign-in",
+  "settings.license.add": "Added a license key",
+  "settings.license.remove": "Removed the license key",
+  "settings.two_factor": "Changed the two-factor rule",
   "settings.gke": "Changed Google Cloud projects",
+  "settings.eks": "Changed AWS regions",
+  "settings.aks": "Changed Azure subscriptions",
+  "alerts.source.create": "Added alert source",
+  "alerts.source.update": "Changed alert source",
+  "alerts.source.secret": "Replaced the secret of alert source",
+  "alerts.source.delete": "Removed alert source",
+  "alerts.refused": "Alert delivery",
+  "settings.memory": "Changed how long Team Memory is kept",
+  "memory.note": "Edited a note on",
+  "memory.dismiss": "Dismissed a rule candidate",
   "k8s.scale": "Scaled",
   "k8s.restart": "Restarted",
   "k8s.delete": "Deleted",
@@ -53,6 +79,8 @@ const ACTIONS: Record<string, string> = {
   "k8s.suspend": "Suspended",
   "k8s.resume": "Resumed",
   "k8s.edit": "Edited",
+  "k8s.fix": "Applied a fix to",
+  "k8s.fix.undo": "Undid a fix to",
   "k8s.create": "Created",
   "k8s.exec": "Opened a terminal in",
   "k8s.download": "Downloaded",
@@ -63,9 +91,12 @@ const ACTIONS: Record<string, string> = {
 const GROUPS: [string, string][] = [
   ["", "All actions"],
   ["auth.", "Sign-ins"],
+  ["auth.token.", "API tokens"],
+  ["mcp.", "MCP"],
   ["k8s.", "Cluster changes"],
   ["k8s.exec", "Terminals"],
   ["settings.", "Settings"],
+  ["alerts.", "Alert intake"],
   ["user.", "Users"],
   ["project.", "Projects"],
 ];
@@ -75,11 +106,11 @@ function tone(e: AuditEvent): string {
   if (!e.ok) return "text-danger bg-danger/10";
   if (e.action === "k8s.delete" || e.action.startsWith("settings.reset") || e.action.endsWith(".remove-all")) return "text-danger bg-danger/10";
   if (e.action.startsWith("k8s.")) return "text-warning bg-warning/10";
-  if (e.action.startsWith("auth.")) return "text-muted bg-surface-2";
+  if (e.action.startsWith("auth.") || e.action.startsWith("mcp.")) return "text-muted bg-surface-2";
   return "text-accent bg-accent/10";
 }
 
-const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project" };
+const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP", alerts: "Alert intake", memory: "Team Memory" };
 
 /** An action nobody named yet, in words: "k8s.port-forward" reads "Cluster: port forward". */
 function humanise(action: string): string {

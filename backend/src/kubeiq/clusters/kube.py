@@ -11,6 +11,11 @@ from kubernetes.client.exceptions import ApiException
 
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 
+# Who managedFields says wrote KubeiQ's changes: the Python client's own name, and Apply Fix.
+CLIENT_MANAGER = "OpenAPI-Generator"
+FIX_MANAGER = "kubeiq-apply-fix"
+OUR_MANAGERS = {CLIENT_MANAGER, FIX_MANAGER}
+
 TABLE = "application/json;as=Table;v=v1;g=meta.k8s.io,application/json"
 METADATA_ONLY = "application/json;as=PartialObjectMetadata;v=v1;g=meta.k8s.io,application/json"
 METADATA_LIST = "application/json;as=PartialObjectMetadataList;v=v1;g=meta.k8s.io,application/json"
@@ -60,6 +65,7 @@ def request(
     body: Any = None,
     content_type: str | None = None,
     raw: bool = False,
+    timeout: tuple[float, float] = REQUEST_TIMEOUT,
 ) -> Any:
     headers = {"Accept": accept}
     if content_type:
@@ -73,7 +79,7 @@ def request(
         auth_settings=["BearerToken"],
     )
     response = api.call_api(
-        method, url, header_params=headers, body=payload, _request_timeout=REQUEST_TIMEOUT
+        method, url, header_params=headers, body=payload, _request_timeout=timeout
     )
     data: bytes = response.read() or b""
     if not 200 <= response.status < 300:

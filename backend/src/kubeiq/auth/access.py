@@ -20,9 +20,13 @@ class Access:
     # For admins: the clusters in any project. Admins may act on any cluster (to set projects
     # up), but lists show only these. None: no filter.
     in_projects: frozenset[str] | None = None
+    # A personal API token: never "edit", whatever the user may do in the app (ADR 0018).
+    read_only: bool = False
 
     def can(self, action: Action, cluster_id: str, namespace: str | None) -> bool:
         """``namespace=None`` means all namespaces or a cluster-wide resource."""
+        if self.read_only and action != "read":
+            return False
         if self.admin:
             return True
         for grant in self.grants:

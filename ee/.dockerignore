@@ -1,0 +1,6 @@
+# What the backend image takes from ee/: the code and its license, nothing else.
+**/__pycache__
+**/.*_cache
+tests
+tools
+pyproject.toml

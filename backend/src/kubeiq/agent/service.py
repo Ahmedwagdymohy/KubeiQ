@@ -3,26 +3,37 @@
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
-from typing import Literal
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 from kubernetes.client import ApiClient
 from loguru import logger
 
 from kubeiq.agent.agent import AgentFailedError, investigate
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport, from_agent, from_rules
-from kubeiq.agent.llm import LLMClient, LLMError
+from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
 from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
+from kubeiq.changes.models import Change
+from kubeiq.changes.service import ChangeFinder
 from kubeiq.collectors.models import EvidenceBundle, ProgressEvent, Scope
 from kubeiq.collectors.runner import ProgressCallback, collect_evidence
 from kubeiq.core.config import Settings
 from kubeiq.detectors.correlate import correlate
 from kubeiq.detectors.models import Incident
 from kubeiq.detectors.registry import run_detectors
+from kubeiq.intake.match import about
+from kubeiq.intake.models import Brief
+from kubeiq.memory.service import seen_before
 
 _Emit = Callable[[str, Literal["started", "completed", "failed"], str | None], Awaitable[None]]
 
 NO_LLM_NOTE = "Rules could not pin down the cause. Configure an LLM for a deeper AI investigation"
+
+NOT_IN_ALERT = (
+    "Rules could not pin down the cause. This scan was for an alert about another workload; "
+    "investigate again for a deeper look"
+)
 
 
 async def diagnose(
@@ -33,8 +44,14 @@ async def diagnose(
     on_progress: ProgressCallback | None = None,
     skip_ai: set[str] | None = None,
     no_llm_note: str = NO_LLM_NOTE,
+    changes: ChangeFinder | None = None,
+    brief: Brief | None = None,
+    memory: bool = False,
 ) -> DiagnosisReport:
-    """``skip_ai``: workloads the model has already looked at (Watch asks once per incident)."""
+    """``skip_ai``: workloads the model has already looked at (Watch asks once per incident).
+    ``changes``: finds what changed before each incident; None leaves that out.
+    ``brief``: the alerts this scan is for. The model looks only at what they are about.
+    ``memory``: tell the model how earlier times of an incident ended."""
     started = time.monotonic()
 
     async def emit(
@@ -54,6 +71,8 @@ async def diagnose(
         f"{found} problem{'' if found == 1 else 's'} found" if found else "No problems found",
     )
 
+    changed = await changes.find(api, bundle, incidents) if changes else {}
+
     # The model reads only what the scan covers: a scan of one namespace never leaves it.
     tools = ScopedTools(AgentTools(api), {scope.namespace} if scope.namespace else None, nodes=True)
     diagnoses: list[Diagnosis | None] = [None] * len(incidents)
@@ -65,6 +84,8 @@ async def diagnose(
             diagnoses[index] = from_rules(incident, bundle, note=no_llm_note)
         elif skip_ai and incident.workload in skip_ai:
             diagnoses[index] = from_rules(incident, bundle)
+        elif brief and brief.targets and not _wanted(incident, brief):
+            diagnoses[index] = from_rules(incident, bundle, note=NOT_IN_ALERT)
         elif len(ai_jobs) >= settings.agent_max_incidents:
             diagnoses[index] = from_rules(
                 incident, bundle, note="AI investigation limit reached for this run"
@@ -73,15 +94,34 @@ async def diagnose(
             ai_jobs.append((index, incident))
 
     if llm is not None and ai_jobs:
+        earlier = (
+            await seen_before(scope.cluster_id, [i for _, i in ai_jobs], datetime.now(UTC))
+            if memory
+            else {}
+        )
         # Investigate unclear incidents concurrently; each is independent.
         results = await asyncio.gather(
             *(
-                _investigate_one(incident, bundle, llm, tools, settings, emit, on_progress)
+                _investigate_one(
+                    incident,
+                    bundle,
+                    llm,
+                    tools,
+                    settings,
+                    emit,
+                    on_progress,
+                    changes.for_model(incident, changed.get(incident.id, [])) if changes else [],
+                    brief.alerts if brief else [],
+                    earlier.get(incident.id),
+                )
                 for _, incident in ai_jobs
             )
         )
         for (index, _), diagnosis in zip(ai_jobs, results, strict=True):
             diagnoses[index] = diagnosis
+    for incident, result in zip(incidents, diagnoses, strict=True):
+        if result is not None:
+            result.changes = changed.get(incident.id)
 
     return DiagnosisReport(
         cluster_id=scope.cluster_id,
@@ -97,9 +137,19 @@ async def diagnose(
             "events": len(bundle.events),
             "logs": len(bundle.logs),
         },
-        llm_model=llm.model if llm else None,
+        llm_model=_models(diagnoses) or (llm.model if llm else None),
         duration_seconds=round(time.monotonic() - started, 2),
     )
+
+
+def _wanted(incident: Incident, brief: Brief) -> bool:
+    return any(about(target, incident.workload, incident.affected) for target in brief.targets)
+
+
+def _models(diagnoses: list[Diagnosis | None]) -> str:
+    """The models that answered: more than one when a fallback stepped in."""
+    names = dict.fromkeys(d.model for d in diagnoses if d is not None and d.model)
+    return ", ".join(names)[:255]
 
 
 async def _investigate_one(
@@ -110,12 +160,24 @@ async def _investigate_one(
     settings: Settings,
     emit: _Emit,
     on_progress: ProgressCallback | None,
+    changes: list[Change],
+    alerts: list[dict[str, str]],
+    earlier: dict[str, Any] | None,
 ) -> Diagnosis:
     name = incident.workload.split("/")[-1]
     await emit("agent", "started", f"{name}: investigating")
+    by = AnsweredBy(llm)
     try:
         answer, steps = await investigate(
-            incident, bundle, llm, tools, settings.agent_max_steps, on_progress
+            incident,
+            bundle,
+            by,
+            tools,
+            settings.agent_max_steps,
+            on_progress,
+            changes,
+            alerts,
+            earlier,
         )
     except (LLMError, AgentFailedError) as exc:
         logger.warning("AI investigation failed for {}: {}", incident.id, exc)
@@ -128,4 +190,4 @@ async def _investigate_one(
             incident, bundle, note="AI investigation failed: the AI reply could not be used"
         )
     await emit("agent", "completed", f"{name}: {answer.root_cause}")
-    return from_agent(incident, bundle, answer, steps)
+    return from_agent(incident, bundle, answer, steps, by.model, by.fell_back)

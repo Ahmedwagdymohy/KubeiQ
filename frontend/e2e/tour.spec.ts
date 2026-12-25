@@ -11,11 +11,18 @@ const PAGES: [string, string][] = [
   ["doctor", "/doctor"],
   ["map", "/map?namespace=kubeiq-demo"],
   ["manager", "/manager"],
+  ["security", "/security"],
+  ["security-findings", "/security#findings"],
+  ["security-vulnerabilities", "/security#vulnerabilities"],
+  ["security-compliance", "/security#compliance"],
   ["timeline", "/timeline"],
   ["distribution", "/distribution"],
   ["settings-ai", "/settings#ai"],
   ["settings-clusters", "/settings#clusters"],
+  ["settings-tokens", "/settings#tokens"],
   ["settings-license", "/settings#license"],
+  ["settings-alerts", "/settings#alerts"],
+  ["settings-memory", "/settings#memory"],
   ["settings-activity", "/settings#activity"],
 ];
 

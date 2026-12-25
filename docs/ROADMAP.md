@@ -40,8 +40,8 @@ Update this file in the same commit that completes a task.
 - [x] Read-only cluster connection for any provider: `deploy/connect.sh` creates a ServiceAccount and prints its kubeconfig (ADR 0011)
 - [x] One command connects a cluster: one-time code, tested before saving, local Docker networks linked, GKE Check Access (ADR 0014)
 - [x] GKE through the machine's Google identity: projects in Settings, clusters discovered, short-lived tokens, nothing stored
-- [ ] EKS through the instance role (EKS access entry with the view policy)
-- [ ] AKS through the managed identity (Azure RBAC reader)
+- [x] EKS through the instance role (EKS access entry with the view policy), ADR 0027; not yet tried on a real account
+- [x] AKS through the managed identity (Azure RBAC reader), ADR 0027; not yet tried on a real account
 - [x] Async investigations: `POST /api/v1/investigations`, SSE progress stream with replay, history API
 - [x] `GET /api/v1/clusters/{id}/namespaces`
 - [x] Cluster Doctor UI: cluster picker, live progress, incident list, history, shareable links
@@ -72,9 +72,9 @@ Update this file in the same commit that completes a task.
 - [x] Investigate: unhealthy node opens Cluster Doctor scoped to it, incident expanded
 - [x] Live refresh, problems-only filter, search
 - [x] Website product page for Cluster Map
-- [ ] Group by node and by app label (`app.kubernetes.io/instance`), like Headlamp
-- [ ] More kinds: NetworkPolicies, Gateway API routes, StatefulSet volume claims
-- [ ] All-namespaces overview that stays fast on large clusters (Headlamp's graph simplification)
+- [x] Group by node and by app label (`app.kubernetes.io/instance`), like Headlamp
+- [x] More kinds: NetworkPolicies, Gateway API routes, StatefulSet volume claims
+- [x] All-namespaces overview that stays fast on large clusters (Headlamp's graph simplification)
 
 ## Phase 4.7 — Cluster Manager (ADR 0009)
 - [x] Phase A, read-only: kind discovery grouped into categories (custom resources included), lists via the Table API, YAML, events, live pod logs
@@ -86,8 +86,9 @@ Update this file in the same commit that completes a task.
 - [x] Phase C: exec into containers, edit YAML with a diff, files, drain, trigger and suspend jobs (behind the switch, audited)
 - [ ] Port-forward; Helm releases (Helm keeps releases in Secrets, which KubeiQ never reads: needs a design)
 - [x] Node view with usage (metrics-server)
-- [ ] Namespace overview page
+- [x] Namespace overview page
 - [x] Watch-based live updates instead of polling
+- [x] Blast Radius: what a change affects, shown in its confirmation (ADR 0021)
 
 ## Phase 5 — Production & distribution
 - [ ] Helm chart
@@ -105,35 +106,47 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] App shell: grouped sidebar, pinning, cluster status bar, Ctrl+1..9, a command palette that finds resources (01)
 - [x] Clusters screen: one row per cluster, labels and environments, add/edit dialog with tabs, thresholds (02). The Agent method connects through the KubeiQ Agent (ADR 0017)
 - [x] Settings regrouped; General, Appearance, License, About, danger zone; user status (03)
-- [ ] Two-factor sign-in (TOTP and backup codes); several AI providers with a default (03)
+- [x] Two-factor sign-in: TOTP and backup codes, admin reset and an optional rule for everyone with a password (03, ADR 0022)
+- [x] Several AI providers with a default (03)
 - [x] Multi-cluster dashboard cards with real usage history (04). Drag-and-resize layouts are still open
 - [x] Resource tables with status and usage columns, live watches, YAML edit with diff, log viewer, terminal (05). Bottom drawers stay a side panel; column resize is open
 - [x] Pod Distribution and Timeline; health-first map (06). Pod dots per app in the map overview are open
-- [x] AI log analysis and a cluster assistant (07). Several AI providers with a default is still open (03)
+- [x] AI log analysis and a cluster assistant (07)
 - [x] A filterable audit log, notifications to Slack, Teams, Discord, Telegram, email and webhooks, viewer limits tested (08)
-- [ ] Permissions as verbs and custom roles (`ee/`); AI summaries in alerts; a live audit stream
+- [x] Several AI providers, model routing with optional fallback, usage and cost, daily budget in tokens or money (ADR 0026)
+- [x] AI summaries in alerts (opt-in)
+- [x] Team Memory: remember what fixed an incident and show it the next time (ADR 0025)
+- [x] Alert Intake: Alertmanager, PagerDuty and Opsgenie webhooks start focused investigations (ADR 0024)
+- [ ] Alert Intake: check a real delivery from Alertmanager, PagerDuty and Opsgenie
+- [x] Apply Fix: reviewed, checked and reversible fixes from Cluster Doctor (ADR 0023)
+- [x] What Changed: changes before each incident, with who made them and the undo command (ADR 0019)
+- [x] Personal API tokens and a read-only MCP server (ADR 0018)
+- [ ] Permissions as verbs and custom roles (`ee/`); a live audit stream
 - [x] Cluster Security phase 1: Trivy and Kubescape through a read-only proxy, merged and ranked findings, image CVEs, NSA/MITRE/CIS compliance, AI summary and fixes (09, ADR 0016)
 - [ ] Cluster Security phase 2: manifest and IaC scans (KubeLinter, Checkov), network policy and mTLS coverage, Gatekeeper, private registries (09)
 - [ ] Cluster Security phase 3: kube-bench and node CIS checks, Falco runtime alerts, scheduled scans (09)
 
 ## Later — Cluster Doctor features
 - [x] "Explain" chat on each incident: ask follow-up questions with the incident's evidence as context
-- [ ] PDF reports: download a professional investigation report in the KubeiQ theme
+- [x] Incident reports: Slack message, Markdown post-mortem and PDF from the browser
+- [ ] Public share page for an incident report
 - [ ] Registry tag lookup: when no running image of the same repository exists, suggest the nearest existing tag from the registry (optional, off in air-gapped installs)
-- [ ] One-command Job re-run (re-create a failed Job from its own spec) once tested across Kubernetes versions
+- [x] One-command Job re-run, also for CronJobs and manual selectors (tested on Kubernetes 1.37)
 
 ## Later — LLM configuration
 - [x] Provider picker in the UI (model, endpoint, key) instead of env vars only
 - [x] Daily token budget: tokens used per day and a cap in Settings, AI Model (`agent/budget.py`)
 - [ ] Per-organization LLM keys and model settings (Enterprise)
-- [ ] Model routing: a cheaper/faster model for simple tasks (summaries, explanations), the strong model for investigations
+- [x] Model routing: a cheaper/faster model for simple tasks (summaries, explanations), the strong model for investigations
 
 ## Later — Learning loop
-- [ ] Record which incidents go to the AI and its conclusions; promote frequent conclusions to new rules
+- [x] Record which incidents go to the AI and its conclusions; promote frequent conclusions to new rules
 
 ## Later — Pro / Enterprise (`ee/`)
-- [ ] License key validation & feature flags
-- [ ] Lift the 3-user limit with a license (`auth/plan.py`)
+- [x] License key validation & feature flags (ADR 0020)
+- [x] Lift the free limits with a license (`auth/plan.py`)
+- [ ] Create the production signing key and add its public key (`ee/README.md`)
+- [ ] Final text of `ee/LICENSE`, then ship `ee/` in the published backend image
 - [ ] Custom roles and fine-grained access beyond viewer/editor
 - [x] Sign in with Google (core, ADR 0013), invite only: admins allow an email with a role (Admin, Editor, Viewer)
 - [ ] OIDC / LDAP SSO, group → role mapping

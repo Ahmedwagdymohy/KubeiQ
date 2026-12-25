@@ -20,10 +20,11 @@ export function SeverityPill({ severity }: { severity: SecuritySeverity }) {
   );
 }
 
-export function SeverityCounts({ counts }: { counts: Record<SecuritySeverity, number> }) {
+/** ``down`` to the lowest severity counted: a filtered-out one is left out, not shown as 0. */
+export function SeverityCounts({ counts, down = "low" }: { counts: Record<SecuritySeverity, number>; down?: SecuritySeverity }) {
   return (
     <span className="flex flex-wrap gap-x-3 gap-y-1 text-sm tabular-nums">
-      {SEVERITIES.map((s) => (
+      {SEVERITIES.slice(0, SEVERITIES.indexOf(down) + 1).map((s) => (
         <span key={s} className={counts[s] ? (s === "critical" || s === "high" ? "text-danger" : s === "medium" ? "text-warning" : "text-muted") : "text-subtle"}>
           <span className="font-semibold">{counts[s] ?? 0}</span> {s}
         </span>

@@ -1,10 +1,10 @@
-"""Investigations: start in the background, stream progress over SSE, browse history, and ask
-follow-up questions on an incident."""
+"""Investigations: start in the background, stream progress over SSE, browse history, share
+a report, and ask follow-up questions on an incident."""
 
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -14,17 +14,21 @@ from sse_starlette.sse import EventSourceResponse
 
 from kubeiq.agent import chat
 from kubeiq.agent.agent import AgentFailedError
+from kubeiq.agent.connection import Task
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
-from kubeiq.agent.llm import LLMClient, LLMError, get_llm
+from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
+from kubeiq.agent.routing import get_llm
 from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
-from kubeiq.auth.deps import CurrentUser, Principal, check
+from kubeiq.auth.access import Access
+from kubeiq.auth.deps import CurrentUser, Principal, check, reads
+from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import Investigation, InvestigationStatus
 from kubeiq.db.session import get_session, get_sessionmaker
-from kubeiq.investigations import repository
+from kubeiq.investigations import report, repository
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import (
     ChatMessageOut,
@@ -35,9 +39,13 @@ from kubeiq.investigations.models import (
     InvestigationRequest,
     InvestigationSummary,
 )
+from kubeiq.investigations.report import IncidentReport
 from kubeiq.investigations.runner import InvestigationRunner, get_broker, get_runner
+from kubeiq.memory import service as memory
+from kubeiq.memory.models import Recall
 from kubeiq.security.redaction import redact
-from kubeiq.settings.service import effective_settings
+from kubeiq.settings.ai import effective_settings
+from kubeiq.watch import service as watch
 
 router = APIRouter(prefix="/investigations", tags=["investigations"])
 
@@ -45,6 +53,7 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 
 
 @router.post("", response_model=InvestigationSummary, status_code=status.HTTP_202_ACCEPTED)
+@reads
 async def start_investigation(
     request: InvestigationRequest,
     session: Session,
@@ -85,7 +94,19 @@ async def get_investigation(
     investigation = await repository.get(session, investigation_id, with_events=True)
     if investigation is None or not _visible(user, investigation):
         raise HTTPException(status_code=404, detail="Investigation not found")
-    return InvestigationDetail.model_validate(investigation)
+    detail = InvestigationDetail.model_validate(investigation)
+    if detail.report:
+        detail.memory = await _earlier(session, user.access, investigation, detail.report.diagnoses)
+    return detail
+
+
+async def _earlier(
+    session: AsyncSession, access: Access, investigation: Investigation, found: list[Diagnosis]
+) -> dict[str, Recall]:
+    """Team Memory: the times these problems were seen before the scan, by incident."""
+    at = report.scan_time(investigation)
+    asks = [memory.Ask(d.incident_id, investigation.cluster_id, d.signature, at) for d in found]
+    return await memory.recall(session, access, asks)
 
 
 @router.get("/{investigation_id}/events")
@@ -103,13 +124,54 @@ async def stream_events(
     return EventSourceResponse(_events(investigation_id, request, broker), ping=15)
 
 
+@router.get("/{investigation_id}/report", response_model=IncidentReport)
+async def get_report(
+    investigation_id: str,
+    session: Session,
+    registry: Annotated[ClusterRegistry, Depends(get_registry)],
+    user: CurrentUser,
+    incident_id: str | None = None,
+) -> IncidentReport:
+    """The investigation, or one of its incidents, to share: the facts, a Slack message and a
+    Markdown post-mortem. Times from Watch only where the reader may see that incident."""
+    investigation = await readable(session, user, investigation_id)
+    if not investigation.report:
+        raise HTTPException(status_code=409, detail="This investigation has no result to share")
+    if incident_id is not None:
+        find_diagnosis(investigation, incident_id)
+    found = DiagnosisReport.model_validate(investigation.report)
+    cluster_id = investigation.cluster_id
+    incidents = await watch.during(
+        session,
+        cluster_id,
+        [d.workload for d in found.diagnoses],
+        report.scan_time(investigation),
+    )
+    visible = {
+        workload: incident
+        for workload, incident in incidents.items()
+        if user.access.can("read", cluster_id, incident.namespace)
+    }
+    name = (await meta.get(session, cluster_id)).display_name or _cluster_name(registry, cluster_id)
+    earlier = await _earlier(session, user.access, investigation, found.diagnoses)
+    now = datetime.now(UTC)
+    return report.build(investigation, found, name, visible, now, incident_id, earlier)
+
+
+def _cluster_name(registry: ClusterRegistry, cluster_id: str) -> str:
+    try:
+        return registry.get_cluster(cluster_id).name
+    except ClusterNotFoundError:  # removed since: its id without the source
+        return cluster_id.split(":", 1)[-1].split("/")[-1]
+
+
 @router.get("/{investigation_id}/chat", response_model=ChatThread)
 async def get_chat(
     investigation_id: str, incident_id: str, session: Session, user: CurrentUser
 ) -> ChatThread:
     """The follow-up questions and answers on one incident, oldest first."""
-    investigation = await _readable(session, user, investigation_id)
-    _diagnosis(investigation, incident_id)
+    investigation = await readable(session, user, investigation_id)
+    find_diagnosis(investigation, incident_id)
     settings = await effective_settings(session, get_settings())
     rows = await repository.list_messages(session, investigation_id, incident_id)
     return ChatThread(
@@ -128,10 +190,10 @@ async def ask(
 ) -> EventSourceResponse:
     """Ask about an incident. Streams `step` events while the AI checks the cluster, then
     `messages` (the stored question and answer) or `error`."""
-    investigation = await _readable(session, user, investigation_id)
-    diagnosis = _diagnosis(investigation, question.incident_id)
+    investigation = await readable(session, user, investigation_id)
+    diagnosis = find_diagnosis(investigation, question.incident_id)
     settings = await effective_settings(session, get_settings())
-    llm = get_llm(settings)
+    llm = await get_llm(session, get_settings(), Task.CHAT)
     if llm is None:
         raise HTTPException(status_code=409, detail="Connect an AI model in Settings first")
     try:
@@ -146,7 +208,13 @@ async def ask(
         {"role": row.role, "content": row.content}
         for row in await repository.list_messages(session, investigation_id, question.incident_id)
     ]
+    # Everybody who may read this investigation sees the answer, so it is told only what comes
+    # from the incident's own namespace.
+    parts = diagnosis.workload.split("/")
+    readers = memory.within(investigation.cluster_id, parts[1] if len(parts) == 3 else None)
+    earlier = await _earlier(session, readers, investigation, [diagnosis])
     run = _Ask(investigation, diagnosis, history, redact(question.message.strip()), user.username)
+    run.earlier = memory.for_model(earlier.get(diagnosis.incident_id))
     return EventSourceResponse(run.stream(llm, tools, settings.agent_max_steps), ping=15)
 
 
@@ -165,11 +233,13 @@ class _Ask:
         self.history = history
         self.question = question
         self.author = author
+        self.earlier: dict[str, Any] | None = None
 
     async def stream(
         self, llm: LLMClient, tools: ScopedTools | None, max_steps: int
     ) -> AsyncIterator[dict[str, Any]]:
         steps: asyncio.Queue[str | None] = asyncio.Queue()
+        by = AnsweredBy(llm)
 
         async def on_step(detail: str) -> None:
             await steps.put(detail)
@@ -180,10 +250,11 @@ class _Ask:
                 self.cluster_id,
                 self.history,
                 self.question,
-                llm,
+                by,
                 tools,
                 max_steps,
                 on_step,
+                self.earlier,
             )
         )
         task.add_done_callback(lambda _: steps.put_nowait(None))
@@ -207,6 +278,8 @@ class _Ask:
                     self.author,
                     self.question,
                     reply,
+                    model=by.model,
+                    fell_back=by.fell_back,
                 )
                 data = [ChatMessageOut.model_validate(row).model_dump(mode="json") for row in rows]
             yield {"event": "messages", "data": json.dumps(data)}
@@ -214,14 +287,14 @@ class _Ask:
             task.cancel()
 
 
-async def _readable(session: AsyncSession, user: Principal, investigation_id: str) -> Investigation:
+async def readable(session: AsyncSession, user: Principal, investigation_id: str) -> Investigation:
     investigation = await repository.get(session, investigation_id)
     if investigation is None or not _visible(user, investigation):
         raise HTTPException(status_code=404, detail="Investigation not found")
     return investigation
 
 
-def _diagnosis(investigation: Investigation, incident_id: str) -> Diagnosis:
+def find_diagnosis(investigation: Investigation, incident_id: str) -> Diagnosis:
     if investigation.report:
         report = DiagnosisReport.model_validate(investigation.report)
         for diagnosis in report.diagnoses:

@@ -88,6 +88,8 @@ _ACTIONS = {
     "k8s.resume": "Resumed",
     "k8s.edit": "Edited",
     "k8s.create": "Created",
+    "k8s.fix": "Applied a fix to",
+    "k8s.fix.undo": "Undid a fix to",
     "k8s.exec": "Opened a terminal",
     "k8s.download": "Downloaded a file",
     "settings.cluster.add": "Connected",

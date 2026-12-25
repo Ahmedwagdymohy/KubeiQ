@@ -9,6 +9,8 @@ import { CheckIcon, RefreshIcon } from "@/components/icons";
 import { ClusterCards, SIZES, type CardSize, type CardSort } from "@/components/overview/cluster-cards";
 import { type ClusterHealth, useFleet } from "@/components/overview/use-fleet";
 import { primaryButton, secondaryButton } from "@/components/settings/fields";
+import { Ending, SeenBefore } from "@/components/shared/seen-before";
+import { WhatChanged } from "@/components/shared/what-changed";
 import { EmptyState, ErrorState, Skeleton } from "@/components/states";
 import { Dot, TimeAgo } from "@/components/ui";
 import { useClusterName } from "@/hooks/use-cluster-name";
@@ -108,6 +110,7 @@ export function Overview() {
         </div>
       </div>
 
+      <LicenseNotice />
       <AINotice />
       <OutsideProjectNotice />
 
@@ -190,6 +193,21 @@ function OutsideProjectNotice() {
           Open Projects
         </Link>
       )}
+    </div>
+  );
+}
+
+/** Admins: a license that ended, or that cannot be used, before anyone runs into a limit. */
+function LicenseNotice() {
+  const admin = useMe().data?.role === "admin";
+  const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan, enabled: admin });
+  if (!admin || !plan.data?.license?.notice) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm">
+      <p className="max-w-[80ch]">{plan.data.license.notice}</p>
+      <Link href="/settings#license" className="font-medium text-accent hover:underline">
+        Open License
+      </Link>
     </div>
   );
 }
@@ -648,6 +666,13 @@ function NeedsAttention({
   const history = new Map(
     (incidents.data ?? []).filter((i) => i.status === "open").map((i) => [`${i.cluster_id}|${i.workload}`, i]),
   );
+  // Alerts other tools sent about the same workloads, with the diagnosis they got.
+  const alerts = useQuery({ queryKey: ["alerts"], queryFn: () => api.alerts(), refetchInterval: 60_000 });
+  const alerted = new Map(
+    (alerts.data ?? [])
+      .filter((a) => a.status === "firing" && a.investigation_id && a.workload)
+      .map((a) => [`${a.cluster_id}|${a.workload}`, a]),
+  );
   const several = new Set(problems.map((p) => p.cluster)).size > 1;
   const shown = all ? problems : problems.slice(0, ATTENTION_ROWS);
   return (
@@ -704,10 +729,11 @@ function NeedsAttention({
           // The workload runs; something it depends on is what is broken.
           const indirect = Boolean(w.broken) && (broken.kind !== w.kind || broken.name !== w.name);
           const incident = history.get(`${cluster}|${w.ref}`);
+          const alert = alerted.get(`${cluster}|${w.ref}`);
           return (
             <li
               key={`${cluster}|${w.ref}|${w.broken ?? ""}`}
-              className="flex min-h-[70px] items-center gap-3 border-t border-border/70 px-4 py-2.5 first:border-t-0"
+              className="flex min-h-[70px] flex-wrap items-center gap-x-3 border-t border-border/70 px-4 py-2.5 first:border-t-0"
             >
               <Dot tone={w.status === "failing" ? "critical" : "warning"} label={w.status === "failing" ? "Failing" : "Degraded"} />
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -729,6 +755,20 @@ function NeedsAttention({
                     {incident.recurrence > 1 && (
                       <span className="text-warning"> · {timesText(incident.recurrence)}</span>
                     )}
+                    {incident.changes[0]?.headline && ` · ${incident.changes[0].headline}`}
+                  </span>
+                )}
+                {alert && (
+                  <span className="flex min-w-0 flex-wrap gap-x-2 text-[13px] text-subtle">
+                    <span className="min-w-0 truncate" title={alert.title}>
+                      Alert from {alert.source}: {alert.title}
+                    </span>
+                    <Link
+                      href={`/doctor?id=${alert.investigation_id}&focus=${encodeURIComponent(alert.workload ?? "")}`}
+                      className="shrink-0 text-accent hover:underline"
+                    >
+                      Open Diagnosis
+                    </Link>
                   </span>
                 )}
               </div>
@@ -741,6 +781,8 @@ function NeedsAttention({
               <Link href={investigateHref(cluster, w)} className={`${secondaryButton} shrink-0`}>
                 Investigate
               </Link>
+              {/* On its own line, so opening it does not move the buttons. */}
+              {incident && <SeenBefore memory={incident.memory} className="ml-5 mt-2 w-[calc(100%-1.25rem)]" />}
             </li>
           );
         })}
@@ -808,6 +850,20 @@ function ResolvedRecently() {
                   {nameOf(i.cluster_id)} · lasted {lasted(i.first_seen, i.resolved_at ?? i.last_seen)} · resolved{" "}
                   <TimeAgo value={i.resolved_at} />
                 </span>
+                <WhatChanged changes={i.changes} clusterId={i.cluster_id} resolved className="mt-1.5" />
+                {i.resolution && (
+                  <details className="group mt-1.5 rounded-lg border border-border bg-bg">
+                    <summary className="flex cursor-pointer select-none items-baseline gap-2 rounded-lg px-4 py-2.5 text-sm text-fg">
+                      <span aria-hidden="true" className="text-subtle transition-transform group-open:rotate-90">
+                        ›
+                      </span>
+                      <span className="min-w-0 break-words">{i.resolution.summary}</span>
+                    </summary>
+                    <div className="border-t border-border px-4 py-4">
+                      <Ending episode={i.resolution} showSummary={false} />
+                    </div>
+                  </details>
+                )}
               </div>
             </li>
           );

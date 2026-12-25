@@ -19,3 +19,14 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0013](0013-sign-in-with-google.md) | Sign in with Google in the free core | Accepted |
 | [0014](0014-one-command-connect.md) | Connecting a cluster with one command | Accepted |
 | [0015](0015-usage-history.md) | Usage history for trend lines: measured samples in our own database | Accepted |
+| [0016](0016-security-scanners.md) | Cluster Security: pinned scanners behind a read-only proxy | Accepted |
+| [0018](0018-api-tokens-and-mcp.md) | Personal API tokens and a read-only MCP server | Accepted |
+| [0019](0019-change-journal.md) | What Changed: cluster memory plus a change journal without values | Accepted |
+| [0020](0020-license-keys.md) | Offline license keys and the extension point for ee/ | Accepted |
+| [0021](0021-shared-relations.md) | Relations between objects are shared platform code | Accepted |
+| [0022](0022-two-factor-sign-in.md) | Two-factor sign-in with authenticator and backup codes | Accepted |
+| [0023](0023-apply-fix.md) | Apply Fix: reviewed, checked and reversible fixes from the rules | Accepted |
+| [0024](0024-alert-intake.md) | Alert Intake: other tools' alerts start one bounded, focused investigation | Accepted |
+| [0025](0025-team-memory.md) | Team Memory: what ended an incident, told the next time to whoever may know | Accepted |
+| [0026](0026-ai-providers-and-routing.md) | Several AI connections, the model picked by kind of task, budgets in tokens or money | Accepted |
+| [0027](0027-eks-and-aks-through-the-machines-identity.md) | EKS and AKS through the machine's identity | Accepted |

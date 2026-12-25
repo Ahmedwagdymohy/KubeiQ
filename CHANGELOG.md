@@ -21,6 +21,89 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   and KubeiQ stores no credentials for it, only hashes. Live status (connected, last seen, agent
   and Kubernetes versions), new install commands and revoke in the cluster's Connection tab. Log
   follows, watches and the terminal work through it (ADR 0017).
+- **Personal API tokens** (Settings, API Tokens): read-only, limited to your projects, with an end
+  date and last use, shown once, revocable and recorded in Activity.
+- **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
+  incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **EKS and AKS** clusters connect through the identity of the machine KubeiQ runs on, like GKE. KubeiQ finds
+  the clusters of a region or subscription, stores no key, and shows the exact read-only commands for what
+  is missing. AKS clusters need Microsoft Entra ID (ADR 0027).
+- `connect.sh --user` and `--group` bind the read-only role to a user or group.
+- **Several AI connections**: add, test, edit and remove them in Settings, and choose which one does
+  investigations and which one simple work. An optional fallback asks the default model when the chosen
+  one does not answer, and the result says which model answered. The saved model and environment
+  variables keep working (ADR 0026).
+- **AI usage and cost** per day, connection, kind of work and investigation, and a daily budget in US
+  dollars (`KUBEIQ_LLM_DAILY_COST`) next to the one in tokens.
+- An optional AI sentence in alerts, off by default.
+- **Team Memory**: when a problem comes back, the diagnosis and the incident open with how it ended
+  before, for example "Seen 3 times before. Last fixed on 12 Nov by raising the memory limit to 512Mi".
+  Editors can add a note, and people see only what they may read. It is also in incident reports,
+  alerts and MCP. **Rule Candidates** (Settings › Team Memory) lists AI conclusions that keep coming
+  back for the same problem, for admins to copy or dismiss (ADR 0025).
+- **Alert Intake**: Alertmanager, PagerDuty and Opsgenie can send their alerts to KubeiQ. Each alert
+  starts one focused investigation of the workload it names, and the root cause shows on Overview, in
+  Cluster Doctor and, if turned on, in your notification channels. Admins add sources under
+  Settings › Alert Intake, each with its own secret, clusters, namespaces and label mapping. The AI
+  model is off for alerts by default (ADR 0024).
+- **Apply Fix**: Cluster Doctor can make the fixes its rules know exactly (image tag, missing
+  variable, probe port, CPU and memory, Service selector, autoscaler target, Ingress backend). Review
+  the change as the cluster would store it, apply it, see whether the problem is gone, and undo it
+  within 24 hours. Off until an admin turns on Cluster Changes; project editors and admins only; every
+  attempt is recorded; API tokens and MCP can never apply (ADR 0023).
+- **Blast Radius**: Cluster Manager shows what a delete, drain, scale or restart affects before you
+  confirm it: Services and routes, disruption budgets, pods that stop or move, autoscalers and volume
+  claims (ADR 0021).
+- **Namespace Overview** in Cluster Manager: workload health, usage against limits, quotas, default
+  limits and recent warnings.
+- Cluster Map groups by app, namespace, node or app label, and shows NetworkPolicies, Gateway API
+  routes and StatefulSet volume claims. It stays fast on clusters with thousands of objects: it opens
+  by namespace and draws the problems first.
+- **Two-factor sign-in** for users with a password: codes from an authenticator app and ten one-time
+  backup codes, under Settings, Account. Admins can require it for everyone with a password (Settings,
+  Sign-In) and reset it for someone who lost their phone (Settings, Users). The master key never asks
+  for a code, and API tokens are not affected (ADR 0022).
+- **License keys**: an admin adds a Pro or Enterprise key in Settings, License (or
+  `KUBEIQ_LICENSE_KEY`) to raise the user, project and cluster limits. Keys are checked on your server
+  and nothing is sent anywhere. When a license ends everything stays on for 14 days; after that only
+  adding more than Free allows is refused. Paid plans are not on sale yet, so this version accepts no
+  keys (ADR 0020).
+- **What Changed**: diagnoses and incidents show the rollout, ConfigMap edit, scaling or node change
+  that came just before, who made it when it went through KubeiQ, and the commands to undo it. Works
+  on the first scan; Watch keeps a 14-day journal (`KUBEIQ_CHANGE_JOURNAL_DAYS`, 0 turns it off).
+  Secret and ConfigMap values are never stored (ADR 0019).
+- **Incident reports** in Cluster Doctor: share an investigation or one issue as a Slack message, a
+  Markdown post-mortem or a PDF, with first seen and resolved times from Watch.
+
+### Changed
+
+- `POST /api/v1/auth/login` answers 202 when a user has two-factor sign-in on; send the code to
+  `POST /api/v1/auth/login/code`.
+- Resetting a user's password also revokes their API tokens.
+- Google Cloud, AWS and Azure share one **Cloud Identity** section in Settings and on the welcome page. Cloud
+  clusters without access have **Fix**, with the commands.
+- The read-only role adds `controllerrevisions` and `grpcroutes`. Apply it again on connected clusters
+  to see changes of StatefulSets and DaemonSets from the first scan, and GRPCRoutes on the map.
+
+### Fixed
+
+- AI work running at the same moment could pass the daily token budget together.
+- AI endpoints on cloud metadata addresses are refused, redirects are not followed, and refused forms are
+  no longer repeated in error answers.
+- The cluster list could fail when two requests saw a new cluster at the same moment.
+- The server log no longer contains the questions sent to the AI model, its answers and parts of its key.
+- The first scan that used the AI model could freeze KubeiQ for everyone for several seconds.
+- Pages no longer flash and redraw on a slow connection, when their code arrives after the app's
+  first requests are answered (a hydration error on six of the eight main pages).
+- Times in Users, Activity and other lists were off by your time zone on installs that use SQLite.
+- The command that runs a failed Job again no longer loses Jobs with `manualSelector`, and runs a
+  CronJob's Job from the CronJob as it is now.
+- Resetting the workspace also removes incidents, security results, the change journal and alert state;
+  they used to stay in the database.
+- Over the cluster limit, a cluster that another project already holds can be connected to a second
+  project.
+- Text from a cluster can no longer mention a channel or disguise a link in Slack and Discord alerts,
+  and secrets in event messages are masked before an alert is sent.
 
 ## 0.4.0 — 2026-12-21
 

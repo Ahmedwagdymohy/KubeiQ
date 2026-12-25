@@ -39,8 +39,8 @@ To repair either one, open **Settings › Clusters**, edit the cluster, choose *
 then **Test Connection** to see the current state and **Replace Credentials** to get a connect
 command for this cluster. The new connection takes the old one's place in its projects.
 
-For GKE clusters added through Google Cloud, use **Check Access**: it prints the exact commands
-for what is missing.
+For clusters added through **Cloud Identity** (GKE, EKS, AKS), choose **Fix**, then **Check
+Access**: it shows the exact commands for what is missing.
 
 ### The Server Kubeconfig Shows an Error
 
@@ -74,7 +74,10 @@ install command.
 | Symptom | Cause and fix |
 |---------|---------------|
 | **Test Connection** fails | The message is the provider's, shortened. Check the key, the model name and, for Azure, Ollama or a proxy, the **Endpoint** |
-| `Today's model budget is used up. An admin can raise it in Settings, AI Model` | The **Daily token budget** is reached. It resets at 00:00 UTC. Raise it, or set it to 0 for no limit |
+| `Today's model budget is used up. An admin can raise it in Settings, AI Model` | The daily token or cost budget is reached, or what is left is too little for this question. It resets at 00:00 UTC. Raise it, or set it to 0 for no limit |
+| `Answered by <model>. The model chosen for this did not answer` | The default model stood in. Use **Test** on the chosen connection to see why |
+| `Enter the key again...` after changing an endpoint | A saved key is used only for the provider and endpoint it was saved with |
+| Usage says **Price not known** | The model is behind a proxy, a custom endpoint or an Azure deployment. KubeiQ does not guess prices |
 | An investigation finishes without AI results | No model is active (**In use** at the top of **Settings › AI Model**), the scan had more unclear incidents than **AI investigations per scan**, or the budget is used up. The rule-based result is still there |
 | One issue shows a rule-based result while others have AI results | The model's reply for that issue could not be used. The scan keeps the rule-based result for it |
 | `A saved secret cannot be decrypted. The encryption key changed` | `KUBEIQ_SECRET_KEY` (or the generated key file) is not the one the key was saved with. Set it back, or save the key again |
@@ -124,6 +127,16 @@ Another admin can also reset any other user's password under **Settings › User
 After 5 failed sign-ins for one user name within 5 minutes, KubeiQ answers
 `Too many attempts. Try again in a few minutes.` Wait and try again. The count is per user name
 and is cleared by restarting the API.
+
+## Two-Factor Codes Do Not Work
+
+- **One person:** their phone's clock is off. Let the phone set its time automatically. Meanwhile a
+  backup code works, or an admin selects **Reset Two-Factor** under **Settings › Users**.
+- **Everyone:** check the server's clock with `date -u`. It must be within 30 seconds of the real
+  time. The other cause is a changed `KUBEIQ_SECRET_KEY`: the log then says `A two-factor secret
+  cannot be decrypted`. Set the old key back, or reset two-factor for each person.
+
+`admin` with the master key never needs a code, so you can always get in to fix it.
 
 ## Where the Logs Are
 

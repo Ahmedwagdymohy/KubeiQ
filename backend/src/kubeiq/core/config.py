@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     # Encrypts API keys and uploaded kubeconfigs at rest. Generated into data_dir when unset.
     secret_key: SecretStr | None = None
 
+    # A Pro or Enterprise license key (ADR 0020). One saved in Settings wins over this.
+    license_key: SecretStr | None = None
+
     # Admin sign-in (like LiteLLM): username "admin" + master key. Generated when unset.
     master_key: SecretStr | None = None
     admin_username: str = "admin"
@@ -45,6 +48,8 @@ class Settings(BaseSettings):
     # Watch: scheduled scans that keep incidents. False stops the loop whatever Settings say
     # (tests, or a replica that should not scan).
     watch: bool = True
+    # What Changed (ADR 0019): days Watch keeps its journal of spec changes. 0 keeps none.
+    change_journal_days: int = 14
     # Notification webhooks may point into private networks (10.x, 192.168.x, ...). Off by
     # default; loopback and cloud metadata addresses are refused either way.
     allow_private_webhooks: bool = False
@@ -79,6 +84,9 @@ class Settings(BaseSettings):
     agent_max_incidents: int = 3  # cap AI investigations per run to bound cost
     # Model tokens KubeiQ may use per day (UTC), all features together. 0 = no cap.
     llm_daily_tokens: int = 0
+    # The same in US dollars. Only calls with a known price can be counted in money, so a call
+    # without one runs under this cap only when the token cap above bounds it (ADR 0026).
+    llm_daily_cost: float = 0
 
     @field_validator("cors_origins", mode="before")
     @classmethod

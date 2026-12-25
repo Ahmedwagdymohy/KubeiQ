@@ -36,7 +36,7 @@ def _limit(message: str) -> HTTPException:
     # 402 like the user limit: the fix is a bigger plan, not a permission.
     return HTTPException(
         status.HTTP_402_PAYMENT_REQUIRED,
-        f"The {plan.plan_name()} plan allows {message}. {plan.UPGRADE_HINT}",
+        f"The {plan.plan_name()} plan allows {message}. {plan.upgrade_hint()}",
     )
 
 
@@ -45,8 +45,9 @@ async def _check_clusters(session: AsyncSession, project: Project, body: Project
     others = [p for p in await repository.list_projects(session) if p.id != project.id]
     before = repository.clusters_of([*others, project])
     after = repository.clusters_of(others) | {s.cluster_id for s in body.scopes}
-    if len(after) > plan.max_clusters() and len(after) > len(before):
-        raise _limit(f"up to {plan.max_clusters()} clusters across projects")
+    most = plan.max_clusters()
+    if most is not None and len(after) > most and len(after) > len(before):
+        raise _limit(f"up to {most} clusters across projects")
 
 
 async def _save(session: AsyncSession, project: Project, body: ProjectIn) -> None:
@@ -81,8 +82,9 @@ async def list_projects(admin: AdminUser, session: SessionDep) -> list[ProjectOu
 
 @router.post("", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
 async def create_project(body: ProjectIn, admin: AdminUser, session: SessionDep) -> ProjectOut:
-    if len(await repository.list_projects(session)) >= plan.max_projects():
-        raise _limit(f"{plan.max_projects()} project" + ("s" if plan.max_projects() > 1 else ""))
+    most = plan.max_projects()
+    if plan.reached(len(await repository.list_projects(session)), most):
+        raise _limit(f"{most} project" + ("" if most == 1 else "s"))
     project = Project()
     await _save(session, project, body)
     await repository.record(session, admin.username, "project.create", target=project.name)

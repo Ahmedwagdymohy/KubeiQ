@@ -1,0 +1,60 @@
+"""The MCP endpoint, ``POST /api/v1/mcp``: checks who is calling, then hands over to the SDK."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.types import Receive, Scope, Send
+
+from kubeiq.auth.deps import CurrentUser, LoginThrottle, reads
+from kubeiq.core.config import get_settings
+from kubeiq.db.session import get_session
+
+router = APIRouter(tags=["mcp"])
+calls = LoginThrottle(limit=120, window=60)  # per token
+
+
+class _HandOver(Response):
+    """Lets the MCP SDK read the request and write the answer."""
+
+    def __init__(self, manager: StreamableHTTPSessionManager) -> None:
+        super().__init__()
+        self.manager = manager
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await self.manager.handle_request(scope, receive, send)
+
+
+def origin_ok(origin: str | None) -> bool:
+    """MCP clients are programs and send no Origin; browsers always do on a POST.
+
+    Matching it against Host would let DNS rebinding through (both are the attacker's name), so
+    only origins an admin configured (KUBEIQ_CORS_ORIGINS) pass.
+    """
+    if origin is None:
+        return True
+    return origin.rstrip("/") in {o.rstrip("/") for o in get_settings().cors_origins}
+
+
+# Only POST: stateless MCP has no stream to open (GET) and no session to end (DELETE), and the
+# protocol asks for 405 there.
+@router.post("/mcp", include_in_schema=False)
+@reads
+async def mcp(
+    request: Request, user: CurrentUser, session: Annotated[AsyncSession, Depends(get_session)]
+) -> Response:
+    if not origin_ok(request.headers.get("origin")):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This page may not use KubeiQ's MCP server")
+    if user.token is None:
+        # Cookies would let web pages in, and the master key does not belong in an AI tool.
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Use a personal API token. Create one in KubeiQ under Settings, API Tokens",
+        )
+    if not calls.allow(user.token.id):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many requests. Slow down")
+    # A tool call can wait most of a minute for a scan; do not hold a connection meanwhile.
+    await session.close()
+    request.state.principal = user
+    return _HandOver(request.app.state.mcp)

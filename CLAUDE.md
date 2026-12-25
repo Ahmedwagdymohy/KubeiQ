@@ -44,6 +44,16 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0015 | Usage history: a sample per cluster per minute in our own database, 10-minute averages after a day, 7 days; disk only from the kubelet, never guessed |
 | 0016 | Cluster Security runs Trivy and Kubescape as pinned, checksum-verified subprocesses through a local read-only proxy (no writes, no Secrets, no exec); results merged and ranked; AI explains and drafts fixes |
 | 0017 | KubeiQ Agent: in-cluster Go agent dials out over one WebSocket; byte streams multiplexed with flow control; a local gateway keeps `ApiClient` unchanged; the agent adds its own read-only token; one-time install codes, hashed revocable tokens |
+| 0018 | Personal API tokens (read-only, act as their user, enforced in `auth/deps.py`) and a stateless MCP server at `/api/v1/mcp` on the official SDK |
+| 0019 | What Changed: the cluster's own memory plus a journal of keyed fingerprints on Watch's schedule; "broke after" only when time, relation and earlier health support it |
+| 0020 | License keys: Ed25519-signed, checked offline against public keys in the code only (no setting can change them); `ee/` registers through `core/extensions.py`; after expiry and 14 days of grace only adding more is refused |
+| 0021 | Relations between objects are platform code (`relations/`), used by Cluster Map and by the impact check before a change |
+| 0022 | Two-factor sign-in is core: TOTP + backup codes for password users, attempts counted in the DB, never for the master key or API tokens; admins can require it (setup-only sessions) |
+| 0023 | Apply Fix: typed changes from the rules only (never a command or a model's), dry-run review bound to uid + resourceVersion, ADR 0009 gate, rules re-check the result, undo for 24 h |
+| 0024 | Alert Intake: other tools' alerts start one bounded, focused investigation; a secret per source (not an API token), untrusted text, rules only by default, posting is opt-in |
+| 0025 | Team Memory: signature from the rules, "fixed by" only with evidence, filtered by the reader's access in one place (memory/service.py), notes are untrusted text, rule candidates for admins |
+| 0026 | Several AI connections; one place picks the model by kind of task (`settings/ai.py`), optional fallback that is always named; daily budget in tokens or money, reserved before each call; private AI endpoints allowed, metadata and redirects refused |
+| 0027 | EKS and AKS through the machine's identity, like GKE: nothing stored, own SigV4 signer (no boto3), read access by EKS access entry or Azure roles; AKS needs Entra ID |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -53,9 +63,12 @@ Do not reverse an ADR silently — write a new ADR that supersedes it.
 backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kubeiq
   src/kubeiq/
     api/            HTTP routes (versioned under /api/v1)
-    core/           config, logging, shared utilities
-    clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE (cloud identity), token, agent (tunnel);
-                    meta.py = per-cluster settings (display name, labels, default namespace, thresholds)
+    core/           config, logging, shared utilities; extensions.py = the extension point ee/ registers into;
+                    addresses.py = resolve and classify addresses the server calls
+    clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE, EKS and AKS (cloud identity;
+                    shared base cloud.py, commands in cloud_commands.py), token, agent (tunnel);
+                    meta.py = per-cluster settings (display name, labels, default namespace, thresholds);
+                    kube.py = raw Kubernetes requests with path validation, shared by products
     connect/        one-command connect: one-time codes, served copy of deploy/connect.sh + rbac (make sync-connect)
     tunnel/         KubeiQ Agent (ADR 0017): tunnel protocol + mux, live agents and the local gateway (hub.py),
                     install codes/tokens (service.py), served install manifest (assets/)
@@ -64,16 +77,29 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     collectors/     read-only evidence collectors (pods, events, logs, deployments, network)
     detectors/      deterministic rule engine (CrashLoopBackOff, ImagePull, OOM, ...)
     agent/          LLM agent: tools, prompts, structured output; chat.converse = the shared tool-calling chat loop,
-                    scoped.py = assistant tools limited to the user's namespaces, log_analysis.py
-    investigations/ orchestration, async jobs, progress events
+                    scoped.py = assistant tools limited to the user's namespaces, log_analysis.py;
+                    routing.py (get the client for a Task), llm.py (the only model call), budget.py, prices.py, usage.py
+    fixes/          Apply Fix: plan (typed change to JSON patch), review, apply, undo, check with the detectors
+    memory/         Team Memory: signature (pinned by tests), what ended an incident, recall filtered by access, rule candidates
+    relations/      what depends on what between objects (ported from Headlamp), shared by the map and
+                    Cluster Manager
+    changes/        What Changed: cluster memory + change journal, correlation with incidents, undo commands
+    intake/         Alert Intake: sources and their secrets, sender formats, matching alerts to workloads, engine
+    investigations/ orchestration, async jobs, progress events, reports to share (report.py facts,
+                    report_text.py Slack and Markdown; cluster text is always escaped there)
     watch/          Watch: scheduled scans, incident history (watch_incidents); alerts are built from it
     security/       redaction of secrets/PII before anything reaches an LLM
     notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine
-    settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env
-    auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit
+    settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env;
+                    ai.py = AI connections and choices
+    auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit;
+                    plan.py = limits and feature flags (plan.has_feature, plan.reached); two_factor.py;
+                    changes.py = the gate every cluster change passes (switch, access, production name, audit)
     db/             persistence models, sessions, Alembic migrations (applied at startup)
-    products/map/   Cluster Map: extra collectors, relations (ported from Headlamp), health, /api/v1/map
-    products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions
+    mcp/            MCP server: protocol (server.py) and read-only tools (tools.py) for other AI clients
+    products/map/   Cluster Map: what the map reads, health, /api/v1/map
+    products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions,
+                    impact/ (what a change affects), namespace overview
     products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights
     products/security/ Cluster Security (ADR 0016): scanner installs (tools.py), the read-only scan proxy,
                     Trivy/Kubescape parsers, merge + risk ranking, AI summary and fixes, /api/v1/security
@@ -83,7 +109,7 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
   src/app/doctor/     Cluster Doctor (/doctor?id=<investigation>; ?cluster=&namespace=&focus=<ref> starts a scan)
   src/app/map/        Cluster Map (React Flow + ELK); graph logic in src/lib/map (adapted from Headlamp)
   src/app/manager/    Cluster Manager (?cluster&namespace&kind&name&in are shareable)
-  src/app/security/   Cluster Security: overview, findings, vulnerabilities, compliance (components/security)
+  src/app/security/   Cluster Security (#findings, #vulnerabilities, #compliance are shareable; components/security)
   src/app/timeline/, src/app/distribution/  Insights: the event timeline and pod distribution
   src/app/login/      Sign-in page; AuthGate (components/auth) sends signed-out users here
   src/app/welcome/    First sign-in: create the project, then add clusters (AuthGate sends new admins)
@@ -97,7 +123,8 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
 website/            Marketing site (live at kubeiq.pages.dev): landing, product pages, pricing, install. Static export
 agent/              KubeiQ Agent (Go, standard library only): tunnel client, mux, reverse proxy to the API server.
                     Dockerfile = multi-arch distroless image. `make check-agent` (skipped without Go)
-ee/                 Commercial features (separate license)
+ee/                 Commercial features (separate license): src/kubeiq_ee (license keys), tools/license_tool.py
+                    (vendor signing tool), tests/
 deploy/             install.sh (the one-line installer), uninstall.sh (removes only what it set up), connect.sh (read-only cluster access; edit here, then
                     `make sync-connect`), Caddyfile, rbac/
 examples/           Intentionally broken workloads; expected.yaml is the gate (root cause + working fix, no model)
@@ -130,6 +157,7 @@ pnpm lint && pnpm build                 # static export to website/out
 # Full stack
 docker compose up --build             # proxy, app, API and Postgres; everything on :3000
 make check                            # everything CI runs; run before every commit
+make check-ee                         # commercial code in ee/, with the backend's environment
 
 # KubeiQ Agent (Go; CI runs these, make check skips them without Go)
 cd agent && gofmt -l . && go vet ./... && go test ./...
@@ -148,14 +176,22 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 
 ## Engineering rules
 
-- **Read-only by default.** Cluster changes exist only in Cluster Manager, behind the admin switch,
-  for admins and project editors, with a UI confirmation and an audit record (ADR 0009). Never read
-  Secret values: fetch Secrets as `PartialObjectMetadata`.
+- **Read-only by default.** Cluster changes exist only in Cluster Manager and in Cluster Doctor's
+  Apply Fix (`detectors/changes.py` lists what a rule may offer), always through `auth/changes.py`:
+  behind the admin switch, for admins and project editors, with a UI confirmation and an audit record
+  (ADR 0009). Never read Secret values: fetch Secrets as `PartialObjectMetadata`.
 - **Every API route checks access.** Routers are mounted behind `current_principal`; per-request
   scope checks use `auth.deps.check(user, "read"|"edit", cluster_id, namespace)`. New endpoints
   that touch a cluster must call it. Tests authenticate with the master key from `tests/conftest.py`.
+  A session that must set up two-factor first reaches only routes marked `@before_two_factor`.
+- **API tokens only read.** A personal token may call GET routes only. A POST that only reads the
+  cluster needs `@reads` (`auth/deps.py`) to be open to them; list it in `tests/test_api_tokens.py`.
+- **Memories go through `memory/service.py`.** It filters them by the reader's access. Rewording a
+  detector's cause must keep its signature (`tests/test_memory_signature.py`).
 - **Redact before LLM.** All logs/evidence pass through `security/` redaction before being sent
   to any model.
+- **One way to a model.** New AI features add a `Task` in `agent/connection.py` and call
+  `agent.routing.get_llm`; never call LiteLLM directly.
 - **Multi-tenant ready.** Every persisted entity carries `org_id`, even in single-tenant mode.
 - **Structured everything.** Pydantic models at every boundary; LLM output is schema-validated.
 - **Bounded evidence.** Collectors cap log lines/bytes; never dump an entire cluster into a prompt.

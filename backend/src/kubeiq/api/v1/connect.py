@@ -88,7 +88,7 @@ async def code_status(code_id: str, session: SessionDep) -> CodeStatus:
     return CodeStatus(state=state, expires_at=row.expires_at, error=row.detail)
 
 
-def _base_url(request: Request) -> str:
+def base_url(request: Request) -> str:
     """The address this request reached KubeiQ at (behind the proxy too)."""
     proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
@@ -110,7 +110,7 @@ def _text(message: str, code: int = 200) -> PlainTextResponse:
 @public.get("/connect.sh", response_class=PlainTextResponse)
 async def connect_script(request: Request) -> PlainTextResponse:
     return PlainTextResponse(
-        service.script(_base_url(request)),
+        service.script(base_url(request)),
         media_type="text/x-shellscript",
         headers={"Cache-Control": "no-store"},
     )

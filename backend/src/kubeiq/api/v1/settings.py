@@ -4,24 +4,30 @@ import asyncio
 import os
 import platform
 from datetime import UTC, datetime
+from functools import partial
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from kubernetes.client import VersionApi
 from pydantic import BaseModel, Field
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq import __version__
-from kubeiq.agent import budget
-from kubeiq.auth import google, membership
+from kubeiq.agent import usage
+from kubeiq.api.v1.connect import base_url
+from kubeiq.auth import google, membership, plan, two_factor
 from kubeiq.auth import repository as audit
 from kubeiq.auth import repository as auth_repository
 from kubeiq.auth.deps import AdminUser, require_admin
+from kubeiq.auth.models import TwoFactorPolicy
 from kubeiq.clusters import meta
+from kubeiq.clusters.aks import AksScope, AksScopeStatus, AksSource
 from kubeiq.clusters.base import ClusterStatus
-from kubeiq.clusters.errors import describe_error
+from kubeiq.clusters.cloud import CloudCheck, CloudCluster, CloudClusterCheck, CloudSource
+from kubeiq.clusters.eks import EksScope, EksScopeStatus, EksSource
+from kubeiq.clusters.errors import CloudError, describe_error
 from kubeiq.clusters.gke import (
     GkeClusterCheck,
     GkeError,
@@ -31,6 +37,8 @@ from kubeiq.clusters.gke import (
 )
 from kubeiq.clusters.registry import (
     PROBE_TIMEOUT_SECONDS,
+    get_aks_source,
+    get_eks_source,
     get_gke_source,
     get_local_source,
     get_registry,
@@ -43,31 +51,29 @@ from kubeiq.clusters.token import TokenClusterIn
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import (
     DEFAULT_ORG,
-    AppSetting,
-    AssistantConversation,
-    AssistantMessage,
     AuditEvent,
+    AuthSession,
+    Base,
     ClusterSetting,
-    ConnectCode,
-    IncidentMessage,
-    Investigation,
-    InvestigationEvent,
-    Project,
-    ProjectMember,
-    UsageSample,
-    UserPreference,
 )
 from kubeiq.db.session import get_session
+from kubeiq.memory import service as memory
 from kubeiq.notifications import service as notify
 from kubeiq.notifications.models import Alert, ChannelIn, ClusterAlerts, NotificationsOut, Rules
-from kubeiq.settings import kubeconfigs, repository, service
+from kubeiq.settings import ai, kubeconfigs, repository, service
 from kubeiq.settings.crypto import decrypt, encrypt
 from kubeiq.settings.models import (
     AboutOut,
     AISettingsIn,
     AISettingsOut,
+    AksSettingsIn,
+    AksSettingsOut,
     ChangesSettings,
+    ConnectionIn,
+    ConnectionTestIn,
     DangerIn,
+    EksSettingsIn,
+    EksSettingsOut,
     GkeSettingsIn,
     GkeSettingsOut,
     GoogleSettingsIn,
@@ -89,6 +95,8 @@ router = APIRouter(prefix="/settings", tags=["settings"], dependencies=[Depends(
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 GkeDep = Annotated[GkeSource, Depends(get_gke_source)]
+EksDep = Annotated[EksSource, Depends(get_eks_source)]
+AksDep = Annotated[AksSource, Depends(get_aks_source)]
 
 
 @router.get("/providers", response_model=list[Provider])
@@ -96,33 +104,129 @@ async def providers() -> list[Provider]:
     return PROVIDERS
 
 
+def _refused(exc: Exception) -> HTTPException:
+    code = (
+        status.HTTP_404_NOT_FOUND
+        if isinstance(exc, LookupError)
+        else status.HTTP_422_UNPROCESSABLE_CONTENT
+    )
+    return HTTPException(code, str(exc.args[0]))
+
+
 @router.get("/ai", response_model=AISettingsOut)
 async def get_ai(session: SessionDep, base: SettingsDep) -> AISettingsOut:
-    used = await budget.used_today(session)
-    return service.to_view(await service.load_ai(session, base), base, used)
+    return await ai.view(session, base)
 
 
 @router.put("/ai", response_model=AISettingsOut)
 async def put_ai(
     body: AISettingsIn, session: SessionDep, base: SettingsDep, admin: AdminUser
 ) -> AISettingsOut:
+    """Which connection does what, and the limits. Connections have their own routes below."""
     try:
-        merged = service.merge_ai(await service.load_ai(session, base), body)
-    except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-    await repository.put_value(session, repository.AI_KEY, merged)
-    await audit.record(session, admin.username, "settings.ai", detail=merged.get("model") or None)
-    return service.to_view(merged, base, await budget.used_today(session))
+        await ai.save_choices(session, base, body)
+    except ai.AIError as exc:
+        raise _refused(exc) from exc
+    view = await ai.view(session, base)
+    await audit.record(session, admin.username, "settings.ai", detail=_choices_text(view))
+    return view
 
 
-@router.post("/ai/test", response_model=TestResult)
-async def test_ai(body: AISettingsIn, session: SessionDep, base: SettingsDep) -> TestResult:
-    """Test the values in the form (not yet saved); a missing key falls back to the saved one."""
+def _choices_text(view: AISettingsOut) -> str:
+    if not view.enabled:
+        return "off"
+    names = {c.id: c.name for c in view.connections}
+    parts = [f"default: {names.get(view.default_id or '', 'none')}"]
+    for label, chosen in (
+        ("investigations", view.investigation_id),
+        ("simple work", view.simple_id),
+    ):
+        if chosen:
+            parts.append(f"{label}: {names[chosen]}")
+    if view.fallback:
+        parts.append("falls back to the default")
+    if view.daily_tokens:
+        parts.append(f"{view.daily_tokens} tokens a day")
+    if view.daily_cost:
+        parts.append(f"${view.daily_cost:g} a day")
+    return ", ".join(parts)
+
+
+@router.post("/ai/connections", response_model=AISettingsOut, status_code=status.HTTP_201_CREATED)
+async def add_connection(
+    body: ConnectionIn, session: SessionDep, base: SettingsDep, admin: AdminUser
+) -> AISettingsOut:
     try:
-        candidate = service.merge_ai(await service.load_ai(session, base), body)
-    except ValueError as exc:
-        return TestResult(ok=False, message=str(exc))
-    return await service.test_ai(candidate | {"enabled": True}, base)
+        row = await ai.save_connection(session, base, body)
+    except ai.AIError as exc:
+        raise _refused(exc) from exc
+    await _record_connection(session, admin.username, "add", row.name, row.model)
+    return await ai.view(session, base)
+
+
+@router.post("/ai/connections/test", response_model=TestResult)
+async def test_connection_values(
+    body: ConnectionTestIn, session: SessionDep, base: SettingsDep
+) -> TestResult:
+    """Test the values in the form before they are saved."""
+    values = ConnectionIn(**body.model_dump(exclude={"id"}))
+    try:
+        return await ai.test_values(session, base, values, body.id)
+    except (ai.AIError, LookupError) as exc:
+        return TestResult(ok=False, message=str(exc.args[0]))
+
+
+@router.put("/ai/connections/{connection_id}", response_model=AISettingsOut)
+async def edit_connection(
+    connection_id: str,
+    body: ConnectionIn,
+    session: SessionDep,
+    base: SettingsDep,
+    admin: AdminUser,
+) -> AISettingsOut:
+    """Change a connection. A key left out keeps the saved one, unless the provider or the
+    endpoint changed."""
+    try:
+        row = await ai.save_connection(session, base, body, connection_id)
+    except (ai.AIError, LookupError) as exc:
+        raise _refused(exc) from exc
+    await _record_connection(session, admin.username, "edit", row.name, row.model)
+    return await ai.view(session, base)
+
+
+@router.delete("/ai/connections/{connection_id}", response_model=AISettingsOut)
+async def remove_connection(
+    connection_id: str, session: SessionDep, base: SettingsDep, admin: AdminUser
+) -> AISettingsOut:
+    try:
+        name = await ai.remove_connection(session, base, connection_id)
+    except (ai.AIError, LookupError) as exc:
+        raise _refused(exc) from exc
+    await _record_connection(session, admin.username, "remove", name)
+    return await ai.view(session, base)
+
+
+@router.post("/ai/connections/{connection_id}/test", response_model=TestResult)
+async def test_connection(connection_id: str, session: SessionDep, base: SettingsDep) -> TestResult:
+    """Test a saved connection, or the one from the environment, as it is used."""
+    try:
+        return await ai.test_saved(session, base, connection_id)
+    except LookupError as exc:
+        raise _refused(exc) from exc
+
+
+async def _record_connection(
+    session: AsyncSession, admin: str, what: str, name: str, model: str | None = None
+) -> None:
+    await audit.record(session, admin, f"settings.ai.connection.{what}", target=name, detail=model)
+
+
+@router.get("/ai/usage", response_model=usage.UsageReport)
+async def ai_usage(
+    session: SessionDep, days: Annotated[int, Query(ge=1, le=90)] = 30
+) -> usage.UsageReport:
+    """What the models used and cost: per day, connection, kind of task and investigation."""
+    return await usage.report(session, days)
 
 
 def _kubeconfig_out(row: repository.StoredKubeconfig) -> KubeconfigOut:
@@ -159,9 +263,12 @@ async def add_kubeconfig(
 
 @router.delete("/kubeconfigs/{kubeconfig_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_kubeconfig(kubeconfig_id: str, session: SessionDep, admin: AdminUser) -> None:
+    before = {c.id for c in get_uploaded_source().list_clusters()}
     if not await repository.delete_kubeconfig(session, kubeconfig_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Kubeconfig not found")
     await service.sync_uploaded_clusters(session)
+    left = {c.id for c in get_uploaded_source().list_clusters()}
+    await memory.forget_clusters(session, before - left)
     await audit.record(session, admin.username, "settings.kubeconfig.delete", target=kubeconfig_id)
 
 
@@ -291,6 +398,7 @@ async def delete_token_cluster(name: str, session: SessionDep, admin: AdminUser)
     cluster_id = get_token_source().make_id(name)
     await membership.remove(session, cluster_id)
     await meta.forget(session, cluster_id)
+    await memory.forget_clusters(session, [cluster_id])
     await audit.record(session, admin.username, "settings.cluster.remove", cluster_id=cluster_id)
 
 
@@ -332,6 +440,10 @@ async def put_gke(
     known = {c.id for c in gke.list_clusters()}
     gke.set_projects(unique)
     await asyncio.to_thread(gke.discover)
+    # Only clusters of a project taken out: one that is missing because Google did not answer
+    # is still there.
+    kept = tuple(gke.make_id(f"{p.project_id}/") for p in unique)
+    await memory.forget_clusters(session, [cid for cid in known if not cid.startswith(kept)])
     found = [c.id for c in gke.list_clusters() if c.id not in known]
     await membership.add_to_project(session, None, found)
     await audit.record(
@@ -367,6 +479,121 @@ async def check_gke(body: GkeProject, gke: GkeDep) -> GkeProjectCheck:
 
     clusters = await asyncio.gather(*(check(c, client) for c, client in found))
     return GkeProjectCheck(project_id=body.project_id, clusters=list(clusters))
+
+
+async def _save_cloud[S: BaseModel, C: CloudCluster](
+    session: AsyncSession, source: CloudSource[S, C], key: str, scopes: list[S], username: str
+) -> None:
+    """Save which parts of a cloud to read clusters from, and list their clusters now."""
+    unique = list({source.key(s): s for s in scopes}.values())
+    await repository.put_value(session, key, {"scopes": [s.model_dump() for s in unique]})
+    known = {c.id for c in source.list_clusters()}
+    source.set_scopes(unique)
+    # Of a scope taken out. One that is missing because the cloud did not answer is still there.
+    dropped = known - {c.id for c in source.list_clusters()}
+    await asyncio.to_thread(source.discover)
+    now = {c.id for c in source.list_clusters()}
+    await memory.forget_clusters(session, dropped - now)
+    await membership.add_to_project(session, None, sorted(now - known))
+    await audit.record(
+        session,
+        username,
+        f"settings.{source.method.value}",
+        detail=", ".join(source.key(s) for s in unique) or None,
+    )
+
+
+async def _check_cloud[S: BaseModel, C: CloudCluster](
+    source: CloudSource[S, C], scope: S, connect_url: str
+) -> CloudCheck:
+    """Before it is saved: can KubeiQ list the clusters, reach them and read them? What is
+    missing comes with its commands."""
+    try:
+        found = await asyncio.to_thread(source.find, scope)
+    except CloudError as exc:
+        return CloudCheck(error=str(exc), commands=exc.commands)
+
+    async def grant(cluster: C) -> list[str]:
+        try:
+            return await asyncio.to_thread(source.grant, cluster, connect_url)
+        except CloudError:
+            return []  # the reason is already on the cluster
+
+    async def check(cluster: C) -> CloudClusterCheck:
+        status_ = await test_client(
+            source.client(cluster), explain=partial(source.explain_for, cluster)
+        )
+        return CloudClusterCheck(
+            name=cluster.name,
+            location=cluster.location,
+            **status_.model_dump(),
+            commands=await grant(cluster) if status_.can_read is False else [],
+        )
+
+    checked = await asyncio.gather(*(check(c) for c in found.clusters))
+    blocked = [
+        CloudClusterCheck(
+            name=b.cluster.name,
+            location=b.cluster.location,
+            can_read=False,
+            error=b.reason,
+            commands=await grant(b.cluster) if b.grant else [],
+        )
+        for b in found.blocked
+    ]
+    return CloudCheck(clusters=sorted([*checked, *blocked], key=lambda c: (c.location, c.name)))
+
+
+async def _eks_view(eks: EksSource) -> EksSettingsOut:
+    return EksSettingsOut(
+        identity=await asyncio.to_thread(eks.identity),
+        scopes=[EksScopeStatus(**s.model_dump(), **eks.status(s).model_dump()) for s in eks.scopes],
+    )
+
+
+@router.get("/eks", response_model=EksSettingsOut)
+async def get_eks(eks: EksDep) -> EksSettingsOut:
+    return await _eks_view(eks)
+
+
+@router.put("/eks", response_model=EksSettingsOut)
+async def put_eks(
+    body: EksSettingsIn, session: SessionDep, eks: EksDep, admin: AdminUser
+) -> EksSettingsOut:
+    """The AWS regions to read EKS clusters from, with the machine's role or one it assumes."""
+    await _save_cloud(session, eks, repository.EKS_KEY, body.scopes, admin.username)
+    return await _eks_view(eks)
+
+
+@router.post("/eks/check", response_model=CloudCheck)
+async def check_eks(body: EksScope, request: Request, eks: EksDep) -> CloudCheck:
+    return await _check_cloud(eks, body, f"{base_url(request)}/api/v1/connect.sh")
+
+
+async def _aks_view(aks: AksSource) -> AksSettingsOut:
+    return AksSettingsOut(
+        identity=await asyncio.to_thread(aks.identity),
+        scopes=[AksScopeStatus(**s.model_dump(), **aks.status(s).model_dump()) for s in aks.scopes],
+    )
+
+
+@router.get("/aks", response_model=AksSettingsOut)
+async def get_aks(aks: AksDep) -> AksSettingsOut:
+    return await _aks_view(aks)
+
+
+@router.put("/aks", response_model=AksSettingsOut)
+async def put_aks(
+    body: AksSettingsIn, session: SessionDep, aks: AksDep, admin: AdminUser
+) -> AksSettingsOut:
+    """The Azure subscriptions to read AKS clusters from, with the machine's managed identity."""
+    await _save_cloud(session, aks, repository.AKS_KEY, body.scopes, admin.username)
+    return await _aks_view(aks)
+
+
+@router.post("/aks/check", response_model=CloudCheck)
+async def check_aks(body: AksScope, request: Request, aks: AksDep) -> CloudCheck:
+    return await _check_cloud(aks, body, f"{base_url(request)}/api/v1/connect.sh")
 
 
 def _google_view(saved: dict[str, Any], request: Request) -> GoogleSettingsOut:
@@ -407,6 +634,31 @@ async def put_google(
         session, admin.username, "settings.google", detail="on" if saved["enabled"] else "off"
     )
     return _google_view(saved, request)
+
+
+@router.get("/two-factor", response_model=TwoFactorPolicy)
+async def get_two_factor(session: SessionDep) -> TwoFactorPolicy:
+    return TwoFactorPolicy(required=await two_factor.required(session))
+
+
+@router.put("/two-factor", response_model=TwoFactorPolicy)
+async def put_two_factor(
+    body: TwoFactorPolicy, session: SessionDep, admin: AdminUser
+) -> TwoFactorPolicy:
+    """Require two-factor of everyone with a password, from their next sign-in on."""
+    await repository.put_value(session, repository.TWO_FACTOR_KEY, body.model_dump())
+    if not body.required:  # nobody is held at the setup screen any more
+        await session.execute(
+            update(AuthSession).where(AuthSession.setup_only.is_(True)).values(setup_only=False)
+        )
+        await session.commit()
+    await audit.record(
+        session,
+        admin.username,
+        "settings.two_factor",
+        detail="required" if body.required else "optional",
+    )
+    return body
 
 
 @router.get("/notifications", response_model=NotificationsOut)
@@ -532,7 +784,7 @@ async def clear_activity(body: DangerIn, session: SessionDep, admin: AdminUser) 
 
 
 async def _remove_clusters(session: AsyncSession) -> int:
-    """Remove every cluster added in Settings (files, tokens, GKE projects, agents) and take all
+    """Remove every cluster added in Settings (files, tokens, clouds, agents) and take all
     clusters out of the projects. The server's own kubeconfig cannot be removed here."""
     removed = 0
     for row in await repository.list_kubeconfigs(session):
@@ -545,6 +797,10 @@ async def _remove_clusters(session: AsyncSession) -> int:
     await service.save_token_clusters(session, [])
     await repository.put_value(session, repository.GKE_KEY, {"projects": []})
     get_gke_source().set_projects([])
+    for key in (repository.EKS_KEY, repository.AKS_KEY):
+        await repository.put_value(session, key, {"scopes": []})
+    get_eks_source().set_scopes([])
+    get_aks_source().set_scopes([])
     for agent in await agents.list_rows(session):
         await get_hub().disconnect(agent.name, "removed")
         await agents.delete(session, agent)
@@ -553,6 +809,7 @@ async def _remove_clusters(session: AsyncSession) -> int:
         project.scopes = []
     await session.execute(delete(ClusterSetting).where(ClusterSetting.org_id == DEFAULT_ORG))
     await session.commit()
+    await memory.forget_unlisted(session, {c.id for c in get_registry().list_clusters()})
     return removed
 
 
@@ -563,33 +820,41 @@ async def remove_clusters(body: DangerIn, session: SessionDep, admin: AdminUser)
     await audit.record(session, admin.username, "settings.clusters.remove-all", detail=str(removed))
 
 
+# What a workspace reset does not empty: the activity log, what the AI models used today (the daily
+# cap still counts), and the users, whose rows are removed one by one to keep the built-in admin.
+_KEPT = {
+    "audit_events",
+    "model_usage",
+    "model_usage_details",
+    "model_holds",
+    "users",
+    "auth_sessions",
+    "two_factor",
+    "backup_codes",
+    "sign_in_challenges",
+}
+
+
 @router.post("/danger/reset", status_code=status.HTTP_204_NO_CONTENT)
 async def reset_workspace(
     body: DangerIn, session: SessionDep, admin: AdminUser, base: SettingsDep
 ) -> None:
     """Back to a fresh install: clusters, projects, users (except the built-in admin), settings,
-    investigations and conversations go. The activity log stays, with this reset in it."""
+    investigations, incidents, security results and conversations go. The activity log stays, with
+    this reset in it."""
     _confirm(body, "reset workspace")
     await _remove_clusters(session)
-    for model in (
-        IncidentMessage,
-        InvestigationEvent,
-        Investigation,
-        AssistantMessage,
-        AssistantConversation,
-        UsageSample,
-        UserPreference,
-        ConnectCode,
-        ProjectMember,
-        Project,
-    ):
-        await session.execute(delete(model))
-    await session.execute(delete(AppSetting).where(AppSetting.org_id == DEFAULT_ORG))
+    # Everything not named in _KEPT goes, so a new table can never be forgotten here.
+    for table in reversed(Base.metadata.sorted_tables):
+        if table.name not in _KEPT:
+            await session.execute(delete(table))
     for user in await auth_repository.list_users(session):
         if user.username != base.admin_username:
             await auth_repository.delete_user_sessions(session, user.id)
+            await two_factor.remove(session, user.id)
             await session.delete(user)
     await session.commit()
+    await plan.load(session)  # a license key saved in Settings went with the settings
     await audit.record(session, admin.username, "settings.reset")
 
 

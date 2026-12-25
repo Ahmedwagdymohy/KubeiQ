@@ -54,7 +54,13 @@ def to_snapshot(pod: Any, now: datetime) -> PodSnapshot:
         owner=f"{owner.kind}/{owner.name}" if owner else None,
         labels=meta.labels or {},
         conditions=[
-            Condition(type=c.type, status=c.status, reason=c.reason, message=_text(c.message))
+            Condition(
+                type=c.type,
+                status=c.status,
+                reason=c.reason,
+                message=_text(c.message),
+                since=c.last_transition_time,
+            )
             for c in status.conditions or []
         ],
         containers=containers,

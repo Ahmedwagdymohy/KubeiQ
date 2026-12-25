@@ -16,7 +16,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.api.v1.connect import _base_url, _code
+from kubeiq.api.v1.connect import _code, base_url
 from kubeiq.auth import membership
 from kubeiq.auth import repository as audit
 from kubeiq.auth.deps import AdminUser, require_admin
@@ -24,6 +24,7 @@ from kubeiq.clusters import meta
 from kubeiq.db.models import AgentCluster, Project
 from kubeiq.db.session import get_session, get_sessionmaker
 from kubeiq.investigations.models import UtcDatetime
+from kubeiq.memory import service as memory
 from kubeiq.tunnel import service
 from kubeiq.tunnel.hub import LiveAgent, get_hub
 from kubeiq.tunnel.mux import Mux
@@ -170,6 +171,7 @@ async def delete_agent_cluster(name: str, session: SessionDep, user: AdminUser) 
     await get_hub().disconnect(name, "removed")
     await membership.remove(session, cluster_id)
     await meta.forget(session, cluster_id)
+    await memory.forget_clusters(session, [cluster_id])
     await audit.record(session, user.username, "settings.cluster.remove", cluster_id=cluster_id)
 
 
@@ -193,7 +195,7 @@ async def install_manifest(
         await service.row_for_code(session, code)
     except service.AgentAuthError as exc:
         return _text(str(exc), status.HTTP_401_UNAUTHORIZED)
-    address = url or _base_url(request)
+    address = url or base_url(request)
     if not service.valid_url(address):
         return _text("The KubeiQ address must be an http(s) URL", 422)
     return PlainTextResponse(

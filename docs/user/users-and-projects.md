@@ -9,7 +9,8 @@ Every install has a built-in admin: user name `admin`, password the master key. 
 removed and has no password to change in the app. **Settings › Account** says so for this user.
 
 - Where the key is: see "Where the Master Key Is" in [Install](install.md).
-- API clients can send it as `Authorization: Bearer <master-key>` and act as this admin.
+- API clients can send it as `Authorization: Bearer <master-key>` and act as this admin. For
+  anything that only reads, use a [personal API token](mcp.md) instead.
 - To change it, set `KUBEIQ_MASTER_KEY` in `~/kubeiq/backend/.env` and recreate the API
   container.
 
@@ -31,7 +32,8 @@ A user shows as **Invited** until the first sign-in, then with the time of the l
 | Action on a user | Effect |
 |------------------|--------|
 | **Make Admin** / **Make User** | Changes between full access and project access |
-| **Reset Password** (or **New Password** for an invited user) | Signs them out and shows a new password once |
+| **Reset Password** (or **New Password** for an invited user) | Signs them out, revokes their API tokens and shows a new password once. Two-factor sign-in stays on |
+| **Reset Two-Factor** | For a lost phone: signs them out and turns their two-factor sign-in off. See below |
 | **Copy Sign-In Link** | For Google users: the address to sign in at |
 | **Revoke Invitation** | For someone who has not signed in yet |
 | **Remove** | They lose access right away and are signed out |
@@ -46,7 +48,7 @@ There are two account types, and two roles inside a project:
 | **Editor** (in a project) | The project's clusters and namespaces | Cluster changes in that scope, when an admin has turned them on |
 | **Viewer** (in a project) | The project's clusters and namespaces | Nothing in the cluster. Can run investigations |
 
-A user who is not an admin sees only **Appearance** and **Account** in Settings.
+A user who is not an admin sees only **Appearance**, **Account** and **API Tokens** in Settings.
 
 Custom roles beyond viewer and editor are a planned paid feature.
 
@@ -58,6 +60,53 @@ Custom roles beyond viewer and editor are a planned paid feature.
   a few minutes.
 - Passwords are stored as scrypt hashes.
 - Sign-ins, failed ones included, are in **Settings › Activity**.
+
+## Two-Factor Sign-In
+
+Anyone who signs in with a password can add a second step: a code from an authenticator app on
+their phone. A stolen password is then not enough to get in.
+
+### Turn It On
+
+1. Open **Settings › Account** and, under **Two-Factor Sign-In**, select **Turn On**.
+2. Enter your password.
+3. Scan the QR code with an authenticator app such as Google Authenticator, 1Password or Authy.
+   Without a camera, add an account by hand with the key next to it.
+4. Type the 6 digits the app shows and select **Turn On**. Your other browsers are signed out.
+5. Save the 10 backup codes somewhere other than your phone. They are shown once.
+
+From then on KubeiQ asks for a code after your password. Each code works once.
+
+### Without Your Phone
+
+Select **Use a backup code** when KubeiQ asks for the code. Each backup code works once;
+**Settings › Account** shows how many are left, and **New Backup Codes** replaces them all.
+
+With no phone and no backup codes, ask an admin to select **Reset Two-Factor** on your row under
+**Settings › Users**. You are signed out, sign in with your password alone and can set it up again.
+If the phone was stolen, have the password reset too.
+
+An admin who is locked out signs in as `admin` with the master key, which never asks for a code,
+and resets their own account from there.
+
+### Require It
+
+Under **Settings › Sign-In**, admins can turn on **Require two-factor for everyone with a
+password**. At their next sign-in, people who do not have it yet set it up before they can do
+anything else. People who are signed in already stay signed in until their session ends, at most 7
+days later. While it is required, nobody can turn it off.
+
+### Who Is Not Asked
+
+| Who | Why |
+|-----|-----|
+| People who sign in with Google | Google has its own 2-Step Verification. Turn it on in the Google account |
+| `admin` with the master key | It is the way back in when everyone else is locked out |
+| [Personal API tokens](mcp.md) | Scripts cannot type a code. Tokens only read, and can be revoked |
+
+A user who has a password with two-factor on is asked for the code after Google too.
+
+Changing or resetting a password does not turn two-factor off.
 
 ## Projects
 
@@ -108,13 +157,52 @@ planned to add SSO (OIDC, LDAP, SAML), audit export and retention, per-team AI k
 hosting. To ask for more, use **Join the Waitlist**, which opens
 <https://kubeiq.pages.dev/pricing#waitlist>.
 
+## License Key
+
+A Pro or Enterprise license raises the limits. The key is a line of text that starts with `kql1`.
+
+**This version accepts no license keys yet**, because paid plans are not on sale. The form below
+appears in the first release that does.
+
+1. Open **Settings › License** and paste the key under **New license key**. Line breaks from an
+   email do not matter.
+2. Select **Add License**. The page shows the plan, the customer, the limits with what you use, and
+   the last day the license is valid.
+
+Or set `KUBEIQ_LICENSE_KEY` in `backend/.env` and recreate the API container. A key saved in
+Settings wins over it.
+
+- KubeiQ checks the key on your server. It never contacts anyone, so this works without internet
+  access.
+- The key is stored encrypted and never shown again, only its last 4 characters. Adding, replacing
+  and removing it is in **Settings › Activity**.
+- To renew, select **Replace Key** and paste the new one.
+
+### When a License Ends
+
+| Time | What happens |
+|------|--------------|
+| Up to the last day | Everything is on |
+| The next 14 days | Everything stays on. Admins see a notice on Overview and in **Settings › License** |
+| After that | The Free limits apply to adding more |
+
+Nothing is deleted when a license ends or is removed. Everyone can still sign in, every cluster and
+project stays, and you can edit what you have. Only adding a user, project or cluster beyond the
+Free limits is refused until there is a new key.
+
 ## What Can Go Wrong
 
 | Message | Cause and fix |
 |---------|---------------|
 | `The Free plan allows up to 3 users` | Remove a user or revoke an invitation, or join the waitlist |
 | `The Free plan allows 1 project` | Put the clusters and members in the existing project |
+| `The Pro license ended on ...` when adding something | Add a new key under **Settings › License** |
+| `This license key was changed or is incomplete` | Part of the key is missing or altered. Copy it again from the original message |
+| `This license key was signed with a key this version of KubeiQ does not know` | Usually a newer key than this version. Upgrade KubeiQ, then add it again |
+| `This server's clock says ...` | License dates use the server's clock. If the date is wrong, set the clock; nothing else is needed |
 | `Too many attempts. Try again in a few minutes.` | Five failed sign-ins for that user name. Wait, then sign in again |
+| `This code does not work. Each code works once, so wait for the next one` | A wrong or already used code. If every code fails, let your phone set its time automatically, and check the server's clock: more than 30 seconds apart is too much |
+| `Too many wrong codes. Try again in 5 minutes` | Five wrong codes in a row. Each further one doubles the wait, up to an hour. A new sign-in does not shorten it |
 | `Your projects do not allow you to view ... here` | The user's projects do not cover that cluster or namespace. Add it to a project they are in |
 | `Only admins can do this` | The action needs an admin |
 | A new user sees no clusters | They are in no project, or the project has no clusters |

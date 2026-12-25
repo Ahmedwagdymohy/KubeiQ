@@ -87,8 +87,8 @@ export function VulnerabilitiesView({ cluster }: { cluster: string }) {
           <li key={img.image} className="border-t border-border/70 first:border-t-0">
             <button type="button" onClick={() => toggle(img.image)} aria-expanded={open.has(img.image)} className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-surface">
               {open.has(img.image) ? <ChevronDownIcon className="text-subtle" /> : <ChevronIcon className="text-subtle" />}
-              <span className="min-w-0 flex-1 truncate font-mono text-sm">{img.image}</span>
-              <SeverityCounts counts={img.counts} />
+              <span className="min-w-0 flex-1 basis-[calc(100%-2.5rem)] truncate font-mono text-sm sm:basis-0" title={img.image}>{img.image}</span>
+              <SeverityCounts counts={img.counts} down={min} />
               <span className="text-xs text-subtle">{img.fixable} with a fix</span>
             </button>
             {open.has(img.image) && (

@@ -5,12 +5,55 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from kubeiq.auth.plan import LicenseInfo
+
 USERNAME = r"^[a-z0-9]([a-z0-9._@+-]*[a-z0-9])?$"  # an email address works too
 
 
 class LoginIn(BaseModel):
     username: str = Field(min_length=1, max_length=254)
     password: str = Field(min_length=1, max_length=256)
+
+
+class CodeNeeded(BaseModel):
+    """The password was right and a two-factor code is needed. Says nothing about the account."""
+
+    two_factor_required: Literal[True] = True
+
+
+class CodeIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64)  # from the app, or a backup code
+
+
+class PasswordIn(BaseModel):
+    password: str = Field(min_length=1, max_length=256)
+
+
+class PasswordAndCodeIn(PasswordIn, CodeIn):
+    pass
+
+
+class TwoFactorOut(BaseModel):
+    available: bool  # false for accounts without a password (Google, the master key)
+    enabled: bool
+    enabled_at: datetime | None = None
+    backup_codes_left: int = 0
+    required: bool = False  # an admin requires it, so it cannot be turned off
+
+
+class TwoFactorSetup(BaseModel):
+    """Shown once, while setting up."""
+
+    secret: str
+    qr: list[str]  # the QR code's rows, "1" for a dark square
+
+
+class BackupCodes(BaseModel):
+    codes: list[str]  # shown once
+
+
+class TwoFactorPolicy(BaseModel):
+    required: bool
 
 
 class ProjectAccess(BaseModel):
@@ -34,11 +77,32 @@ class Me(BaseModel):
     changes_enabled: bool = False  # whether cluster changes are turned on for this install
     setup_needed: bool = False  # an admin, and no project yet: show the welcome setup
     auth_provider: Literal["password", "google"] = "password"
+    two_factor_setup: bool = False  # must set up two-factor before anything else works
 
 
 class PasswordChangeIn(BaseModel):
     current: str
     new: str = Field(min_length=8, max_length=256)
+
+
+class TokenIn(BaseModel):
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$")
+    expires_days: int | None = Field(default=90, ge=1, le=365)  # null: never expires
+
+
+class TokenOut(BaseModel):
+    id: str
+    name: str
+    hint: str  # "kiqpat_...ab12"
+    scope: Literal["read"] = "read"
+    created_at: datetime
+    expires_at: datetime | None
+    last_used_at: datetime | None
+    expired: bool
+
+
+class TokenCreated(TokenOut):
+    token: str  # shown once
 
 
 class UserIn(BaseModel):
@@ -74,6 +138,7 @@ class UserOut(BaseModel):
     # Invited until the first sign-in; the last successful sign-in from the activity log.
     status: Literal["invited", "active"] = "active"
     last_sign_in: datetime | None = None
+    two_factor: bool = False
 
 
 class UserCreated(UserOut):
@@ -82,7 +147,7 @@ class UserCreated(UserOut):
 
 class Usage(BaseModel):
     used: int
-    max: int
+    max: int | None  # None = unlimited
 
 
 class PlanOut(BaseModel):
@@ -90,12 +155,15 @@ class PlanOut(BaseModel):
     users: Usage
     projects: Usage
     clusters: Usage
-    waitlist_url: str  # where to ask for a bigger plan
+    waitlist_url: str  # where to ask for a bigger plan; empty once there is a license
+    features: list[str] = Field(default_factory=list)  # paid features that are on
+    license: LicenseInfo | None = None
+    accepts_keys: bool = False  # whether a license key can be added in Settings
 
 
 class UsersOut(BaseModel):
     users: list[UserOut]
-    max_users: int
+    max_users: int | None  # None = unlimited
     plan: str
 
 

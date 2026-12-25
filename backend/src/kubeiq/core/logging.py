@@ -32,3 +32,6 @@ def setup_logging(level: str = "INFO", json: bool = False) -> None:
         std_logger = logging.getLogger(name)
         std_logger.handlers = [InterceptHandler()]
         std_logger.propagate = False
+    # LiteLLM has its own handler and would print every prompt and answer, with parts of the key.
+    for name in ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy"):
+        logging.getLogger(name).setLevel(logging.WARNING)

@@ -43,3 +43,6 @@ next-env.d.ts
 # Generated encryption key for settings (never commit)
 .kubeiq-secret.key
 .kubeiq-master-key
+
+# License signing keys (ee/tools/license_tool.py). They belong outside the repository
+kubeiq-license-*.pem

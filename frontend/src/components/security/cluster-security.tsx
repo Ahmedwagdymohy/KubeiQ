@@ -12,9 +12,16 @@ import { OverviewView } from "@/components/security/overview";
 import { VulnerabilitiesView } from "@/components/security/vulnerabilities";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { Spinner } from "@/components/ui";
+import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
 
 type Tab = "overview" | "findings" | "vulnerabilities" | "compliance";
+const TABS: [Tab, string][] = [
+  ["overview", "Overview"],
+  ["findings", "Findings"],
+  ["vulnerabilities", "Vulnerabilities"],
+  ["compliance", "Compliance"],
+];
 
 /**
  * Cluster Security: Trivy and Kubescape scan the cluster in scope through a read-only window
@@ -24,7 +31,8 @@ export function ClusterSecurity() {
   const { current } = useScopedClusters();
   const cluster = current?.id ?? null;
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<Tab>("overview");
+  const hash = useHash().slice(1);
+  const tab = TABS.find(([key]) => key === hash)?.[0] ?? "overview"; // in the address, so it can be shared
   const [open, setOpen] = useState<SecurityFinding | null>(null);
   const ai = useQuery({ queryKey: ["ai-status"], queryFn: api.aiStatus, staleTime: 60_000 });
   const status = useQuery({
@@ -53,12 +61,6 @@ export function ClusterSecurity() {
     finished.current = done.id;
   }, [done, cluster, queryClient]);
 
-  const tabs: [Tab, string][] = [
-    ["overview", "Overview"],
-    ["findings", "Findings"],
-    ["vulnerabilities", "Vulnerabilities"],
-    ["compliance", "Compliance"],
-  ];
   const canScan = status.data?.can_scan ?? false;
   const missing = (status.data?.tools ?? []).filter((t) => !t.installed);
 
@@ -116,11 +118,11 @@ export function ClusterSecurity() {
       {done && cluster && (
         <>
           <nav className="flex gap-1 border-b border-border" aria-label="Security views">
-            {tabs.map(([key, label]) => (
+            {TABS.map(([key, label]) => (
               <button
                 key={key}
                 type="button"
-                onClick={() => setTab(key)}
+                onClick={() => goToHash(key)}
                 aria-current={tab === key ? "page" : undefined}
                 className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
                   tab === key ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"
@@ -130,7 +132,7 @@ export function ClusterSecurity() {
               </button>
             ))}
           </nav>
-          {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled)} onOpen={setOpen} onTab={setTab} />}
+          {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled)} onOpen={setOpen} onTab={goToHash} />}
           {tab === "findings" && <FindingsView cluster={cluster} onOpen={setOpen} />}
           {tab === "vulnerabilities" && <VulnerabilitiesView cluster={cluster} />}
           {tab === "compliance" && <ComplianceView cluster={cluster} />}

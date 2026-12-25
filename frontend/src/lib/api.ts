@@ -10,7 +10,7 @@ export type Health = {
 export type Cluster = {
   id: string;
   name: string;
-  method: "kubeconfig" | "upload" | "gke" | "token" | "agent";
+  method: "kubeconfig" | "upload" | "gke" | "eks" | "aks" | "token" | "agent";
   server: string | null;
   namespace: string | null;
   is_default: boolean;
@@ -68,6 +68,95 @@ export type EvidenceItem = {
   count: number | null;
 };
 
+/** One changed field. No values when they may be secret (`hidden`) or say nothing. */
+export type ChangeDetail = {
+  part: string;
+  what: string; // "Image of app"
+  action: "changed" | "added" | "removed";
+  before: string | null;
+  after: string | null;
+  hidden: boolean;
+};
+
+/** Something that changed in the cluster before an incident started. */
+export type Change = {
+  kind: "rollout" | "restart" | "config" | "scale" | "node";
+  ref: string; // the changed object, e.g. "ConfigMap/shop/web-config"
+  namespace: string | null;
+  at: string;
+  since: string | null; // set when it is only known to be between `since` and `at`
+  title: string;
+  details: ChangeDetail[];
+  by: string | null; // the KubeiQ user who made it
+  via: string | null; // the tool that wrote it
+  gap_seconds: number | null; // how long before the incident started
+  headline: string | null; // "Broke 4 minutes after ...", only when the facts support it
+  relation: string | null;
+  rollback: string[];
+  rollback_note: string | null;
+};
+
+/** A change made while an earlier incident was open. */
+export type MemoryStep = {
+  ref: string;
+  namespace: string | null;
+  at: string;
+  since: string | null;
+  title: string;
+  how: string; // "raising the memory limit of app to 512Mi"
+  details: ChangeDetail[];
+  by: string | null;
+  via: string | null;
+  fixed_it: boolean;
+};
+
+/** One earlier time a problem was seen, and how it ended. */
+export type Episode = {
+  id: string;
+  cluster_id: string;
+  namespace: string | null;
+  workload: string;
+  started_at: string;
+  resolved_at: string;
+  outcome: "fixed" | "changed" | "removed" | "unknown";
+  came_back: boolean;
+  summary: string; // "Fixed by raising the memory limit of app to 512Mi"
+  steps: MemoryStep[];
+  note: string | null; // typed by a person: plain text, never markup
+  note_by: string | null;
+  note_at: string | null;
+  can_edit: boolean;
+};
+
+/** What earlier times of a problem say, as far as the reader may see them. */
+export type Recall = {
+  times: number;
+  text: string | null; // "Seen 3 times before. Last fixed on 12 Nov by ..."
+  episodes: Episode[];
+  elsewhere: { text: string; episode: Episode }[];
+};
+
+/** An AI conclusion that keeps coming back for the same problem. */
+export type RuleCandidate = {
+  cluster_id: string;
+  cluster: string;
+  workload: string;
+  signature: string;
+  type: string;
+  reason: string;
+  conclusion: string;
+  times: number;
+  asked: number;
+  first_at: string;
+  last_at: string;
+  confidence: number;
+  fix: string[];
+  evidence: string[];
+  others: string[];
+  resolved: string | null;
+  text: string; // Markdown to paste into an issue
+};
+
 export type Diagnosis = {
   incident_id: string;
   title: string;
@@ -83,11 +172,52 @@ export type Diagnosis = {
   confidence_reasons: string[];
   evidence: string[];
   proof?: EvidenceItem[]; // missing on reports saved before it existed
+  changes?: Change[] | null; // null or missing: not looked at
   affected: string[];
   related: string[];
   source: "rules" | "ai";
   agent_steps: AgentStep[];
   note: string | null;
+  /** The first command as a change KubeiQ can make itself; missing when it cannot. */
+  change?: { type: string; target: { kind: string; namespace: string; name: string } } | null;
+} & AnsweredBy;
+
+/** One applied (or attempted) fix of an incident, and whether it worked. */
+export type Fix = {
+  id: string;
+  namespace: string;
+  target: string;
+  summary: string;
+  username: string;
+  status: "review" | "applying" | "applied" | "failed" | "unknown" | "undoing" | "undone";
+  applied_at: string | null;
+  detail: string | null;
+  verdict: "checking" | "fixed" | "failing" | "other" | "unknown" | null;
+  verdict_detail: string | null;
+  checked_at: string | null;
+  undone_at: string | null;
+  undone_by: string | null;
+  can_undo: boolean;
+};
+
+export type FixOffer = {
+  available: boolean;
+  /** A value only a person knows, asked for before the review. */
+  ask: { label: string; hint: string; secret: boolean } | null;
+  /** On a production cluster: the name to type before a change. */
+  confirm_name: string | null;
+  fixes: Fix[];
+};
+
+/** The exact change, tried by the API server. Applying sends only its id. */
+export type FixReview = {
+  id: string;
+  summary: string;
+  before: string;
+  after: string;
+  owners: { tool: string; text: string }[];
+  warnings: string[];
+  confirm_name: string | null;
 };
 
 export type Report = {
@@ -125,11 +255,59 @@ export type InvestigationSummary = {
   summary: string | null;
   severity: Severity | null;
   error: string | null;
+  /** started by an alert from another tool, not by a person */
+  from_alert?: boolean;
 };
 
 export type Investigation = InvestigationSummary & {
   report: Report | null;
   events: ProgressEvent[];
+  memory: Record<string, Recall>; // by incident id
+};
+
+/** One diagnosis in a report; the times come from Watch and are null when it has no record. */
+export type IssueReport = {
+  incident_id: string;
+  title: string;
+  workload: string;
+  kind: string;
+  namespace: string | null;
+  severity: Severity;
+  confidence: number;
+  since: string | null;
+  recurrence: string | null;
+  resolved: string | null;
+  state: string | null;
+  history: string | null; // "Seen 3 times before. ..."
+  note: string | null;
+  note_by: string | null;
+  root_cause: string;
+  explanation: string;
+  evidence: EvidenceItem[];
+  fix_steps: string[];
+  commands: string[];
+  /** The commands change something; otherwise they are where to look next. */
+  fixes: boolean;
+  verify: string[];
+  prevention: string | null;
+  impact: string[];
+  affected: string[];
+};
+
+/** An investigation, or one of its issues, to share. The texts are written on the server. */
+export type IncidentReport = {
+  title: string;
+  single: boolean;
+  made: string;
+  facts: { label: string; value: string }[];
+  summary: string;
+  timeline: { when: string; label: string; text: string }[];
+  timeline_note: string | null;
+  issues: IssueReport[];
+  link: string | null;
+  filename: string;
+  slack: string;
+  markdown: string;
 };
 
 export type ChatMessage = {
@@ -138,7 +316,7 @@ export type ChatMessage = {
   author: string | null;
   content: string;
   created_at: string;
-};
+} & AnsweredBy;
 
 export type ChatThread = { ai_enabled: boolean; messages: ChatMessage[] };
 
@@ -214,33 +392,72 @@ export type Provider = {
   help: string | null;
 };
 
-export type AISettings = {
-  enabled: boolean;
-  provider: string;
+/** Which model gave an AI answer, and whether it stood in for the one chosen for the work. */
+export type AnsweredBy = { model?: string | null; fell_back?: boolean };
+
+/** One way to reach an AI model. "environment" is the one set on the server, not edited here. */
+export type AIConnection = {
+  id: string;
+  name: string;
+  provider: string | null;
   model: string;
+  litellm_model: string;
   api_base: string | null;
   api_version: string | null;
   api_key_set: boolean;
   api_key_hint: string | null;
+  price_known: boolean;
+  problem: string | null;
+};
+
+/** Which connection does what, and the limits. A null id means the default. */
+export type AIChoices = {
+  enabled: boolean;
+  default_id: string | null;
+  investigation_id: string | null;
+  simple_id: string | null;
+  fallback: boolean;
   max_incidents: number;
   max_steps: number;
-  daily_tokens: number; // model tokens per day (UTC); 0 = no cap
+  daily_tokens: number; // per day (UTC); 0 = no cap
+  daily_cost: number; // US dollars per day; 0 = no cap
+};
+
+export type AISettings = AIChoices & {
+  connections: AIConnection[];
   tokens_today: number;
-  active_source: "settings" | "environment" | "none";
+  cost_today: number;
+  unpriced_today: number;
   active_model: string | null;
+  simple_model: string | null;
 };
 
 /** What the form sends. api_key: undefined keeps the saved key, "" removes it. */
-export type AISettingsInput = {
-  enabled: boolean;
+export type AIConnectionInput = {
+  name: string;
   provider: string;
   model: string;
   api_base: string | null;
   api_version: string | null;
   api_key?: string;
-  max_incidents: number;
-  max_steps: number;
-  daily_tokens: number;
+};
+
+/** `cost` is in US dollars and covers only tokens whose price is known. */
+export type Used = { calls: number; tokens: number; cost: number; unpriced_tokens: number };
+export type AIUsage = {
+  today: Used;
+  days: (Used & { day: string })[];
+  connections: (Used & { id: string; name: string; model: string; fallbacks: number })[];
+  tasks: (Used & { task: string })[];
+  investigations: {
+    id: string;
+    cluster_id: string;
+    namespace: string | null;
+    created_at: string;
+    model: string | null;
+    tokens: number;
+    cost: number | null;
+  }[];
 };
 
 /** A problem Watch found and follows: open while scans keep seeing it, then resolved. */
@@ -260,6 +477,61 @@ export type WatchIncident = {
   last_seen: string;
   resolved_at: string | null;
   recurrence: number; // times in the last 7 days, this one included
+  changes: Change[]; // what changed before it started, only what the reader may see
+  memory: Recall | null; // earlier times of the same problem
+  resolution: Episode | null; // how this one ended, once resolved
+};
+
+export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie";
+/** An alert another tool delivered, and what KubeiQ made of it. */
+export type IntakeAlert = {
+  id: string;
+  source: string; // the alert source's name
+  kind: AlertSender;
+  title: string;
+  summary: string | null;
+  severity: string | null; // the sender's word for it
+  status: "firing" | "resolved";
+  state: "received" | "waiting" | "investigating" | "diagnosed" | "clear" | "unmatched" | "skipped" | "ignored" | "failed";
+  reason: string | null; // why there is no diagnosis
+  cluster_id: string | null;
+  namespace: string | null;
+  target: string | null; // the workload its labels name
+  workload: string | null; // the diagnosed one, "Deployment/shop/payment"
+  root_cause: string | null;
+  count: number;
+  first_seen: string;
+  last_seen: string;
+  resolved_at: string | null;
+  investigation_id: string | null;
+  incident_id: string | null; // the Watch incident on the same workload
+};
+export type SourceAlert = IntakeAlert & { labels: Record<string, string> };
+export type AlertRule = { label: string; value: string; cluster_id: string | null; namespace: string | null; workload: string | null };
+export type AlertMapping = { cluster: string[]; namespace: string[]; workload: string[]; rules: AlertRule[] };
+export type AlertSourceInput = {
+  name: string;
+  kind: AlertSender;
+  scopes: ProjectScope[];
+  mapping?: AlertMapping;
+  use_model: boolean;
+  enabled: boolean;
+  /** PagerDuty's signing secret. Left out keeps the saved one, "" removes it. */
+  signing_secret?: string;
+};
+export type AlertSource = Omit<AlertSourceInput, "signing_secret" | "mapping"> & {
+  id: string;
+  mapping: AlertMapping;
+  signed: boolean;
+  hint: string;
+  created_by: string;
+  created_at: string;
+  last_used_at: string | null;
+  last_refused_at: string | null;
+  last_refusal: string | null;
+  firing: number;
+  unmatched: number;
+  secret?: string; // only right after it was made
 };
 
 export type WatchSettings = { enabled: boolean; interval_minutes: number; use_model: boolean };
@@ -308,6 +580,43 @@ export type GkeProjectCheck = {
     can_read: boolean | null;
     error: string | null;
   }[];
+};
+
+/** What a check found in a project, region or subscription, with the commands that fix it. */
+export type CloudCheck = {
+  error: string | null;
+  commands: string[];
+  clusters: (GkeProjectCheck["clusters"][number] & { commands: string[] })[];
+};
+type CloudScope = {
+  clusters: number;
+  error: string | null;
+  skipped: { name: string; location: string; reason: string }[];
+};
+
+export type EksScope = { region: string; role_arn: string | null };
+export type EksSettings = {
+  identity: {
+    role_arn: string | null;
+    account: string | null;
+    region: string | null;
+    error: string | null;
+    commands: string[];
+  };
+  scopes: (EksScope & CloudScope)[];
+};
+
+export type AksScope = { subscription_id: string; client_id: string | null };
+export type AksSettings = {
+  identity: {
+    principal_id: string | null;
+    client_id: string | null;
+    name: string | null;
+    subscription_id: string | null;
+    error: string | null;
+    commands: string[];
+  };
+  scopes: (AksScope & CloudScope)[];
 };
 
 /** A one-time code for connect.sh (ADR 0014). `code` is only returned when it is created. */
@@ -360,8 +669,32 @@ export type GoogleSettingsInput = {
   client_secret: string | null; // null keeps the saved secret
 };
 
-export type Usage = { used: number; max: number };
-export type Plan = { plan: string; users: Usage; projects: Usage; clusters: Usage; waitlist_url: string };
+/** `max` is null when the plan sets no limit. */
+export type Usage = { used: number; max: number | null };
+export type License = {
+  state: "active" | "grace" | "expired" | "invalid";
+  source: "settings" | "environment";
+  id: string | null;
+  customer: string | null;
+  plan: string | null;
+  issued: string | null;
+  expires: string | null;
+  grace_ends: string | null;
+  key_hint: string | null;
+  notice: string | null;
+};
+export type Plan = {
+  plan: string;
+  users: Usage;
+  projects: Usage;
+  clusters: Usage;
+  waitlist_url: string;
+  features: string[];
+  license: License | null;
+  accepts_keys: boolean;
+};
+/** Whether the plan has no room for one more. */
+export const atLimit = ({ used, max }: Usage) => max !== null && used >= max;
 
 export type WorkloadPod = { name: string; status: string; ready: string; restarts: number };
 
@@ -379,7 +712,21 @@ export type Me = {
   changes_enabled: boolean;
   setup_needed: boolean;
   auth_provider: "password" | "google";
+  /** an admin requires two-factor sign-in, and nothing else works until it is set up */
+  two_factor_setup: boolean;
 };
+
+export type TwoFactor = {
+  /** false for accounts without a password: Google, the master key */
+  available: boolean;
+  enabled: boolean;
+  enabled_at: string | null;
+  backup_codes_left: number;
+  required: boolean;
+};
+/** Shown once, while setting up. `qr` holds the rows of the QR code, "1" for a dark square. */
+export type TwoFactorSetup = { secret: string; qr: string[] };
+export type TwoFactorPolicy = { required: boolean };
 
 export type User = {
   id: string;
@@ -392,10 +739,23 @@ export type User = {
   password?: string | null; // only right after it was generated
   status?: "invited" | "active";
   last_sign_in?: string | null;
+  two_factor: boolean;
 };
 export type WorkspaceSettings = { show_usage: boolean; namespace_badges: boolean; compact_rows: boolean; confirm_delete: boolean };
 
-export type Users = { users: User[]; max_users: number; plan: string };
+/** A personal API token. `token` is its value, only right after it was created. */
+export type ApiToken = {
+  id: string;
+  name: string;
+  hint: string;
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  expired: boolean;
+  token?: string;
+};
+
+export type Users = { users: User[]; max_users: number | null; plan: string };
 
 export type ProjectScope = { cluster_id: string; namespaces: string[] };
 export type ProjectMember = { user_id: string; role: ProjectRole; username?: string };
@@ -512,6 +872,57 @@ export type ClusterAction = ObjectRef & {
   confirm?: string;
 };
 
+/** What a change would affect, shown in its confirmation. Never a reason to block the change. */
+export type ImpactEffect = {
+  tone: "danger" | "warning" | "info";
+  text: string;
+  objects: { kind: string; name: string; namespace: string | null; detail: string | null }[];
+  /** Further objects, not listed. */
+  more: number;
+  /** Objects in namespaces this user may not see: counted, never named. */
+  hidden: number;
+};
+export type Impact = {
+  checked: boolean;
+  error: string | null;
+  /** False: KubeiQ has no rules for what depends on this kind. */
+  known: boolean;
+  effects: ImpactEffect[];
+  unchecked: string[];
+};
+
+export type Measure = {
+  /** Null without metrics-server. */
+  used: number | null;
+  requested: number;
+  limit: number;
+  /** Containers that set no limit. */
+  unlimited: number;
+};
+export type QuotaItem = { resource: string; used: number; hard: number; unit: "cores" | "bytes" | "count" };
+export type LimitRule = {
+  name: string;
+  type: string;
+  resource: string;
+  default: string | null;
+  default_request: string | null;
+  min: string | null;
+  max: string | null;
+};
+export type NamespaceOverview = {
+  namespace: string;
+  created: string | null;
+  terminating: boolean;
+  pods: number;
+  containers: number;
+  cpu: Measure;
+  memory: Measure;
+  metrics_error: string | null;
+  quotas: { name: string; items: QuotaItem[] }[];
+  limits: LimitRule[];
+  unchecked: string[];
+};
+
 export type ApplyResult = { yaml: string; object: Record<string, unknown>; name: string; namespace: string | null; created: boolean; dry_run: boolean };
 export type FileListing = { path: string; entries: { name: string; directory: boolean }[]; truncated: boolean };
 
@@ -524,9 +935,9 @@ export type LogAnalysis = {
   commands: string[];
   watch: string[];
 };
-export type AnalyzedLogs = { pod: string; namespace: string; container: string; previous: boolean; lines: string[]; analysis: LogAnalysis };
+export type AnalyzedLogs = { pod: string; namespace: string; container: string; previous: boolean; lines: string[]; analysis: LogAnalysis } & AnsweredBy;
 export type Conversation = { id: string; cluster_id: string; title: string; created_at: string; updated_at: string };
-export type AssistantMessage = { id: number; role: "user" | "assistant"; content: string; steps: string[]; created_at: string };
+export type AssistantMessage = { id: number; role: "user" | "assistant"; content: string; steps: string[]; created_at: string } & AnsweredBy;
 
 export type TimelineItem = {
   id: string;
@@ -583,6 +994,7 @@ export type AlertRules = {
   cooldown_minutes: number;
   quiet_start: number | null;
   quiet_end: number | null;
+  ai_summary: boolean; // one AI sentence in each alert
 };
 export type Notifications = { channels: Channel[]; rules: AlertRules; available: { id: string; label: string }[] };
 export type ClusterAlerts = { channels: string[] | null; events: string[] | null };
@@ -679,7 +1091,7 @@ export type PostureSummary = {
   summary: string;
   priorities: { title: string; why: string; target: string | null }[];
   quick_wins: string[];
-};
+} & AnsweredBy;
 export type SecurityOverview = {
   scan: SecurityScan;
   cluster_wide: boolean;
@@ -700,7 +1112,7 @@ export type FindingFix = {
   command: string | null;
   steps: string[];
   caution: string | null;
-};
+} & AnsweredBy;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
@@ -750,7 +1162,9 @@ const query = (params: Record<string, string | number | boolean | null | undefin
 export const api = {
   me: () => request<Me>("/api/v1/auth/me"),
   login: (username: string, password: string) =>
-    request<Me>("/api/v1/auth/login", json("POST", { username, password })),
+    request<Me | { two_factor_required: true }>("/api/v1/auth/login", json("POST", { username, password })),
+  /** The second step. The first one left a short-lived cookie that says who is signing in. */
+  loginCode: (code: string) => request<Me>("/api/v1/auth/login/code", json("POST", { code })),
   logout: () => request<void>("/api/v1/auth/logout", json("POST")),
   signInMethods: () => request<{ google: boolean }>("/api/v1/auth/providers"),
   googleSettings: () => request<GoogleSettings>("/api/v1/settings/google"),
@@ -758,6 +1172,23 @@ export const api = {
     request<GoogleSettings>("/api/v1/settings/google", json("PUT", body)),
   changePassword: (current: string, next: string) =>
     request<void>("/api/v1/auth/password", json("POST", { current, new: next })),
+  twoFactor: () => request<TwoFactor>("/api/v1/me/two-factor"),
+  startTwoFactor: (password: string) =>
+    request<TwoFactorSetup>("/api/v1/me/two-factor/setup", json("POST", { password })),
+  confirmTwoFactor: (code: string) =>
+    request<{ codes: string[] }>("/api/v1/me/two-factor/confirm", json("POST", { code })),
+  newBackupCodes: (password: string, code: string) =>
+    request<{ codes: string[] }>("/api/v1/me/two-factor/backup-codes", json("POST", { password, code })),
+  turnOffTwoFactor: (password: string, code: string) =>
+    request<void>("/api/v1/me/two-factor/off", json("POST", { password, code })),
+  twoFactorPolicy: () => request<TwoFactorPolicy>("/api/v1/settings/two-factor"),
+  saveTwoFactorPolicy: (required: boolean) =>
+    request<TwoFactorPolicy>("/api/v1/settings/two-factor", json("PUT", { required })),
+  resetTwoFactor: (userId: string) => request<void>(`/api/v1/users/${userId}/two-factor`, json("DELETE")),
+  apiTokens: () => request<ApiToken[]>("/api/v1/me/tokens"),
+  createApiToken: (name: string, expires_days: number | null) =>
+    request<ApiToken>("/api/v1/me/tokens", json("POST", { name, expires_days })),
+  revokeApiToken: (id: string) => request<void>(`/api/v1/me/tokens/${id}`, json("DELETE")),
   users: () => request<Users>("/api/v1/users"),
   inviteUser: (body: { email: string; role: InviteRole; project_id?: string }) =>
     request<User>("/api/v1/users/invite", json("POST", body)),
@@ -778,8 +1209,19 @@ export const api = {
   /** Admins: every connected cluster, also those not in a project yet. */
   allClusters: () => request<Cluster[]>("/api/v1/clusters?all=true"),
   plan: () => request<Plan>("/api/v1/plan"),
+  saveLicense: (key: string) => request<License>("/api/v1/settings/license", json("PUT", { key })),
+  removeLicense: () => request<void>("/api/v1/settings/license", json("DELETE")),
   /** Open incidents and the ones resolved in the last `hours`, within the caller's access. */
   incidents: (hours = 24) => request<WatchIncident[]>(`/api/v1/incidents?hours=${hours}`),
+  /** An empty note removes it. */
+  saveNote: (id: string, note: string) =>
+    request<Episode>(`/api/v1/memory/${encodeURIComponent(id)}/note`, json("PUT", { note })),
+  memorySettings: () => request<{ days: number }>("/api/v1/memory/settings"),
+  saveMemorySettings: (days: number) =>
+    request<{ days: number }>("/api/v1/memory/settings", json("PUT", { days })),
+  ruleCandidates: () => request<RuleCandidate[]>("/api/v1/memory/candidates"),
+  dismissCandidate: (cluster_id: string, signature: string) =>
+    request<void>("/api/v1/memory/candidates/dismiss", json("POST", { cluster_id, signature })),
   watch: () => request<WatchStatus>("/api/v1/watch"),
   saveWatch: (body: WatchSettings) => request<WatchStatus>("/api/v1/watch", json("PUT", body)),
   clusterSummary: (clusterId: string) =>
@@ -823,6 +1265,14 @@ export const api = {
   deleteChannel: (id: string) => request<Notifications>(`/api/v1/settings/notifications/channels/${id}`, json("DELETE")),
   saveAlertRules: (body: AlertRules) => request<Notifications>("/api/v1/settings/notifications/rules", json("PUT", body)),
   testChannel: (id: string) => request<TestResult>("/api/v1/settings/notifications/test", json("POST", { channel_id: id })),
+  alertSources: () => request<AlertSource[]>("/api/v1/settings/alert-sources"),
+  createAlertSource: (body: AlertSourceInput) => request<AlertSource>("/api/v1/settings/alert-sources", json("POST", body)),
+  saveAlertSource: (id: string, body: AlertSourceInput) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}`, json("PUT", body)),
+  replaceAlertSecret: (id: string) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}/secret`, json("POST")),
+  deleteAlertSource: (id: string) => request<void>(`/api/v1/settings/alert-sources/${id}`, json("DELETE")),
+  sourceAlerts: (id: string) => request<SourceAlert[]>(`/api/v1/settings/alert-sources/${id}/alerts`),
+  /** Alerts of the last day, or those of one investigation: only what the reader may see. */
+  alerts: (investigationId?: string) => request<IntakeAlert[]>(`/api/v1/alerts?${query({ investigation_id: investigationId })}`),
   clusterAlerts: (clusterId: string) => request<ClusterAlerts>(`/api/v1/settings/clusters/alerts?${query({ cluster_id: clusterId })}`),
   saveClusterAlerts: (clusterId: string, body: ClusterAlerts) =>
     request<ClusterAlerts>("/api/v1/settings/clusters/alerts", json("PUT", { cluster_id: clusterId, ...body })),
@@ -849,16 +1299,23 @@ export const api = {
   /** The same list for one cluster (or all of them when `clusterId` is null). */
   investigationHistory: (clusterId: string | null, limit = 20, before?: string) =>
     request<InvestigationSummary[]>(`/api/v1/investigations?${query({ cluster_id: clusterId, limit, before })}`),
+  report: (investigationId: string, incidentId: string | null) =>
+    request<IncidentReport>(`/api/v1/investigations/${investigationId}/report?${query({ incident_id: incidentId })}`),
   chat: (investigationId: string, incidentId: string) =>
     request<ChatThread>(
       `/api/v1/investigations/${investigationId}/chat?${query({ incident_id: incidentId })}`,
     ),
   providers: () => request<Provider[]>("/api/v1/settings/providers"),
   aiSettings: () => request<AISettings>("/api/v1/settings/ai"),
-  saveAISettings: (body: AISettingsInput) =>
-    request<AISettings>("/api/v1/settings/ai", { method: "PUT", body: JSON.stringify(body) }),
-  testAISettings: (body: AISettingsInput) =>
-    request<TestResult>("/api/v1/settings/ai/test", { method: "POST", body: JSON.stringify(body) }),
+  saveAISettings: (body: AIChoices) => request<AISettings>("/api/v1/settings/ai", json("PUT", body)),
+  addAIConnection: (body: AIConnectionInput) => request<AISettings>("/api/v1/settings/ai/connections", json("POST", body)),
+  updateAIConnection: (id: string, body: AIConnectionInput) =>
+    request<AISettings>(`/api/v1/settings/ai/connections/${id}`, json("PUT", body)),
+  removeAIConnection: (id: string) => request<AISettings>(`/api/v1/settings/ai/connections/${id}`, json("DELETE")),
+  testAIConnection: (id: string) => request<TestResult>(`/api/v1/settings/ai/connections/${id}/test`, json("POST")),
+  testAIValues: (body: AIConnectionInput & { id?: string }) =>
+    request<TestResult>("/api/v1/settings/ai/connections/test", json("POST", body)),
+  aiUsage: (days: number) => request<AIUsage>(`/api/v1/settings/ai/usage?days=${days}`),
   kubeconfigs: () => request<StoredKubeconfig[]>("/api/v1/settings/kubeconfigs"),
   addKubeconfig: (name: string, content: string) =>
     request<StoredKubeconfig>("/api/v1/settings/kubeconfigs", {
@@ -873,6 +1330,12 @@ export const api = {
     request<GkeSettings>("/api/v1/settings/gke", { method: "PUT", body: JSON.stringify({ projects }) }),
   checkGke: (project: GkeProject) =>
     request<GkeProjectCheck>("/api/v1/settings/gke/check", json("POST", project)),
+  eks: () => request<EksSettings>("/api/v1/settings/eks"),
+  putEks: (scopes: EksScope[]) => request<EksSettings>("/api/v1/settings/eks", json("PUT", { scopes })),
+  checkEks: (scope: EksScope) => request<CloudCheck>("/api/v1/settings/eks/check", json("POST", scope)),
+  aks: () => request<AksSettings>("/api/v1/settings/aks"),
+  putAks: (scopes: AksScope[]) => request<AksSettings>("/api/v1/settings/aks", json("PUT", { scopes })),
+  checkAks: (scope: AksScope) => request<CloudCheck>("/api/v1/settings/aks/check", json("POST", scope)),
   /** `replaces`: Fix a cluster KubeiQ cannot use; the new one takes its place in its projects. */
   createConnectCode: (projectId: string | null, replaces?: string) =>
     request<ConnectCode>(
@@ -934,6 +1397,13 @@ export const api = {
   /** Only the lines after `since`, the timestamp of the last line already shown. */
   logsSince: (clusterId: string, namespace: string, pod: string, opts: { container?: string; tail: number; since: string }) =>
     request<PodLogs>(`/api/v1/manager/logs?${query({ cluster_id: clusterId, namespace, pod, ...opts })}`),
+  fixOffer: (investigationId: string, incidentId: string) =>
+    request<FixOffer>(`/api/v1/investigations/${investigationId}/fixes?${query({ incident_id: incidentId })}`),
+  reviewFix: (investigationId: string, incidentId: string, value?: string) =>
+    request<FixReview>(`/api/v1/investigations/${investigationId}/fixes`, json("POST", { incident_id: incidentId, value })),
+  applyFix: (fixId: string, confirm?: string) => request<Fix>(`/api/v1/fixes/${fixId}/apply`, json("POST", { confirm })),
+  undoFix: (fixId: string, confirm?: string) => request<Fix>(`/api/v1/fixes/${fixId}/undo`, json("POST", { confirm })),
+  checkFix: (fixId: string) => request<Fix>(`/api/v1/fixes/${fixId}/check`, json("POST")),
   applyYaml: (body: {
     cluster_id: string;
     yaml: string;
@@ -946,6 +1416,10 @@ export const api = {
     request<FileListing>(`/api/v1/manager/files?${query({ cluster_id: clusterId, namespace, pod, container, path, confirm })}`),
   runAction: (body: ClusterAction) =>
     request<{ ok: boolean; message: string }>("/api/v1/manager/actions", json("POST", body)),
+  impact: (clusterId: string, ref: ObjectRef, action: "delete" | "drain" | "scale" | "restart", replicas?: number, signal?: AbortSignal) =>
+    request<Impact>(`/api/v1/manager/impact?${query({ cluster_id: clusterId, action, ...ref, replicas })}`, { signal }),
+  namespaceOverview: (clusterId: string, namespace: string) =>
+    request<NamespaceOverview>(`/api/v1/manager/namespace?${query({ cluster_id: clusterId, namespace })}`),
   changesSetting: () => request<{ enabled: boolean }>("/api/v1/settings/changes"),
   saveChangesSetting: (enabled: boolean) =>
     request<{ enabled: boolean }>("/api/v1/settings/changes", json("PUT", { enabled })),

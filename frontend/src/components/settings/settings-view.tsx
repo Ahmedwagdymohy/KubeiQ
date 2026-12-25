@@ -3,15 +3,20 @@
 import type { ReactNode } from "react";
 
 import { AboutSection } from "@/components/settings/about-section";
+import { AlertsSection } from "@/components/settings/alerts-section";
 import { NotificationsSection } from "@/components/settings/notifications-section";
-import { AppearanceSection, DangerSection, GeneralSection, LicenseSection } from "@/components/settings/workspace-sections";
+import { AppearanceSection, DangerSection, GeneralSection } from "@/components/settings/workspace-sections";
+import { LicenseSection } from "@/components/settings/license-section";
 import { AccountSection } from "@/components/settings/account-section";
 import { ActivitySection } from "@/components/settings/activity-section";
 import { AISection } from "@/components/settings/ai-section";
 import { ChangesSection } from "@/components/settings/changes-section";
 import { ClustersSection } from "@/components/settings/clusters-section";
+import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
 import { SignInSection } from "@/components/settings/signin-section";
+import { TokensSection } from "@/components/settings/tokens-section";
+import { TwoFactorPolicySection } from "@/components/settings/two-factor-section";
 import { UsersSection } from "@/components/settings/users-section";
 import { control } from "@/components/settings/fields";
 import { goToHash, useHash } from "@/hooks/use-hash";
@@ -21,17 +26,25 @@ import { areaFromHash, settingsAreas, type SettingsArea } from "@/lib/settings-n
 const VIEWS: Record<SettingsArea, () => ReactNode> = {
   general: () => <GeneralSection />,
   notifications: () => <NotificationsSection />,
+  alerts: () => <AlertsSection />,
   appearance: () => <AppearanceSection />,
   license: () => <LicenseSection />,
   danger: () => <DangerSection />,
   ai: () => <AISection />,
   clusters: () => <ClustersSection />,
+  memory: () => <MemorySection />,
   changes: () => <ChangesSection />,
   users: () => <UsersSection />,
-  signin: () => <SignInSection />,
+  signin: () => (
+    <>
+      <SignInSection />
+      <TwoFactorPolicySection />
+    </>
+  ),
   projects: () => <ProjectsSection />,
   activity: () => <ActivitySection />,
   account: () => <AccountSection />,
+  tokens: () => <TokensSection />,
   about: () => <AboutSection />,
 };
 

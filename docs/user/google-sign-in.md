@@ -27,6 +27,10 @@ characters. The sign-in page now offers Google next to the user name and passwor
 
 Passwords and the master key keep working.
 
+KubeiQ does not ask Google users for a second step: turn on 2-Step Verification in Google. Someone
+who also has a KubeiQ password with
+[two-factor sign-in](users-and-projects.md#two-factor-sign-in) on is asked for that code as well.
+
 ## Allow People
 
 Only people you allow can sign in, and only with the Google account of exactly that email.

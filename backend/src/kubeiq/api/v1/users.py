@@ -1,4 +1,4 @@
-"""User management (admins only). The free plan allows up to 3 users."""
+"""User management (admins only). The plan limits how many users can be added."""
 
 from datetime import datetime
 from typing import Annotated
@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import google, plan, repository
+from kubeiq.auth import google, plan, repository, tokens, two_factor
 from kubeiq.auth.deps import AdminUser
 from kubeiq.auth.models import (
     AuditOut,
@@ -64,6 +64,7 @@ async def _out(
         projects=projects,
         status="active" if _builtin(user, base) or user.username in (sign_ins or {}) else "invited",
         last_sign_in=(sign_ins or {}).get(user.username),
+        two_factor=await two_factor.enabled_at(session, user.id) is not None,
     )
 
 
@@ -78,12 +79,16 @@ async def _get(session: AsyncSession, user_id: str) -> User:
 async def plan_usage(admin: AdminUser, session: SessionDep) -> PlanOut:
     """What the plan allows and what this install uses."""
     projects = await repository.list_projects(session)
+    now = plan.current()
     return PlanOut(
-        plan=plan.plan_name(),
+        plan=now.plan,
         users=Usage(used=await repository.count_users(session), max=plan.max_users()),
         projects=Usage(used=len(projects), max=plan.max_projects()),
         clusters=Usage(used=len(repository.clusters_of(projects)), max=plan.max_clusters()),
-        waitlist_url=plan.WAITLIST_URL,
+        waitlist_url=plan.WAITLIST_URL if now.hint == plan.UPGRADE_HINT else "",
+        features=sorted(now.features),
+        license=now.license,
+        accepts_keys=plan.accepts_keys(),
     )
 
 
@@ -96,11 +101,11 @@ async def list_users(admin: AdminUser, session: SessionDep, base: SettingsDep) -
 
 
 async def _check_room(session: AsyncSession) -> None:
-    if await repository.count_users(session) >= plan.max_users():
+    if plan.reached(await repository.count_users(session), plan.max_users()):
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
             f"The {plan.plan_name()} plan allows up to {plan.max_users()} users. "
-            f"{plan.UPGRADE_HINT}",
+            f"{plan.upgrade_hint()}",
         )
 
 
@@ -178,8 +183,9 @@ async def update_user(
         password = generate_password()
         user.password_hash = hash_password(password)
     await session.commit()
-    if body.reset_password:
+    if body.reset_password:  # often a lost or leaked account: nothing of theirs keeps working
         await repository.delete_user_sessions(session, user.id)
+        await tokens.delete_user_tokens(session, user.id)
     await repository.record(
         session,
         admin.username,
@@ -189,6 +195,19 @@ async def update_user(
     )
     out = await _out(session, user, base)
     return UserCreated(**out.model_dump(), password=password)
+
+
+@router.delete("/users/{user_id}/two-factor", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_two_factor(user_id: str, admin: AdminUser, session: SessionDep) -> None:
+    """For someone who lost their device and backup codes. Their password stays as it is."""
+    user = await _get(session, user_id)
+    if user.id == admin.user_id:  # or a borrowed admin session could skip the password and code
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Turn off your own under Account")
+    if await two_factor.enabled_at(session, user.id) is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Two-factor sign-in is not on for this user")
+    await two_factor.remove(session, user.id)
+    await repository.delete_user_sessions(session, user.id)
+    await repository.record(session, admin.username, "user.two_factor.reset", target=user.username)
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -202,6 +221,8 @@ async def delete_user(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot remove yourself")
     username = user.username
     await repository.delete_user_sessions(session, user.id)
+    await tokens.delete_user_tokens(session, user.id)
+    await two_factor.remove(session, user.id)
     await session.execute(delete(ProjectMember).where(ProjectMember.user_id == user.id))
     await session.delete(user)
     await session.commit()

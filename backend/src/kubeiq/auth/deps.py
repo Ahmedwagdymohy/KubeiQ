@@ -2,13 +2,14 @@
 
 import time
 from collections import defaultdict, deque
-from dataclasses import dataclass
-from typing import Annotated, Literal
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import repository
+from kubeiq.auth import repository, tokens
 from kubeiq.auth.access import Access, Action, Grant
 from kubeiq.auth.master import is_master_key
 from kubeiq.core.config import get_settings
@@ -24,6 +25,8 @@ class Principal:
     username: str
     role: Literal["admin", "user"]
     access: Access
+    token: tokens.TokenRef | None = None  # set when the call uses a personal API token
+    setup_only: bool = False  # must set up two-factor before anything else (ADR 0022)
 
     @property
     def is_admin(self) -> bool:
@@ -51,28 +54,105 @@ async def principal_for(session: AsyncSession, user: User) -> Principal:
     return Principal(user.id, user.username, "user", Access(grants=tuple(grants)))
 
 
+_READS = "__kubeiq_token_may_call__"
+
+
+def reads[F: Callable[..., Any]](endpoint: F) -> F:
+    """Mark a POST route as one that only reads the cluster, so personal API tokens may call it.
+
+    Tokens may use GET routes and nothing else; a new route is closed to them until someone
+    decides otherwise here. Goes under the router's decorator.
+    """
+    setattr(endpoint, _READS, True)
+    return endpoint
+
+
+_SETUP = "__kubeiq_before_two_factor__"
+
+
+def before_two_factor[F: Callable[..., Any]](endpoint: F) -> F:
+    """Mark a route that works for someone who must set up two-factor first. Every other route is
+    closed to them. Goes under the router's decorator."""
+    setattr(endpoint, _SETUP, True)
+    return endpoint
+
+
+async def _token_principal(request: Request, session: AsyncSession, value: str) -> Principal:
+    """The token's user as they are now, limited to reading (ADR 0018)."""
+    found = await tokens.authenticate(session, value)
+    if found is None:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "This API token does not work. It may have expired or been revoked",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    ref, user = found
+    may_call = request.method in ("GET", "HEAD") or getattr(
+        request.scope.get("endpoint"), _READS, False
+    )
+    if not may_call:
+        # Changes to clusters, settings and users are audited, refused attempts included.
+        await tokens.record_use(
+            session,
+            ref,
+            user.username,
+            "auth.token.refused",
+            target=f"{request.method} {request.url.path}"[:512],
+            detail="API tokens are read-only",
+            ok=False,
+        )
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "API tokens are read-only. Do this in the KubeiQ app"
+        )
+    principal = await principal_for(session, user)
+    return replace(principal, token=ref, access=replace(principal.access, read_only=True))
+
+
 async def current_principal(
     request: Request, session: Annotated[AsyncSession, Depends(get_session)]
 ) -> Principal:
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
-        if is_master_key(auth[7:].strip()):
+        value = auth[7:].strip()
+        if tokens.is_token(value):
+            return await _token_principal(request, session, value)
+        if is_master_key(value):
             # API calls with the master key act as the built-in admin without touching the DB.
             return Principal(
                 "master", get_settings().admin_username, "admin", await admin_access(session)
             )
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid API key")
     token = request.cookies.get(COOKIE)
-    user = await repository.user_for_token(session, token) if token else None
-    if user is None:
+    found = await repository.session_for_token(session, token) if token else None
+    if found is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sign in to continue")
-    return await principal_for(session, user)
+    row, user = found
+    if not row.setup_only:
+        return await principal_for(session, user)
+    if not getattr(request.scope.get("endpoint"), _SETUP, False):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Set up two-factor sign-in to continue using KubeiQ"
+        )
+    # Knows who they are and nothing else: no projects, no admin rights.
+    return Principal(user.id, user.username, "user", Access(), setup_only=True)
 
 
 CurrentUser = Annotated[Principal, Depends(current_principal)]
 
 
-async def require_admin(user: CurrentUser) -> Principal:
+async def signed_in(user: CurrentUser) -> Principal:
+    """Someone in person: a session or the master key, not a personal API token."""
+    if user.token:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "API tokens cannot do this. Sign in to KubeiQ instead"
+        )
+    return user
+
+
+SignedInUser = Annotated[Principal, Depends(signed_in)]
+
+
+async def require_admin(user: SignedInUser) -> Principal:
     if not user.is_admin:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can do this")
     return user
@@ -92,7 +172,7 @@ def check(user: Principal, action: Action, cluster_id: str, namespace: str | Non
 
 
 class LoginThrottle:
-    """At most 5 failed sign-ins per username per 5 minutes."""
+    """At most 5 failed sign-ins per username per 5 minutes. Also counts calls: ``allow``."""
 
     def __init__(self, limit: int = 5, window: float = 300) -> None:
         self.limit, self.window = limit, window
@@ -107,8 +187,16 @@ class LoginThrottle:
     def failed(self, username: str) -> None:
         self._failures[username].append(time.monotonic())
 
+    def allow(self, key: str) -> bool:
+        """Count one call. False when the key has used up its calls for now."""
+        if self.blocked(key):
+            return False
+        self.failed(key)
+        return True
+
     def reset(self, username: str) -> None:
         self._failures.pop(username, None)
 
 
 throttle = LoginThrottle()
+password_checks = LoginThrottle()  # a signed-in user confirming their password, by user id
