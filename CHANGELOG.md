@@ -123,6 +123,9 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ### Fixed
 
+- **A crash loop is explained even between two crashes.** When a scan landed in the moment a crashing
+  container was running again, Cluster Doctor missed the cause and showed a vague warning. It now reads
+  the log of the run that crashed, as it does at any other moment.
 - Codes in sign-in addresses are no longer written to the server log.
 - Helm releases kept in ConfigMaps are treated like Secrets: Cluster Manager, the AI and MCP no longer return
   their content.
