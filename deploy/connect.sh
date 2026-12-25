@@ -81,7 +81,13 @@ main() {
     say "Removing KubeiQ access from $context"
     k delete clusterrolebinding kubeiq-readonly kubeiq-changes kubeiq-readonly-google kubeiq-changes-google --ignore-not-found >&2
     k delete clusterrole kubeiq-readonly kubeiq-changes --ignore-not-found >&2
-    k delete namespace "$NAMESPACE" --ignore-not-found >&2
+    # KubeiQ itself, or its data, may be in this namespace (the Helm chart): then only what this
+    # script created there goes.
+    if [ -n "$(k get statefulsets,persistentvolumeclaims -n "$NAMESPACE" -l app.kubernetes.io/name=kubeiq -o name 2>/dev/null)" ]; then
+      k delete secret/kubeiq-token serviceaccount/kubeiq -n "$NAMESPACE" --ignore-not-found >&2
+    else
+      k delete namespace "$NAMESPACE" --ignore-not-found >&2
+    fi
     say "Done. KubeiQ can no longer read this cluster"
     exit 0
   fi
