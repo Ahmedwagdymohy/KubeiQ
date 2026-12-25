@@ -101,7 +101,7 @@ def ask(change: Change) -> Ask | None:
             label=f"Value for {change.name}",
             hint=(
                 "Stored as plain text in the workload, where anyone who can read it sees it. "
-                "For a password, create a Secret and use the command instead"
+                "For a password, use a Secret instead"
             ),
             secret=True,
         )
