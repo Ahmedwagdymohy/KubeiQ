@@ -80,7 +80,14 @@ def _snapshot(
         updated=updated or 0,
         selector=dict((selector and selector.match_labels) or {}),
         conditions=[
-            Condition(type=c.type, status=c.status, reason=c.reason, message=c.message)
+            Condition(
+                type=c.type,
+                status=c.status,
+                reason=c.reason,
+                message=c.message,
+                since=c.last_transition_time,
+            )
             for c in obj.status.conditions or []
         ],
+        raw=obj,
     )

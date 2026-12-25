@@ -1,6 +1,7 @@
 # Read-only access for KubeiQ running inside a cluster (or for a ServiceAccount token connection).
 # Grants list/get/watch on troubleshooting resources and pod logs. Secrets are intentionally excluded.
-# ConfigMap values are read only by the AI agent and redacted before reaching any model.
+# ConfigMap values are read by the AI agent, which redacts them before they reach any model, and by
+# What Changed, which keeps a keyed fingerprint per key and never the value.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -19,7 +20,8 @@ rules:
     resources: [persistentvolumes, serviceaccounts, resourcequotas, limitranges, replicationcontrollers]
     verbs: [get, list, watch]
   - apiGroups: [apps]
-    resources: [deployments, replicasets, statefulsets, daemonsets]
+    # controllerrevisions: the earlier versions of StatefulSets and DaemonSets (What Changed).
+    resources: [deployments, replicasets, statefulsets, daemonsets, controllerrevisions]
     verbs: [get, list, watch]
   - apiGroups: [batch]
     resources: [jobs, cronjobs]

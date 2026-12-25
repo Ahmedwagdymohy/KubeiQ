@@ -366,6 +366,37 @@ class WatchIncident(Base):
     diagnosis: Mapped[dict[str, Any] | None]
 
 
+class ChangeState(Base):
+    """What the change journal last saw of an object (ADR 0019): names, redacted text and keyed
+    fingerprints, never a value that may be secret. The row with an empty ``ref`` is the
+    cluster's own: when it was last recorded."""
+
+    __tablename__ = "change_states"
+
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, primary_key=True)
+    cluster_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    ref: Mapped[str] = mapped_column(String(512), primary_key=True)
+    version: Mapped[str] = mapped_column(String(128))  # uid and generation or resourceVersion
+    data: Mapped[dict[str, Any]]
+    first_seen: Mapped[datetime] = mapped_column(default=_now)
+    seen_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class ChangeEntry(Base):
+    """One meaningful change of an object, kept ``KUBEIQ_CHANGE_JOURNAL_DAYS``."""
+
+    __tablename__ = "change_entries"
+    __table_args__ = (Index("ix_change_entries_cluster_at", "cluster_id", "at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str | None] = mapped_column(String(255))  # None: a cluster-wide object
+    ref: Mapped[str] = mapped_column(String(512))
+    at: Mapped[datetime]
+    data: Mapped[dict[str, Any]]
+
+
 class ModelUsage(Base):
     """Model tokens used per day, for the daily cap and for showing what was spent."""
 
