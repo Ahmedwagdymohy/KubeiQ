@@ -235,7 +235,11 @@ export function OverviewView({
               ? t.ok
                 ? `${t.tool === "kubeiq" ? "Network policies" : "Gatekeeper's results"} read`
                 : t.error
-              : `${toolLabel(t.tool)} ${t.version} ${t.ok ? `ran in ${Math.round(t.seconds)}s` : `failed: ${t.error}`}`,
+              : t.tool === "kube-bench"
+                ? t.ok
+                  ? "kube-bench's results read"
+                  : `No result from kube-bench: ${t.error}`
+                : `${toolLabel(t.tool)} ${t.version} ${t.ok ? `ran in ${Math.round(t.seconds)}s` : `failed: ${t.error}`}`,
           )
           .join(". ")}
         .{" "}

@@ -163,7 +163,7 @@ function Details({ cluster, alert: a }: { cluster: string; alert: RuntimeAlert }
         {FACTS.filter(([key]) => a.facts[key]).map(([key, label]) => (
           <div key={key} className="contents">
             <dt className="text-subtle">{label}</dt>
-            <dd className="break-all">{a.facts[key]}</dd>
+            <dd className="wrap-anywhere">{a.facts[key]}</dd>
           </div>
         ))}
         <dt className="text-subtle">First seen</dt>

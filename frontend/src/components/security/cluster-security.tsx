@@ -106,7 +106,7 @@ export function ClusterSecurity() {
         )}
       </div>
 
-      {status.data && cluster && <ScheduleLine key={cluster} cluster={cluster} name={current?.name ?? cluster} status={status.data} />}
+      {status.data && cluster && <ScheduleLine key={`schedule-${cluster}`} cluster={cluster} name={current?.name ?? cluster} status={status.data} />}
 
       {running && latest && (
         <p className="flex items-center gap-2 rounded-lg bg-surface px-4 py-3 text-sm text-muted">

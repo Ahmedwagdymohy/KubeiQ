@@ -129,10 +129,10 @@ function Install({ cluster }: { cluster: string }) {
       {make.data && (
         <div className="flex flex-col gap-2">
           <p className={make.data.complete ? "" : "text-warning"}>
-            {make.data.complete ? "Run it with kubectl pointed at this cluster." : "Put the image in place of kube-bench-image and digest first. Kubernetes refuses it until then."}{" "}
-            The first run is at 01:17 in the cluster&apos;s time zone. To start one now:
+            {make.data.complete ? "Run it with kubectl pointed at this cluster." : "Put the image in place of kube-bench-image and digest first. Kubernetes refuses it until then."}
           </p>
           <CodeBlock text={make.data.command} className="max-h-80" />
+          <p>The first run is at 01:17 in the cluster&apos;s time zone. To start one now:</p>
           <Terminal commands={["kubectl create job kube-bench-first --from=cronjob/kube-bench -n " + (/^ {2}namespace: (\S+)$/m.exec(make.data.command)?.[1] ?? "kubeiq-node-checks")]} />
         </div>
       )}

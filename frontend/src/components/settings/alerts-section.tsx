@@ -148,7 +148,7 @@ function SourceCard({ source, secret, onSecret }: { source: AlertSource; secret?
       <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-[13px] text-subtle">
         <span className="break-words">{covers}</span>
         <span>{source.last_used_at ? <>Last alert <TimeAgo value={source.last_used_at} /></> : "Nothing received yet"}</span>
-        {source.firing > 0 && <span>{source.firing} firing</span>}
+        {source.firing > 0 && <span>{source.kind !== "falco" ? `${source.firing} firing` : source.firing === 1 ? "1 alert" : `${source.firing} alerts`}</span>}
         {source.unmatched > 0 && <span className="text-warning">{source.unmatched} not matched</span>}
       </p>
       {!source.enabled && <p className="text-[13px] text-warning">Paused: alerts are accepted and dropped</p>}
