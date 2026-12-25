@@ -15,6 +15,7 @@ import { useAccess } from "@/hooks/use-access";
 import { useLiveList } from "@/hooks/use-live-list";
 import { useAllNamespaces } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
+import { useProducts } from "@/hooks/use-products";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { api, watchUrl, type KindInfo, type ResourceRow } from "@/lib/api";
 import { savedWidths, withChoices, type ColumnPrefs } from "@/lib/columns";
@@ -128,7 +129,8 @@ export function ResourceTable({
   const virtual = rows.length > VIRTUAL_FROM;
   const first = virtual ? Math.max(0, Math.floor(view.top / rowHeight) - OVERSCAN) : 0;
   const last = virtual ? Math.min(rows.length, Math.ceil((view.top + view.height) / rowHeight) + OVERSCAN) : rows.length;
-  const investigable = INVESTIGABLE.has(kind.kind) && kind.namespaced;
+  const doctor = useProducts().has("doctor");
+  const investigable = doctor && INVESTIGABLE.has(kind.kind) && kind.namespaced;
 
   // One row is in the tab order (the one last focused, else the open one, else the first);
   // the arrow keys move between rows.

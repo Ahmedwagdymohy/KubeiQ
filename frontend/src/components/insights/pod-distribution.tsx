@@ -6,10 +6,12 @@ import { useState } from "react";
 
 import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
 import { NamespacePicker } from "@/components/manager/namespace-picker";
+import { ProductLink } from "@/components/shared/product-link";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
 import { useAccess } from "@/hooks/use-access";
 import { useMe } from "@/hooks/use-me";
+import { useProducts } from "@/hooks/use-products";
 import { api, type NodeLoad, type PodDot } from "@/lib/api";
 import { bytes, cores, DEFAULT_THRESHOLDS, USAGE_BAR, usageTone } from "@/lib/usage";
 
@@ -51,6 +53,7 @@ export function PodDistribution() {
   const [sort, setSort] = useState<Sort>("pods");
   const [open, setOpen] = useState<Set<string>>(new Set());
   const { can } = useAccess();
+  const doctor = useProducts().has("doctor");
   const namespaces = useQuery({ queryKey: ["namespaces", cluster], queryFn: () => api.namespaces(cluster!), enabled: Boolean(cluster) });
   const data = useQuery({
     queryKey: ["distribution", cluster, namespace],
@@ -209,15 +212,19 @@ export function PodDistribution() {
                   {open.has(n.name) && (
                     <div className="flex flex-wrap gap-1 px-4 pb-3 pl-11">
                       {n.pods.map((p) => (
-                        <Link
+                        <ProductLink
+                          plain="flex h-4 w-4 items-center justify-center"
                           key={`${p.namespace}/${p.name}`}
                           href={`/manager?${new URLSearchParams({ cluster: cluster ?? "", namespace: p.namespace, name: p.name, in: p.namespace })}`}
-                          title={`${p.namespace}/${p.name} · ${podStatus(p)}`}
-                          aria-label={`${p.namespace}/${p.name}, ${podStatus(p)}`}
                           className="flex h-4 w-4 items-center justify-center rounded-[3px] hover:bg-surface-2"
                         >
-                          <span aria-hidden className={`h-3 w-3 ${DOT[p.tone]}`} />
-                        </Link>
+                          <span
+                            role="img"
+                            title={`${p.namespace}/${p.name} · ${podStatus(p)}`}
+                            aria-label={`${p.namespace}/${p.name}, ${podStatus(p)}`}
+                            className={`h-3 w-3 ${DOT[p.tone]}`}
+                          />
+                        </ProductLink>
                       ))}
                       {n.pods.length === 0 && <span className="text-sm text-muted">No pods</span>}
                     </div>
@@ -231,24 +238,25 @@ export function PodDistribution() {
           {d.pending.length > 0 && cluster && (
             <section className="flex flex-col gap-2 rounded-lg border border-border p-4">
               <h2 className="font-semibold">Not Scheduled</h2>
-              <p className="text-sm text-muted">No node has taken these pods yet. Cluster Doctor explains why (resources, taints, affinity, volumes)</p>
+              <p className="text-sm text-muted">No node has taken these pods yet{doctor && ". Cluster Doctor explains why (resources, taints, affinity, volumes)"}</p>
               <ul className="flex flex-col">
                 {d.pending.map((p) => (
                   <li key={`${p.namespace}/${p.name}`} className="flex items-center gap-3 border-t border-border/70 py-2 text-sm first:border-t-0">
                     <span aria-hidden className="h-2 w-2 rounded-[2px] bg-warning" />
-                    <Link
+                    <ProductLink
+                      plain="min-w-0 flex-1 truncate font-mono text-[13px]"
                       href={`/manager?${new URLSearchParams({ cluster, namespace: p.namespace, name: p.name, in: p.namespace })}`}
                       className="min-w-0 flex-1 truncate font-mono text-[13px] hover:underline"
                     >
                       {p.namespace}/{p.name}
-                    </Link>
+                    </ProductLink>
                     {can("investigate", cluster, p.namespace) && (
-                      <Link
+                      <ProductLink
                         href={`/doctor?${new URLSearchParams({ cluster, namespace: p.namespace, focus: `Pod/${p.namespace}/${p.name}` })}`}
                         className="text-sm font-medium text-accent hover:underline"
                       >
                         Investigate
-                      </Link>
+                      </ProductLink>
                     )}
                   </li>
                 ))}

@@ -12,6 +12,7 @@ import { useAccess } from "@/hooks/use-access";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
+import { useProducts } from "@/hooks/use-products";
 import { findResource, MAX_PINS } from "@/lib/navigation";
 import { GITHUB_URL, INSIGHTS, PRODUCTS } from "@/lib/products";
 
@@ -77,8 +78,11 @@ export function Sidebar({
     else setPins([...pins, href]);
   };
   const doctor = useAccess().somewhere("investigate");
-  const products = PRODUCT_ENTRIES.filter((e) => e.href !== "/doctor" || doctor);
-  const pinned = pins.map(entryFor).filter((e): e is Entry => e !== null && (e.href !== "/doctor" || doctor));
+  const { to } = useProducts();
+  // Pins of a product that is off stay saved, and come back with it.
+  const here = (e: Entry) => to(e.href) !== null && (e.href !== "/doctor" || doctor);
+  const products = PRODUCT_ENTRIES.filter(here);
+  const pinned = pins.map(entryFor).filter((e): e is Entry => e !== null && here(e));
   const pinActive = (href: string) => {
     const k = new URLSearchParams(href.split("?")[1] ?? "").get("kind");
     return k ? pathname === "/manager" && current?.item.kind === findResource(k)?.item.kind : isActive(pathname, href);

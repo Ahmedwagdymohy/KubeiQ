@@ -1,13 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
 import { KindIcon } from "@/components/manager/kind-icons";
 import { kindResource } from "@/components/security/shared";
 import { CoverageFacts, CoverageLabel } from "@/components/shared/coverage";
+import { ProductLink } from "@/components/shared/product-link";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { api, type WorkloadCoverage } from "@/lib/api";
 import { mapUrl } from "@/lib/map/links";
@@ -80,9 +80,9 @@ export function NetworkView({ cluster }: { cluster: string }) {
           <input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} className="accent-accent" />
           Only open ones
         </label>
-        <Link href={mapUrl({ cluster, namespace, select: null, q: "", problems: false, expand: false, group: null, network: true })} className="text-sm text-accent hover:underline">
+        <ProductLink href={mapUrl({ cluster, namespace, select: null, q: "", problems: false, expand: false, group: null, network: true })} className="text-sm text-accent hover:underline">
           Show on the Map
-        </Link>
+        </ProductLink>
         <label className="ml-auto flex items-center gap-2 text-sm text-muted">
           <input type="checkbox" checked={system} onChange={(e) => setSystem(e.target.checked)} className="accent-accent" />
           Show Kubernetes&apos; own

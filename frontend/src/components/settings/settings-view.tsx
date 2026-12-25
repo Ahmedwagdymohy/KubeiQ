@@ -26,9 +26,11 @@ import { UsersSection } from "@/components/settings/users-section";
 import { control } from "@/components/settings/fields";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
+import { useProducts } from "@/hooks/use-products";
+import type { ProductId } from "@/lib/api";
 import { areaFromHash, settingsAreas, type SettingsArea } from "@/lib/settings-nav";
 
-const VIEWS: Record<SettingsArea, () => ReactNode> = {
+const VIEWS: Record<SettingsArea, (has: (product: ProductId) => boolean) => ReactNode> = {
   general: () => <GeneralSection />,
   notifications: () => <NotificationsSection />,
   alerts: () => <AlertsSection />,
@@ -38,9 +40,9 @@ const VIEWS: Record<SettingsArea, () => ReactNode> = {
   ai: () => <AISection />,
   clusters: () => <ClustersSection />,
   memory: () => <MemorySection />,
-  registries: () => (
+  registries: (has) => (
     <>
-      <RegistriesSection />
+      {has("security") && <RegistriesSection />}
       <RegistryLookupSection />
     </>
   ),
@@ -69,6 +71,7 @@ const VIEWS: Record<SettingsArea, () => ReactNode> = {
 /** Settings: one view per area, chosen by the URL hash (/settings#ai, #clusters, ...). */
 export function SettingsView() {
   const me = useMe();
+  const { has } = useProducts();
   const hash = useHash();
   const admin = me.data?.role === "admin";
   const areas = settingsAreas(admin);
@@ -117,7 +120,7 @@ export function SettingsView() {
           ))}
         </ul>
       </nav>
-      <div className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:py-8">{VIEWS[active]()}</div>
+      <div className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:py-8">{VIEWS[active](has)}</div>
     </div>
   );
 }

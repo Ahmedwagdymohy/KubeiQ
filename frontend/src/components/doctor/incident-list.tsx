@@ -1,12 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ApplyFix } from "@/components/doctor/apply-fix";
 import { Evidence } from "@/components/doctor/evidence";
 import { ShareReport } from "@/components/doctor/report";
 import { managerHref, mapHref, parseRef } from "@/components/doctor/resource-links";
+import { ProductLink } from "@/components/shared/product-link";
 import { SeenBefore } from "@/components/shared/seen-before";
 import { AnsweredBy } from "@/components/shared/answered-by";
 import { WhatChanged } from "@/components/shared/what-changed";
@@ -247,21 +247,21 @@ function AffectedResource({ clusterId, resource }: { clusterId: string; resource
   return (
     <li className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
       {manager ? (
-        <Link href={manager} title="Open in Cluster Manager" className="break-all font-mono text-sm text-fg underline decoration-border underline-offset-4 transition-colors hover:text-accent hover:decoration-accent">
+        <ProductLink plain="break-all font-mono text-sm text-subtle" href={manager} title="Open in Cluster Manager" className="break-all font-mono text-sm text-fg underline decoration-border underline-offset-4 transition-colors hover:text-accent hover:decoration-accent">
           {resource}
-        </Link>
+        </ProductLink>
       ) : (
         <span className="break-all font-mono text-sm text-subtle">{resource}</span>
       )}
       <span className="flex gap-3">
         {manager && (
-          <Link href={manager} aria-label={`Open ${resource} in Cluster Manager`} className={quiet}>
+          <ProductLink href={manager} aria-label={`Open ${resource} in Cluster Manager`} className={quiet}>
             Manager
-          </Link>
+          </ProductLink>
         )}
-        <Link href={mapHref(clusterId, resource)} aria-label={`Show ${resource} on the Cluster Map`} className={quiet}>
+        <ProductLink href={mapHref(clusterId, resource)} aria-label={`Show ${resource} on the Cluster Map`} className={quiet}>
           Map
-        </Link>
+        </ProductLink>
       </span>
     </li>
   );

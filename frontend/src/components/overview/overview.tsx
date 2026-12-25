@@ -10,6 +10,7 @@ import { ARRANGE_FROM, CardGrid } from "@/components/overview/card-grid";
 import { ClusterCards, SIZES, type CardSize, type CardSort, type ClusterLayout } from "@/components/overview/cluster-cards";
 import { type ClusterHealth, useFleet } from "@/components/overview/use-fleet";
 import { primaryButton, secondaryButton } from "@/components/settings/fields";
+import { ProductLink } from "@/components/shared/product-link";
 import { Ending, SeenBefore } from "@/components/shared/seen-before";
 import { useMediaQuery } from "@/components/shared/use-media-query";
 import { WhatChanged } from "@/components/shared/what-changed";
@@ -19,9 +20,10 @@ import { useAccess } from "@/hooks/use-access";
 import { useClusterName } from "@/hooks/use-cluster-name";
 import { useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
+import { useProducts } from "@/hooks/use-products";
 import { api, type WatchIncident } from "@/lib/api";
 import { brokenObject, investigateHref, managerHref, type Workload, type WorkloadStatus } from "@/lib/fleet";
-import { moveCard, placeCards, resizeCard, savedFrom, type CardSpec, type PlacedCard, type SavedCard } from "@/lib/overview-layout";
+import { GRID_COLUMNS, moveCard, placeCards, resizeCard, savedFrom, type CardSpec, type PlacedCard, type SavedCard } from "@/lib/overview-layout";
 import { exactTime } from "@/lib/time";
 
 const STATUS: Record<WorkloadStatus, { label: string; bar: string; text: string }> = {
@@ -60,6 +62,7 @@ export function Overview() {
   const [arranging, setArranging] = useState(false);
   const roomy = useMediaQuery(ARRANGE_FROM);
   const access = useAccess();
+  const recent = useProducts().has("doctor") && access.somewhere("investigate");
   const editButton = useRef<HTMLButtonElement>(null);
   const ready = fleet.health.filter((h) => h.state === "ready");
   const problems = ready.flatMap((h) => h.workloads.map((w) => ({ cluster: h.cluster.id, w })));
@@ -113,8 +116,11 @@ export function Overview() {
   const editing = arranging && roomy && !failed;
   const customised = Object.keys(layout).length > 0 || prefs.sort === "custom";
   // Nothing resolved lately: the card would only add noise, so it shows just while arranging.
+  const ended = editing || resolved.length > 0;
   const cards = placeCards(
-    CARDS.filter((c) => (c.id === "recent" ? access.somewhere("investigate") : c.id !== "resolved" || editing || resolved.length > 0)),
+    CARDS.filter((c) => (c.id === "recent" ? recent : c.id !== "resolved" || ended))
+      // Nothing beside it: it takes the row.
+      .map((c) => (c.id === "attention" && !recent && !ended ? { ...c, span: GRID_COLUMNS } : c)),
     layout.cards,
   );
   const setCards = (next: PlacedCard[]) => setLayout({ ...layout, cards: savedFrom(next, layout.cards) });
@@ -188,9 +194,9 @@ export function Overview() {
               </button>
             )}
             {worst && access.somewhere("investigate", worst.cluster.id) && (
-              <Link href={`/doctor?cluster=${encodeURIComponent(worst.cluster.id)}`} className={primaryButton}>
+              <ProductLink href={`/doctor?cluster=${encodeURIComponent(worst.cluster.id)}`} className={primaryButton}>
                 Investigate {worst.cluster.name}
-              </Link>
+              </ProductLink>
             )}
           </div>
         )}
@@ -305,7 +311,8 @@ function LicenseNotice() {
 /** Shown until an AI model is configured, so users know what they are missing. */
 function AINotice() {
   const ai = useQuery({ queryKey: ["settings", "ai"], queryFn: api.aiSettings, retry: false });
-  if (!ai.data || ai.data.active_model) return null;
+  const doctor = useProducts().has("doctor");
+  if (!doctor || !ai.data || ai.data.active_model) return null;
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-lg bg-surface px-4 py-3 text-sm">
       <p className="text-muted">
@@ -567,7 +574,7 @@ function ClusterRows({ health }: { health: ClusterHealth }) {
   const { cluster, namespaces, counts, state } = health;
   const shown = all ? namespaces : namespaces.slice(0, NAMESPACE_ROWS);
   const hidden = namespaces.length - shown.length;
-  const mapHref = `/map?cluster=${encodeURIComponent(cluster.id)}`;
+  const mapHref = useProducts().to(`/map?cluster=${encodeURIComponent(cluster.id)}`);
   const admin = useMe().data?.role === "admin";
 
   return (
@@ -587,9 +594,11 @@ function ClusterRows({ health }: { health: ClusterHealth }) {
               </Link>
             )
           ) : (
-            <Link href={mapHref} className="text-sm font-medium text-muted transition-colors hover:text-fg">
-              Open Map
-            </Link>
+            mapHref && (
+              <Link href={mapHref} className="text-sm font-medium text-muted transition-colors hover:text-fg">
+                Open Map
+              </Link>
+            )
           )
         }
       />
@@ -603,12 +612,14 @@ function ClusterRows({ health }: { health: ClusterHealth }) {
             names={ns.workloads.map((w) => w.name)}
             state="ready"
             action={
-              <Link
-                href={`${mapHref}&namespace=${encodeURIComponent(ns.namespace)}`}
-                className="text-sm text-subtle transition-colors hover:text-fg"
-              >
-                Map
-              </Link>
+              mapHref && (
+                <Link
+                  href={`${mapHref}&namespace=${encodeURIComponent(ns.namespace)}`}
+                  className="text-sm text-subtle transition-colors hover:text-fg"
+                >
+                  Map
+                </Link>
+              )
             }
           />
         ))}
@@ -876,25 +887,25 @@ function NeedsAttention({
                     <span className="min-w-0 truncate" title={alert.title}>
                       Alert from {alert.source}: {alert.title}
                     </span>
-                    <Link
+                    <ProductLink
                       href={`/doctor?id=${alert.investigation_id}&focus=${encodeURIComponent(alert.workload ?? "")}`}
                       className="shrink-0 text-accent hover:underline"
                     >
                       Open Diagnosis
-                    </Link>
+                    </ProductLink>
                   </span>
                 )}
               </div>
-              <Link
+              <ProductLink
                 href={managerHref(cluster, broken)}
                 className="hidden shrink-0 text-sm text-subtle transition-colors hover:text-fg sm:inline"
               >
                 Open
-              </Link>
+              </ProductLink>
               {can("investigate", cluster, w.namespace) && (
-                <Link href={investigateHref(cluster, w)} className={`${secondaryButton} shrink-0`}>
+                <ProductLink href={investigateHref(cluster, w)} className={`${secondaryButton} shrink-0`}>
                   Investigate
-                </Link>
+                </ProductLink>
               )}
               {/* On its own line, so opening it does not move the buttons. */}
               {incident && <SeenBefore memory={incident.memory} className="ml-5 mt-2 w-[calc(100%-1.25rem)]" />}

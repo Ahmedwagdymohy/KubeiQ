@@ -10,6 +10,7 @@ import { Sheet } from "@/components/dialog";
 import { CloseIcon, SparkleIcon } from "@/components/icons";
 import { KindIcon } from "@/components/manager/kind-icons";
 import { NamespacePicker } from "@/components/manager/namespace-picker";
+import { ProductLink } from "@/components/shared/product-link";
 import { useMediaQuery } from "@/components/shared/use-media-query";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
@@ -17,6 +18,7 @@ import { TimeAgo } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { useLiveList } from "@/hooks/use-live-list";
 import { useAllNamespaces, useMe } from "@/hooks/use-me";
+import { useProducts } from "@/hooks/use-products";
 import { api, watchUrl, type KindInfo, type TimelineItem } from "@/lib/api";
 import { findResource } from "@/lib/navigation";
 
@@ -236,7 +238,9 @@ export function Timeline() {
   const allNamespaces = useAllNamespaces(cluster);
   const namespaces = useQuery({ queryKey: ["namespaces", cluster], queryFn: () => api.namespaces(cluster!), enabled: Boolean(cluster) });
   const key = ["timeline", cluster, namespace];
-  const live = useLiveList(cluster ? watchUrl(cluster, EVENTS, namespace || null) : null, key);
+  // Cluster Manager serves the live stream; without it the list is read again every few seconds.
+  const manager = useProducts().has("manager");
+  const live = useLiveList(cluster && manager ? watchUrl(cluster, EVENTS, namespace || null) : null, key);
   const feed = useQuery({
     queryKey: key,
     queryFn: () => api.timeline(cluster!, namespace || null),
@@ -501,9 +505,9 @@ function Row({ group, cluster, active, onOpen }: { group: Group; cluster: string
             </button>
           )}
           {href && (
-            <Link href={href} className="rounded text-sm text-muted hover:text-fg">
+            <ProductLink href={href} className="rounded text-sm text-muted hover:text-fg">
               Open
-            </Link>
+            </ProductLink>
           )}
         </span>
       </div>
@@ -545,13 +549,9 @@ function Details({ group, cluster }: { group: Group; cluster: string }) {
               const to = managerHref(cluster, o.kind, o.name, group.namespace);
               return (
                 <li key={`${o.kind}/${o.name}`} className="flex items-center gap-3 px-3 py-2 text-sm">
-                  {to ? (
-                    <Link href={to} className="min-w-0 flex-1 truncate font-mono text-[13px] hover:underline">
-                      {o.name}
-                    </Link>
-                  ) : (
-                    <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{o.name}</span>
-                  )}
+                  <ProductLink href={to} plain="min-w-0 flex-1 truncate font-mono text-[13px]" className="min-w-0 flex-1 truncate font-mono text-[13px] hover:underline">
+                    {o.name}
+                  </ProductLink>
                   <span className="shrink-0 text-xs tabular-nums text-subtle">{o.count.toLocaleString()}×</span>
                   <TimeAgo value={o.last_seen} className="w-14 shrink-0 text-right text-xs tabular-nums text-subtle" />
                 </li>
@@ -568,9 +568,9 @@ function Details({ group, cluster }: { group: Group; cluster: string }) {
           </button>
         )}
         {href && (
-          <Link href={href} className="inline-flex h-9 items-center rounded-lg border border-control px-3.5 text-sm font-medium hover:bg-surface">
+          <ProductLink href={href} className="inline-flex h-9 items-center rounded-lg border border-control px-3.5 text-sm font-medium hover:bg-surface">
             {group.link ? "Open Investigation" : group.known && group.kind ? `Open ${group.kind}` : "Open Object"}
-          </Link>
+          </ProductLink>
         )}
       </div>
     </>

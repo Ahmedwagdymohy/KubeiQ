@@ -13,6 +13,7 @@ import { PodLogsView, WorkloadLogs } from "@/components/manager/pod-logs";
 import { PodTerminal } from "@/components/manager/pod-terminal";
 import { YamlPanel, type YamlDraft } from "@/components/manager/yaml-panel";
 import { Tabs } from "@/components/modal";
+import { ProductLink } from "@/components/shared/product-link";
 import { ErrorState, SkeletonRows } from "@/components/states";
 import { useAccess } from "@/hooks/use-access";
 import { api, type KindInfo } from "@/lib/api";
@@ -96,22 +97,22 @@ export function ObjectPanel({
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-6 py-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-6 py-3 empty:hidden">
         {INVESTIGABLE.has(kind.kind) && namespace && can("investigate", cluster, namespace) && (
-          <Link
+          <ProductLink
             href={`/doctor?${scope}&focus=${encodeURIComponent(ref_)}`}
             className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-strong"
           >
             Investigate
-          </Link>
+          </ProductLink>
         )}
         {ON_MAP.has(kind.kind) && namespace && (
-          <Link
+          <ProductLink
             href={`/map?${scope}&select=${encodeURIComponent(ref_)}`}
             className="rounded-md border border-border px-3 py-1.5 text-sm text-fg transition-colors hover:bg-surface-2"
           >
             Show on Map
-          </Link>
+          </ProductLink>
         )}
         {kind.kind === "Namespace" && kind.group === "" && (
           <Link

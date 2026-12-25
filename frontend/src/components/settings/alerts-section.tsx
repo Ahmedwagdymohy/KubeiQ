@@ -7,9 +7,11 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { useConfirm } from "@/components/dialog";
 import { Choice, dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Section, Switch, textAction } from "@/components/settings/fields";
 import { SecretOnce } from "@/components/settings/secret-once";
+import { ProductLink } from "@/components/shared/product-link";
 import { useToast } from "@/components/toast";
 import { CodeBlock, Dot, TimeAgo } from "@/components/ui";
 import { useClusterName } from "@/hooks/use-cluster-name";
+import { useProducts } from "@/hooks/use-products";
 import { api, apiOrigin, type AlertMapping, type AlertRule, type AlertSender, type AlertSource, type AlertSourceInput, type SourceAlert } from "@/lib/api";
 
 const KEY = ["alert-sources"];
@@ -28,11 +30,18 @@ export function AlertsSection() {
     setAdding(false);
     queryClient.invalidateQueries({ queryKey: KEY });
   };
+  const { has } = useProducts();
+  const description = [
+    has("doctor")
+      ? "Alerts from Alertmanager, PagerDuty or Opsgenie start an investigation of the workload they are about. The diagnosis shows on Overview and in Cluster Doctor"
+      : "Alerts from Alertmanager, PagerDuty or Opsgenie are listed here. Cluster Doctor is not turned on, so KubeiQ does not look for their cause",
+    has("security") ? "Alerts from Falco show in Cluster Security, under Runtime" : "Alerts from Falco are listed here too",
+  ].join(". ");
   return (
     <Section
       id="alerts"
       title="Alert Intake"
-      description="Alerts from Alertmanager, PagerDuty or Opsgenie start an investigation of the workload they are about. The diagnosis shows on Overview and in Cluster Doctor. Alerts from Falco show in Cluster Security, under Runtime"
+      description={description}
     >
       <div className="flex flex-col gap-6">
         <div className="flex items-center justify-between gap-3">
@@ -69,7 +78,8 @@ export function AlertsSection() {
 /** Whether diagnoses also go to the channels: one switch, under Notifications. */
 function Posting() {
   const notifications = useQuery({ queryKey: ["notifications"], queryFn: api.notifications });
-  if (!notifications.data) return null;
+  const doctor = useProducts().has("doctor");
+  if (!notifications.data || !doctor) return null;
   const on = notifications.data.rules.enabled.includes("alert.diagnosed");
   const channels = notifications.data.channels.filter((c) => c.enabled).length;
   return (
@@ -245,17 +255,17 @@ function AlertRow({ alert }: { alert: SourceAlert }) {
         )}
       </div>
       {alert.state === "recorded" && (
-        <Link href="/security#runtime" className="shrink-0 text-accent hover:underline">
+        <ProductLink href="/security#runtime" className="shrink-0 text-accent hover:underline">
           Open<span className="max-sm:sr-only"> Runtime</span>
-        </Link>
+        </ProductLink>
       )}
       {alert.investigation_id && !WORKING.has(alert.state) && (
-        <Link
+        <ProductLink
           href={`/doctor?id=${alert.investigation_id}${alert.workload ? `&focus=${encodeURIComponent(alert.workload)}` : ""}`}
           className="shrink-0 text-accent hover:underline"
         >
           Open<span className="max-sm:sr-only"> {alert.state === "diagnosed" ? "Diagnosis" : "Scan"}</span>
-        </Link>
+        </ProductLink>
       )}
     </li>
   );
@@ -398,6 +408,8 @@ function SourceForm({ source, onDone }: { source?: AlertSource; onDone: (saved?:
   const [rules, setRules] = useState<AlertRule[]>(source?.mapping.rules ?? []);
 
   const chosen = scopes.filter((s) => s.cluster_id);
+  // The product that shows what the model says. Without it the model is never asked.
+  const answers = useProducts().has(kind === "falco" ? "security" : "doctor");
   const save = useMutation({
     mutationFn: () => {
       const mapping: AlertMapping | undefined = labels && {
@@ -477,12 +489,14 @@ function SourceForm({ source, onDone }: { source?: AlertSource; onDone: (saved?:
           <input className={`${input} font-mono text-[13px]`} type="password" autoComplete="off" value={signing} onChange={(e) => setSigning(e.target.value)} placeholder={source.signed ? "Configured" : ""} maxLength={256} />
         </Field>
       )}
-      <div className="flex flex-col gap-1.5">
-        <Switch checked={useModel} onChange={setUseModel} label={kind === "falco" ? "Let the AI model say what each alert may mean" : "Let the AI model look at what the rules cannot explain"} />
-        <p className="pl-12 text-[13px] text-subtle">
-          {kind === "falco" && "The model gets the command lines Falco reports, with known secrets masked. "}Off by default: alerts arrive with nobody watching. When on, it stays within the daily token budget set under AI Model
-        </p>
-      </div>
+      {answers && (
+        <div className="flex flex-col gap-1.5">
+          <Switch checked={useModel} onChange={setUseModel} label={kind === "falco" ? "Let the AI model say what each alert may mean" : "Let the AI model look at what the rules cannot explain"} />
+          <p className="pl-12 text-[13px] text-subtle">
+            {kind === "falco" && "The model gets the command lines Falco reports, with known secrets masked. "}Off by default: alerts arrive with nobody watching. When on, it stays within the daily token budget set under AI Model
+          </p>
+        </div>
+      )}
       {labels && (
         <div className="flex flex-col gap-4 border-t border-border pt-4">
           <div className="flex flex-col gap-1">

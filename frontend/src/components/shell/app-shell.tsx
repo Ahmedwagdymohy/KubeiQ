@@ -11,6 +11,7 @@ import { DEFAULT_KIND } from "@/components/manager/kinds";
 import { AssistantPanel } from "@/components/assistant/assistant-panel";
 import { Dialog } from "@/components/dialog";
 import { CommandPalette, openPalette } from "@/components/shell/command-palette";
+import { ProductGate } from "@/components/shell/product-gate";
 import { paletteHint, useIsMac } from "@/components/shell/shortcuts";
 import { Sidebar } from "@/components/shell/sidebar";
 import { ClusterSwitcher, StatusBar, useScopedClusters } from "@/components/shell/status-bar";
@@ -20,6 +21,7 @@ import { useHydrated } from "@/hooks/use-hydrated";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
 import { usePreference, usePreferences } from "@/hooks/use-preferences";
+import { useProducts } from "@/hooks/use-products";
 import { api } from "@/lib/api";
 import { findResource, HELM_RELEASES, NAMESPACE_OVERVIEW } from "@/lib/navigation";
 import { INSIGHTS, PRODUCTS } from "@/lib/products";
@@ -53,7 +55,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [location, setLocation] = useState<Location>(NOWHERE);
   const [sidebar, setSidebar] = usePreference<{ collapsed: boolean }>("sidebar", { collapsed: false });
   const toggleSidebar = useCallback(() => setSidebar({ collapsed: !sidebar.collapsed }), [sidebar, setSidebar]);
-  const kind = pathname === "/manager" ? (location.kind ?? DEFAULT_KIND) : null;
+  const manager = useProducts().has("manager");
+  const kind = pathname === "/manager" && manager ? (location.kind ?? DEFAULT_KIND) : null;
   // Close the phone menu whenever the page changes (adjusting state during render).
   const [lastPath, setLastPath] = useState(pathname);
   if (pathname !== lastPath) {
@@ -101,7 +104,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div id="sheet" className="flex min-h-0 flex-1 flex-col overflow-auto">
           {/* A page's code can arrive after the shell's requests are answered: rendering it only in
               the browser keeps data on its first render from clashing with the server's HTML. */}
-          {hydrated && children}
+          {hydrated && <ProductGate pathname={pathname}>{children}</ProductGate>}
         </div>
       </main>
 
@@ -191,7 +194,7 @@ function Breadcrumb({ pathname, location, kind }: { pathname: string; location: 
   const kinds = useQuery({
     queryKey: ["manager", "kinds", cluster],
     queryFn: () => api.kinds(cluster!),
-    enabled: Boolean(cluster) && pathname === "/manager",
+    enabled: Boolean(cluster) && kind !== null,
     staleTime: 5 * 60_000,
   });
   const title = productName(pathname);
@@ -204,7 +207,7 @@ function Breadcrumb({ pathname, location, kind }: { pathname: string; location: 
     // Settings opens on its first area, so the page link clears the hash.
     parts[0].hash = "";
     parts.push({ label: SETTINGS_AREAS.find((a) => a.id === area)?.label ?? "", href: `/settings#${area}`, hash: area });
-  } else if (pathname === "/manager" && kind) {
+  } else if (kind) {
     const [g, , r] = kind.split("/");
     const served = kinds.data?.flatMap((c) => c.kinds).find((k) => (k.group || "core") === g && k.resource === r);
     // Keep the cluster and namespace the page is on; drop only the open object.

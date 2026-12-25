@@ -1,10 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
 import { useState } from "react";
 
 import { control, QueryState } from "@/components/settings/fields";
+import { ProductLink } from "@/components/shared/product-link";
 import { TimeAgo } from "@/components/ui";
 import { api, type Used } from "@/lib/api";
 
@@ -68,9 +68,9 @@ export function AIUsagePanel() {
                 {data.investigations.map((i) => (
                   <li key={i.id} className="flex items-baseline justify-between gap-4 py-2">
                     <span className="flex min-w-0 flex-col gap-0.5">
-                      <Link href={`/doctor?id=${i.id}`} className="truncate font-medium hover:text-accent">
+                      <ProductLink plain="truncate font-medium" href={`/doctor?id=${i.id}`} className="truncate font-medium hover:text-accent">
                         {i.namespace ?? "All namespaces"}
-                      </Link>
+                      </ProductLink>
                       <span className="break-all text-[13px] text-subtle">
                         <TimeAgo value={i.created_at} />
                         {i.model && ` · ${i.model}`}

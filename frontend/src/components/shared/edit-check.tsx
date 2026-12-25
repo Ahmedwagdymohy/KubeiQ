@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 
 import { SeverityPill } from "@/components/shared/severity";
 import { secondaryButton } from "@/components/settings/fields";
+import { useProducts } from "@/hooks/use-products";
 import { api, type ManifestProblem } from "@/lib/api";
 
 /**
@@ -11,7 +12,9 @@ import { api, type ManifestProblem } from "@/lib/api";
  * that were there. It is advice, so it never blocks the change.
  */
 export function EditCheck({ cluster, namespace, yaml, before }: { cluster: string; namespace: string | null; yaml: string; before?: string }) {
+  const on = useProducts().has("security");
   const check = useMutation({ mutationFn: () => api.checkEdit({ cluster_id: cluster, namespace, yaml, before }) });
+  if (!on) return null; // the check is Cluster Security's
   if (!check.data)
     return (
       <div className="flex flex-wrap items-center gap-3">

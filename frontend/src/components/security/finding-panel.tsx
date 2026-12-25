@@ -1,7 +1,6 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import Link from "next/link";
 import { useEffect } from "react";
 
 import { openAssistant } from "@/components/assistant/assistant-panel";
@@ -9,8 +8,10 @@ import { CloseIcon, SparkleIcon } from "@/components/icons";
 import { KindIcon } from "@/components/manager/kind-icons";
 import { kindResource, objectHref, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
 import { AnsweredBy } from "@/components/shared/answered-by";
+import { ProductLink } from "@/components/shared/product-link";
 import { CodeBlock, RichText, Terminal } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
+import { useProducts } from "@/hooks/use-products";
 import { api, type SecurityFinding } from "@/lib/api";
 
 /**
@@ -30,6 +31,7 @@ export function FindingPanel({
   onClose: () => void;
 }) {
   const mayAsk = useAccess().can("investigate", cluster, finding.target.namespace) && aiEnabled;
+  const manager = useProducts().has("manager");
   const fix = useMutation({ mutationFn: () => api.securityFix(cluster, finding.key) });
   const href = objectHref(cluster, finding.target);
   const frameworks = [...new Set(finding.checks.flatMap((c) => c.frameworks))];
@@ -94,9 +96,9 @@ export function FindingPanel({
             </button>
           )}
           {href && (
-            <Link href={href} className="flex h-8 items-center rounded-lg border border-control px-3 font-medium hover:bg-surface">
+            <ProductLink href={href} className="flex h-8 items-center rounded-lg border border-control px-3 font-medium hover:bg-surface">
               Open in Cluster Manager
-            </Link>
+            </ProductLink>
           )}
         </div>
 
@@ -127,8 +129,8 @@ export function FindingPanel({
             )}
             <AnsweredBy answer={fix.data} />
             <p className="text-xs text-subtle">
-              Review it before running. KubeiQ does not apply it: changes go through Cluster Manager, where cluster changes need the admin
-              switch and a confirmation.
+              Review it before running. KubeiQ does not apply it
+              {manager && ": changes go through Cluster Manager, where cluster changes need the admin switch and a confirmation"}.
             </p>
           </section>
         )}

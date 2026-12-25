@@ -12,6 +12,7 @@ import { ConnectPanel, FixPanel, PasteKubeconfig } from "@/components/settings/c
 import { control, Field, input, primaryButton, QueryState, secondaryButton, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
 import { Terminal } from "@/components/ui";
+import { useProducts } from "@/hooks/use-products";
 import {
   api,
   atLimit,
@@ -118,6 +119,7 @@ function GeneralTab({ cluster, meta, onChange }: { cluster: Cluster; meta: Clust
     enabled: Boolean(cluster.status?.reachable),
     retry: false,
   });
+  const manager = useProducts().has("manager");
   return (
     <>
       <Field label="Name" hint="How it appears in KubeiQ. Its context name stays the same">
@@ -137,18 +139,20 @@ function GeneralTab({ cluster, meta, onChange }: { cluster: Cluster; meta: Clust
           cluster labelled production ask for its name to be typed
         </span>
       </div>
-      <Field label="Default namespace" hint="Where Cluster Manager opens on this cluster">
-        <input
-          className={input}
-          list={`ns-${cluster.id}`}
-          value={meta.namespace ?? ""}
-          placeholder="All namespaces"
-          onChange={(e) => onChange({ ...meta, namespace: e.target.value || null })}
-        />
-        <datalist id={`ns-${cluster.id}`}>
-          {namespaces.data?.map((ns) => <option key={ns} value={ns} />)}
-        </datalist>
-      </Field>
+      {manager && (
+        <Field label="Default namespace" hint="Where Cluster Manager opens on this cluster">
+          <input
+            className={input}
+            list={`ns-${cluster.id}`}
+            value={meta.namespace ?? ""}
+            placeholder="All namespaces"
+            onChange={(e) => onChange({ ...meta, namespace: e.target.value || null })}
+          />
+          <datalist id={`ns-${cluster.id}`}>
+            {namespaces.data?.map((ns) => <option key={ns} value={ns} />)}
+          </datalist>
+        </Field>
+      )}
       <div className="flex flex-col gap-2">
         <span className="text-sm font-medium">Project</span>
         <ProjectSwitch cluster={cluster} />
