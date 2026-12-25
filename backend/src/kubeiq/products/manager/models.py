@@ -41,10 +41,25 @@ class ResourceList(BaseModel):
     truncated: bool = False
 
 
+class ForwardedPort(BaseModel):
+    port: int | None  # None when the object does not say which ports it listens on
+    name: str | None = None
+    local: int
+    command: str
+
+
+class PortForward(BaseModel):
+    """``kubectl port-forward`` commands for a person to run. KubeiQ is no proxy (ADR 0034)."""
+
+    ports: list[ForwardedPort] = Field(default_factory=list)
+    note: str | None = None  # why there is no command, or not for every port
+
+
 class ObjectDetail(BaseModel):
     object: dict[str, Any]  # managedFields removed; Secrets come back as metadata only
     yaml: str
     values_hidden: bool = False
+    port_forward: PortForward | None = None  # None for kinds that have no ports
 
 
 class KubeEvent(BaseModel):

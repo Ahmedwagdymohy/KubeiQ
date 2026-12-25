@@ -141,8 +141,14 @@ def test_oidc_connection(office: Office, idp: FakeOidc) -> None:
 def test_metadata_services_are_refused(
     office: Office, idp: FakeOidc, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    found = [(2, 1, 6, "", ("169.254.169.254", 443))]
-    monkeypatch.setattr(addresses.socket, "getaddrinfo", lambda *_, **__: found)
+    real = addresses.socket.getaddrinfo
+
+    def resolve(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if host == "metadata.example":
+            return [(2, 1, 6, "", ("169.254.169.254", 443))]
+        return real(host, *args, **kwargs)  # the database is looked up with it too
+
+    monkeypatch.setattr(addresses.socket, "getaddrinfo", resolve)
     settings = oidc_settings(idp, address=ADDRESS, issuer="https://metadata.example")
     tested = office.admin.post(f"{SSO}/oidc/test", json={"settings": settings}).json()
     assert "not an address an identity provider can be at" in tested["message"]

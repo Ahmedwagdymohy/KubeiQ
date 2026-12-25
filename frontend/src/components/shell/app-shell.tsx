@@ -21,7 +21,7 @@ import { goToHash, useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
 import { usePreference, usePreferences } from "@/hooks/use-preferences";
 import { api } from "@/lib/api";
-import { findResource, NAMESPACE_OVERVIEW } from "@/lib/navigation";
+import { findResource, HELM_RELEASES, NAMESPACE_OVERVIEW } from "@/lib/navigation";
 import { INSIGHTS, PRODUCTS } from "@/lib/products";
 import { restoreClusterScope, setClusterScope, useClusterScope, resolveCluster } from "@/lib/scope";
 import { areaFromHash, SETTINGS_AREAS } from "@/lib/settings-nav";
@@ -214,7 +214,8 @@ function Breadcrumb({ pathname, location, kind }: { pathname: string; location: 
     const query = scope.toString();
     parts[0].href = query ? `/manager?${query}` : "/manager";
     scope.set("kind", kind);
-    parts.push({ label: kind === NAMESPACE_OVERVIEW ? "Namespace Overview" : (findResource(kind)?.item.label ?? served?.label ?? r ?? kind), href: `/manager?${scope.toString()}` });
+    const page = { [NAMESPACE_OVERVIEW]: "Namespace Overview", [HELM_RELEASES]: "Helm Releases" }[kind];
+    parts.push({ label: page ?? (findResource(kind)?.item.label ?? served?.label ?? r ?? kind), href: `/manager?${scope.toString()}` });
     if (location.name) leaf = { name: location.name, sub: location.namespace };
   }
 

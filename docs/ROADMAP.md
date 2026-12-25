@@ -84,7 +84,7 @@ Update this file in the same commit that completes a task.
 - [x] Phase B, opt-in changes: admin switch, scale, restart, delete, cordon/uncordon, editors only, confirmations, activity log
 - [x] Website product page and pricing (free up to 3 users)
 - [x] Phase C: exec into containers, edit YAML with a diff, files, drain, trigger and suspend jobs (behind the switch, audited)
-- [ ] Port-forward; Helm releases (Helm keeps releases in Secrets, which KubeiQ never reads: needs a design)
+- [x] Helm releases (read-only, metadata only) and port-forward commands (ADR 0034)
 - [x] Node view with usage (metrics-server)
 - [x] Namespace overview page
 - [x] Watch-based live updates instead of polling

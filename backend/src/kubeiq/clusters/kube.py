@@ -20,6 +20,18 @@ TABLE = "application/json;as=Table;v=v1;g=meta.k8s.io,application/json"
 METADATA_ONLY = "application/json;as=PartialObjectMetadata;v=v1;g=meta.k8s.io,application/json"
 METADATA_LIST = "application/json;as=PartialObjectMetadataList;v=v1;g=meta.k8s.io,application/json"
 
+# Helm keeps each revision of a release in a Secret, or a ConfigMap, with this name. Its payload
+# holds the chart's values, so it is treated like a Secret's wherever it is stored (ADR 0034).
+HELM_RECORD = "sh.helm.release.v1."
+
+
+def hides_values(group: str, resource: str, name: str) -> bool:
+    """True for objects whose content is never read: only their metadata is asked for."""
+    return group == "" and (
+        resource == "secrets" or (resource == "configmaps" and name.startswith(HELM_RECORD))
+    )
+
+
 # Every value becomes one path segment, so none may be ".", ".." or hold a separator: the HTTP
 # client collapses dot segments, which would move a request out of its namespace.
 _LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"

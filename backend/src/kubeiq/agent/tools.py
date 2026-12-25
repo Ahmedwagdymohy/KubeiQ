@@ -15,6 +15,7 @@ from kubernetes.client.exceptions import ApiException
 from pydantic import BaseModel
 
 from kubeiq.clusters.errors import describe_error
+from kubeiq.clusters.kube import hides_values
 from kubeiq.collectors import events, logs, nodes, pods, services, workloads
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.security.redaction import redact, redact_env_value
@@ -232,6 +233,9 @@ class AgentTools:
         return services.build([svc], slices)[0]
 
     def get_configmap(self, namespace: str, name: str) -> dict[str, Any]:
+        if hides_values("", "configmaps", name):
+            note = "Helm's record of a release. It can hold secret values, so it is not read"
+            return {"name": name, "note": note}
         cm = self.core.read_namespaced_config_map(name, namespace, _request_timeout=REQUEST_TIMEOUT)
         data = {
             key: redact_env_value(key, redact(value))[:MAX_CONFIG_VALUE_CHARS]

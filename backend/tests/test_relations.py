@@ -210,7 +210,11 @@ def test_the_map_collects_routes_and_policies(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(
         listing, "list_gateway_api", lambda api, scope: ({"httproutes": [ROUTE]}, [])
     )
-    resources, _, gaps = collector.collect(ApiClient(), Scope(cluster_id="c"))
+    names = [{"namespace": "edge", "name": n} for n in ("kube-root-ca.crt", "settings")]
+    body = {"items": [{"metadata": m} for m in names]}
+    monkeypatch.setattr(collector, "request", lambda *_, **__: body)
+    resources, configmaps, gaps = collector.collect(ApiClient(), Scope(cluster_id="c"))
+    assert configmaps == ["edge/settings"]
     assert [r.ref for r in resources] == ["HTTPRoute/edge/shop"]
     assert gaps == []
 

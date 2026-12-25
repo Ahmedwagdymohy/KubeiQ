@@ -6,7 +6,7 @@ import yaml
 from kubernetes.client import ApiClient
 from pydantic import BaseModel
 
-from kubeiq.clusters.kube import request, resource_path
+from kubeiq.clusters.kube import hides_values, request, resource_path
 from kubeiq.products.manager.models import Kind
 from kubeiq.products.manager.resources import clean, is_secret
 
@@ -63,6 +63,8 @@ def apply(
     if is_secret(kind.group, kind.resource):
         raise EditError("Secrets are not edited in KubeiQ, so their values are never read")
     meta = obj.setdefault("metadata", {})
+    if hides_values(kind.group, kind.resource, str(meta["name"])):
+        raise EditError("Helm keeps this record itself. Change the release with Helm instead")
     if kind.namespaced:
         namespace = meta.get("namespace") or namespace or "default"
         meta["namespace"] = namespace

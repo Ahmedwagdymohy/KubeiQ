@@ -908,6 +908,43 @@ export type KubeObject = {
   };
   yaml: string;
   values_hidden: boolean;
+  /** `kubectl port-forward` commands. Null for kinds without ports. */
+  port_forward: PortForward | null;
+};
+export type PortForward = {
+  ports: { port: number | null; name: string | null; local: number; command: string }[];
+  note: string | null;
+};
+
+/** How far Helm's own records could be read. */
+export type HelmRecords = "read" | "partly" | "refused" | "failed";
+export type HelmRelease = {
+  name: string;
+  namespace: string;
+  /** "objects": known only from what it installed, so its status and revisions are unknown. */
+  source: "record" | "objects";
+  storage: "secrets" | "configmaps" | null;
+  status: string | null;
+  revision: number | null;
+  revisions: number | null;
+  changed: string | null;
+  charts: { label: string; name: string; version: string | null }[];
+  advice: { tone: "critical" | "info"; title: string; text: string; commands: string[] } | null;
+};
+export type HelmReleaseList = { releases: HelmRelease[]; records: HelmRecords; unchecked: string[]; cut: string[] };
+export type HelmRevision = { revision: number; status: string; created: string | null; changed: string | null; rollback: string | null };
+export type HelmObject = { group: string; version: string; resource: string; kind: string; namespace: string | null; name: string };
+export type HelmReleaseDetail = HelmRelease & {
+  records: HelmRecords;
+  history: HelmRevision[];
+  more_revisions: number;
+  objects: HelmObject[];
+  more_objects: number;
+  commands: { label: string; command: string }[];
+  /** Objects were looked for only in the namespaces this user may see. */
+  limited: boolean;
+  unchecked: string[];
+  cut: string[];
 };
 export type KubeEvent = {
   type: string;
@@ -1554,6 +1591,10 @@ export const api = {
     request<Impact>(`/api/v1/manager/impact?${query({ cluster_id: clusterId, action, ...ref, replicas })}`, { signal }),
   namespaceOverview: (clusterId: string, namespace: string) =>
     request<NamespaceOverview>(`/api/v1/manager/namespace?${query({ cluster_id: clusterId, namespace })}`),
+  helmReleases: (clusterId: string, namespace: string | null) =>
+    request<HelmReleaseList>(`/api/v1/manager/helm/releases?${query({ cluster_id: clusterId, namespace: namespace || undefined })}`),
+  helmRelease: (clusterId: string, namespace: string, name: string) =>
+    request<HelmReleaseDetail>(`/api/v1/manager/helm/release?${query({ cluster_id: clusterId, namespace, name })}`),
   shares: () => request<Shares>("/api/v1/shares"),
   createShare: (investigationId: string, incidentId: string | null, days: number) =>
     request<Share>(`/api/v1/investigations/${investigationId}/shares`, json("POST", { incident_id: incidentId, days })),

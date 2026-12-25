@@ -58,6 +58,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0031 | Company sign-in (`ee/`): OIDC, SAML, LDAP; matched on the provider's lasting id, never email; group access stored apart from hand-set; tables in core |
 | 0032 | Network coverage read from cluster state (`network/`, "not known" is an answer); uploads checked by Trivy confined by the kernel, no Checkov or Git source; registry logins only to their own host |
 | 0033 | Activity export, retention and live stream (`ee/`): one masked shape for everything that leaves; retention pauses when the license ends and waits for the stream; at-least-once by event number, never in the request |
+| 0034 | Helm releases from metadata only (Secret labels, object annotations), never the payload, also in ConfigMaps; the read-only role stays without Secrets; KubeiQ shows Helm commands and runs none; port-forward is a kubectl command, not a proxy |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -107,7 +108,8 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     mcp/            MCP server: protocol (server.py) and read-only tools (tools.py) for other AI clients
     products/map/   Cluster Map: what the map reads, health, /api/v1/map
     products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions,
-                    impact/ (what a change affects), namespace overview
+                    impact/ (what a change affects), namespace overview, helm/ (releases, from metadata),
+                    forward.py (port-forward commands)
     products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights
     products/security/ Cluster Security (ADR 0016, 0032): scanner installs (tools.py), the read-only scan proxy,
                     manifest check (uploads.py, confine.py, manifests.py), registry logins (registry_access.py),
@@ -187,7 +189,9 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 - **Read-only by default.** Cluster changes exist only in Cluster Manager and in Cluster Doctor's
   Apply Fix (`detectors/changes.py` lists what a rule may offer), always through `auth/changes.py`:
   behind the admin switch, for admins and project editors, with a UI confirmation and an audit record
-  (ADR 0009). Never read Secret values: fetch Secrets as `PartialObjectMetadata`.
+  (ADR 0009). Never read Secret values: fetch Secrets as `PartialObjectMetadata`. Helm's release
+  records (`sh.helm.release.v1.*`) count as Secrets in ConfigMaps too: ask `clusters.kube.hides_values`
+  before reading a ConfigMap by name.
 - **Every API route checks access.** Routers are mounted behind `current_principal`; per-request
   scope checks use `auth.deps.check(user, "read"|"edit", cluster_id, namespace)`. New endpoints
   that touch a cluster must call it. Tests authenticate with the master key from `tests/conftest.py`.

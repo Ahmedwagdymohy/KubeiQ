@@ -137,7 +137,7 @@ export function ObjectPanel({
           <ErrorState title={`${name} did not load`} error={detail.error} onRetry={() => detail.refetch()} />
         )}
         {(active === "overview" || active === "yaml") && detail.isPending && <SkeletonRows rows={8} className="p-6" />}
-        {detail.data && active === "overview" && <ObjectOverview detail={detail.data} kind={kind} />}
+        {detail.data && active === "overview" && <ObjectOverview cluster={cluster} detail={detail.data} kind={kind} />}
         {detail.data && active === "yaml" && (
           <YamlPanel cluster={cluster} kind={kind} detail={detail.data} objectRef={{ namespace, name }} draft={draft} onDraft={onDraft} />
         )}

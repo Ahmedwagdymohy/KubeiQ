@@ -77,3 +77,43 @@ The first entry of the kind list in Cluster Manager shows one namespace on a pag
 
 With **All namespaces** it lists them, the ones with problems first. Usage needs metrics-server;
 without it the page says so and shows requests and limits only.
+
+## Helm Releases
+
+**Helm Releases**, below Namespace Overview, lists what was installed with Helm: status, revision, how
+many revisions Helm keeps, chart and last change. Failed and stuck releases come first. Open one for:
+
+- What went wrong and the commands that get out of it
+- Its objects with their health, also the ones in other namespaces that you may see
+- Its revisions, and the rollback command for each one that worked
+- `helm history` and `helm get values`, filled in and ready to copy
+
+KubeiQ does not run Helm. You run the commands yourself, with your own access. They work with Helm 3
+and Helm 4.
+
+| Status | Means |
+|--------|-------|
+| Failed | The last install, upgrade or rollback failed. Helm does not undo it by itself |
+| Stuck | Helm was stopped in the middle, for example by a cancelled pipeline. It refuses every upgrade ("another operation is in progress") until you roll back. KubeiQ says so after 10 minutes |
+| Installing, Upgrading, Rolling back | A change that started less than 10 minutes ago |
+| Unknown | KubeiQ could not read Helm's record |
+
+**Values are never read.** Helm keeps each revision in a Secret together with the chart's values. KubeiQ asks
+for the labels of that Secret only, and treats releases kept in ConfigMaps the same way.
+
+**Clusters connected with `connect.sh`** give KubeiQ no access to Secrets, and Kubernetes cannot allow
+their labels without their values. There KubeiQ lists the releases it recognises by the objects they
+installed, with their chart. Status and revisions are unknown, and `helm list` shows them.
+
+What is not there: charts that Argo CD installs (it leaves no release), and in a release's objects its
+custom resources and hooks. The chart comes from the `helm.sh/chart` label. With dependencies, all charts
+are named; without the label it is unknown.
+
+## Port-Forward
+
+The **Overview** tab of a Service, a pod, a Deployment, StatefulSet, DaemonSet or ReplicaSet has a `kubectl
+port-forward` command for each of its ports. Run it on your computer and open the address under it. Ports
+below 1024 get a local port you may use without being an administrator: 80 becomes 8080, 443 becomes 8443.
+
+It uses your own access to the cluster, which needs permission to forward ports. KubeiQ does not open the
+app itself: an app served through KubeiQ's address could act with your KubeiQ session.

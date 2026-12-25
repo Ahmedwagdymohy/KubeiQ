@@ -35,3 +35,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0031](0031-company-sign-in.md) | Company sign-in with OpenID Connect, SAML and LDAP | Accepted |
 | [0032](0032-security-phase-2.md) | Cluster Security phase 2: network coverage, manifest checks, private registries | Accepted |
 | [0033](0033-activity-outside-kubeiq.md) | Activity outside KubeiQ: export, retention and live stream | Accepted |
+| [0034](0034-helm-releases-and-port-forward.md) | Helm releases from metadata, and port-forward as a command | Accepted |
