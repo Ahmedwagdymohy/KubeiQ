@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from kubeiq.auth.plan import LicenseInfo
+from kubeiq.core.products import ProductId, enabled
 
 USERNAME = r"^[a-z0-9]([a-z0-9._@+-]*[a-z0-9])?$"  # an email address works too
 
@@ -91,6 +92,7 @@ class Me(BaseModel):
     changes_enabled: bool = False  # whether cluster changes are turned on for this install
     setup_needed: bool = False  # an admin, and no project yet: show the welcome setup
     auth_provider: AuthProvider = "password"
+    products: list[ProductId] = Field(default_factory=enabled)  # turned on in this install
     two_factor_setup: bool = False  # must set up two-factor before anything else works
 
 

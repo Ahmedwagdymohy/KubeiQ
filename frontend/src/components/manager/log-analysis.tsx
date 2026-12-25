@@ -8,6 +8,7 @@ import { AnswerText } from "@/components/doctor/answer-text";
 import { SparkleIcon } from "@/components/icons";
 import { StatusPill } from "@/components/manager/columns";
 import { AnsweredBy } from "@/components/shared/answered-by";
+import { ProductLink } from "@/components/shared/product-link";
 import { Terminal } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { api, postStream, type AnalyzedLogs, type AnsweredBy as Answer } from "@/lib/api";
@@ -132,13 +133,13 @@ function Result({ data, cluster, onJump }: { data: AnalyzedLogs; cluster: string
         </div>
       )}
       <AnsweredBy answer={data} />
-      <Link
+      <ProductLink
         href={`/doctor?${new URLSearchParams({ cluster, namespace: data.namespace, focus: `Pod/${data.namespace}/${data.pod}` })}`}
         className="self-start text-sm font-medium text-accent hover:underline"
         title={`Investigate ${owner} with Cluster Doctor`}
       >
         Investigate this workload
-      </Link>
+      </ProductLink>
       <FollowUp data={data} cluster={cluster} />
     </div>
   );

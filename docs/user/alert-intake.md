@@ -160,4 +160,5 @@ These, and refused deliveries (at most one line an hour per source and reason), 
 | "No label names the namespace" | The alert is about a node or the cluster itself, or uses another label. Add the label under **Edit** |
 | "Cluster unreachable: ..." | KubeiQ could not look. It tries again when the alert is sent again |
 | "No problem found on ..." | The scan saw nothing wrong there: the alert may be about something KubeiQ cannot see, such as error rates, or it is over |
+| "Cluster Doctor is not turned on ..." | This KubeiQ runs [without Cluster Doctor](install.md#choose-products), so nothing looks for the cause. Once it is on, the alert is looked at when it is sent again |
 | "This source started 20 investigations in the last hour" | The hourly limit. The alert is looked at when it is sent again |

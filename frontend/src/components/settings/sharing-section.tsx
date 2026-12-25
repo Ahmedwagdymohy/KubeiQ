@@ -7,6 +7,7 @@ import { QueryState, Section, Switch } from "@/components/settings/fields";
 import { ShareLinks, useRefreshShares, useShares } from "@/components/shared/share-links";
 import { useToast } from "@/components/toast";
 import { useMe } from "@/hooks/use-me";
+import { useProducts } from "@/hooks/use-products";
 import { api } from "@/lib/api";
 
 /** Settings › Shared Links: the switch for admins, and the links that still open. */
@@ -21,6 +22,7 @@ export function SharingSection() {
     onSuccess: (value) => toast(value.enabled ? "Public links are on" : "Public links are off"),
     onSettled: refresh,
   });
+  const doctor = useProducts().has("doctor");
   const items = shares.data?.items ?? [];
   const enabled = shares.data?.enabled ?? false;
   const toggle = async (value: boolean) => {
@@ -63,7 +65,9 @@ export function SharingSection() {
           ) : (
             <p className="rounded-lg border border-border bg-bg px-4 py-6 text-sm text-muted">
               {enabled
-                ? "No links. Make one from the Share menu of an investigation"
+                ? doctor
+                  ? "No links. Make one from the Share menu of an investigation"
+                  : "No links. New ones are made in Cluster Doctor, which is not turned on"
                 : admin
                   ? "No links can be made while this is off"
                   : "Public links are off. An admin can allow them"}

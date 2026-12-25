@@ -11,11 +11,13 @@ import type { ClusterHealth } from "@/components/overview/use-fleet";
 import { LabelChip, LabelList } from "@/components/settings/cluster-labels";
 import { METHOD_LABEL } from "@/components/settings/cluster-dialog";
 import { secondaryButton } from "@/components/settings/fields";
+import { ProductLink } from "@/components/shared/product-link";
 import { Sparkline } from "@/components/sparkline";
 import { ErrorState, SkeletonRows } from "@/components/states";
 import { Dot, Terminal, TimeAgo } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { useMe } from "@/hooks/use-me";
+import { useProducts } from "@/hooks/use-products";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { api, type ClusterSummary, type Gauge, type Thresholds } from "@/lib/api";
 import { brokenObject, investigateHref, managerHref } from "@/lib/fleet";
@@ -199,6 +201,8 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
   const s = summary.data;
   const detailed = size === "detailed" || size === "full";
   const access = useAccess();
+  // The warnings below come from Cluster Manager.
+  const manager = useProducts().has("manager");
   const usage = useQuery({
     queryKey: ["usage", cluster.id, 24],
     queryFn: () => api.usage(cluster.id, 24),
@@ -208,7 +212,7 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
   const events = useQuery({
     queryKey: ["feed", cluster.id, "warnings", 5],
     queryFn: () => api.feed(cluster.id, { warnings: true, limit: 5 }),
-    enabled: size === "full" && s?.health !== "offline" && s?.health !== "no-access",
+    enabled: size === "full" && manager && s?.health !== "offline" && s?.health !== "no-access",
     refetchInterval: 30_000,
   });
   if (!s)
@@ -280,14 +284,14 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
                 return (
                   <li key={`${w.ref}|${w.broken ?? ""}`} className="flex items-center gap-2 border-t border-border/70 py-2 text-sm first:border-t-0">
                     <Dot tone={w.status === "failing" ? "critical" : "warning"} label={w.status === "failing" ? "Failing" : "Degraded"} />
-                    <Link href={managerHref(cluster.id, broken)} className="min-w-0 flex-1 truncate hover:underline">
+                    <ProductLink plain="min-w-0 flex-1 truncate" href={managerHref(cluster.id, broken)} className="min-w-0 flex-1 truncate hover:underline">
                       <span className="font-medium">{broken.name}</span>
                       <span className="ml-2 text-xs text-subtle">{w.problem || w.reason || `${broken.kind} in ${broken.namespace}`}</span>
-                    </Link>
+                    </ProductLink>
                     {access.can("investigate", cluster.id, w.namespace) && (
-                      <Link href={investigateHref(cluster.id, w)} className="shrink-0 text-sm font-medium text-accent hover:underline">
+                      <ProductLink href={investigateHref(cluster.id, w)} className="shrink-0 text-sm font-medium text-accent hover:underline">
                         Investigate
-                      </Link>
+                      </ProductLink>
                     )}
                   </li>
                 );
@@ -297,7 +301,7 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
         </div>
       )}
 
-      {size === "full" && (
+      {size === "full" && manager && (
         <div className="flex flex-col gap-1.5">
           <p className="text-xs font-medium text-subtle">Latest warnings</p>
           {events.isPending && <SkeletonRows rows={2} />}
@@ -327,13 +331,13 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
       {large && (
         <div className="flex flex-wrap gap-2">
           {access.somewhere("investigate", cluster.id) && (
-            <Link href={`/doctor?cluster=${encodeURIComponent(cluster.id)}`} className={secondaryButton}>
+            <ProductLink href={`/doctor?cluster=${encodeURIComponent(cluster.id)}`} className={secondaryButton}>
               Investigate
-            </Link>
+            </ProductLink>
           )}
-          <Link href={`/map?cluster=${encodeURIComponent(cluster.id)}`} className={secondaryButton}>
+          <ProductLink href={`/map?cluster=${encodeURIComponent(cluster.id)}`} className={secondaryButton}>
             Open Map
-          </Link>
+          </ProductLink>
           {cluster.labels?.map((l) => <LabelChip key={l.name} label={l} />)}
         </div>
       )}

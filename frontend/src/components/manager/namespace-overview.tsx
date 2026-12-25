@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { age } from "@/components/manager/kinds";
 import { secondaryButton } from "@/components/settings/fields";
+import { ProductLink } from "@/components/shared/product-link";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { Dot, TimeAgo } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
@@ -135,9 +136,9 @@ function Health({ cluster, health }: { cluster: string; health: WorkloadHealth }
                 </span>
               </div>
               {can("investigate", cluster, w.namespace) && (
-                <Link href={investigateHref(cluster, w)} className="shrink-0 text-accent hover:underline">
+                <ProductLink href={investigateHref(cluster, w)} className="shrink-0 text-accent hover:underline">
                   Investigate
-                </Link>
+                </ProductLink>
               )}
             </li>
           ))}
@@ -201,13 +202,13 @@ function OneNamespace({ cluster, namespace, onKind }: { cluster: string; namespa
         </div>
         <div className="flex flex-wrap gap-2">
           {can("investigate", cluster, namespace) && (
-            <Link href={`/doctor?${scope}`} className={secondaryButton}>
+            <ProductLink href={`/doctor?${scope}`} className={secondaryButton}>
               Investigate
-            </Link>
+            </ProductLink>
           )}
-          <Link href={`/map?${scope}`} className={secondaryButton}>
+          <ProductLink href={`/map?${scope}`} className={secondaryButton}>
             Open Map
-          </Link>
+          </ProductLink>
         </div>
       </header>
 

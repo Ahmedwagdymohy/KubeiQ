@@ -261,8 +261,7 @@ export function ConnectPanel({
                 checked={changes}
                 onChange={(e) => setChanges(e.target.checked)}
               />
-              Also allow the changes Cluster Manager offers (scale, restart), when an admin turns
-              them on
+              Also allow the changes KubeiQ offers (scale, restart), when an admin turns them on
             </label>
           </div>
         )}

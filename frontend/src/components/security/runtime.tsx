@@ -7,6 +7,7 @@ import { useState } from "react";
 import { ChevronDownIcon, ChevronIcon, SparkleIcon } from "@/components/icons";
 import { objectHref, SEVERITIES, SeverityPill, targetLabel } from "@/components/security/shared";
 import { AnsweredBy } from "@/components/shared/answered-by";
+import { ProductLink } from "@/components/shared/product-link";
 import { TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { api, type RuntimeAlert, type SecuritySeverity } from "@/lib/api";
@@ -174,9 +175,9 @@ function Details({ cluster, alert: a }: { cluster: string; alert: RuntimeAlert }
         <dd>{a.source}</dd>
       </dl>
       {href && (
-        <Link href={href} className="flex h-8 w-fit items-center rounded-lg border border-control px-3 font-medium hover:bg-surface">
+        <ProductLink href={href} className="flex h-8 w-fit items-center rounded-lg border border-control px-3 font-medium hover:bg-surface">
           Open in Cluster Manager
-        </Link>
+        </ProductLink>
       )}
     </div>
   );

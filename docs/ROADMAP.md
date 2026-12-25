@@ -62,7 +62,7 @@ Update this file in the same commit that completes a task.
 - [x] `website/`: landing page (moved from the app), Cluster Doctor product page, pricing, install page
 - [x] One-line installer `deploy/install.sh` (`curl -fsSL .../install.sh | sh`), verified end to end
 - [x] App Home at `/`: product tiles and recent investigations
-- [ ] Product modules in the backend (`products/doctor/`) with enable flags (`KUBEIQ_PRODUCTS`)
+- [x] Product modules in the backend (`products/doctor/`) with enable flags (`KUBEIQ_PRODUCTS`, ADR 0037)
 - [x] Deploy the website (static export): Cloudflare Pages at kubeiq.pages.dev (`.github/workflows/website.yml`)
 
 ## Phase 4.6 — Cluster Map (ADR 0007)

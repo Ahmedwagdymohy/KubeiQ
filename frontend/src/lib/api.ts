@@ -747,6 +747,9 @@ export type Roles = {
 };
 export type RoleInput = { name: string; permissions: Permission[] };
 
+/** The product modules (ADR 0006). An install may run only some of them. */
+export type ProductId = "doctor" | "map" | "manager" | "security";
+
 export type Me = {
   username: string;
   role: Role;
@@ -758,6 +761,8 @@ export type Me = {
   auth_provider: AuthProvider;
   /** an admin requires two-factor sign-in, and nothing else works until it is set up */
   two_factor_setup: boolean;
+  /** what this KubeiQ runs (ADR 0037) */
+  products: ProductId[];
 };
 
 /** Where an account signs in. The last three are the company's identity provider (ADR 0031). */

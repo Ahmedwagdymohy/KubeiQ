@@ -14,6 +14,7 @@ import { useToast } from "@/components/toast";
 import { Spinner, TimeAgo } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { useMe } from "@/hooks/use-me";
+import { useProducts } from "@/hooks/use-products";
 import { api, postStream, type AssistantMessage } from "@/lib/api";
 
 export const ASSIST_EVENT = "kubeiq:assist";
@@ -188,6 +189,7 @@ function Panel({
   const { cluster, view } = assistant;
   const status = useQuery({ queryKey: ["ai-status"], queryFn: api.aiStatus, staleTime: 60_000 });
   const admin = useMe().data?.role === "admin";
+  const doctor = useProducts().has("doctor");
   const usable = Boolean(cluster) && status.data?.enabled !== false;
 
   return (
@@ -225,7 +227,7 @@ function Panel({
         <EmptyState
           className="flex-1"
           title="The Assistant Needs an AI Model"
-          text={admin ? "Known problems still get root causes in Cluster Doctor without one" : "Ask an admin to add one. Known problems still get root causes in Cluster Doctor"}
+          text={[!admin && "Ask an admin to add one", doctor && `Known problems still get root causes in Cluster Doctor${admin ? " without one" : ""}`].filter(Boolean).join(". ")}
           action={
             admin && (
               <Link href="/settings#ai" onClick={onClose} className="text-sm font-medium text-accent hover:underline">

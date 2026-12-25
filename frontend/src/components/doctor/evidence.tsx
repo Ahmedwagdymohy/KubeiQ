@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
 
 import { managerHref } from "@/components/doctor/resource-links";
+import { ProductLink } from "@/components/shared/product-link";
 import type { AgentStep, Diagnosis, EvidenceItem } from "@/lib/api";
 
 const KIND_LABEL: Record<EvidenceItem["kind"], string> = {
@@ -92,13 +92,9 @@ export function Evidence({ diagnosis, clusterId }: { diagnosis: Diagnosis; clust
                       {item.line ? `, line ${item.line}` : ""}
                       {item.count && item.count > 1 ? `, ${item.count.toLocaleString()} times` : ""}
                     </span>
-                    {href ? (
-                      <Link href={href} className="font-mono text-xs text-accent hover:underline">
-                        {name}
-                      </Link>
-                    ) : (
-                      <span className="font-mono text-xs text-subtle">{name}</span>
-                    )}
+                    <ProductLink href={href} plain="font-mono text-xs text-subtle" className="font-mono text-xs text-accent hover:underline">
+                      {name}
+                    </ProductLink>
                   </div>
                   <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-border bg-surface px-3 py-2 font-mono text-[13px] leading-relaxed text-fg/90">
                     {item.text}

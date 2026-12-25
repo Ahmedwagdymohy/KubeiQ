@@ -15,6 +15,9 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   proxy refuses every write, every Secret and exec, even with an admin kubeconfig, and the scan shows
   what it refused. Trivy and Kubescape are installed on first use at pinned versions checked against
   their checksums (ADR 0016).
+- **Choose the products to run.** `KUBEIQ_PRODUCTS` in `backend/.env` takes a comma-separated list of
+  `doctor`, `map`, `manager` and `security`; empty runs all of them, as before. A product that is off is
+  gone from the app, the API and MCP, and does no work in the background. Nothing is deleted (ADR 0037).
 - **Personal API tokens** (Settings, API Tokens): read-only, limited to your projects, with an end
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read

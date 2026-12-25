@@ -1,12 +1,13 @@
 "use client";
 
-import Link from "next/link";
 
 import { CloseIcon } from "@/components/icons";
 import { KubeIcon, kindLabel } from "@/components/map/kube-icon";
+import { ProductLink } from "@/components/shared/product-link";
 import { Dot } from "@/components/ui";
 import { CoverageFacts } from "@/components/shared/coverage";
 import { useAccess } from "@/hooks/use-access";
+import { useProducts } from "@/hooks/use-products";
 import type { ClusterMap, MapNode, WorkloadCoverage } from "@/lib/api";
 import { logsLink, managerLink } from "@/lib/map/links";
 
@@ -46,15 +47,17 @@ export function DetailsPanel({
   const listed = related.slice(0, MAX_RELATED);
   const status = STATUS[node.status];
   const { can } = useAccess();
+  const { has } = useProducts();
   const investigate =
+    has("doctor") &&
     node.investigate &&
     can("investigate", map.cluster_id, node.namespace) &&
     `/doctor?cluster=${encodeURIComponent(map.cluster_id)}` +
       `&namespace=${encodeURIComponent(node.namespace ?? "")}` +
       `&focus=${encodeURIComponent(node.investigate)}`;
 
-  const manager = managerLink(map.cluster_id, node);
-  const logs = can("logs", map.cluster_id, node.namespace) && logsLink(map.cluster_id, node);
+  const manager = has("manager") && managerLink(map.cluster_id, node);
+  const logs = has("manager") && can("logs", map.cluster_id, node.namespace) && logsLink(map.cluster_id, node);
 
   return (
     <aside className={`flex w-full flex-col bg-bg ${bare ? "" : "h-full overflow-y-auto border-l border-border"}`}>
@@ -95,12 +98,12 @@ export function DetailsPanel({
           </span>
           {node.reason && <p className="font-medium text-fg">{node.reason}</p>}
           {investigate && (
-            <Link
+            <ProductLink
               href={investigate}
               className="mt-1 rounded-lg bg-accent px-4 py-2.5 text-center text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-strong"
             >
               Investigate with Cluster Doctor
-            </Link>
+            </ProductLink>
           )}
           {investigate && (
             <p className="text-xs text-subtle">Get the root cause and the exact commands to fix it</p>
@@ -108,14 +111,14 @@ export function DetailsPanel({
           {(manager || logs) && (
             <div className="flex flex-wrap gap-2">
               {manager && (
-                <Link href={manager} className={`${secondary} flex-1`}>
+                <ProductLink href={manager} className={`${secondary} flex-1`}>
                   Open in Cluster Manager
-                </Link>
+                </ProductLink>
               )}
               {logs && (
-                <Link href={logs} className={secondary}>
+                <ProductLink href={logs} className={secondary}>
                   Logs
-                </Link>
+                </ProductLink>
               )}
             </div>
           )}

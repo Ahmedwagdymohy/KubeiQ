@@ -19,7 +19,7 @@ from kubeiq.auth.deps import principal_for
 from kubeiq.auth.repository import access_ended, token_hash
 from kubeiq.db.models import DEFAULT_ORG, ReportShare, User
 from kubeiq.settings.service import sharing_enabled
-from kubeiq.sharing.models import OpenedReport, SharedReport, ShareIn
+from kubeiq.sharing.models import OpenedReport, SharedReport, ShareIn, ShareOut
 
 PREFIX = "kiqshr_"  # recognisable in logs and by secret scanners; masked by security/redaction
 MAX_PER_USER = 50
@@ -80,6 +80,20 @@ async def create(
     session.add(row)
     await session.commit()
     return row, token
+
+
+def to_out(row: ReportShare, creator: User, works: bool) -> ShareOut:
+    return ShareOut(
+        id=row.id,
+        title=row.title,
+        investigation_id=row.investigation_id,
+        incident_id=row.incident_id,
+        created_by=creator.username,
+        created_at=row.created_at,
+        expires_at=row.expires_at,
+        last_opened_at=row.last_opened_at,
+        works=works,
+    )
 
 
 async def list_links(

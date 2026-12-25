@@ -61,6 +61,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0034 | Helm releases from metadata only (Secret labels, object annotations), never the payload, also in ConfigMaps; the read-only role stays without Secrets; KubeiQ shows Helm commands and runs none; port-forward is a kubectl command, not a proxy |
 | 0035 | Scheduled scans with the database as scheduler; "new" only against the same scanner version; an admin installs kube-bench and KubeiQ reads it; Falco through Alert Intake, never answered by a Doctor scan |
 | 0036 | Access is decided by named permissions (`auth/access.py`); Viewer, Editor and Admin are fixed sets; custom roles are made in `ee/` and resolved in core; unknown names give nothing; when the license ends people keep their role |
+| 0037 | `KUBEIQ_PRODUCTS` (env only) picks the products to run; `products/registry.py` says what each brings; off means its routes, MCP tools and loops do not exist; platform code asks `core/products.py`; the app learns it from `/auth/me` |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -70,7 +71,8 @@ Do not reverse an ADR silently — write a new ADR that supersedes it.
 backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kubeiq
   src/kubeiq/
     api/            HTTP routes (versioned under /api/v1)
-    core/           config, logging, shared utilities; extensions.py = the extension point ee/ registers into
+    core/           config, logging, shared utilities; extensions.py = the extension point ee/ registers into;
+                    products.py = which products are on (is_on)
                     (plan, routes, sign-in, background tasks);
                     addresses.py = resolve and classify addresses the server calls
     clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE, EKS and AKS (cloud identity;
@@ -110,11 +112,13 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
                     changes.py = the gate every cluster change passes (switch, access, production name, audit)
     db/             persistence models, sessions, Alembic migrations (applied at startup)
     mcp/            MCP server: protocol (server.py) and read-only tools (tools.py) for other AI clients
+    products/registry.py  every product: routes, MCP tools, background work; only this and main.py import products
+    products/doctor/ Cluster Doctor's routes and MCP tools (its engine is investigations/, detectors/, agent/, fixes/)
     products/map/   Cluster Map: what the map reads, health, /api/v1/map
     products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions,
                     impact/ (what a change affects), namespace overview, helm/ (releases, from metadata),
                     forward.py (port-forward commands)
-    products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights
+    products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights (platform pages, always on)
     products/security/ Cluster Security (ADR 0016, 0032, 0035): scanner installs (tools.py), the read-only scan proxy,
                     manifest check (uploads.py, confine.py, manifests.py), registry logins (registry_access.py),
                     Trivy/Kubescape parsers, merge + risk ranking, AI summary and fixes, schedule.py, compare.py and
@@ -229,8 +233,10 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 - Products live in the app sidebar (the shell in `components/shell/app-shell.tsx`, mounted by
   `providers.tsx`): Cluster Doctor (`/doctor`), Cluster Map (`/map`), Cluster Manager (`/manager`),
   Cluster Security (`/security`).
-  A new product = a new module: its own route, API router and enable flag, using only shared
-  platform code (never importing another product). Add it to the website too (product page).
+  A new product = a new module using only shared platform code: an id in `core/products.py`, an entry in
+  `products/registry.py` and one in `frontend/src/lib/products.ts`. Link to a product's page with
+  `ProductLink` (or check `useProducts`), never a bare `Link`. `tests/test_products.py` fails when
+  products import each other or the platform imports one. Add it to the website too (product page).
 - Code adapted from Headlamp (Apache-2.0) keeps its copyright header plus a "Modified by the KubeiQ
   Authors" note saying what changed. Reference clone: `~/Desktop/headlamp-reference`.
 - Website vs app: marketing copy, pricing and install instructions belong in `website/`; the app

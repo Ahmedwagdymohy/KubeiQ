@@ -9,6 +9,7 @@ from typing import Any
 from kubeiq.agent.diagnosis import Diagnosis
 from kubeiq.changes.models import Change
 from kubeiq.collectors.models import EvidenceBundle
+from kubeiq.core import products
 from kubeiq.detectors.models import Finding, Incident
 
 SYSTEM_PROMPT = """\
@@ -219,4 +220,6 @@ def build_assistant_context(
 ) -> str:
     scope = "all namespaces" if namespaces is None else ", ".join(namespaces) or "no namespaces"
     text = f"Cluster: {cluster}\nNamespaces you may read: {scope}"
+    if not products.is_on("manager"):
+        text += "\nCluster Manager is not turned on here: give commands, and do not mention it"
     return f"{text}\n\n{extra}" if extra else text

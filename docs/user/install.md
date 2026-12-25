@@ -148,6 +148,43 @@ Other settings Compose reads from `.env`: `KUBEIQ_DOMAIN`, `KUBEIQ_HTTPS_PORT`,
 `KUBEIQ_DATABASE_URL` (your own Postgres instead of the bundled one) and `KUBECONFIG_DIR` (a
 directory other than `~/.kube`).
 
+## Choose Products
+
+KubeiQ comes with four products, and all of them are on. To run only some, name them in
+`backend/.env` (`~/kubeiq/backend/.env` with the installer), separated by commas:
+
+```bash
+KUBEIQ_PRODUCTS=manager,map
+```
+
+| Name | Product |
+|------|---------|
+| `doctor` | Cluster Doctor |
+| `map` | Cluster Map |
+| `manager` | Cluster Manager |
+| `security` | Cluster Security |
+
+Then recreate the API container:
+
+```bash
+cd ~/kubeiq && docker compose up -d --force-recreate backend
+```
+
+A product that is not in the list is gone from the app, the API and [MCP](mcp.md), and it does no work in the
+background. Its page says that it is not turned on. Overview, Timeline and Pod Distribution are
+always there. Nothing is deleted: add the name again and everything is back.
+
+Some things change elsewhere:
+
+- Without Cluster Doctor, [Alert Intake](alert-intake.md) lists alerts but does not look for their
+  cause. [Watch](watch-and-alerts.md) goes on. Public links to reports still open, and no new ones
+  can be made.
+- Without Cluster Security, scheduled scans do not run, alerts from Falco show only under **Alert
+  Intake**, and Cluster Manager does not offer **Check Security**.
+- Without Cluster Manager, the search finds pages and settings but not the objects in a cluster.
+
+With a name KubeiQ does not know, it does not start. The log says which one and lists the valid ones.
+
 ## Day to Day
 
 | Task | Command |
@@ -191,5 +228,6 @@ curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/c
 | `Docker Compose v2 is required` | Install the Compose plugin; the old `docker-compose` binary is not enough |
 | `... exists and is not a KubeiQ install` | The install directory holds something else. Set `KUBEIQ_DIR` to another path |
 | `KubeiQ did not start` | The API did not answer within two minutes. Read `cd ~/kubeiq && docker compose logs backend` |
+| `KUBEIQ_PRODUCTS has unknown products: ...` in the backend log | A name in `KUBEIQ_PRODUCTS` is misspelled. Use `doctor`, `map`, `manager` or `security`, or leave it empty |
 | Docker reports that the port is already allocated | Something else uses the port. Set `KUBEIQ_PORT` to a free one and run the installer again |
 | The page does not load over HTTPS | DNS must point at the server and ports 80 and 443 must be open for the certificate. `docker compose logs proxy` shows why it was refused |

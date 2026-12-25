@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.core import products
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.db.models import DEFAULT_ORG, AuditEvent, Investigation
 
@@ -166,7 +167,7 @@ async def kubeiq_entries(
                 first_seen=_utc(inv.created_at),
                 last_seen=_utc(inv.finished_at) or _utc(inv.created_at),
                 component="Cluster Doctor",
-                link=f"/doctor?id={inv.id}",
+                link=f"/doctor?id={inv.id}" if products.is_on("doctor") else None,
             )
         )
     return out

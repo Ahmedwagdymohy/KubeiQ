@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/states";
 import { useAccess } from "@/hooks/use-access";
 import { useClusterHealth } from "@/hooks/use-cluster-health";
 import { useMe } from "@/hooks/use-me";
+import { useProducts } from "@/hooks/use-products";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { api, type Cluster, type ClusterSummary, type Gauge } from "@/lib/api";
 import { byTone, clusterTone, TONE_DOT, type Tone } from "@/lib/clusters";
@@ -56,6 +57,7 @@ export function StatusBar() {
   const admin = useMe().data?.role === "admin";
   const workspace = useWorkspace();
   const access = useAccess();
+  const products = useProducts();
   const summary = useQuery({
     queryKey: ["cluster-summary", current?.id],
     queryFn: () => api.clusterSummary(current!.id),
@@ -91,7 +93,7 @@ export function StatusBar() {
   const why = s?.reason ?? current.status?.error ?? undefined;
   const doctor = `/doctor?cluster=${encodeURIComponent(current.id)}`;
   const h = health.data;
-  const mayInvestigate = access.somewhere("investigate", current.id);
+  const mayInvestigate = products.has("doctor") && access.somewhere("investigate", current.id);
 
   return (
     <div className={BAR}>
