@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field
 from kubeiq.agent.evidence import EvidenceItem, resolve
 from kubeiq.changes.models import Change
 from kubeiq.collectors.models import EvidenceBundle, Gap
-from kubeiq.detectors.commands import arrange, verify_commands
+from kubeiq.detectors.changes import Change as FixChange
+from kubeiq.detectors.commands import arrange, is_fix, verify_commands
 from kubeiq.detectors.models import Certainty, Incident, Severity
 
 
@@ -53,6 +54,9 @@ class Diagnosis(BaseModel):
     note: str | None = None
     # What changed before it started, most likely first. None: not looked at.
     changes: list[Change] | None = None
+    # The first command as a change KubeiQ can make itself (ADR 0023), and the problem it is for.
+    change: FixChange | None = None
+    problem: str | None = None
 
 
 class DiagnosisReport(BaseModel):
@@ -135,6 +139,13 @@ def _commands(
     return arrange(commands, check)
 
 
+def _change(incident: Incident, commands: list[str]) -> FixChange | None:
+    """The rules' own fix, offered only beside the command it stands for. When a model's
+    commands replaced it, there is nothing to offer: a model never decides what is changed."""
+    rule = next((c for c in incident.root.commands if is_fix(c)), None)
+    return incident.root.change if rule is not None and rule in commands else None
+
+
 def from_rules(incident: Incident, bundle: EvidenceBundle, note: str | None = None) -> Diagnosis:
     root = incident.root
     confidence, reasons = score_confidence(incident, bundle)
@@ -162,6 +173,8 @@ def from_rules(incident: Incident, bundle: EvidenceBundle, note: str | None = No
         related=[f.summary for f in incident.related],
         source="rules",
         note=note,
+        change=_change(incident, commands),
+        problem=incident.root.type,
     )
 
 
@@ -190,4 +203,6 @@ def from_agent(
         related=[f.summary for f in incident.related],
         source="ai",
         agent_steps=steps,
+        change=_change(incident, commands),
+        problem=incident.root.type,
     )

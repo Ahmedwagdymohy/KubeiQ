@@ -14,6 +14,7 @@ from kubeiq.changes import cluster, journal, relate, spec
 from kubeiq.changes.cluster import Found
 from kubeiq.changes.journal import aware
 from kubeiq.changes.models import Change, problem
+from kubeiq.clusters.kube import OUR_MANAGERS
 from kubeiq.collectors.models import (
     EnvSource,
     EvidenceBundle,
@@ -38,7 +39,7 @@ _RESOURCES = {
     "nodes": "Node",
 }
 _AUDITED = {
-    "rollout": {"k8s.edit"},
+    "rollout": {"k8s.edit", "k8s.fix", "k8s.fix.undo"},
     "config": {"k8s.edit", "k8s.create", "k8s.delete"},
     "scale": {"k8s.scale", "k8s.edit"},
     "restart": {"k8s.restart"},
@@ -380,7 +381,7 @@ class _Memory:
         """Name the KubeiQ user who made it, from the audit log."""
         found = next((c for c in candidates if c.change is change), None)
         manager = found.manager if found else None
-        if manager and manager != cluster.KUBEIQ_MANAGER:
+        if manager and manager not in OUR_MANAGERS:
             return  # another tool wrote it, whatever someone did here at the same time
         slack = timedelta(seconds=10)
         since = (change.since or change.at) - slack

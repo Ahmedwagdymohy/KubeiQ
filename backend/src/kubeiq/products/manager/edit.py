@@ -6,7 +6,7 @@ import yaml
 from kubernetes.client import ApiClient
 from pydantic import BaseModel
 
-from kubeiq.products.manager.kube import request, resource_path
+from kubeiq.clusters.kube import request, resource_path
 from kubeiq.products.manager.models import Kind
 from kubeiq.products.manager.resources import clean, is_secret
 

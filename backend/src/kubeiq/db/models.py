@@ -125,6 +125,42 @@ class IncidentMessage(Base):
     created_at: Mapped[datetime] = mapped_column(default=_now)
 
 
+class Fix(Base):
+    """A fix from a diagnosis (ADR 0023): reviewed, then applied, checked and maybe undone.
+
+    ``data`` holds the exact edits, encrypted because a typed value may be a credential. It is
+    dropped when it is no longer needed. Everything else here is safe to show and to log.
+    """
+
+    __tablename__ = "fixes"
+    __table_args__ = (Index("ix_fixes_incident", "investigation_id", "incident_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    investigation_id: Mapped[str] = mapped_column(
+        ForeignKey("investigations.id", ondelete="CASCADE")
+    )
+    incident_id: Mapped[str] = mapped_column(String(512))
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str] = mapped_column(String(253))
+    target: Mapped[str] = mapped_column(String(512))  # "deployments/web", as in the activity log
+    summary: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[str] = mapped_column(String(36))  # only they may apply their own review
+    username: Mapped[str] = mapped_column(String(254))
+    # review | applying | applied | failed | unknown | undoing | undone
+    status: Mapped[str] = mapped_column(String(16), default="review")
+    data: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    applied_at: Mapped[datetime | None] = mapped_column()
+    detail: Mapped[str | None] = mapped_column(Text)  # why it failed, or what to know about it
+    # checking | fixed | failing | other | unknown
+    verdict: Mapped[str | None] = mapped_column(String(16))
+    verdict_detail: Mapped[str | None] = mapped_column(Text)
+    checked_at: Mapped[datetime | None] = mapped_column()
+    undone_at: Mapped[datetime | None] = mapped_column()
+    undone_by: Mapped[str | None] = mapped_column(String(254))
+
+
 class ConnectCode(Base):
     """A one-time code that lets connect.sh hand a cluster's access to KubeiQ (ADR 0014).
 

@@ -14,13 +14,13 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from loguru import logger
 
 from kubeiq.auth import repository
+from kubeiq.auth.changes import allow_change
 from kubeiq.auth.deps import COOKIE, principal_for
+from kubeiq.clusters.kube import resource_path
 from kubeiq.clusters.registry import get_registry
 from kubeiq.core.config import get_settings
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.products.manager import shell
-from kubeiq.products.manager.api import allow_change
-from kubeiq.products.manager.kube import resource_path
 
 router = APIRouter(prefix="/manager", tags=["manager"])
 RESIZE_CHANNEL = 4

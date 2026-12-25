@@ -117,6 +117,46 @@ export type Diagnosis = {
   source: "rules" | "ai";
   agent_steps: AgentStep[];
   note: string | null;
+  /** The first command as a change KubeiQ can make itself; missing when it cannot. */
+  change?: { type: string; target: { kind: string; namespace: string; name: string } } | null;
+};
+
+/** One applied (or attempted) fix of an incident, and whether it worked. */
+export type Fix = {
+  id: string;
+  namespace: string;
+  target: string;
+  summary: string;
+  username: string;
+  status: "review" | "applying" | "applied" | "failed" | "unknown" | "undoing" | "undone";
+  applied_at: string | null;
+  detail: string | null;
+  verdict: "checking" | "fixed" | "failing" | "other" | "unknown" | null;
+  verdict_detail: string | null;
+  checked_at: string | null;
+  undone_at: string | null;
+  undone_by: string | null;
+  can_undo: boolean;
+};
+
+export type FixOffer = {
+  available: boolean;
+  /** A value only a person knows, asked for before the review. */
+  ask: { label: string; hint: string; secret: boolean } | null;
+  /** On a production cluster: the name to type before a change. */
+  confirm_name: string | null;
+  fixes: Fix[];
+};
+
+/** The exact change, tried by the API server. Applying sends only its id. */
+export type FixReview = {
+  id: string;
+  summary: string;
+  before: string;
+  after: string;
+  owners: { tool: string; text: string }[];
+  warnings: string[];
+  confirm_name: string | null;
 };
 
 export type Report = {
@@ -1101,6 +1141,13 @@ export const api = {
   /** Only the lines after `since`, the timestamp of the last line already shown. */
   logsSince: (clusterId: string, namespace: string, pod: string, opts: { container?: string; tail: number; since: string }) =>
     request<PodLogs>(`/api/v1/manager/logs?${query({ cluster_id: clusterId, namespace, pod, ...opts })}`),
+  fixOffer: (investigationId: string, incidentId: string) =>
+    request<FixOffer>(`/api/v1/investigations/${investigationId}/fixes?${query({ incident_id: incidentId })}`),
+  reviewFix: (investigationId: string, incidentId: string, value?: string) =>
+    request<FixReview>(`/api/v1/investigations/${investigationId}/fixes`, json("POST", { incident_id: incidentId, value })),
+  applyFix: (fixId: string, confirm?: string) => request<Fix>(`/api/v1/fixes/${fixId}/apply`, json("POST", { confirm })),
+  undoFix: (fixId: string, confirm?: string) => request<Fix>(`/api/v1/fixes/${fixId}/undo`, json("POST", { confirm })),
+  checkFix: (fixId: string) => request<Fix>(`/api/v1/fixes/${fixId}/check`, json("POST")),
   applyYaml: (body: {
     cluster_id: string;
     yaml: string;

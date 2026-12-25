@@ -16,6 +16,7 @@ from kubernetes.client.exceptions import ApiException
 
 from kubeiq.changes import spec
 from kubeiq.changes.models import Change, ChangeDetail
+from kubeiq.clusters.kube import CLIENT_MANAGER, FIX_MANAGER
 from kubeiq.collectors.models import PodSnapshot, make_ref
 from kubeiq.core.k8s import get_json
 from kubeiq.settings.crypto import fingerprint
@@ -34,9 +35,9 @@ _TOOLS = (
     ("kustomize-controller", "Flux"),
     ("terraform", "Terraform"),
     ("before-first-apply", None),
-    ("OpenAPI-Generator", None),
+    (CLIENT_MANAGER, None),
+    (FIX_MANAGER, "KubeiQ"),
 )
-KUBEIQ_MANAGER = "OpenAPI-Generator"  # what the Python client is recorded as
 
 
 def parse_time(value: Any) -> datetime | None:

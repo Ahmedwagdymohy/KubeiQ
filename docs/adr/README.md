@@ -25,3 +25,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0020](0020-license-keys.md) | Offline license keys and the extension point for ee/ | Accepted |
 | [0021](0021-shared-relations.md) | Relations between objects are shared platform code | Accepted |
 | [0022](0022-two-factor-sign-in.md) | Two-factor sign-in with authenticator and backup codes | Accepted |
+| [0023](0023-apply-fix.md) | Apply Fix: reviewed, checked and reversible fixes from the rules | Accepted |

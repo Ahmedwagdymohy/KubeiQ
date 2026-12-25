@@ -48,6 +48,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0020 | License keys: Ed25519-signed, checked offline against public keys in the code only (no setting can change them); `ee/` registers through `core/extensions.py`; after expiry and 14 days of grace only adding more is refused |
 | 0021 | Relations between objects are platform code (`relations/`), used by Cluster Map and by the impact check before a change |
 | 0022 | Two-factor sign-in is core: TOTP + backup codes for password users, attempts counted in the DB, never for the master key or API tokens; admins can require it (setup-only sessions) |
+| 0023 | Apply Fix: typed changes from the rules only (never a command or a model's), dry-run review bound to uid + resourceVersion, ADR 0009 gate, rules re-check the result, undo for 24 h |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -59,7 +60,8 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     api/            HTTP routes (versioned under /api/v1)
     core/           config, logging, shared utilities; extensions.py = the extension point ee/ registers into
     clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE (cloud identity), token;
-                    meta.py = per-cluster settings (display name, labels, default namespace, thresholds)
+                    meta.py = per-cluster settings (display name, labels, default namespace, thresholds);
+                    kube.py = raw Kubernetes requests with path validation, shared by products
     connect/        one-command connect: one-time codes, served copy of deploy/connect.sh + rbac (make sync-connect)
     usage/          cluster summary for the status bar and dashboard (node readiness, metrics-server usage),
                     history.py = usage samples for trend lines (ADR 0015)
@@ -67,6 +69,7 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     detectors/      deterministic rule engine (CrashLoopBackOff, ImagePull, OOM, ...)
     agent/          LLM agent: tools, prompts, structured output; chat.converse = the shared tool-calling chat loop,
                     scoped.py = assistant tools limited to the user's namespaces, log_analysis.py
+    fixes/          Apply Fix: plan (typed change to JSON patch), review, apply, undo, check with the detectors
     relations/      what depends on what between objects (ported from Headlamp), shared by the map and
                     Cluster Manager
     changes/        What Changed: cluster memory + change journal, correlation with incidents, undo commands
@@ -77,7 +80,8 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine
     settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env
     auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit;
-                    plan.py = limits and feature flags (plan.has_feature, plan.reached); two_factor.py
+                    plan.py = limits and feature flags (plan.has_feature, plan.reached); two_factor.py;
+                    changes.py = the gate every cluster change passes (switch, access, production name, audit)
     db/             persistence models, sessions, Alembic migrations (applied at startup)
     mcp/            MCP server: protocol (server.py) and read-only tools (tools.py) for other AI clients
     products/map/   Cluster Map: what the map reads, health, /api/v1/map
@@ -153,9 +157,10 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 
 ## Engineering rules
 
-- **Read-only by default.** Cluster changes exist only in Cluster Manager, behind the admin switch,
-  for admins and project editors, with a UI confirmation and an audit record (ADR 0009). Never read
-  Secret values: fetch Secrets as `PartialObjectMetadata`.
+- **Read-only by default.** Cluster changes exist only in Cluster Manager and in Cluster Doctor's
+  Apply Fix (`detectors/changes.py` lists what a rule may offer), always through `auth/changes.py`:
+  behind the admin switch, for admins and project editors, with a UI confirmation and an audit record
+  (ADR 0009). Never read Secret values: fetch Secrets as `PartialObjectMetadata`.
 - **Every API route checks access.** Routers are mounted behind `current_principal`; per-request
   scope checks use `auth.deps.check(user, "read"|"edit", cluster_id, namespace)`. New endpoints
   that touch a cluster must call it. Tests authenticate with the master key from `tests/conftest.py`.

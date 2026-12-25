@@ -66,6 +66,8 @@ const ACTIONS: Record<string, string> = {
   "k8s.suspend": "Suspended",
   "k8s.resume": "Resumed",
   "k8s.edit": "Edited",
+  "k8s.fix": "Applied a fix to",
+  "k8s.fix.undo": "Undid a fix to",
   "k8s.create": "Created",
   "k8s.exec": "Opened a terminal in",
   "k8s.download": "Downloaded",

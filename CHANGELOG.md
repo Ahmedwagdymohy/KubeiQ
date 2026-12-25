@@ -19,6 +19,11 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **Apply Fix**: Cluster Doctor can make the fixes its rules know exactly (image tag, missing
+  variable, probe port, CPU and memory, Service selector, autoscaler target, Ingress backend). Review
+  the change as the cluster would store it, apply it, see whether the problem is gone, and undo it
+  within 24 hours. Off until an admin turns on Cluster Changes; project editors and admins only; every
+  attempt is recorded; API tokens and MCP can never apply (ADR 0023).
 - **Blast Radius**: Cluster Manager shows what a delete, drain, scale or restart affects before you
   confirm it: Services and routes, disruption budgets, pods that stop or move, autoscalers and volume
   claims (ADR 0021).

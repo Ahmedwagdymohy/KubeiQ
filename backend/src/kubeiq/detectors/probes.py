@@ -9,6 +9,7 @@ from kubeiq.collectors.models import (
     PodSnapshot,
     Probe,
 )
+from kubeiq.detectors import changes
 from kubeiq.detectors.commands import target
 from kubeiq.detectors.helpers import app_containers, events_for, workload_of
 from kubeiq.detectors.models import Certainty, Finding, Severity
@@ -55,7 +56,8 @@ def detect_probe_failures(bundle: EvidenceBundle) -> list[Finding]:
                 _explain(finding, container, probe, failing[0].message, kind)
                 fix = _port_patch(pod, container, probe, kind)
                 if fix:
-                    finding.commands.insert(0, fix)
+                    command, finding.change = fix
+                    finding.commands.insert(0, command)
             findings.append(finding)
     return findings
 
@@ -102,7 +104,7 @@ def _explain(
 
 def _port_patch(
     pod: PodSnapshot, container: ContainerSnapshot, probe: Probe, kind: str
-) -> str | None:
+) -> tuple[str, changes.SetProbePort | None] | None:
     """Ready-to-run patch pointing the probe at the container's real port."""
     if not (
         isinstance(probe.port, int)
@@ -123,7 +125,19 @@ def _port_patch(
     index = app_containers(pod).index(container)
     field = "httpGet" if probe.kind == "http-get" else "tcpSocket"
     path = f"/spec/template/spec/containers/{index}/{kind.lower()}Probe/{field}/port"
-    return (
+    command = (
         f"kubectl patch {target(workload)} -n {pod.namespace} --type json "
         f'-p \'[{{"op":"replace","path":"{path}","value":{container.ports[0]}}}]\''
     )
+    found = changes.workload_target(workload)
+    if found is None:
+        return command, None
+    change = changes.SetProbePort(
+        target=found,
+        container=container.name,
+        probe="readiness" if kind == "Readiness" else "liveness",
+        handler="httpGet" if probe.kind == "http-get" else "tcpSocket",
+        was=probe.port,
+        port=container.ports[0],
+    )
+    return command, change

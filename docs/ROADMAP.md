@@ -113,6 +113,7 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Pod Distribution and Timeline; health-first map (06). Pod dots per app in the map overview are open
 - [x] AI log analysis and a cluster assistant (07). Several AI providers with a default is still open (03)
 - [x] A filterable audit log, notifications to Slack, Teams, Discord, Telegram, email and webhooks, viewer limits tested (08)
+- [x] Apply Fix: reviewed, checked and reversible fixes from Cluster Doctor (ADR 0023)
 - [x] What Changed: changes before each incident, with who made them and the undo command (ADR 0019)
 - [x] Personal API tokens and a read-only MCP server (ADR 0018)
 - [ ] Permissions as verbs and custom roles (`ee/`); AI summaries in alerts; a live audit stream

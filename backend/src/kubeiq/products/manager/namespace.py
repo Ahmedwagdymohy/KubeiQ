@@ -11,8 +11,8 @@ from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
 from pydantic import BaseModel, Field
 
+from kubeiq.clusters.kube import request, resource_path
 from kubeiq.products.manager.enrich import pod_usage
-from kubeiq.products.manager.kube import request, resource_path
 from kubeiq.products.manager.resources import LIST_LIMIT
 from kubeiq.usage.quantity import parse
 from kubeiq.usage.summary import METRICS_MISSING

@@ -19,6 +19,7 @@ from kubeiq.auth import repository as audit
 from kubeiq.changes import cluster, journal, spec
 from kubeiq.changes.models import Change, ChangeDetail, problem
 from kubeiq.changes.service import ChangeFinder
+from kubeiq.clusters.kube import CLIENT_MANAGER, FIX_MANAGER
 from kubeiq.collectors.models import (
     AutoscalerSnapshot,
     Condition,
@@ -680,10 +681,17 @@ def _audit(at: datetime, action: str = "k8s.edit") -> None:
 def test_a_change_made_in_kubeiq_names_the_person(client: TestClient, kube: Cluster) -> None:
     rolled(kube, at=ago(10))
     _audit(ago(10) + timedelta(seconds=1))
-    here = workload(written=ago(10), manager=cluster.KUBEIQ_MANAGER)
+    here = workload(written=ago(10), manager=CLIENT_MANAGER)
     assert find(bundle(workloads=[here]))[0].by == "amira"
     # Written by kubectl in the same second: not hers.
     assert find(bundle(workloads=[workload(written=ago(10))]))[0].by is None
+
+
+def test_a_fix_applied_in_kubeiq_names_the_person_too(client: TestClient, kube: Cluster) -> None:
+    rolled(kube, at=ago(10))
+    _audit(ago(10) + timedelta(seconds=1), "k8s.fix")
+    found = find(bundle(workloads=[workload(written=ago(10), manager=FIX_MANAGER)]))[0]
+    assert (found.by, found.via) == ("amira", "KubeiQ")
 
 
 def test_people_see_only_the_changes_they_may_read(client: TestClient) -> None:

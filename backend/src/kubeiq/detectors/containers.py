@@ -5,7 +5,7 @@ import re
 from shlex import quote
 
 from kubeiq.collectors.models import ContainerSnapshot, EvidenceBundle, PodSnapshot
-from kubeiq.detectors import applog, rbac
+from kubeiq.detectors import applog, changes, rbac
 from kubeiq.detectors.commands import (
     image_repository,
     placeholder,
@@ -214,6 +214,7 @@ def _refine_missing_env(
             f"kubectl set env {target(finding.workload or pod.ref)} {name}={placeholder(name)} "
             f"-c {c.name} {_kubectl_ns(pod)}",
         )
+        finding.change = changes.missing_env(finding.workload or pod.ref, c, name)
 
 
 @detector("oom")
@@ -254,6 +255,9 @@ def detect_oom(bundle: EvidenceBundle) -> list[Finding]:
                         else "Set memory requests/limits and check node memory pressure"
                     ),
                     commands=commands,
+                    change=changes.resource(workload, c, "limits", "memory", raised)
+                    if raised
+                    else None,
                     details={
                         "container": c.name,
                         "memory_limit": limit,
@@ -280,6 +284,7 @@ def detect_image_pull(bundle: EvidenceBundle) -> list[Finding]:
             text = " ".join([c.message or "", *(e.message for e in events)])
             cause, fix, certainty = _classify_pull_error(c, text)
             workload = workload_of(pod)
+            fixes, change = _pull_fix(bundle, pod, c, workload, cause)
             findings.append(
                 Finding(
                     detector="image_pull",
@@ -293,18 +298,19 @@ def detect_image_pull(bundle: EvidenceBundle) -> list[Finding]:
                     fix=fix,
                     evidence=[e.ref for e in events],
                     commands=[
-                        *_pull_fix_commands(bundle, pod, c, workload, cause),
+                        *fixes,
                         f"kubectl describe pod {pod.name} {_kubectl_ns(pod)}",
                     ],
+                    change=change,
                     details={"container": c.name, "image": c.image, "message": text.strip()[:500]},
                 )
             )
     return findings
 
 
-def _pull_fix_commands(
+def _pull_fix(
     bundle: EvidenceBundle, pod: PodSnapshot, c: ContainerSnapshot, workload: str, cause: str
-) -> list[str]:
+) -> tuple[list[str], changes.SetImage | None]:
     ns = _kubectl_ns(pod)
     if "pull secret" in cause:
         registry = c.image.split("/")[0] if "." in c.image.split("/")[0] else "docker.io"
@@ -316,14 +322,17 @@ def _pull_fix_commands(
             f"kubectl create secret docker-registry regcred --docker-server={quote(registry)} "
             f"--docker-username=<registry-username> --docker-password=<registry-password> {ns}",
             f"kubectl patch {target(workload)} {ns} -p '{patch}'",
-        ]
+        ], None
     if "not found" in cause or "Invalid image" in cause:
         repository = image_repository(c.image)
         # Kubernetes takes almost any text as an image name, and people paste this into a shell.
         running = running_image(bundle, repository, exclude=c.image)
         image = quote(running) if running else f"{quote(repository)}:<existing-tag>"
-        return [f"kubectl set image {target(workload)} {c.name}={image} {ns}"]
-    return []
+        return (
+            [f"kubectl set image {target(workload)} {c.name}={image} {ns}"],
+            changes.image(workload, c, running),
+        )
+    return [], None
 
 
 def _classify_pull_error(c: ContainerSnapshot, text: str) -> tuple[str, str, Certainty]:

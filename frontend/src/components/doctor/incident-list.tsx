@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { ApplyFix } from "@/components/doctor/apply-fix";
 import { Evidence } from "@/components/doctor/evidence";
 import { ShareReport } from "@/components/doctor/report";
 import { managerHref, mapHref, parseRef } from "@/components/doctor/resource-links";
@@ -155,6 +156,10 @@ function IncidentRow({
                 </p>
               )}
             </div>
+          )}
+
+          {diagnosis.change && (
+            <ApplyFix investigationId={investigationId} incidentId={diagnosis.incident_id} clusterId={clusterId} target={diagnosis.change.target} />
           )}
 
           {(diagnosis.verify ?? []).length > 0 && (

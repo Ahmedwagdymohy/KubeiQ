@@ -117,11 +117,11 @@ async def get_report(
 ) -> IncidentReport:
     """The investigation, or one of its incidents, to share: the facts, a Slack message and a
     Markdown post-mortem. Times from Watch only where the reader may see that incident."""
-    investigation = await _readable(session, user, investigation_id)
+    investigation = await readable(session, user, investigation_id)
     if not investigation.report:
         raise HTTPException(status_code=409, detail="This investigation has no result to share")
     if incident_id is not None:
-        _diagnosis(investigation, incident_id)
+        find_diagnosis(investigation, incident_id)
     found = DiagnosisReport.model_validate(investigation.report)
     cluster_id = investigation.cluster_id
     incidents = await watch.during(
@@ -151,8 +151,8 @@ async def get_chat(
     investigation_id: str, incident_id: str, session: Session, user: CurrentUser
 ) -> ChatThread:
     """The follow-up questions and answers on one incident, oldest first."""
-    investigation = await _readable(session, user, investigation_id)
-    _diagnosis(investigation, incident_id)
+    investigation = await readable(session, user, investigation_id)
+    find_diagnosis(investigation, incident_id)
     settings = await effective_settings(session, get_settings())
     rows = await repository.list_messages(session, investigation_id, incident_id)
     return ChatThread(
@@ -171,8 +171,8 @@ async def ask(
 ) -> EventSourceResponse:
     """Ask about an incident. Streams `step` events while the AI checks the cluster, then
     `messages` (the stored question and answer) or `error`."""
-    investigation = await _readable(session, user, investigation_id)
-    diagnosis = _diagnosis(investigation, question.incident_id)
+    investigation = await readable(session, user, investigation_id)
+    diagnosis = find_diagnosis(investigation, question.incident_id)
     settings = await effective_settings(session, get_settings())
     llm = get_llm(settings)
     if llm is None:
@@ -257,14 +257,14 @@ class _Ask:
             task.cancel()
 
 
-async def _readable(session: AsyncSession, user: Principal, investigation_id: str) -> Investigation:
+async def readable(session: AsyncSession, user: Principal, investigation_id: str) -> Investigation:
     investigation = await repository.get(session, investigation_id)
     if investigation is None or not _visible(user, investigation):
         raise HTTPException(status_code=404, detail="Investigation not found")
     return investigation
 
 
-def _diagnosis(investigation: Investigation, incident_id: str) -> Diagnosis:
+def find_diagnosis(investigation: Investigation, incident_id: str) -> Diagnosis:
     if investigation.report:
         report = DiagnosisReport.model_validate(investigation.report)
         for diagnosis in report.diagnoses:

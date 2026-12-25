@@ -3,9 +3,9 @@
 from collections.abc import Callable
 from typing import Any
 
+from kubeiq.clusters.kube import request, resource_path
 from kubeiq.products.manager.impact.models import ImpactQuery, Tone
 from kubeiq.products.manager.impact.reading import TIMEOUT, Seen
-from kubeiq.products.manager.kube import request, resource_path
 from kubeiq.products.manager.resources import label_selector
 from kubeiq.relations import resources as convert
 from kubeiq.relations.edges import ROUTES, claim_of, pointing_at

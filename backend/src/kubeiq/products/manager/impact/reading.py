@@ -8,13 +8,13 @@ from typing import Any
 
 from kubernetes.client import ApiClient, CoreV1Api
 
+from kubeiq.clusters.kube import request, resource_path
 from kubeiq.collectors import listing
 from kubeiq.collectors.models import Gap, Scope
 from kubeiq.collectors.pods import to_snapshot
 from kubeiq.detectors.helpers import workload_of
 from kubeiq.products.manager.actions import evictable
 from kubeiq.products.manager.impact.models import Effect, ImpactObject, ImpactQuery, Tone
-from kubeiq.products.manager.kube import request, resource_path
 from kubeiq.relations import resources as convert
 from kubeiq.relations.edges import build_edges, pointing_at
 from kubeiq.relations.models import Edge, Resource
