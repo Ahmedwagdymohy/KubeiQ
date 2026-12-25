@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import google, plan, repository, tokens
+from kubeiq.auth import google, plan, repository, tokens, two_factor
 from kubeiq.auth.deps import AdminUser
 from kubeiq.auth.models import (
     AuditOut,
@@ -64,6 +64,7 @@ async def _out(
         projects=projects,
         status="active" if _builtin(user, base) or user.username in (sign_ins or {}) else "invited",
         last_sign_in=(sign_ins or {}).get(user.username),
+        two_factor=await two_factor.enabled_at(session, user.id) is not None,
     )
 
 
@@ -196,6 +197,19 @@ async def update_user(
     return UserCreated(**out.model_dump(), password=password)
 
 
+@router.delete("/users/{user_id}/two-factor", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_two_factor(user_id: str, admin: AdminUser, session: SessionDep) -> None:
+    """For someone who lost their device and backup codes. Their password stays as it is."""
+    user = await _get(session, user_id)
+    if user.id == admin.user_id:  # or a borrowed admin session could skip the password and code
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Turn off your own under Account")
+    if await two_factor.enabled_at(session, user.id) is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Two-factor sign-in is not on for this user")
+    await two_factor.remove(session, user.id)
+    await repository.delete_user_sessions(session, user.id)
+    await repository.record(session, admin.username, "user.two_factor.reset", target=user.username)
+
+
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user(
     user_id: str, admin: AdminUser, session: SessionDep, base: SettingsDep
@@ -208,6 +222,7 @@ async def delete_user(
     username = user.username
     await repository.delete_user_sessions(session, user.id)
     await tokens.delete_user_tokens(session, user.id)
+    await two_factor.remove(session, user.id)
     await session.execute(delete(ProjectMember).where(ProjectMember.user_id == user.id))
     await session.delete(user)
     await session.commit()

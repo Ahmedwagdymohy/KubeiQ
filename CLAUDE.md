@@ -46,6 +46,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0018 | Personal API tokens (read-only, act as their user, enforced in `auth/deps.py`) and a stateless MCP server at `/api/v1/mcp` on the official SDK |
 | 0019 | What Changed: the cluster's own memory plus a journal of keyed fingerprints on Watch's schedule; "broke after" only when time, relation and earlier health support it |
 | 0020 | License keys: Ed25519-signed, checked offline against public keys in the code only (no setting can change them); `ee/` registers through `core/extensions.py`; after expiry and 14 days of grace only adding more is refused |
+| 0022 | Two-factor sign-in is core: TOTP + backup codes for password users, attempts counted in the DB, never for the master key or API tokens; admins can require it (setup-only sessions) |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -73,7 +74,7 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine
     settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env
     auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit;
-                    plan.py = limits and feature flags (plan.has_feature, plan.reached)
+                    plan.py = limits and feature flags (plan.has_feature, plan.reached); two_factor.py
     db/             persistence models, sessions, Alembic migrations (applied at startup)
     mcp/            MCP server: protocol (server.py) and read-only tools (tools.py) for other AI clients
     products/map/   Cluster Map: extra collectors, relations (ported from Headlamp), health, /api/v1/map
@@ -154,6 +155,7 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 - **Every API route checks access.** Routers are mounted behind `current_principal`; per-request
   scope checks use `auth.deps.check(user, "read"|"edit", cluster_id, namespace)`. New endpoints
   that touch a cluster must call it. Tests authenticate with the master key from `tests/conftest.py`.
+  A session that must set up two-factor first reaches only routes marked `@before_two_factor`.
 - **API tokens only read.** A personal token may call GET routes only. A POST that only reads the
   cluster needs `@reads` (`auth/deps.py`) to be open to them; list it in `tests/test_api_tokens.py`.
 - **Redact before LLM.** All logs/evidence pass through `security/` redaction before being sent

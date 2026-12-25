@@ -7,6 +7,7 @@ from typing import Any, ClassVar
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Dialect,
@@ -18,6 +19,7 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -283,6 +285,48 @@ class AuthSession(Base):
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, server_default=DEFAULT_ORG)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime]
+    # Two-factor is required and this user has none yet: the session can only set it up (ADR 0022)
+    setup_only: Mapped[bool] = mapped_column(default=False, server_default=false())
+
+
+class TwoFactor(Base):
+    """A user's authenticator app (ADR 0022). No row, or no ``confirmed_at``: two-factor is off."""
+
+    __tablename__ = "two_factor"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    secret: Mapped[str] = mapped_column(String(255))  # encrypted (settings/crypto.py)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    confirmed_at: Mapped[datetime | None]  # when the first code matched
+    last_step: Mapped[int] = mapped_column(BigInteger, default=0)  # the newest used code's time
+    failures: Mapped[int] = mapped_column(default=0)  # wrong codes in a row
+    locked_until: Mapped[datetime | None]
+
+
+class BackupCode(Base):
+    """A one-time code for a lost device. Only a hash is stored; using one deletes it."""
+
+    __tablename__ = "backup_codes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+
+
+class SignInChallenge(Base):
+    """A sign-in that passed the first step and waits for a code. Not a session."""
+
+    __tablename__ = "sign_in_challenges"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = mapped_column(default=_now)
     expires_at: Mapped[datetime]

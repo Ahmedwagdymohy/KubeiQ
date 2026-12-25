@@ -451,7 +451,21 @@ export type Me = {
   changes_enabled: boolean;
   setup_needed: boolean;
   auth_provider: "password" | "google";
+  /** an admin requires two-factor sign-in, and nothing else works until it is set up */
+  two_factor_setup: boolean;
 };
+
+export type TwoFactor = {
+  /** false for accounts without a password: Google, the master key */
+  available: boolean;
+  enabled: boolean;
+  enabled_at: string | null;
+  backup_codes_left: number;
+  required: boolean;
+};
+/** Shown once, while setting up. `qr` holds the rows of the QR code, "1" for a dark square. */
+export type TwoFactorSetup = { secret: string; qr: string[] };
+export type TwoFactorPolicy = { required: boolean };
 
 export type User = {
   id: string;
@@ -464,6 +478,7 @@ export type User = {
   password?: string | null; // only right after it was generated
   status?: "invited" | "active";
   last_sign_in?: string | null;
+  two_factor: boolean;
 };
 export type WorkspaceSettings = { show_usage: boolean; namespace_badges: boolean; compact_rows: boolean; confirm_delete: boolean };
 
@@ -834,7 +849,9 @@ const query = (params: Record<string, string | number | boolean | null | undefin
 export const api = {
   me: () => request<Me>("/api/v1/auth/me"),
   login: (username: string, password: string) =>
-    request<Me>("/api/v1/auth/login", json("POST", { username, password })),
+    request<Me | { two_factor_required: true }>("/api/v1/auth/login", json("POST", { username, password })),
+  /** The second step. The first one left a short-lived cookie that says who is signing in. */
+  loginCode: (code: string) => request<Me>("/api/v1/auth/login/code", json("POST", { code })),
   logout: () => request<void>("/api/v1/auth/logout", json("POST")),
   signInMethods: () => request<{ google: boolean }>("/api/v1/auth/providers"),
   googleSettings: () => request<GoogleSettings>("/api/v1/settings/google"),
@@ -842,6 +859,19 @@ export const api = {
     request<GoogleSettings>("/api/v1/settings/google", json("PUT", body)),
   changePassword: (current: string, next: string) =>
     request<void>("/api/v1/auth/password", json("POST", { current, new: next })),
+  twoFactor: () => request<TwoFactor>("/api/v1/me/two-factor"),
+  startTwoFactor: (password: string) =>
+    request<TwoFactorSetup>("/api/v1/me/two-factor/setup", json("POST", { password })),
+  confirmTwoFactor: (code: string) =>
+    request<{ codes: string[] }>("/api/v1/me/two-factor/confirm", json("POST", { code })),
+  newBackupCodes: (password: string, code: string) =>
+    request<{ codes: string[] }>("/api/v1/me/two-factor/backup-codes", json("POST", { password, code })),
+  turnOffTwoFactor: (password: string, code: string) =>
+    request<void>("/api/v1/me/two-factor/off", json("POST", { password, code })),
+  twoFactorPolicy: () => request<TwoFactorPolicy>("/api/v1/settings/two-factor"),
+  saveTwoFactorPolicy: (required: boolean) =>
+    request<TwoFactorPolicy>("/api/v1/settings/two-factor", json("PUT", { required })),
+  resetTwoFactor: (userId: string) => request<void>(`/api/v1/users/${userId}/two-factor`, json("DELETE")),
   apiTokens: () => request<ApiToken[]>("/api/v1/me/tokens"),
   createApiToken: (name: string, expires_days: number | null) =>
     request<ApiToken>("/api/v1/me/tokens", json("POST", { name, expires_days })),

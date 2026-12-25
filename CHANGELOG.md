@@ -19,6 +19,10 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **Two-factor sign-in** for users with a password: codes from an authenticator app and ten one-time
+  backup codes, under Settings, Account. Admins can require it for everyone with a password (Settings,
+  Sign-In) and reset it for someone who lost their phone (Settings, Users). The master key never asks
+  for a code, and API tokens are not affected (ADR 0022).
 - **License keys**: an admin adds a Pro or Enterprise key in Settings, License (or
   `KUBEIQ_LICENSE_KEY`) to raise the user, project and cluster limits. Keys are checked on your server
   and nothing is sent anywhere. When a license ends everything stays on for 14 days; after that only
@@ -33,6 +37,8 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ### Changed
 
+- `POST /api/v1/auth/login` answers 202 when a user has two-factor sign-in on; send the code to
+  `POST /api/v1/auth/login/code`.
 - Resetting a user's password also revokes their API tokens.
 - The read-only role adds `controllerrevisions`. Apply it again on connected clusters to see changes
   of StatefulSets and DaemonSets from the first scan.

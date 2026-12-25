@@ -14,6 +14,7 @@ import { ClustersSection } from "@/components/settings/clusters-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
 import { SignInSection } from "@/components/settings/signin-section";
 import { TokensSection } from "@/components/settings/tokens-section";
+import { TwoFactorPolicySection } from "@/components/settings/two-factor-section";
 import { UsersSection } from "@/components/settings/users-section";
 import { control } from "@/components/settings/fields";
 import { goToHash, useHash } from "@/hooks/use-hash";
@@ -30,7 +31,12 @@ const VIEWS: Record<SettingsArea, () => ReactNode> = {
   clusters: () => <ClustersSection />,
   changes: () => <ChangesSection />,
   users: () => <UsersSection />,
-  signin: () => <SignInSection />,
+  signin: () => (
+    <>
+      <SignInSection />
+      <TwoFactorPolicySection />
+    </>
+  ),
   projects: () => <ProjectsSection />,
   activity: () => <ActivitySection />,
   account: () => <AccountSection />,

@@ -1,16 +1,29 @@
-"""Sign in with a username and password, or with Google. The built-in admin uses the master key."""
+"""Sign in with a username and password, or with Google. The built-in admin uses the master key.
+
+Users with two-factor on get a session only after a second step with a code (ADR 0022).
+"""
 
 import asyncio
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import google, repository
-from kubeiq.auth.deps import COOKIE, CurrentUser, principal_for, throttle
+from kubeiq.api.v1.two_factor import confirm_password, use_code
+from kubeiq.auth import google, repository, two_factor
+from kubeiq.auth.deps import COOKIE, CurrentUser, before_two_factor, principal_for, throttle
 from kubeiq.auth.master import is_master_key
-from kubeiq.auth.models import LoginIn, Me, PasswordChangeIn, ProjectAccess, ScopeAccess
+from kubeiq.auth.models import (
+    CodeIn,
+    CodeNeeded,
+    LoginIn,
+    Me,
+    PasswordChangeIn,
+    ProjectAccess,
+    ScopeAccess,
+)
 from kubeiq.auth.passwords import hash_password, verify_password
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import User
@@ -21,6 +34,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+CODE_PATH = "/api/v1/auth/login"  # where the browser sends the second step's cookie
 
 
 async def _me(session: AsyncSession, user_id: str, username: str, role: str) -> Me:
@@ -50,17 +64,20 @@ async def _me(session: AsyncSession, user_id: str, username: str, role: str) -> 
     )
 
 
-@router.post("/login", response_model=Me)
+@router.post("/login", response_model=Me | CodeNeeded)
 async def login(
     body: LoginIn, request: Request, response: Response, session: SessionDep, base: SettingsDep
-) -> Me:
+) -> Me | CodeNeeded:
+    """The first step. 202 when a code is needed: there is no session yet, only a short-lived
+    cookie that ``/login/code`` takes together with the code."""
     username = body.username.strip().lower()
     if throttle.blocked(username):
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Try again in a few minutes."
         )
     user: User | None
-    if username == base.admin_username and is_master_key(body.password):
+    master = username == base.admin_username and is_master_key(body.password)
+    if master:
         user = await repository.ensure_admin(session, username)
     else:
         found = await repository.get_user_by_name(session, username)
@@ -71,15 +88,76 @@ async def login(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong username or password")
 
     throttle.reset(username)
-    await _start_session(session, user, request, response, base)
+    if not master and await _ask_for_code(session, user, request, response):
+        response.status_code = status.HTTP_202_ACCEPTED
+        return CodeNeeded()
+    # The master key is the way back into a locked-out install: never a second step.
+    setup_only = not master and await two_factor.must_set_up(session, user)
+    await _start_session(session, user, request, response, base, setup_only)
     await repository.record(session, user.username, "auth.login")
+    if setup_only:
+        return _setup_me(user.username)
+    return await _me(session, user.id, user.username, user.role)
+
+
+def _setup_me(username: str) -> Me:
+    """All that someone who must set up two-factor first gets to see."""
+    return Me(username=username, role="user", two_factor_setup=True)
+
+
+async def _ask_for_code(
+    session: AsyncSession, user: User, request: Request, response: Response
+) -> bool:
+    """With two-factor on, hand out the cookie for the second step instead of a session."""
+    if await two_factor.enabled_at(session, user.id) is None:
+        return False
+    token = await two_factor.create_challenge(
+        session, user.id, replaces=request.cookies.get(two_factor.CHALLENGE_COOKIE)
+    )
+    response.set_cookie(
+        two_factor.CHALLENGE_COOKIE,
+        token,
+        max_age=two_factor.CHALLENGE_SECONDS,
+        httponly=True,
+        samesite="strict",
+        secure=request.url.scheme == "https",
+        path=CODE_PATH,
+    )
+    # Someone knows the password. Worth seeing when no sign-in follows.
+    await repository.record(session, user.username, "auth.two_factor.asked")
+    return True
+
+
+@router.post("/login/code", response_model=Me)
+async def login_code(
+    body: CodeIn, request: Request, response: Response, session: SessionDep, base: SettingsDep
+) -> Me:
+    """The second step. Who signs in comes from the first step's cookie, never from the caller."""
+    token = request.cookies.get(two_factor.CHALLENGE_COOKIE)
+    start_again = HTTPException(
+        status.HTTP_401_UNAUTHORIZED, "This sign-in has expired. Start again with your password"
+    )
+    user = await two_factor.challenged_user(session, token) if token else None
+    if token is None or user is None:
+        raise start_again
+    detail = await use_code(session, user, body.code, "auth.login")
+    if not await two_factor.finish_challenge(session, token):
+        raise start_again
+    response.delete_cookie(two_factor.CHALLENGE_COOKIE, path=CODE_PATH)
+    await _start_session(session, user, request, response, base)
+    await repository.record(session, user.username, "auth.login", detail=detail)
     return await _me(session, user.id, user.username, user.role)
 
 
 async def _start_session(
-    session: AsyncSession, user: User, request: Request, response: Response, base: Settings
+    session: AsyncSession,
+    user: User,
+    request: Request,
+    response: Response,
+    base: Settings,
+    setup_only: bool = False,
 ) -> None:
-    token = await repository.create_session(session, user, base.session_days)
+    token = await repository.create_session(session, user, base.session_days, setup_only)
     response.set_cookie(
         COOKIE,
         token,
@@ -154,8 +232,16 @@ async def google_callback(
         )
     else:
         response = RedirectResponse(_app(base, flow["next"]), status.HTTP_303_SEE_OTHER)
-        await _start_session(session, user, request, response, base)
-        await repository.record(session, user.username, "auth.login", detail="google")
+        # Google checks its own second step. An account that also has a password and turned
+        # KubeiQ's on is asked for the code here too, or this would be a way around it.
+        if await _ask_for_code(session, user, request, response):
+            response.headers["location"] = _app(
+                base, f"/login?step=code&next={quote(flow['next'], safe='')}"
+            )
+        else:
+            setup_only = await two_factor.must_set_up(session, user)
+            await _start_session(session, user, request, response, base, setup_only)
+            await repository.record(session, user.username, "auth.login", detail="google")
     response.delete_cookie(google.STATE_COOKIE, path="/api/v1/auth/google")
     return response
 
@@ -177,7 +263,10 @@ async def logout(request: Request, response: Response, session: SessionDep) -> N
 
 
 @router.get("/me", response_model=Me)
+@before_two_factor
 async def me(user: CurrentUser, session: SessionDep) -> Me:
+    if user.setup_only:
+        return _setup_me(user.username)
     return await _me(session, user.user_id, user.username, user.role)
 
 
@@ -188,8 +277,8 @@ async def change_password(body: PasswordChangeIn, user: CurrentUser, session: Se
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "This account signs in with the master key"
         )
-    if not verify_password(body.current, row.password_hash):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is wrong")
+    confirm_password(row, body.current)
     row.password_hash = hash_password(body.new)
     await session.commit()
+    await repository.delete_challenges(session, row.id)  # opened with the old password
     await repository.record(session, user.username, "auth.password")
