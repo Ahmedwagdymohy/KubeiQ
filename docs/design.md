@@ -130,6 +130,10 @@ main information the word is shown.
 - **Settings groups**: the area list has small group labels (Workspace, People, Intelligence,
   Operations, System); Danger Zone is last, in red. Its actions are red-bordered cards with the
   phrase to type in mono and a filled red button that stays disabled until the phrase matches.
+- **License** (Settings): the plan name with a state pill once there is a license (Active; amber
+  "Ended, still on"; red "Ended"), the notice in an amber box, a meter per limit ("Unlimited" instead
+  of a bar when there is none), then the key's facts with Replace Key and Remove, or a mono text area
+  to paste one. A notice that needs action also shows at the top of Overview, for admins.
 - **Notifications** (Settings): Channels as bordered rows (name, type, then Send test, Pause, Edit,
   Remove as text actions; a failed last delivery in red under the row) and an Add Channel form with
   type chips and the type's fields (secrets show "Configured"); "When to alert" as checkboxes with
