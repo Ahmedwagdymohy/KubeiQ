@@ -16,6 +16,11 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   what it refused. Trivy and Kubescape are installed on first use at pinned versions checked against
   their checksums (ADR 0016).
 
+### Fixed
+
+- Pages no longer flash and redraw on a slow connection, when their code arrives after the app's
+  first requests are answered (a hydration error on six of the eight main pages).
+
 ## 0.4.0 — 2026-12-21
 
 ### Upgrading from 0.3.0
