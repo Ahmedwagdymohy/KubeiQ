@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.api.v1.connect import base_url
-from kubeiq.auth import plan, repository
+from kubeiq.auth import plan, repository, roles
+from kubeiq.auth.access import BUILT_IN
 from kubeiq.auth.deps import AdminUser, require_admin
 from kubeiq.auth.oauth import SignInError
 from kubeiq.db.session import get_session
@@ -70,10 +71,17 @@ def _need_license() -> None:
         )
 
 
-async def _check_rules(session: AsyncSession, provider: Provider) -> None:
+async def _check_rules(session: AsyncSession, provider: Provider, saved: Provider) -> None:
+    for rule in provider.rules:
+        if rule.role != "admin" and rule not in saved.rules:
+            await roles.check_given(session, rule.role)
     known = {p.id for p in await repository.list_projects(session)}
     if any(r.project_id and r.project_id not in known for r in provider.rules):
         raise _unprocessable("A group points to a project that does not exist any more")
+
+
+def _role_name(role: str, known: dict[str, str]) -> str:
+    return role if role in {"admin", *BUILT_IN} else roles.name_of(role, known)
 
 
 async def _changes(session: AsyncSession, old: Provider, new: Provider) -> str:
@@ -88,8 +96,10 @@ async def _changes(session: AsyncSession, old: Provider, new: Provider) -> str:
         parts.append(f"changed {', '.join(fields)}")
     if old.rules != new.rules:
         names = {p.id: p.name for p in await repository.list_projects(session)}
+        known = await roles.names(session)
         rules = [
-            f"{r.group}: {r.role}" + (f" of {names.get(r.project_id)}" if r.project_id else "")
+            f"{r.group}: {_role_name(r.role, known)}"
+            + (f" of {names.get(r.project_id)}" if r.project_id else "")
             for r in new.rules
         ]
         parts.append(f"groups {'; '.join(rules) or 'none'}")
@@ -111,7 +121,7 @@ async def put_sso(
     else:
         _need_license()
         new = config.with_saved_secret(_parse(kind, body), saved)
-        await _check_rules(session, new)
+        await _check_rules(session, new, saved)
         if new.enabled and (why := new.missing()):
             raise _unprocessable(why)
     detail = await _changes(session, saved, new)

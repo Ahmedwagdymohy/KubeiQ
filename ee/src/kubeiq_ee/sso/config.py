@@ -13,6 +13,7 @@ from cryptography import x509
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.auth.models import RoleId
 from kubeiq.settings import repository
 from kubeiq.settings.crypto import decrypt, encrypt
 
@@ -67,7 +68,7 @@ class GroupRule(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     group: str = Field(min_length=1, max_length=512)
-    role: Literal["admin", "editor", "viewer"]
+    role: Literal["admin"] | RoleId  # or a custom role (ADR 0036)
     project_id: str | None = Field(default=None, max_length=36)
 
     @model_validator(mode="after")
