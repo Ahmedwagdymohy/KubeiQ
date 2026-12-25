@@ -562,3 +562,40 @@ def test_a_root_cause_comes_with_its_proof() -> None:
     b = bundle(pods=[running], services=[svc])
     (item,) = from_rules(only_incident(b), b).proof
     assert (item.kind, item.ref) == ("spec", "Service/shop/checkout")
+
+
+def test_only_known_and_complete_fixes_are_offered_as_changes() -> None:
+    """ADR 0023: everything else stays a command to copy."""
+
+    def crashing(line: str, **kw: Any) -> Finding:
+        c = container(state="waiting", reason="CrashLoopBackOff", restart_count=5, **kw)
+        p = pod(containers=[c])
+        logs = LogExcerpt(
+            ref=f"{p.ref}/app", pod=p.ref, container="app", previous=True, lines=[line]
+        )
+        root: Finding = only_incident(bundle(pods=[p], logs=[logs])).root
+        return root
+
+    def pulling(message: str, **kw: Any) -> Finding:
+        c = container(state="waiting", reason="ImagePullBackOff", image="nginx:9.9")
+        p = pod(containers=[c], **kw)
+        root: Finding = only_incident(
+            bundle(pods=[p], events=[event(p.ref, "Failed", message)])
+        ).root
+        return root
+
+    missing = crashing("FATAL: required environment variable DATABASE_URL is not set").change
+    assert missing is not None and missing.type == "env" and missing.name == "DATABASE_URL"
+    assert missing.target.model_dump() == {
+        "kind": "Deployment",
+        "namespace": "shop",
+        "name": "payment",
+    }
+    # A password belongs in a Secret, which KubeiQ never writes.
+    assert crashing("required environment variable DB_PASSWORD is not set").change is None
+
+    wrong_tag = pulling("manifest unknown").change
+    assert wrong_tag is not None and wrong_tag.type == "image" and wrong_tag.image is None
+    assert pulling("pull access denied, 401").change is None  # needs a registry Secret
+    assert pulling("manifest unknown", owner=None).change is None  # a bare pod
+    assert pulling("manifest unknown", owner="Job/import").change is None  # would be re-created

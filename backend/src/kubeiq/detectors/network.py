@@ -3,6 +3,7 @@
 from difflib import SequenceMatcher
 
 from kubeiq.collectors.models import EvidenceBundle, PodSnapshot, ServiceSnapshot
+from kubeiq.detectors.changes import SetSelector, Target
 from kubeiq.detectors.helpers import workload_of
 from kubeiq.detectors.models import Certainty, Finding, Severity
 from kubeiq.detectors.registry import detector
@@ -79,6 +80,12 @@ def _selector_mismatch(svc: ServiceSnapshot, pods: list[PodSnapshot]) -> Finding
             f"kubectl patch service {svc.name} -n {svc.namespace} "
             f'-p \'{{"spec":{{"selector":{{"{key}":"{actual}"}}}}}}\''
         ]
+        finding.change = SetSelector(
+            target=Target(kind="Service", namespace=svc.namespace, name=svc.name),
+            key=key,
+            was=wanted,
+            value=actual,
+        )
         finding.details["suggested_selector"] = {key: actual}
     return finding
 

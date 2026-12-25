@@ -20,6 +20,8 @@ from kubeiq.core.extensions import Extensions, load_extensions
 from kubeiq.core.logging import setup_logging
 from kubeiq.db.migrate import upgrade_database
 from kubeiq.db.session import get_sessionmaker
+from kubeiq.fixes import service as fixes
+from kubeiq.fixes.verify import checker
 from kubeiq.investigations import repository
 from kubeiq.investigations.runner import get_runner
 from kubeiq.mcp.server import create_manager
@@ -51,6 +53,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             interrupted = await repository.fail_interrupted(session)
             resumed = await repository.requeue_interrupted(session)
             await security.fail_interrupted(session)
+            await fixes.fail_interrupted(session)
             await sync_uploaded_clusters(session)
             await sync_gke(session)
             await sync_token_clusters(session)
@@ -76,6 +79,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         logger.info("KubeiQ shutting down")
         for task in tasks:
             task.cancel()
+        await checker.shutdown()
         await get_runner().shutdown()
 
     app = FastAPI(title="KubeiQ", version=__version__, lifespan=lifespan)

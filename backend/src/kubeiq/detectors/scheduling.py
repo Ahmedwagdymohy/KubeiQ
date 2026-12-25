@@ -3,6 +3,7 @@
 import re
 
 from kubeiq.collectors.models import EvidenceBundle
+from kubeiq.detectors import changes
 from kubeiq.detectors.commands import fitting_request, target
 from kubeiq.detectors.helpers import events_for, workload_of
 from kubeiq.detectors.models import Certainty, Finding, Severity
@@ -83,13 +84,22 @@ def detect_pending(bundle: EvidenceBundle) -> list[Finding]:
                         )
                     workload = finding.workload or pod.ref
                     container = next((c for c, v in requests.items() if v), None)
-                    fits = fitting_request(value, bundle.nodes) or "<lower-value>"
+                    fits = fitting_request(value, bundle.nodes)
                     if workload.split("/")[0] in _CONTROLLERS and container:
                         finding.commands.insert(
                             0,
                             f"kubectl set resources {target(workload)} "
-                            f"-c {container} --requests={value}={fits} -n {pod.namespace}",
+                            f"-c {container} --requests={value}={fits or '<lower-value>'} "
+                            f"-n {pod.namespace}",
                         )
+                        if asking := changes.container_named(pod, container):
+                            finding.change = changes.resource(
+                                workload,
+                                asking,
+                                "requests",
+                                "cpu" if value == "cpu" else "memory",
+                                fits,
+                            )
                 break
         findings.append(finding)
     return findings

@@ -4,6 +4,7 @@ from datetime import timedelta
 from difflib import get_close_matches
 
 from kubeiq.collectors.models import EvidenceBundle
+from kubeiq.detectors.changes import SetIngressBackend, Target
 from kubeiq.detectors.models import Certainty, Finding, Severity
 from kubeiq.detectors.registry import detector
 
@@ -43,6 +44,12 @@ def detect_missing_backends(bundle: EvidenceBundle) -> list[Finding]:
                 0,
                 f"kubectl patch ingress {ing.name} {ns} --type json -p "
                 f'\'[{{"op":"replace","path":"{backend.pointer}","value":"{near[0]}"}}]\'',
+            )
+            finding.change = SetIngressBackend(
+                target=Target(kind="Ingress", namespace=ing.namespace, name=ing.name),
+                pointer=backend.pointer,
+                was=backend.service,
+                value=near[0],
             )
         else:
             finding.commands.insert(0, f"kubectl edit ingress {ing.name} {ns}")

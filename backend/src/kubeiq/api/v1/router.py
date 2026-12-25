@@ -14,6 +14,7 @@ from kubeiq.api.v1 import (
     connect,
     diagnose,
     evidence,
+    fixes,
     fleet,
     investigations,
     mcp,
@@ -49,6 +50,7 @@ protected.include_router(evidence.router)
 protected.include_router(fleet.router)
 protected.include_router(diagnose.router)
 protected.include_router(investigations.router)
+protected.include_router(fixes.router)
 protected.include_router(settings.router)
 protected.include_router(users.router)
 protected.include_router(projects.router)
