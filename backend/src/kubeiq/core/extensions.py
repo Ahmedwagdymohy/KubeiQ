@@ -9,9 +9,11 @@ and for the image, where the backend is in ``/app`` and ``ee`` is in ``/ee``.
 """
 
 import sys
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from importlib import import_module
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter
 from loguru import logger
@@ -36,6 +38,9 @@ class Extensions:
     public_routers: list[APIRouter] = field(default_factory=list)
     # More ways to sign in (auth/providers.py).
     sign_in: SignInSource | None = None
+    # Run beside the app: started once the database is ready. When the app stops they are cancelled
+    # and get a few seconds to finish what they are in the middle of.
+    tasks: list[Callable[[], Coroutine[Any, Any, None]]] = field(default_factory=list)
 
 
 def load_extensions() -> Extensions:

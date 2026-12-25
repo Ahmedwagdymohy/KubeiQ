@@ -34,3 +34,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0030](0030-registry-tag-lookup.md) | Registry tag lookup: a suggestion from a public registry | Accepted |
 | [0031](0031-company-sign-in.md) | Company sign-in with OpenID Connect, SAML and LDAP | Accepted |
 | [0032](0032-security-phase-2.md) | Cluster Security phase 2: network coverage, manifest checks, private registries | Accepted |
+| [0033](0033-activity-outside-kubeiq.md) | Activity outside KubeiQ: export, retention and live stream | Accepted |

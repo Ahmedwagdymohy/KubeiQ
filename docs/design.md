@@ -144,6 +144,10 @@ main information the word is shown.
   "Ended, still on"; red "Ended"), the notice in an amber box, a meter per limit ("Unlimited" instead
   of a bar when there is none), then the key's facts with Replace Key and Remove, or a mono text area
   to paste one. A notice that needs action also shows at the top of Overview, for admins.
+- **Activity** (Settings): filters, Refresh and (with the license) Export in one row, the log, its pages,
+  then under a rule "Keep for" and Live Stream: one bordered row per receiver like a notification
+  channel, with the last delivery and what waits under the name, an error in red above it and a pause in
+  amber. Without the license all of that is one subtle line under the log.
 - **Notifications** (Settings): Channels as bordered rows (name, type, then Send test, Pause, Edit,
   Remove as text actions; a failed last delivery in red under the row) and an Add Channel form with
   type chips and the type's fields (secrets show "Configured"); "When to alert" as checkboxes with

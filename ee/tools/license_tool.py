@@ -39,6 +39,7 @@ PLAN_FEATURES = {
         "sso",
         "audit-export",
         "audit-retention",
+        "audit-stream",
         "team-ai-keys",
         "managed-hosting",
     ],

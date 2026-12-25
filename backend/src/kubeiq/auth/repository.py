@@ -5,7 +5,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.db.models import (
@@ -225,6 +225,41 @@ async def list_audit(session: AsyncSession, limit: int = 100) -> list[AuditEvent
         .limit(limit)
     )
     return list((await session.execute(query)).scalars())
+
+
+def audit_filters(
+    username: str | None = None,
+    action: str | None = None,
+    target_kind: str | None = None,
+    cluster_id: str | None = None,
+    q: str | None = None,
+) -> list[ColumnElement[bool]]:
+    """The filters of the activity log: who, what (an action or its prefix like "k8s."), which
+    kind of target, which cluster, and free text."""
+    conditions = [AuditEvent.org_id == DEFAULT_ORG]
+    if username:
+        conditions.append(AuditEvent.username == username)
+    if action:
+        conditions.append(
+            AuditEvent.action.startswith(action)
+            if action.endswith(".")
+            else AuditEvent.action == action
+        )
+    if target_kind:
+        conditions.append(AuditEvent.target.startswith(f"{target_kind}/"))
+    if cluster_id:
+        conditions.append(AuditEvent.cluster_id == cluster_id)
+    if q:
+        like = f"%{q.lower()}%"
+        conditions.append(
+            or_(
+                func.lower(AuditEvent.target).like(like),
+                func.lower(AuditEvent.detail).like(like),
+                func.lower(AuditEvent.username).like(like),
+                func.lower(AuditEvent.action).like(like),
+            )
+        )
+    return conditions
 
 
 def scopes_of(project: Project) -> list[dict[str, Any]]:

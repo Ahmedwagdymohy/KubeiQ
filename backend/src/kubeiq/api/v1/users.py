@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import google, plan, repository, tokens, two_factor
@@ -25,7 +25,6 @@ from kubeiq.auth.models import (
 from kubeiq.auth.passwords import generate_password, hash_password
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import (
-    DEFAULT_ORG,
     AuditEvent,
     ExternalIdentity,
     GroupMembership,
@@ -272,31 +271,8 @@ async def search_audit(
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=200)] = 25,
 ) -> AuditPage:
-    """The activity log with filters and pages: who, what (an action or its prefix like
-    "k8s."), which kind of target, which cluster, and free text."""
-    conditions = [AuditEvent.org_id == DEFAULT_ORG]
-    if username:
-        conditions.append(AuditEvent.username == username)
-    if action:
-        conditions.append(
-            AuditEvent.action.startswith(action)
-            if action.endswith(".")
-            else AuditEvent.action == action
-        )
-    if target_kind:
-        conditions.append(AuditEvent.target.startswith(f"{target_kind}/"))
-    if cluster_id:
-        conditions.append(AuditEvent.cluster_id == cluster_id)
-    if q:
-        like = f"%{q.lower()}%"
-        conditions.append(
-            or_(
-                func.lower(AuditEvent.target).like(like),
-                func.lower(AuditEvent.detail).like(like),
-                func.lower(AuditEvent.username).like(like),
-                func.lower(AuditEvent.action).like(like),
-            )
-        )
+    """The activity log with filters (``repository.audit_filters``) and pages."""
+    conditions = repository.audit_filters(username, action, target_kind, cluster_id, q)
     total = await session.scalar(select(func.count()).select_from(AuditEvent).where(*conditions))
     rows = await session.execute(
         select(AuditEvent)
