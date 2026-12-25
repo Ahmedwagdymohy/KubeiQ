@@ -40,17 +40,24 @@ jobs:
         with:
           version: "0.11.21"
       - run: uv sync --frozen
-      - run: uv run ruff format --check .
+      - run: uv run ruff format --check . ../ee
         if: matrix.database == 'sqlite'
-      - run: uv run ruff check .
+      - run: uv run ruff check . ../ee
         if: matrix.database == 'sqlite'
       - run: uv run mypy src
         if: matrix.database == 'sqlite'
+      - run: uv run mypy --config-file ../ee/pyproject.toml ../ee/src ../ee/tools
+        if: matrix.database == 'sqlite'
       - run: uv run pytest
         if: matrix.database == 'sqlite'
-      - name: Tests on Postgres
+      - name: Commercial code (ee/)
+        run: uv run pytest -c ../ee/pyproject.toml ../ee/tests
+        env:
+          KUBEIQ_TEST_DATABASE_URL: ${{ matrix.database == 'postgres' && 'postgresql+asyncpg://kubeiq:kubeiq@localhost:5432/kubeiq_test' || '' }}
+      - name: Tests on Postgres, with ee/ removed
+        # The other run has ee/ in place. Together they prove the core never needs it (ADR 0020).
         if: matrix.database == 'postgres'
-        run: uv run pytest
+        run: rm -rf ../ee && uv run pytest
         env:
           KUBEIQ_TEST_DATABASE_URL: postgresql+asyncpg://kubeiq:kubeiq@localhost:5432/kubeiq_test
 

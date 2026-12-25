@@ -22,7 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        name: [backend, frontend]
+        include:
+          # The backend image also holds the commercial code, which a license key turns on.
+          - { name: backend, contexts: "ee=./ee" }
+          - { name: frontend, contexts: "" }
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-qemu-action@v3
@@ -43,6 +46,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.name }}
+          build-contexts: ${{ matrix.contexts }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
