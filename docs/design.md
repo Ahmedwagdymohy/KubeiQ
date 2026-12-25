@@ -139,6 +139,13 @@ main information the word is shown.
   type chips and the type's fields (secrets show "Configured"); "When to alert" as checkboxes with
   inline parameters, cooldown and quiet hours, one Save. Edit Cluster has an Alerts tab (channels and
   rules for that cluster; all checked means all).
+- **AI Model** (Settings): Connections as bordered rows (name with a grey Default pill, the model in
+  mono, then provider, endpoint, key hint and "Price not known" in one quiet line; Test, Edit and
+  Remove as text actions; the test's answer under the row). Edit opens the form in the row's place.
+  Below: the switch, Which Model Does What (three selects, only with more than one connection),
+  Limits and one Save; then Usage as plain tables (tokens and cost, right-aligned). A cost that is
+  not known is said in words, never shown as $0. Where another model stood in, one quiet line under
+  the result: "Answered by ...".
 - **API Tokens** (Settings, every user): the user's tokens as rows (name, mono hint, expiry, last
   use, Revoke), the new token shown once, the create form with expiry choices; below it, Connect an
   AI Tool: a choice of tool and its command or config with this KubeiQ's address and the new token

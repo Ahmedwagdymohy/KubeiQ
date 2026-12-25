@@ -79,7 +79,7 @@ applied again: see [The Read-Only Role](connect-clusters.md#the-read-only-role).
 
 Scans run all day, so the model is off for Watch even when one is configured. When you turn it
 on, the model looks once at each new incident the rules cannot explain, never again on later
-scans of the same incident, and only within the **Daily token budget** set under
+scans of the same incident, and only within the daily budget set under
 **Settings › AI Model**. When the budget is used up, Watch continues with rules only. Set a
 budget before turning this on. See [AI Model](ai-model.md).
 
@@ -110,7 +110,8 @@ message cannot be delivered, the row shows **Last message failed** with the reas
 ### Webhooks
 
 A webhook receives a JSON body with `key`, `rule`, `cluster_id`, `cluster`, `title`, `text`,
-`link` and `resolved`. With a signing secret, each request carries
+`link` and `resolved`, and with [AI sentences](#ai-sentences) `ai_summary`, `ai_model` and
+`ai_fell_back`. With a signing secret, each request carries
 `X-KubeiQ-Signature: sha256=<HMAC-SHA256 of the body>`.
 
 Channel addresses must be public:
@@ -176,6 +177,26 @@ when, and how often it came back. When it recovers:
 Resolved: Deployment payment in shop is failing on prod: CrashLoopBackOff
 It is back to normal.
 ```
+
+### AI Sentences
+
+**Add one AI sentence that says what an alert means** under **When to Alert** is off by default.
+When it is on, a new alert ends with one line such as:
+
+```text
+AI: New orders cannot be paid until the payment pods start again
+```
+
+- It is written by the model chosen for **Simple work** in [AI Model](ai-model.md), within the daily
+  budget. When the default model stood in, its name is in the line.
+- An alert never waits long for it. After 8 seconds, or when the model fails, the budget is used up
+  or the answer is not usable, the alert goes out as usual, without the line. At most five alerts in
+  one round get one.
+- What is sent to the model is the alert's own text, masked like everything else. A sentence with a
+  link, a command or a mention is left out, because log text could have put it there.
+- A reminder repeats the same sentence. "Resolved" messages have none.
+
+A model can be wrong. The root cause and the fix above the line come from what KubeiQ saw.
 
 Alerts carry a link back to KubeiQ (the issue in Cluster Doctor, the node in Cluster Manager,
 the cluster in Settings) only when KubeiQ knows its own address. Set `KUBEIQ_APP_URL` in
