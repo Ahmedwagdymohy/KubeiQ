@@ -267,7 +267,8 @@ def test_removing_access_never_deletes_kubeiq_itself(
     """The namespace goes only when connect.sh knows that KubeiQ and its data are not in it."""
     log, kubectl = tmp_path / "log", tmp_path / "kubectl"
     kubectl.write_text(
-        f'#!/bin/sh\necho "$@" >>"{log}"\ncase "$*" in *"get statefulsets"*) {answer or ":"} ;; esac\n'
+        f'#!/bin/sh\necho "$@" >>"{log}"\n'
+        f'case "$*" in *"get statefulsets"*) {answer or ":"} ;; esac\n'
     )
     kubectl.chmod(0o755)
     done = subprocess.run(  # noqa: S603
