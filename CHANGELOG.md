@@ -50,6 +50,8 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - Times in Users, Activity and other lists were off by your time zone on installs that use SQLite.
 - The command that runs a failed Job again no longer loses Jobs with `manualSelector`, and runs a
   CronJob's Job from the CronJob as it is now.
+- Resetting the workspace also removes incidents, security results, the change journal and alert state;
+  they used to stay in the database.
 - Over the cluster limit, a cluster that another project already holds can be connected to a second
   project.
 - Text from a cluster can no longer mention a channel or disguise a link in Slack and Discord alerts,

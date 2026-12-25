@@ -44,21 +44,10 @@ from kubeiq.clusters.token import TokenClusterIn
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import (
     DEFAULT_ORG,
-    ApiToken,
-    AppSetting,
-    AssistantConversation,
-    AssistantMessage,
     AuditEvent,
     AuthSession,
+    Base,
     ClusterSetting,
-    ConnectCode,
-    IncidentMessage,
-    Investigation,
-    InvestigationEvent,
-    Project,
-    ProjectMember,
-    UsageSample,
-    UserPreference,
 )
 from kubeiq.db.session import get_session
 from kubeiq.notifications import service as notify
@@ -585,29 +574,32 @@ async def remove_clusters(body: DangerIn, session: SessionDep, admin: AdminUser)
     await audit.record(session, admin.username, "settings.clusters.remove-all", detail=str(removed))
 
 
+# What a workspace reset does not empty: the activity log, what the AI models used today (the daily
+# cap still counts), and the users, whose rows are removed one by one to keep the built-in admin.
+_KEPT = {
+    "audit_events",
+    "model_usage",
+    "users",
+    "auth_sessions",
+    "two_factor",
+    "backup_codes",
+    "sign_in_challenges",
+}
+
+
 @router.post("/danger/reset", status_code=status.HTTP_204_NO_CONTENT)
 async def reset_workspace(
     body: DangerIn, session: SessionDep, admin: AdminUser, base: SettingsDep
 ) -> None:
     """Back to a fresh install: clusters, projects, users (except the built-in admin), settings,
-    investigations and conversations go. The activity log stays, with this reset in it."""
+    investigations, incidents, security results and conversations go. The activity log stays, with
+    this reset in it."""
     _confirm(body, "reset workspace")
     await _remove_clusters(session)
-    for model in (
-        IncidentMessage,
-        InvestigationEvent,
-        Investigation,
-        AssistantMessage,
-        AssistantConversation,
-        UsageSample,
-        UserPreference,
-        ConnectCode,
-        ProjectMember,
-        Project,
-        ApiToken,
-    ):
-        await session.execute(delete(model))
-    await session.execute(delete(AppSetting).where(AppSetting.org_id == DEFAULT_ORG))
+    # Everything not named in _KEPT goes, so a new table can never be forgotten here.
+    for table in reversed(Base.metadata.sorted_tables):
+        if table.name not in _KEPT:
+            await session.execute(delete(table))
     for user in await auth_repository.list_users(session):
         if user.username != base.admin_username:
             await auth_repository.delete_user_sessions(session, user.id)
