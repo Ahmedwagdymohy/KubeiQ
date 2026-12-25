@@ -694,6 +694,25 @@ export type Plan = {
 /** Whether the plan has no room for one more. */
 export const atLimit = ({ used, max }: Usage) => max !== null && used >= max;
 
+/** Settings › Activity with a license: export, retention and the live stream. */
+export type StreamState = {
+  on: boolean;
+  /** paused: switched on, but the license does not include it. */
+  state: "off" | "paused" | "waiting" | "delivering" | "failing";
+  last_delivered: string | null;
+  behind: number;
+  behind_since: string | null;
+  error: string | null;
+  failing_since: string | null;
+};
+export type ActivitySettings = {
+  can_export: boolean;
+  retention: { licensed: boolean; days: number | null };
+  stream: { licensed: boolean; host: string | null; secret_set: boolean; webhook: StreamState; log: StreamState };
+};
+export type ActivityStreamInput = { webhook: boolean; log: boolean; url?: string; secret?: string };
+export type ActivityFilters = { action?: string; username?: string; cluster_id?: string; q?: string };
+
 export type WorkloadPod = { name: string; status: string; ready: string; restarts: number };
 
 export type Role = "admin" | "user";
@@ -1276,6 +1295,11 @@ export const api = {
     request<ClusterAlerts>("/api/v1/settings/clusters/alerts", json("PUT", { cluster_id: clusterId, ...body })),
   searchAudit: (params: Record<string, string | number | undefined>) =>
     request<{ items: AuditEvent[]; total: number }>(`/api/v1/audit/search?${query(params)}`),
+  activitySettings: () => request<ActivitySettings>("/api/v1/settings/activity"),
+  saveActivityRetention: (days: number | null) => request<ActivitySettings>("/api/v1/settings/activity/retention", json("PUT", { days })),
+  saveActivityStream: (body: ActivityStreamInput) => request<ActivitySettings>("/api/v1/settings/activity/stream", json("PUT", body)),
+  removeActivityReceiver: () => request<ActivitySettings>("/api/v1/settings/activity/stream/webhook", json("DELETE")),
+  testActivityStream: () => request<{ ok: boolean; error: string | null }>("/api/v1/settings/activity/stream/test", json("POST")),
   preferences: () => request<Preferences>("/api/v1/me/preferences"),
   savePreference: (key: string, value: unknown) =>
     request<void>(`/api/v1/me/preferences/${key}`, json("PUT", value)),
@@ -1445,6 +1469,11 @@ export function watchUrl(clusterId: string, kind: KindInfo, namespace: string | 
 
 export function fileDownloadUrl(clusterId: string, namespace: string, pod: string, container: string, path: string, confirm?: string) {
   return `${API_BASE_URL}/api/v1/manager/files/download?${query({ cluster_id: clusterId, namespace, pod, container, path, confirm })}`;
+}
+
+/** A link, not a request: the browser writes the file as it arrives, however long the log is. */
+export function activityExportUrl(format: "csv" | "jsonl", range: { since?: string; until?: string }, filters: ActivityFilters) {
+  return `${API_BASE_URL}/api/v1/audit/export?${query({ format, ...range, ...filters })}`;
 }
 
 /** The terminal's WebSocket address (same host as the API, ws or wss). */
