@@ -4,6 +4,7 @@ import json
 import re
 
 from kubeiq.collectors.models import ContainerSnapshot, EvidenceBundle, PodSnapshot
+from kubeiq.collectors.pods import outlasted_crash
 from kubeiq.detectors import applog, rbac
 from kubeiq.detectors.commands import (
     image_repository,
@@ -49,13 +50,32 @@ def detect_crashloop(bundle: EvidenceBundle) -> list[Finding]:
         # Init containers included: a crashing init container blocks the whole pod.
         for c in pod.containers:
             completed = c.init and c.state == "terminated" and c.exit_code == 0
-            crashing = c.reason == "CrashLoopBackOff" or (
-                c.restart_count > 0 and c.state != "running" and not completed
+            crashing = (
+                c.reason == "CrashLoopBackOff"
+                or (c.restart_count > 0 and c.state != "running" and not completed)
+                or _between_crashes(bundle, pod, c)
             )
             if not crashing or c.last_reason == "OOMKilled":
                 continue
             findings.append(_crashloop_finding(bundle, pod, c))
     return findings
+
+
+def _between_crashes(bundle: EvidenceBundle, pod: PodSnapshot, c: ContainerSnapshot) -> bool:
+    """A crash loop seen in the moment its container runs again, before the next crash.
+
+    Kubernetes must have backed off this container, and the new run must not have outlasted the
+    crash yet. Killed containers (137, 143) are left to the probe and memory rules."""
+    if c.state != "running" or c.restart_count == 0 or c.last_exit_code in {None, 0, 137, 143}:
+        return False
+    if outlasted_crash(c, bundle.collected_at):
+        return False
+    return any(
+        e.reason == "BackOff"
+        and "restarting failed container" in e.message
+        and (" in pod " not in e.message or f"container {c.name} in pod " in e.message)
+        for e in events_for(bundle, pod.ref)
+    )
 
 
 def _crashloop_finding(bundle: EvidenceBundle, pod: PodSnapshot, c: ContainerSnapshot) -> Finding:

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -17,7 +17,7 @@ from kubeiq.collectors.models import (
 )
 from kubeiq.detectors.correlate import correlate
 from kubeiq.detectors.helpers import workload_of
-from kubeiq.detectors.models import Certainty, Finding
+from kubeiq.detectors.models import Certainty, Finding, Severity
 from kubeiq.detectors.patterns import match_logs
 from kubeiq.detectors.registry import run_detectors
 
@@ -91,6 +91,64 @@ def test_crashloop_missing_env_from_previous_logs() -> None:
     assert incident.root.certainty is Certainty.HIGH
     assert incident.root.commands[0].startswith("kubectl set env deployment/payment DATABASE_URL")
     assert not incident.needs_ai
+
+
+def _restarted(up: timedelta, **kw: Any) -> ContainerSnapshot:
+    """A container whose last run crashed after one second, running again for `up`."""
+    started = NOW - up
+    defaults: dict[str, Any] = {
+        "state": "running",
+        "ready": True,
+        "restart_count": 2,
+        "last_exit_code": 1,
+        "last_reason": "Error",
+        "started_at": started,
+        "last_finished_at": started - timedelta(seconds=20),
+        "last_started_at": started - timedelta(seconds=21),
+    }
+    return container(**(defaults | kw))
+
+
+def _backed_off(p: PodSnapshot, name: str = "app") -> EventRecord:
+    message = f"Back-off restarting failed container {name} in pod {p.name}_shop(c626)"
+    return event(p.ref, "BackOff", message)
+
+
+def test_a_crash_loop_is_explained_while_its_container_runs_between_two_crashes() -> None:
+    p = pod(containers=[_restarted(timedelta(seconds=1))])
+    logs = LogExcerpt(
+        ref=f"{p.ref}/app",
+        pod=p.ref,
+        container="app",
+        previous=True,
+        lines=["starting", "FATAL: required environment variable DATABASE_URL is not set"],
+    )
+    incident = only_incident(bundle(pods=[p], logs=[logs], events=[_backed_off(p)]))
+
+    assert incident.root.type == "CrashLoopBackOff"
+    assert incident.root.cause == "Environment variable DATABASE_URL is missing"
+    assert incident.severity is Severity.CRITICAL
+    assert not incident.needs_ai
+
+
+@pytest.mark.parametrize(
+    ("up", "changes", "backed_off"),
+    [
+        (timedelta(minutes=5), {}, "app"),  # it recovered
+        (timedelta(minutes=5), {"ready": False}, "app"),  # up for long, but not ready
+        (timedelta(seconds=1), {"last_exit_code": 0}, "app"),  # it did not fail
+        (timedelta(seconds=1), {"last_exit_code": 137}, "app"),  # killed: probes, memory
+        (timedelta(seconds=1), {}, "sidecar"),  # another container is the one in a loop
+        (timedelta(seconds=1), {"restart_count": 1}, None),  # one crash is not a loop
+    ],
+)
+def test_a_running_container_is_not_called_a_crash_loop_without_proof(
+    up: timedelta, changes: dict[str, Any], backed_off: str | None
+) -> None:
+    p = pod(containers=[_restarted(up, **changes)])
+    events = [_backed_off(p, backed_off)] if backed_off else []
+    found = run_detectors(bundle(pods=[p], events=events))
+    assert "CrashLoopBackOff" not in {f.type for f in found}
 
 
 def test_crashloop_without_known_pattern_needs_ai() -> None:
