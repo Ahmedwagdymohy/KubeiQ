@@ -1,0 +1,6 @@
+# Your own Postgres. The volume holds the generated keys and the scanners.
+database:
+  existingSecret: kubeiq-database
+persistence:
+  size: 5Gi
+  storageClass: fast

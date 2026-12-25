@@ -1,0 +1,17 @@
+apiVersion: v2
+name: kubeiq
+description: AI operations for Kubernetes, self-hosted. Investigations, a cluster map and a resource manager in one app
+type: application
+# Both follow the app's version (a test checks it), so a chart always installs the images it was
+# made with.
+version: 0.4.0
+appVersion: "0.4.0"
+# Postgres runs as a native sidecar container, which starts before the app and stops after it.
+kubeVersion: ">=1.29.0-0"
+home: https://kubeiq.pages.dev
+icon: https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/frontend/public/logo.png
+sources:
+  - https://github.com/Ahmedwagdymohy/KubeiQ
+keywords: [kubernetes, troubleshooting, ai, operations]
+annotations:
+  artifacthub.io/license: Apache-2.0

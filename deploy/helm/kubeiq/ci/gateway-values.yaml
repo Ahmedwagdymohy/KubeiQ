@@ -1,0 +1,12 @@
+# Behind a Gateway, with an AI model whose key comes from a Secret.
+httpRoute:
+  enabled: true
+  host: kubeiq.example.com
+  parentRefs: [{name: public, namespace: gateways}]
+env:
+  KUBEIQ_LLM_MODEL: openai/gpt-4.1
+  KUBEIQ_LLM_DAILY_TOKENS: 500000
+envFromSecret: kubeiq-settings
+serviceAccount:
+  annotations:
+    iam.gke.io/gcp-service-account: kubeiq@example.iam.gserviceaccount.com

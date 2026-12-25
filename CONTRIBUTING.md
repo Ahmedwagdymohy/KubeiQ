@@ -60,7 +60,8 @@ Add a line under `## Unreleased` in `CHANGELOG.md` as part of the feature.
 
 1. `make check` on `staging`.
 2. On `staging`: move `## Unreleased` in `CHANGELOG.md` to `## X.Y.Z — <date>` and bump the
-   version in `backend/pyproject.toml`, `backend/src/kubeiq/__init__.py` and
-   `frontend/package.json`, then `cd backend && uv lock`. Commit `chore: release X.Y.Z`.
+   version in `backend/pyproject.toml`, `backend/src/kubeiq/__init__.py`, `frontend/package.json` and
+   `deploy/helm/kubeiq/Chart.yaml` (`version` and `appVersion`), then `cd backend && uv lock`. Commit
+   `chore: release X.Y.Z`.
 3. `git switch main && git merge --no-ff staging`, push, and tag `vX.Y.Z`.
 4. Wait for the CI and Images workflows, then `gh release create vX.Y.Z`.

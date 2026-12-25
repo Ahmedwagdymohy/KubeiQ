@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kubeiq.fullname" . }}-proxy
+  labels:
+    {{- include "kubeiq.labels" . | nindent 4 }}
+data:
+  # What running in a pod needs, around the same site that Docker Compose serves.
+  Caddyfile: |
+    {
+    	admin off
+    	persist_config off
+    	# TLS ends at the ingress or the Gateway.
+    	auto_https off
+    	{{- $proxied := or .Values.ingress.enabled .Values.httpRoute.enabled .Values.url }}
+    	{{- if or .Values.trustedProxies $proxied }}
+    	servers {
+    		trusted_proxies static {{ default (list "private_ranges") .Values.trustedProxies | join " " }}
+    		trusted_proxies_strict
+    	}
+    	{{- end }}
+    }
+    import site.caddy
+  site.caddy: |
+    {{- .Files.Get "files/Caddyfile" | nindent 4 }}

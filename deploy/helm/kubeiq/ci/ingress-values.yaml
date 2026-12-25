@@ -1,0 +1,18 @@
+# Behind an ingress with TLS, closed to the rest of the cluster, allowed to change it.
+ingress:
+  enabled: true
+  className: nginx
+  host: kubeiq.example.com
+  tlsSecret: kubeiq-tls
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+trustedProxies: [private_ranges, 100.64.0.0/10]
+networkPolicy:
+  enabled: true
+  from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+cluster:
+  name: production
+  changes: true

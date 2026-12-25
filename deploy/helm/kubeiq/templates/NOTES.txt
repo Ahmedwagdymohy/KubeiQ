@@ -1,0 +1,37 @@
+{{- $name := include "kubeiq.fullname" . }}
+{{- $url := include "kubeiq.url" . }}
+KubeiQ {{ default .Chart.AppVersion .Values.images.tag }} is starting. Wait until it is ready:
+
+  kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ $name }}
+
+1. Open it
+{{ if $url }}
+  {{ $url }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ $name }} 3000:{{ .Values.service.port }}
+
+  Then open http://localhost:3000
+{{- end }}
+
+2. Sign in as "admin" with the master key, which this prints
+{{ with .Values.keys.master }}
+{{- if .existingSecret }}
+  kubectl -n {{ $.Release.Namespace }} get secret {{ .existingSecret }} -o go-template='{{ "{{" }}index .data "{{ .key }}" | base64decode{{ "}}" }}{{ "{{" }}"\n"{{ "}}" }}'
+{{- else }}
+  kubectl -n {{ $.Release.Namespace }} exec {{ $name }}-0 -c backend -- cat /data/.kubeiq-master-key
+{{- end }}
+{{- end }}
+{{- if .Values.cluster.enabled }}
+
+3. Create a project and add "{{ .Values.cluster.name }}", the cluster KubeiQ runs in. It is connected already
+{{- if .Values.cluster.changes }}.
+   Its service account may also change this cluster; turn on Cluster Changes in Settings to use that
+{{- else }},
+   read-only
+{{- end }}
+{{- end }}
+{{- if not .Values.keys.encryption.existingSecret }}
+
+Keep a copy of the encryption key with your backups. Without it, saved AI keys and kubeconfigs cannot be
+read again. How: https://github.com/Ahmedwagdymohy/KubeiQ/blob/main/docs/user/helm.md#back-up
+{{- end }}
