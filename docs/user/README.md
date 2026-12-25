@@ -17,7 +17,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 |------|----------------|
 | [Watch and Alerts](watch-and-alerts.md) | Scheduled scans, incidents, channels, alert rules, cooldown, quiet hours, alerts per cluster |
 | [Incident Reports](incident-reports.md) | Sharing an investigation or one issue: a Slack message, a Markdown post-mortem, a PDF |
-| [Users and Projects](users-and-projects.md) | The master key admin, users, viewer and editor roles, projects, the free plan |
+| [Users and Projects](users-and-projects.md) | The master key admin, users, viewer and editor roles, projects, the free plan, license keys |
 | [Sign In with Google](google-sign-in.md) | The OAuth client, the redirect URI, allowing people by email |
 | [Cluster Changes](cluster-changes.md) | The admin switch, the changes role, confirmations, production clusters, the terminal and files |
 | [API Tokens and MCP](mcp.md) | Personal tokens, connecting Claude Code, Cursor and other AI tools, what they can read |

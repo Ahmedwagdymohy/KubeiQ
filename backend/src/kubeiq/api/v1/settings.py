@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq import __version__
 from kubeiq.agent import budget
-from kubeiq.auth import google, membership
+from kubeiq.auth import google, membership, plan
 from kubeiq.auth import repository as audit
 from kubeiq.auth import repository as auth_repository
 from kubeiq.auth.deps import AdminUser, require_admin
@@ -586,6 +586,7 @@ async def reset_workspace(
             await auth_repository.delete_user_sessions(session, user.id)
             await session.delete(user)
     await session.commit()
+    await plan.load(session)  # a license key saved in Settings went with the settings
     await audit.record(session, admin.username, "settings.reset")
 
 

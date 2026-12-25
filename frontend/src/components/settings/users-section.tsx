@@ -10,7 +10,7 @@ import { SecretOnce } from "@/components/settings/secret-once";
 import { useToast } from "@/components/toast";
 import { TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
-import { api, type InviteRole, type Role, type User } from "@/lib/api";
+import { api, atLimit, type InviteRole, type Role, type User } from "@/lib/api";
 
 export function UsersSection() {
   const queryClient = useQueryClient();
@@ -29,7 +29,7 @@ export function UsersSection() {
   };
 
   const data = users.data;
-  const full = !!data && data.users.length >= data.max_users;
+  const full = !!data && atLimit({ used: data.users.length, max: data.max_users });
 
   return (
     <Section

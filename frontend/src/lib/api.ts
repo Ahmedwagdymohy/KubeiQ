@@ -378,8 +378,32 @@ export type GoogleSettingsInput = {
   client_secret: string | null; // null keeps the saved secret
 };
 
-export type Usage = { used: number; max: number };
-export type Plan = { plan: string; users: Usage; projects: Usage; clusters: Usage; waitlist_url: string };
+/** `max` is null when the plan sets no limit. */
+export type Usage = { used: number; max: number | null };
+export type License = {
+  state: "active" | "grace" | "expired" | "invalid";
+  source: "settings" | "environment";
+  id: string | null;
+  customer: string | null;
+  plan: string | null;
+  issued: string | null;
+  expires: string | null;
+  grace_ends: string | null;
+  key_hint: string | null;
+  notice: string | null;
+};
+export type Plan = {
+  plan: string;
+  users: Usage;
+  projects: Usage;
+  clusters: Usage;
+  waitlist_url: string;
+  features: string[];
+  license: License | null;
+  accepts_keys: boolean;
+};
+/** Whether the plan has no room for one more. */
+export const atLimit = ({ used, max }: Usage) => max !== null && used >= max;
 
 export type WorkloadPod = { name: string; status: string; ready: string; restarts: number };
 
@@ -425,7 +449,7 @@ export type ApiToken = {
   token?: string;
 };
 
-export type Users = { users: User[]; max_users: number; plan: string };
+export type Users = { users: User[]; max_users: number | null; plan: string };
 
 export type ProjectScope = { cluster_id: string; namespaces: string[] };
 export type ProjectMember = { user_id: string; role: ProjectRole; username?: string };
@@ -812,6 +836,8 @@ export const api = {
   /** Admins: every connected cluster, also those not in a project yet. */
   allClusters: () => request<Cluster[]>("/api/v1/clusters?all=true"),
   plan: () => request<Plan>("/api/v1/plan"),
+  saveLicense: (key: string) => request<License>("/api/v1/settings/license", json("PUT", { key })),
+  removeLicense: () => request<void>("/api/v1/settings/license", json("DELETE")),
   /** Open incidents and the ones resolved in the last `hours`, within the caller's access. */
   incidents: (hours = 24) => request<WatchIncident[]>(`/api/v1/incidents?hours=${hours}`),
   watch: () => request<WatchStatus>("/api/v1/watch"),

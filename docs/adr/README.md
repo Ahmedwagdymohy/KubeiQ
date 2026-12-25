@@ -21,3 +21,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0015](0015-usage-history.md) | Usage history for trend lines: measured samples in our own database | Accepted |
 | [0016](0016-security-scanners.md) | Cluster Security: pinned scanners behind a read-only proxy | Accepted |
 | [0018](0018-api-tokens-and-mcp.md) | Personal API tokens and a read-only MCP server | Accepted |
+| [0020](0020-license-keys.md) | Offline license keys and the extension point for ee/ | Accepted |

@@ -134,8 +134,10 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [ ] Record which incidents go to the AI and its conclusions; promote frequent conclusions to new rules
 
 ## Later — Pro / Enterprise (`ee/`)
-- [ ] License key validation & feature flags
-- [ ] Lift the 3-user limit with a license (`auth/plan.py`)
+- [x] License key validation & feature flags (ADR 0020)
+- [x] Lift the free limits with a license (`auth/plan.py`)
+- [ ] Create the production signing key and add its public key (`ee/README.md`)
+- [ ] Final text of `ee/LICENSE`, then ship `ee/` in the published backend image
 - [ ] Custom roles and fine-grained access beyond viewer/editor
 - [x] Sign in with Google (core, ADR 0013), invite only: admins allow an email with a role (Admin, Editor, Viewer)
 - [ ] OIDC / LDAP SSO, group → role mapping

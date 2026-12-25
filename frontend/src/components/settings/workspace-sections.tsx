@@ -1,11 +1,10 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
 
-import { Choice, input, QueryState, Section, Switch } from "@/components/settings/fields";
+import { Choice, input, Section, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
-import { Waitlist } from "@/components/settings/plan-usage";
 import { savedTheme, setTheme } from "@/components/theme-toggle";
 import { usePreference } from "@/hooks/use-preferences";
 import { useWorkspace } from "@/hooks/use-workspace";
@@ -92,63 +91,6 @@ export function AppearanceSection() {
   );
 }
 
-const TIERS: [string, string][] = [
-  ["Pro", "More users, projects and clusters, and custom roles beyond viewer and editor"],
-  ["Enterprise", "SSO (OIDC, LDAP, SAML), audit export and retention, per-team AI keys, and managed hosting"],
-];
-
-/** Settings › License: the plan, its limits and usage, and where to ask for more. */
-export function LicenseSection() {
-  const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
-  const p = plan.data;
-  const full = Boolean(p && [p.users, p.projects, p.clusters].some((u) => u.used >= u.max));
-  const meter = (label: string, used: number, max: number) => (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex justify-between text-sm">
-        <span className="text-muted">{label}</span>
-        <span className="tabular-nums">
-          {used} of {max}
-        </span>
-      </div>
-      <span role="img" aria-label={`${label}: ${used} of ${max}${used >= max ? ", limit reached" : ""}`} className="h-1.5 overflow-hidden rounded-full bg-surface-2">
-        <span className={`block h-full rounded-full ${used >= max ? "bg-warning" : "bg-accent"}`} style={{ width: `${Math.min(100, (100 * used) / Math.max(1, max))}%` }} />
-      </span>
-      {used >= max && <span className="text-xs text-warning">Limit reached</span>}
-    </div>
-  );
-  return (
-    <Section id="license" title="License" description="Your plan and what it includes">
-      <QueryState query={plan} rows={5} title="The plan did not load" />
-      {p && (
-        <div className="flex flex-col gap-6">
-          <div className="flex items-baseline gap-3">
-            <span className="text-2xl font-semibold capitalize">{p.plan}</span>
-            <span className="text-sm text-muted">plan</span>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {meter("Users", p.users.used, p.users.max)}
-            {meter("Projects", p.projects.used, p.projects.max)}
-            {meter("Clusters", p.clusters.used, p.clusters.max)}
-          </div>
-          <Waitlist url={p.waitlist_url} emphasis={full} />
-          <div className="flex flex-col gap-3 border-t border-border pt-5">
-            <span className="text-sm font-medium">What a License Adds</span>
-            <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
-              {TIERS.map(([tier, text]) => (
-                <div key={tier} className="contents">
-                  <dt className="font-medium">{tier}</dt>
-                  <dd className="text-muted">{text}</dd>
-                </div>
-              ))}
-            </dl>
-            <span className="text-[13px] text-subtle">Scans, alerts, the assistant and the activity log are in every plan. Paid plans are not on sale yet</span>
-          </div>
-        </div>
-      )}
-    </Section>
-  );
-}
-
 const DANGERS: { action: "clear-activity" | "remove-clusters" | "reset"; title: string; text: string; phrase: string }[] = [
   {
     action: "clear-activity",
@@ -165,7 +107,7 @@ const DANGERS: { action: "clear-activity" | "remove-clusters" | "reset"; title: 
   {
     action: "reset",
     title: "Reset the workspace",
-    text: "Back to a fresh install: clusters, projects, users except the built-in admin, settings, investigations and conversations are deleted. The activity log stays.",
+    text: "Back to a fresh install: clusters, projects, users except the built-in admin, settings with the license key, investigations and conversations are deleted. The activity log stays.",
     phrase: "reset workspace",
   },
 ];

@@ -1,4 +1,4 @@
-/** Use of a plan limit, as a bar at the true ratio with both ends labelled. */
+/** Use of a plan limit, as a bar at the true ratio with both ends labelled. No bar without a limit. */
 export function PlanUsage({
   used,
   max,
@@ -6,10 +6,16 @@ export function PlanUsage({
   noun,
 }: {
   used: number;
-  max: number;
+  max: number | null;
   plan: string;
   noun: [singular: string, plural: string];
 }) {
+  if (max === null)
+    return (
+      <span className="text-fg">
+        {used} {used === 1 ? noun[0] : noun[1]}, unlimited on the {plan} plan
+      </span>
+    );
   return (
     <div className="flex flex-col gap-2">
       <span className="text-fg">
@@ -29,9 +35,20 @@ export function PlanUsage({
   );
 }
 
-/** Paid plans are not on sale yet: the way to more seats, projects or clusters is the waitlist. */
+/**
+ * The way to more users, projects or clusters. Without a license that is the waitlist (paid plans
+ * are not on sale yet); with one, also after it ended, `url` is empty and it is a new license key.
+ */
 export function Waitlist({ url, emphasis = false }: { url: string; emphasis?: boolean }) {
-  if (!url) return null;
+  if (!url)
+    return (
+      <p className="text-sm text-muted">
+        A larger or renewed license raises this.{" "}
+        <a href="/settings#license" className="font-medium text-accent hover:underline">
+          Open License
+        </a>
+      </p>
+    );
   return (
     <p className={`text-sm ${emphasis ? "rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-fg" : "text-muted"}`}>
       Need more users, projects or clusters?{" "}

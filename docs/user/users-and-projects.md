@@ -109,12 +109,49 @@ planned to add SSO (OIDC, LDAP, SAML), audit export and retention, per-team AI k
 hosting. To ask for more, use **Join the Waitlist**, which opens
 <https://kubeiq.pages.dev/pricing#waitlist>.
 
+## License Key
+
+A Pro or Enterprise license raises the limits. The key is a line of text that starts with `kql1`.
+
+**This version accepts no license keys yet**, because paid plans are not on sale. The form below
+appears in the first release that does.
+
+1. Open **Settings › License** and paste the key under **New license key**. Line breaks from an
+   email do not matter.
+2. Select **Add License**. The page shows the plan, the customer, the limits with what you use, and
+   the last day the license is valid.
+
+Or set `KUBEIQ_LICENSE_KEY` in `backend/.env` and recreate the API container. A key saved in
+Settings wins over it.
+
+- KubeiQ checks the key on your server. It never contacts anyone, so this works without internet
+  access.
+- The key is stored encrypted and never shown again, only its last 4 characters. Adding, replacing
+  and removing it is in **Settings › Activity**.
+- To renew, select **Replace Key** and paste the new one.
+
+### When a License Ends
+
+| Time | What happens |
+|------|--------------|
+| Up to the last day | Everything is on |
+| The next 14 days | Everything stays on. Admins see a notice on Overview and in **Settings › License** |
+| After that | The Free limits apply to adding more |
+
+Nothing is deleted when a license ends or is removed. Everyone can still sign in, every cluster and
+project stays, and you can edit what you have. Only adding a user, project or cluster beyond the
+Free limits is refused until there is a new key.
+
 ## What Can Go Wrong
 
 | Message | Cause and fix |
 |---------|---------------|
 | `The Free plan allows up to 3 users` | Remove a user or revoke an invitation, or join the waitlist |
 | `The Free plan allows 1 project` | Put the clusters and members in the existing project |
+| `The Pro license ended on ...` when adding something | Add a new key under **Settings › License** |
+| `This license key was changed or is incomplete` | Part of the key is missing or altered. Copy it again from the original message |
+| `This license key was signed with a key this version of KubeiQ does not know` | Usually a newer key than this version. Upgrade KubeiQ, then add it again |
+| `This server's clock says ...` | License dates use the server's clock. If the date is wrong, set the clock; nothing else is needed |
 | `Too many attempts. Try again in a few minutes.` | Five failed sign-ins for that user name. Wait, then sign in again |
 | `Your projects do not allow you to view ... here` | The user's projects do not cover that cluster or namespace. Add it to a project they are in |
 | `Only admins can do this` | The action needs an admin |

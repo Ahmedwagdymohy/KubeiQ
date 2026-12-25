@@ -19,6 +19,11 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **License keys**: an admin adds a Pro or Enterprise key in Settings, License (or
+  `KUBEIQ_LICENSE_KEY`) to raise the user, project and cluster limits. Keys are checked on your server
+  and nothing is sent anywhere. When a license ends everything stays on for 14 days; after that only
+  adding more than Free allows is refused. Paid plans are not on sale yet, so this version accepts no
+  keys (ADR 0020).
 - **Incident reports** in Cluster Doctor: share an investigation or one issue as a Slack message, a
   Markdown post-mortem or a PDF, with first seen and resolved times from Watch.
 
@@ -33,6 +38,8 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - Times in Users, Activity and other lists were off by your time zone on installs that use SQLite.
 - The command that runs a failed Job again no longer loses Jobs with `manualSelector`, and runs a
   CronJob's Job from the CronJob as it is now.
+- Over the cluster limit, a cluster that another project already holds can be connected to a second
+  project.
 - Text from a cluster can no longer mention a channel or disguise a link in Slack and Discord alerts,
   and secrets in event messages are masked before an alert is sent.
 

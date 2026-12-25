@@ -10,6 +10,7 @@ import { useToast } from "@/components/toast";
 import { useClusterName } from "@/hooks/use-cluster-name";
 import {
   api,
+  atLimit,
   type Cluster,
   type Project,
   type ProjectInput,
@@ -24,7 +25,7 @@ export function ProjectsSection() {
   const users = useQuery({ queryKey: ["users"], queryFn: api.users });
   const clusters = useQuery({ queryKey: ["clusters", "all"], queryFn: api.allClusters });
   const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
-  const atProjectLimit = !!plan.data && plan.data.projects.used >= plan.data.projects.max;
+  const atProjectLimit = !!plan.data && atLimit(plan.data.projects);
   // "new" for the add form, a project id while editing, null when closed
   const [editing, setEditing] = useState<string | null>(null);
 

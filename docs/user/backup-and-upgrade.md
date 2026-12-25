@@ -12,7 +12,7 @@ What to keep safe, how to move to a new version, and what changes when you come 
 | The data directory | `/data` in the `backend` container (volume `kubeiq-data`) | Holds the generated key files when the keys are **not** in `backend/.env` |
 
 **The encryption key matters most.** Saved AI keys, kubeconfigs, cluster tokens, channel
-credentials and the Google client secret are encrypted with it. A database restored without the
+credentials, the Google client secret and the license key are encrypted with it. A database restored without the
 same key cannot decrypt any of them, and they have to be entered again.
 
 Where the key is depends on the install:

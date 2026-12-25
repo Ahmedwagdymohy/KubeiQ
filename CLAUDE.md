@@ -44,6 +44,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0015 | Usage history: a sample per cluster per minute in our own database, 10-minute averages after a day, 7 days; disk only from the kubelet, never guessed |
 | 0016 | Cluster Security runs Trivy and Kubescape as pinned, checksum-verified subprocesses through a local read-only proxy (no writes, no Secrets, no exec); results merged and ranked; AI explains and drafts fixes |
 | 0018 | Personal API tokens (read-only, act as their user, enforced in `auth/deps.py`) and a stateless MCP server at `/api/v1/mcp` on the official SDK |
+| 0020 | License keys: Ed25519-signed, checked offline against public keys in the code only (no setting can change them); `ee/` registers through `core/extensions.py`; after expiry and 14 days of grace only adding more is refused |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -53,7 +54,7 @@ Do not reverse an ADR silently — write a new ADR that supersedes it.
 backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kubeiq
   src/kubeiq/
     api/            HTTP routes (versioned under /api/v1)
-    core/           config, logging, shared utilities
+    core/           config, logging, shared utilities; extensions.py = the extension point ee/ registers into
     clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE (cloud identity), token;
                     meta.py = per-cluster settings (display name, labels, default namespace, thresholds)
     connect/        one-command connect: one-time codes, served copy of deploy/connect.sh + rbac (make sync-connect)
@@ -69,7 +70,8 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     security/       redaction of secrets/PII before anything reaches an LLM
     notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine
     settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env
-    auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit
+    auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit;
+                    plan.py = limits and feature flags (plan.has_feature, plan.reached)
     db/             persistence models, sessions, Alembic migrations (applied at startup)
     mcp/            MCP server: protocol (server.py) and read-only tools (tools.py) for other AI clients
     products/map/   Cluster Map: extra collectors, relations (ported from Headlamp), health, /api/v1/map
@@ -95,7 +97,8 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
   src/lib/api.ts      typed API client and SSE helper; lib/scope.ts = cluster in scope (status bar), lib/fleet.ts = workload health,
                       lib/navigation.ts = sidebar groups (also used by the palette and breadcrumb)
 website/            Marketing site (live at kubeiq.pages.dev): landing, product pages, pricing, install. Static export
-ee/                 Commercial features (separate license)
+ee/                 Commercial features (separate license): src/kubeiq_ee (license keys), tools/license_tool.py
+                    (vendor signing tool), tests/
 deploy/             install.sh (the one-line installer), uninstall.sh (removes only what it set up), connect.sh (read-only cluster access; edit here, then
                     `make sync-connect`), Caddyfile, rbac/
 examples/           Intentionally broken workloads; expected.yaml is the gate (root cause + working fix, no model)
@@ -128,6 +131,7 @@ pnpm lint && pnpm build                 # static export to website/out
 # Full stack
 docker compose up --build             # proxy, app, API and Postgres; everything on :3000
 make check                            # everything CI runs; run before every commit
+make check-ee                         # commercial code in ee/, with the backend's environment
 make fmt                              # auto-format backend
 make sync-connect                     # after editing deploy/connect.sh or deploy/rbac (KubeiQ serves copies)
 cd backend && uv run alembic revision --autogenerate -m "..."   # new DB migration

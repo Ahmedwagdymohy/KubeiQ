@@ -108,6 +108,7 @@ export function Overview() {
         </div>
       </div>
 
+      <LicenseNotice />
       <AINotice />
       <OutsideProjectNotice />
 
@@ -190,6 +191,21 @@ function OutsideProjectNotice() {
           Open Projects
         </Link>
       )}
+    </div>
+  );
+}
+
+/** Admins: a license that ended, or that cannot be used, before anyone runs into a limit. */
+function LicenseNotice() {
+  const admin = useMe().data?.role === "admin";
+  const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan, enabled: admin });
+  if (!admin || !plan.data?.license?.notice) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm">
+      <p className="max-w-[80ch]">{plan.data.license.notice}</p>
+      <Link href="/settings#license" className="font-medium text-accent hover:underline">
+        Open License
+      </Link>
     </div>
   );
 }
