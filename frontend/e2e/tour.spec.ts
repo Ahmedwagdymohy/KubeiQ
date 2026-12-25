@@ -21,6 +21,7 @@ const PAGES: [string, string][] = [
   ["settings-clusters", "/settings#clusters"],
   ["settings-tokens", "/settings#tokens"],
   ["settings-license", "/settings#license"],
+  ["settings-memory", "/settings#memory"],
   ["settings-activity", "/settings#activity"],
 ];
 

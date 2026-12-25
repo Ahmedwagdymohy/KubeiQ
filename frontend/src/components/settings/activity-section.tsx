@@ -56,6 +56,9 @@ const ACTIONS: Record<string, string> = {
   "settings.license.remove": "Removed the license key",
   "settings.two_factor": "Changed the two-factor rule",
   "settings.gke": "Changed Google Cloud projects",
+  "settings.memory": "Changed how long Team Memory is kept",
+  "memory.note": "Edited a note on",
+  "memory.dismiss": "Dismissed a rule candidate",
   "k8s.scale": "Scaled",
   "k8s.restart": "Restarted",
   "k8s.delete": "Deleted",
@@ -94,7 +97,7 @@ function tone(e: AuditEvent): string {
   return "text-accent bg-accent/10";
 }
 
-const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP" };
+const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP", memory: "Team Memory" };
 
 /** An action nobody named yet, in words: "k8s.port-forward" reads "Cluster: port forward". */
 function humanise(action: string): string {

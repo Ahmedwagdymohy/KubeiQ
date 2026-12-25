@@ -11,6 +11,7 @@ import { ActivitySection } from "@/components/settings/activity-section";
 import { AISection } from "@/components/settings/ai-section";
 import { ChangesSection } from "@/components/settings/changes-section";
 import { ClustersSection } from "@/components/settings/clusters-section";
+import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
 import { SignInSection } from "@/components/settings/signin-section";
 import { TokensSection } from "@/components/settings/tokens-section";
@@ -29,6 +30,7 @@ const VIEWS: Record<SettingsArea, () => ReactNode> = {
   danger: () => <DangerSection />,
   ai: () => <AISection />,
   clusters: () => <ClustersSection />,
+  memory: () => <MemorySection />,
   changes: () => <ChangesSection />,
   users: () => <UsersSection />,
   signin: () => (
