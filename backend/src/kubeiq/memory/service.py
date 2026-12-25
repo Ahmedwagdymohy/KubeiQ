@@ -327,7 +327,7 @@ def _sentence(episodes: list[Episode], now: datetime) -> str:
             text += f". {_capital(_last(fixed, now))}"
     if any(e.note for e in episodes):
         who = next(e.note_by for e in episodes if e.note)
-        text += f". {who or 'Somebody'} left a note"
+        text += f". There is a note from {who or 'the team'}"
     return text
 
 
@@ -434,14 +434,18 @@ async def _elsewhere(
     return found
 
 
+def cluster_name(cluster_id: str) -> str:
+    """For a cluster nobody named: "upload:file/staging" is staging."""
+    return cluster_id.split(":", 1)[-1].split("/")[-1]
+
+
 def _hint(episode: Episode, ask: Ask, cluster: str | None, now: datetime) -> Elsewhere:
     where = f"namespace {episode.namespace}" if episode.namespace else "another place"
     if episode.cluster_id != ask.cluster_id:
-        # The last part of the id is the name the cluster had where it came from.
-        where += f" of cluster {tidy(cluster or episode.cluster_id.split('/')[-1])}"
+        where += f" of cluster {tidy(cluster or cluster_name(episode.cluster_id))}"
     text = f"Elsewhere, in {where}, the same problem was {_last(episode, now)}"
     if episode.note:
-        text += f". {episode.note_by or 'Somebody'} left a note"
+        text += f". There is a note from {episode.note_by or 'the team'}"
     return Elsewhere(text=text, episode=episode)
 
 

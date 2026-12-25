@@ -337,7 +337,7 @@ def test_an_alert_tells_only_what_its_namespace_may_know(client: TestClient) -> 
     first, second = (on(now() - timedelta(days=d)) for d in (2, 3))
     assert line == (
         f"Seen 2 times before. Last resolved {first}. "
-        f"Fixed {second} by raising the memory limit to 512Mi. sara left a note"
+        f"Fixed {second} by raising the memory limit to 512Mi. There is a note from sara"
     )
     assert "VAT" not in alert.text and "evil" not in alert.text
 

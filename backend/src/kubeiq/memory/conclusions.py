@@ -185,7 +185,7 @@ async def candidates(session: AsyncSession, access: Access, now: datetime) -> li
         data: dict[str, Any] = last.data
         candidate = RuleCandidate(
             cluster_id=last.cluster_id,
-            cluster=names.get(last.cluster_id) or last.cluster_id.split("/")[-1],
+            cluster=names.get(last.cluster_id) or service.cluster_name(last.cluster_id),
             workload=last.workload,
             signature=last.signature,
             type=last.type,
@@ -208,9 +208,12 @@ async def candidates(session: AsyncSession, access: Access, now: datetime) -> li
 
 def _markdown(c: RuleCandidate) -> str:
     """For an issue. All of it is model output or cluster text, so all of it is escaped."""
+    matches = markdown_code(c.reason) if c.reason else "every problem of this kind"
+    if "#" in c.reason:
+        matches += ", where # differs each time"
     facts = [
         f"**Found as:** {markdown_text(c.type)}",
-        f"**Matches:** {markdown_code(c.reason) if c.reason else 'every problem of this kind'}",
+        f"**Matches:** {matches}",
         f"**Workload:** {markdown_code(c.workload)}",
         f"**Seen:** {c.times} of the {c.asked} times the AI looked at it, "
         f"{c.first_at:%Y-%m-%d} to {c.last_at:%Y-%m-%d}",
