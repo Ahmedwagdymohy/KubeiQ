@@ -31,7 +31,7 @@ async def _fix(
     """``action``: what the caller wants to do to it, so that a refusal is on record. Someone
     who may not see the fix still gets the answer a made-up id gets."""
     fix = await service.get(session, fix_id)
-    if fix is None or not user.access.can("read", fix.cluster_id, fix.namespace):
+    if fix is None or not user.access.can("investigate", fix.cluster_id, fix.namespace):
         if fix is not None and action:
             await service.hidden(session, user, action, fix.cluster_id, fix.namespace, fix.target)
         raise HTTPException(status_code=404, detail="Fix not found")
@@ -57,7 +57,9 @@ async def offer(
         if change
         else None,
         fixes=[
-            service.to_out(f) for f in fixes if user.access.can("read", f.cluster_id, f.namespace)
+            service.to_out(f)
+            for f in fixes
+            if user.access.can("investigate", f.cluster_id, f.namespace)
         ],
     )
 

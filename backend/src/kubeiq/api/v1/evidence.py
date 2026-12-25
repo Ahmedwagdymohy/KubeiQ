@@ -17,7 +17,7 @@ router = APIRouter(prefix="/evidence", tags=["evidence"])
 async def collect(
     scope: Scope, registry: Annotated[ClusterRegistry, Depends(get_registry)], user: CurrentUser
 ) -> EvidenceBundle:
-    check(user, "read", scope.cluster_id, scope.namespace)
+    check(user, "investigate", scope.cluster_id, scope.namespace)
     try:
         api = registry.api_client(scope.cluster_id)
     except ClusterNotFoundError as exc:

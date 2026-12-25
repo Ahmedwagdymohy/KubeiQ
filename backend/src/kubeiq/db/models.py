@@ -473,12 +473,32 @@ class ProjectMember(Base):
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, server_default=DEFAULT_ORG)
-    role: Mapped[str] = mapped_column(String(16), default="viewer")  # "viewer" or "editor"
+    # "viewer", "editor", or the id of a custom role
+    role: Mapped[str] = mapped_column(String(16), default="viewer")
+
+
+class CustomRole(Base):
+    """A project role an admin made from permissions (ADR 0036). Its id fits where the names of
+    the built-in roles go, and is never used again: a membership of a role that is gone gives
+    nothing."""
+
+    __tablename__ = "roles"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_roles_org_name"),)
+
+    id: Mapped[str] = mapped_column(
+        String(16), primary_key=True, default=lambda: f"r-{uuid.uuid4().hex[:14]}"
+    )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    name: Mapped[str] = mapped_column(String(40))
+    permissions: Mapped[list[str]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now, onupdate=_now)
 
 
 class GroupMembership(Base):
     """A project role that comes from the user's groups at the identity provider. Replaced at
-    each sign-in; ``ProjectMember`` holds what an admin set by hand. The higher role counts."""
+    each sign-in; ``ProjectMember`` holds what an admin set by hand. All of them count, and
+    several groups can give several roles in one project."""
 
     __tablename__ = "group_memberships"
 
@@ -489,7 +509,7 @@ class GroupMembership(Base):
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
-    role: Mapped[str] = mapped_column(String(16))  # "viewer" or "editor"
+    role: Mapped[str] = mapped_column(String(16), primary_key=True)  # as in ProjectMember
 
 
 class ExternalIdentity(Base):

@@ -10,7 +10,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import repository, tokens
-from kubeiq.auth.access import Access, Action, Grant
+from kubeiq.auth.access import Access, Grant, Permission
 from kubeiq.auth.master import is_master_key
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import User
@@ -40,15 +40,18 @@ async def admin_access(session: AsyncSession) -> Access:
 async def principal_for(session: AsyncSession, user: User) -> Principal:
     if user.effective_role == "admin":
         return Principal(user.id, user.username, "admin", await admin_access(session))
+    held = await repository.memberships(session, user.id)
+    gives = await repository.permissions_of(session, {member.role for member, _ in held})
     grants = []
-    for member, project in await repository.memberships(session, user.id):
+    for member, project in held:
         for scope in repository.scopes_of(project):
             names = scope.get("namespaces") or []
             grants.append(
                 Grant(
                     cluster_id=scope["cluster_id"],
                     namespaces=frozenset(names) if names else None,
-                    role="editor" if member.role == "editor" else "viewer",
+                    role=member.role,
+                    custom=gives[member.role],
                 )
             )
     return Principal(user.id, user.username, "user", Access(grants=tuple(grants)))
@@ -161,11 +164,30 @@ async def require_admin(user: SignedInUser) -> Principal:
 AdminUser = Annotated[Principal, Depends(require_admin)]
 
 
-def check(user: Principal, action: Action, cluster_id: str, namespace: str | None) -> None:
-    """Raise 403 unless the user's projects allow this cluster and namespace."""
-    if not user.access.can(action, cluster_id, namespace):
+# "Your projects do not allow you to ... namespace shop here"
+_WORDS: dict[Permission, str] = {
+    "read": "view",
+    "logs": "read logs in",
+    "investigate": "investigate",
+    "notes": "write notes for",
+    "fix": "apply fixes in",
+    "edit": "change",
+    "scale": "scale workloads in",
+    "restart": "restart workloads in",
+    "jobs": "run jobs in",
+    "delete": "delete objects in",
+    "cordon": "cordon nodes across",
+    "drain": "drain nodes across",
+    "files": "read container files in",
+    "exec": "open a terminal in",
+}
+
+
+def check(user: Principal, permission: Permission, cluster_id: str, namespace: str | None) -> None:
+    """Raise 403 unless the user's roles give this permission in this cluster and namespace."""
+    if not user.access.can(permission, cluster_id, namespace):
         where = f"namespace {namespace}" if namespace else "all namespaces"
-        verb = "change" if action == "edit" else "view"
+        verb = _WORDS.get(permission, "change")
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, f"Your projects do not allow you to {verb} {where} here"
         )

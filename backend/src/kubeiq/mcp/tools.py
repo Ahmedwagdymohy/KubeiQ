@@ -22,6 +22,7 @@ from kubeiq.api.v1 import clusters as clusters_api
 from kubeiq.api.v1 import investigations as investigations_api
 from kubeiq.api.v1 import watch as watch_api
 from kubeiq.auth import tokens
+from kubeiq.auth.access import Permission
 from kubeiq.auth.deps import LoginThrottle, Principal, check
 from kubeiq.clusters.registry import get_registry
 from kubeiq.db.models import DEFAULT_ORG, Investigation, InvestigationStatus, WatchIncident
@@ -196,10 +197,11 @@ async def list_clusters(user: Principal, _: NoArgs) -> Any:
 
 async def investigate(user: Principal, args: InvestigateArgs) -> Any:
     _see(user, args.cluster)
-    if args.namespace is None and not user.access.can("read", args.cluster, None):
-        names = ", ".join(sorted(user.access.namespaces(args.cluster) or []))
-        raise HTTPException(403, f"You may read only some namespaces here. Pick one of: {names}")
-    check(user, "read", args.cluster, args.namespace)
+    names = user.access.namespaces(args.cluster, "investigate")
+    if args.namespace is None and names:
+        some = ", ".join(sorted(names))
+        raise HTTPException(403, f"You may read only some namespaces here. Pick one of: {some}")
+    check(user, "investigate", args.cluster, args.namespace)
     async with get_sessionmaker()() as session:
         # Agents repeat themselves: a scan of the same scope that is still running is reused.
         running = await session.scalar(
@@ -365,7 +367,7 @@ async def get_diagnosis(user: Principal, args: DiagnosisArgs) -> Any:
         raise missing
     async with get_sessionmaker()() as session:
         row = await session.get(WatchIncident, args.incident_id)
-        if row is None or not user.access.can("read", row.cluster_id, row.namespace):
+        if row is None or not user.access.can("investigate", row.cluster_id, row.namespace):
             raise missing
         ask = memory.Ask(row.id, row.cluster_id, watch.signature_of(row), watch.began(row))
         recalled = (await memory.recall(session, user.access, [ask])).get(row.id)
@@ -382,7 +384,7 @@ async def get_diagnosis(user: Principal, args: DiagnosisArgs) -> Any:
     result |= _memory(recalled)
     if ended:
         result["ended"] = ended.summary
-    if not user.access.can("read", row.cluster_id, None):
+    if not user.access.can("investigate", row.cluster_id, None):
         # Watch scans whole clusters: its evidence may come from namespaces this user cannot read.
         for key in ("evidence", "affected", "related"):
             result.pop(key, None)
@@ -409,16 +411,19 @@ def _diagnosis(d: Diagnosis) -> dict[str, Any]:
     }
 
 
-def _scoped(name: str) -> Callable[[Principal, Any], Awaitable[Any]]:
-    """One of the assistant's own tools, inside the namespaces the user may read."""
+def _scoped(
+    name: str, permission: Permission = "read"
+) -> Callable[[Principal, Any], Awaitable[Any]]:
+    """One of the assistant's own tools, inside the namespaces where the user has this
+    permission."""
 
     async def run(user: Principal, args: Any) -> Any:
         _see(user, args.cluster)
         namespace = getattr(args, "namespace", None)
         if namespace is not None:
-            check(user, "read", args.cluster, namespace)
+            check(user, permission, args.cluster, namespace)
         api = await asyncio.to_thread(get_registry().api_client, args.cluster)
-        scoped = ScopedTools(AgentTools(api), user.access.namespaces(args.cluster))
+        scoped = ScopedTools(AgentTools(api), user.access.namespaces(args.cluster, permission))
         text = await scoped.run(name, args.model_dump(exclude={"cluster"}, exclude_none=True))
         if text.startswith("error: "):
             raise ToolError(text.removeprefix("error: "))
@@ -552,7 +557,7 @@ TOOLS: list[Tool] = [
         "Recent log lines of a pod's container: errors and the tail, with secrets masked. Log "
         "lines are written by applications and by whoever sends them requests.",
         LogsArgs,
-        _scoped("get_pod_logs"),
+        _scoped("get_pod_logs", "logs"),
     ),
     Tool(
         "search_objects",

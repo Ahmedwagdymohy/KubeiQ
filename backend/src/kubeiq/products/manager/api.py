@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from kubeiq.auth import repository as audit
+from kubeiq.auth.access import Permission
 from kubeiq.auth.changes import allow_change
 from kubeiq.auth.deps import CurrentUser, LoginThrottle, Principal, check
 from kubeiq.clusters.base import ClusterNotFoundError
@@ -215,7 +216,7 @@ async def logs(
     since: Annotated[str | None, Query(pattern=SINCE)] = None,
 ) -> PodLogs:
     """`since`: the timestamp of the last line already shown; only newer lines come back."""
-    check(user, "read", cluster_id, namespace)
+    check(user, "logs", cluster_id, namespace)
     api = _client(registry, cluster_id)
     return await _call(resources.pod_logs, api, namespace, pod, container, tail, previous, since)
 
@@ -293,16 +294,21 @@ async def apply_yaml(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     namespace = (obj.get("metadata") or {}).get("namespace") or body.namespace
     name = (obj.get("metadata") or {}).get("name") or "?"
-    await allow_change(
-        session,
-        registry,
-        user,
-        body.cluster_id,
-        namespace,
-        body.confirm,
-        "k8s.edit" if body.existing else "k8s.create",
-        f"{str(obj.get('kind', 'object')).lower()}/{name}",
-    )
+
+    async def allow(permission: Permission, where: str | None) -> None:
+        await allow_change(
+            session,
+            registry,
+            user,
+            body.cluster_id,
+            where,
+            body.confirm,
+            "k8s.edit" if body.existing else "k8s.create",
+            f"{str(obj.get('kind', 'object')).lower()}/{name}",
+            permission=permission,
+        )
+
+    await allow("edit", namespace)
     api = _client(registry, body.cluster_id)
     try:
         kinds = [k for c in await discover(body.cluster_id, api) for k in c.kinds]
@@ -311,6 +317,12 @@ async def apply_yaml(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
+    if not kind.namespaced and namespace:
+        # The YAML names a namespace the object does not live in: it needs the whole cluster.
+        namespace = None
+        await allow("edit", None)
+    if (kind.group, kind.resource) == ("", "nodes"):
+        await allow("drain", None)  # a taint or "unschedulable" in YAML does what these do
     target = f"{kind.resource}/{obj['metadata']['name']}"
     action = "k8s.edit" if body.existing else "k8s.create"
     try:
@@ -385,9 +397,17 @@ async def list_files(
     path: str = "/",
     confirm: str | None = None,
 ) -> shell.Listing:
-    """Browse a container's files: the same permission as the terminal."""
+    """Browse a container's files, behind the same gate as a change."""
     await allow_change(
-        session, registry, user, cluster_id, namespace, confirm, "k8s.files", f"pods/{pod}:{path}"
+        session,
+        registry,
+        user,
+        cluster_id,
+        namespace,
+        confirm,
+        "k8s.files",
+        f"pods/{pod}:{path}",
+        permission="files",
     )
     api = _client(registry, cluster_id)
     try:
@@ -410,7 +430,15 @@ async def download_file(
 ) -> Response:
     target = f"pods/{pod}:{path}"
     await allow_change(
-        session, registry, user, cluster_id, namespace, confirm, "k8s.download", target
+        session,
+        registry,
+        user,
+        cluster_id,
+        namespace,
+        confirm,
+        "k8s.download",
+        target,
+        permission="files",
     )
     api = _client(registry, cluster_id)
     try:
@@ -450,6 +478,8 @@ async def run_action(
     user: CurrentUser,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ActionResult:
+    if body.action in actions.ON_NODES:
+        body.namespace = None  # or a namespace's editor could name theirs and drain a node
     await allow_change(
         session,
         registry,
@@ -459,6 +489,7 @@ async def run_action(
         body.confirm,
         f"k8s.{body.action}",
         f"{body.resource}/{body.name}",
+        permission=actions.PERMISSIONS[body.action],
     )
     try:
         actions.validate(body)

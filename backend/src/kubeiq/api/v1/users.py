@@ -8,7 +8,8 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import google, plan, repository, tokens, two_factor
+from kubeiq.auth import google, plan, repository, roles, tokens, two_factor
+from kubeiq.auth.access import BUILT_IN
 from kubeiq.auth.deps import AdminUser
 from kubeiq.auth.models import (
     AuditOut,
@@ -45,6 +46,16 @@ def _builtin(user: User, base: Settings) -> bool:
     return user.username == base.admin_username and user.password_hash is None
 
 
+@router.get("/roles", response_model=roles.RolesOut)
+async def list_roles(admin: AdminUser, session: SessionDep) -> roles.RolesOut:
+    """The roles a project member can have, and what roles are made of."""
+    return roles.RolesOut(
+        roles=await roles.all_roles(session),
+        permissions=roles.CATALOGUE,
+        can_manage=plan.has_feature(roles.FEATURE),
+    )
+
+
 async def _sign_ins(session: AsyncSession) -> dict[str, datetime]:
     """The newest successful sign-in per username."""
     rows = await session.execute(
@@ -58,8 +69,11 @@ async def _sign_ins(session: AsyncSession) -> dict[str, datetime]:
 async def _out(
     session: AsyncSession, user: User, base: Settings, sign_ins: dict[str, datetime] | None = None
 ) -> UserOut:
+    known = await roles.names(session)
     projects = [
-        ProjectAccess(project_id=p.id, project=p.name, role=m.role)
+        ProjectAccess(
+            project_id=p.id, project=p.name, role=m.role, role_name=roles.name_of(m.role, known)
+        )
         for m, p in await repository.memberships(session, user.id)
     ]
     return UserOut(
@@ -131,6 +145,7 @@ async def invite_user(
         raise HTTPException(status.HTTP_409_CONFLICT, f"{email} is already allowed")
     project = None
     if body.role != "admin":
+        await roles.check_given(session, body.role)
         projects = await repository.list_projects(session)
         if body.project_id:
             project = next((p for p in projects if p.id == body.project_id), None)
@@ -156,7 +171,14 @@ async def invite_user(
             (m.user_id, m.role) for m, _ in await repository.project_members(session, project.id)
         ]
         await repository.set_members(session, project.id, [*members, (user.id, body.role)])
-    await repository.record(session, admin.username, "user.invite", target=email, detail=body.role)
+    known = await roles.names(session)
+    await repository.record(
+        session,
+        admin.username,
+        "user.invite",
+        target=email,
+        detail=body.role if body.role in {"admin", *BUILT_IN} else known.get(body.role),
+    )
     out = await _out(session, user, base)
     return UserCreated(**out.model_dump(), password=password)
 

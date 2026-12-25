@@ -1,6 +1,7 @@
 """One feed of what happened: Kubernetes events plus KubeiQ's own entries (investigations,
 changes made in Cluster Manager, clusters connected), newest first."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -98,7 +99,11 @@ _ACTIONS = {
 
 
 async def kubeiq_entries(
-    session: AsyncSession, cluster_id: str, namespaces: list[str] | None, limit: int = 100
+    session: AsyncSession,
+    cluster_id: str,
+    namespaces: list[str] | None,
+    may_investigate: Callable[[str | None], bool],
+    limit: int = 100,
 ) -> list[TimelineItem]:
     out: list[TimelineItem] = []
     audits = await session.execute(
@@ -138,6 +143,8 @@ async def kubeiq_entries(
     )
     for inv in runs.scalars():
         if namespaces is not None and inv.namespace not in namespaces:
+            continue
+        if not may_investigate(inv.namespace):
             continue
         where = f"namespace {inv.namespace}" if inv.namespace else "the cluster"
         finished = inv.finished_at is not None

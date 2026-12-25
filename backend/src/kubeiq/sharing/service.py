@@ -103,7 +103,7 @@ async def stands(session: AsyncSession, share: ReportShare, creator: User) -> bo
     if access_ended(creator):
         return False
     access = (await principal_for(session, creator)).access
-    return access.can("read", share.cluster_id, share.namespace)
+    return access.can("investigate", share.cluster_id, share.namespace)
 
 
 async def open_link(session: AsyncSession, token: str) -> OpenedReport | None:

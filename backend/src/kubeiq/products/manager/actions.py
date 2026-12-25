@@ -7,12 +7,27 @@ from typing import Any
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
 
+from kubeiq.auth.access import Permission
 from kubeiq.clusters.kube import request, resource_path
 from kubeiq.products.manager.models import Action
 
 SCALABLE = {("apps", "deployments"), ("apps", "statefulsets"), ("apps", "replicasets")}
 RESTARTABLE = {("apps", "deployments"), ("apps", "statefulsets"), ("apps", "daemonsets")}
 SUSPENDABLE = {("batch", "cronjobs"), ("batch", "jobs")}
+# What each action needs (ADR 0036).
+PERMISSIONS: dict[str, Permission] = {
+    "scale": "scale",
+    "restart": "restart",
+    "delete": "delete",
+    "cordon": "cordon",
+    "uncordon": "cordon",
+    "drain": "drain",
+    "trigger": "jobs",
+    "suspend": "jobs",
+    "resume": "jobs",
+}
+# Nodes are cluster-wide, whatever namespace a request names.
+ON_NODES = {"cordon", "uncordon", "drain"}
 MERGE = "application/merge-patch+json"
 STRATEGIC = "application/strategic-merge-patch+json"
 

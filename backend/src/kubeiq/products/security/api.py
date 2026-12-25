@@ -57,7 +57,7 @@ class StatusOut(BaseModel):
     latest: ScanOut | None
     last_completed: ScanOut | None
     tools: list[ToolOut]
-    can_scan: bool  # needs access to the whole cluster
+    can_scan: bool  # needs to investigate the whole cluster
 
 
 class Point(BaseModel):
@@ -119,7 +119,7 @@ async def _completed(session: AsyncSession, cluster_id: str) -> SecurityScan:
 
 @router.get("/status", response_model=StatusOut)
 async def get_status(session: Session, user: CurrentUser, cluster_id: ClusterId) -> StatusOut:
-    namespaces = _scope(user, cluster_id)
+    _scope(user, cluster_id)
     tool_rows = []
     for name in tools.TOOLS:
         try:
@@ -138,7 +138,7 @@ async def get_status(session: Session, user: CurrentUser, cluster_id: ClusterId)
         latest=_out(await service.latest(session, cluster_id)),
         last_completed=_out(await service.latest_completed(session, cluster_id)),
         tools=tool_rows,
-        can_scan=namespaces is None,
+        can_scan=user.access.can("investigate", cluster_id, None),
     )
 
 
@@ -146,8 +146,8 @@ async def get_status(session: Session, user: CurrentUser, cluster_id: ClusterId)
 async def start_scan(
     body: ScanIn, session: Session, registry: Registry, user: CurrentUser
 ) -> ScanOut:
-    """Scanning reads the whole cluster, so it needs access to all of it."""
-    check(user, "read", body.cluster_id, None)
+    """Scanning reads the whole cluster, so it needs to be allowed in all of it."""
+    check(user, "investigate", body.cluster_id, None)
     try:
         registry.get_cluster(body.cluster_id)
     except ClusterNotFoundError as exc:
@@ -282,7 +282,7 @@ async def _llm(session: AsyncSession, task: Task) -> AnsweredBy:
 @router.post("/summary", response_model=ai.PostureSummary)
 async def summarize(body: ScanIn, session: Session, user: CurrentUser) -> ai.PostureSummary:
     """A plain summary of the latest scan, written once and kept with it."""
-    check(user, "read", body.cluster_id, None)
+    check(user, "investigate", body.cluster_id, None)
     scan = await _completed(session, body.cluster_id)
     if scan.ai_summary:
         return ai.PostureSummary.model_validate(scan.ai_summary)
@@ -321,7 +321,7 @@ async def fix_finding(
     found = next((Finding.model_validate(r) for r in rows if r.get("key") == body.key), None)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "That finding is not in the latest scan")
-    check(user, "read", body.cluster_id, found.target.namespace)
+    check(user, "investigate", body.cluster_id, found.target.namespace)
     llm = await _llm(session, Task.SECURITY_FIX)
     try:
         api = registry.api_client(body.cluster_id)
