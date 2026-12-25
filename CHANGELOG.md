@@ -4,6 +4,18 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+## 0.4.2 — 2026-12-26
+
+A small fix release. Nothing has to be done before the upgrade, and there is no database migration.
+
+### Fixed
+
+- **A crash loop is explained even between two crashes.** When a scan landed in the moment a crashing
+  container was running again, Cluster Doctor missed the cause and showed a vague warning. It now reads
+  the log of the run that crashed, as it does at any other moment.
+- Pages no longer flash and redraw on a slow connection, when their code arrives after the app's
+  first requests are answered (a hydration error on six of the eight main pages).
+
 ## 0.4.1 — 2026-12-25
 
 A security release. Upgrade if you turned cluster changes on and have editors who are limited to
@@ -19,11 +31,6 @@ some namespaces. Nothing else changes, and there is no database migration.
 
 Only 0.4.0 is affected. To see whether it was used, look in Activity for `k8s.drain`, and for
 `k8s.create` and `k8s.edit` of cluster-wide kinds.
-
-### Fixed
-
-- Pages no longer flash and redraw on a slow connection, when their code arrives after the app's
-  first requests are answered (a hydration error on six of the eight main pages).
 
 ## 0.4.0 — 2026-12-21
 
