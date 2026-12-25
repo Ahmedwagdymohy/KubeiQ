@@ -92,6 +92,13 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
       toast(user.status === "invited" ? `Invitation for ${user.username} revoked` : `Removed ${user.username}`);
     },
   });
+  const resetTwoFactor = useMutation({
+    mutationFn: () => api.resetTwoFactor(user.id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+      toast(`Two-factor sign-in reset for ${user.username}`);
+    },
+  });
   const invited = user.status === "invited";
   const isMe = me.data?.username === user.username;
   const access = user.builtin
@@ -110,6 +117,7 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
           <span className="ml-2 text-xs font-normal text-muted">
             {user.role === "admin" ? "Admin" : "User"}
             {user.auth_provider === "google" && " · Google"}
+            {user.two_factor && " · Two-factor on"}
           </span>
           {invited && (
             <span className="ml-2 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">Invited</span>
@@ -130,7 +138,7 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
         </span>
       </div>
       {!user.builtin && (
-        <div className="flex items-center gap-4 text-sm">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           <button
             type="button"
             className={textAction}
@@ -162,7 +170,7 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
                 if (
                   await confirm({
                     title: invited ? `Create a new password for ${user.username}?` : `Reset the password for ${user.username}?`,
-                    text: invited ? "The old one stops working. The new one is shown once, for you to share." : "They are signed out and their API tokens stop working. The new password is shown once, for you to share.",
+                    text: invited ? "The old one stops working. The new one is shown once, for you to share." : `They are signed out and their API tokens stop working. The new password is shown once, for you to share.${user.two_factor ? " Two-factor sign-in stays on." : ""}`,
                     action: invited ? "Create Password" : "Reset Password",
                   })
                 )
@@ -170,6 +178,25 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
               }}
             >
               {invited ? "New Password" : "Reset Password"}
+            </button>
+          )}
+          {user.two_factor && !isMe && (
+            <button
+              type="button"
+              className={textAction}
+              disabled={resetTwoFactor.isPending}
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: `Reset two-factor sign-in for ${user.username}?`,
+                    text: "For a lost device. They are signed out, and their password alone signs them in until they set it up again. If the device was stolen, reset the password too.",
+                    action: "Reset Two-Factor",
+                  })
+                )
+                  resetTwoFactor.mutate();
+              }}
+            >
+              Reset Two-Factor
             </button>
           )}
           {!isMe && (
@@ -193,9 +220,9 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
           )}
         </div>
       )}
-      {(update.error || remove.error) && (
+      {(update.error || remove.error || resetTwoFactor.error) && (
         <p role="alert" className="w-full text-xs text-danger">
-          {(update.error ?? remove.error)?.message}
+          {(update.error ?? remove.error ?? resetTwoFactor.error)?.message}
         </p>
       )}
     </div>

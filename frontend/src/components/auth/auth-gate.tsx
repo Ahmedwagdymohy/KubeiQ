@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 
+import { TwoFactorSetup } from "@/components/auth/two-factor";
 import { Logo } from "@/components/logo";
 import { primaryButton, secondaryButton } from "@/components/settings/fields";
 import { ErrorState } from "@/components/states";
@@ -40,6 +41,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (setup && !isLogin) router.replace("/welcome");
   }, [setup, isLogin, router]);
 
+  if (me.data?.two_factor_setup && !isLogin) return <SetUpTwoFactor username={me.data.username} />;
   if (noProject && !isLogin) return <NoProject username={me.data?.username ?? ""} />;
 
   // Pages stay mounted (hidden) while signing in so routing and prefetching keep working.
@@ -74,15 +76,46 @@ export function AuthGate({ children }: { children: ReactNode }) {
   );
 }
 
-/** A signed-in user who is not in any project yet: nothing to show until an admin adds them. */
-function NoProject({ username }: { username: string }) {
+function useSignOut() {
   const queryClient = useQueryClient();
   const router = useRouter();
-  const signOut = async () => {
+  return async () => {
     await api.logout();
     queryClient.clear();
     router.replace("/login");
   };
+}
+
+/** An admin requires two-factor sign-in: the server refuses everything else until it is on. */
+function SetUpTwoFactor({ username }: { username: string }) {
+  const queryClient = useQueryClient();
+  const signOut = useSignOut();
+  return (
+    <div className="flex flex-1 items-start justify-center bg-frame p-4 sm:p-6 sm:pt-[10vh]">
+      <div className="flex w-full max-w-[600px] flex-col gap-6 rounded-2xl border border-border bg-bg p-6 sm:p-8">
+        <Logo />
+        <div className="flex flex-col gap-1.5">
+          <h1 className="text-xl font-semibold tracking-tight">Set Up Two-Factor Sign-In</h1>
+          <p className="text-sm text-muted">
+            Your admin asks for a second step. You need an authenticator app on your phone, and it
+            takes a minute
+          </p>
+        </div>
+        <TwoFactorSetup onDone={() => queryClient.resetQueries()} />
+        <p className="border-t border-border pt-4 text-[13px] text-subtle">
+          Signed in as {username}.{" "}
+          <button type="button" className="text-muted underline underline-offset-2 hover:text-fg" onClick={signOut}>
+            Sign out
+          </button>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** A signed-in user who is not in any project yet: nothing to show until an admin adds them. */
+function NoProject({ username }: { username: string }) {
+  const signOut = useSignOut();
   return (
     <div className="flex flex-1 items-center justify-center p-6">
       <div className="flex max-w-[420px] flex-col items-center gap-4 text-center">
