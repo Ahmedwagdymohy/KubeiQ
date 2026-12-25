@@ -156,6 +156,33 @@ async def list_incidents(
     return list((await session.scalars(query)).all())
 
 
+async def during(
+    session: AsyncSession,
+    cluster_id: str,
+    workloads: list[str],
+    at: datetime,
+    org_id: str = DEFAULT_ORG,
+) -> dict[str, WatchIncident]:
+    """The incident each workload was in at that moment, by workload. Watch looks every few
+    minutes, so a problem someone investigated first may only be on record one round later."""
+    latest = at + timedelta(minutes=(await load(session)).interval_minutes + 1)
+    rows = await session.scalars(
+        select(WatchIncident)
+        .where(
+            WatchIncident.org_id == org_id,
+            WatchIncident.cluster_id == cluster_id,
+            WatchIncident.workload.in_(workloads),
+            WatchIncident.first_seen <= latest,
+        )
+        .order_by(WatchIncident.first_seen)
+    )
+    found: dict[str, WatchIncident] = {}
+    for row in rows.all():
+        if row.resolved_at is None or _aware(row.resolved_at) >= at:
+            found.setdefault(row.workload, row)
+    return found
+
+
 def since_text(incident: Any, now: datetime) -> str:
     """``since 09:14 UTC`` today, ``since 19 Dec 09:14 UTC`` otherwise."""
     start = _aware(incident.first_seen).astimezone(UTC)
