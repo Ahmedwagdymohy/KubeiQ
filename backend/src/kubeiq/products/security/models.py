@@ -62,6 +62,8 @@ class Finding(BaseModel):
     fixes: list[FixPath] = Field(default_factory=list)
     risk: int = 0  # severity weight raised by exposure and privilege, for ordering
     reasons: list[str] = Field(default_factory=list)  # why the risk is higher
+    file: str | None = None  # a manifest scan: where it is written
+    line: int | None = None
 
     @property
     def tools(self) -> list[str]:

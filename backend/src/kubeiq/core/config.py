@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     # <data_dir>/scanners on first use. Set to use binaries you provide (air-gapped installs).
     trivy_path: str | None = None
     kubescape_path: str | None = None
+    # KubeLinter, for the manifest check beside Trivy. Only used when it is set here.
+    kube_linter_path: str | None = None
     security_scan_minutes: int = 20  # a scan that takes longer is stopped
 
     kubeconfig: str | None = None

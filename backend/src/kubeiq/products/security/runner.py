@@ -12,7 +12,7 @@ import tempfile
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import yaml
 from kubernetes.client import ApiClient
@@ -85,12 +85,19 @@ def kubescape_command(binary: Path, kubeconfig: Path, output: Path) -> list[str]
     ]
 
 
-async def run_process(command: list[str], env: dict[str, str], seconds: float) -> tuple[int, str]:
+async def run_process(
+    command: list[str],
+    env: dict[str, str],
+    seconds: float,
+    cwd: Path | None = None,
+    stdout: IO[bytes] | None = None,
+) -> tuple[int, str]:
     process = await asyncio.create_subprocess_exec(
         *command,
         env=env,
+        cwd=cwd,
         stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.DEVNULL,
+        stdout=stdout or asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
     )
     try:

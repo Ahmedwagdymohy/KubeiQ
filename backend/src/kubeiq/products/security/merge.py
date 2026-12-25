@@ -42,6 +42,23 @@ TRIVY_FIELDS: dict[str, tuple[str, ...]] = {
     "KSV-0030": ("securityContext.seccompProfile",),
     "KSV-0104": ("securityContext.seccompProfile",),
     "KSV-0036": ("automountServiceAccountToken",),
+    "KSV-0013": ("image.tag",),
+}
+# The same for KubeLinter's checks.
+KUBELINTER_FIELDS: dict[str, tuple[str, ...]] = {
+    "privilege-escalation-container": ("securityContext.allowPrivilegeEscalation",),
+    "drop-net-raw-capability": ("securityContext.capabilities",),
+    "host-ipc": ("hostIPC",),
+    "host-network": ("hostNetwork",),
+    "host-pid": ("hostPID",),
+    "run-as-non-root": ("securityContext.runAsNonRoot",),
+    "no-read-only-root-fs": ("securityContext.readOnlyRootFilesystem",),
+    "privileged-container": ("securityContext.privileged",),
+    "unset-cpu-requirements": ("resources.requests.cpu",),
+    "unset-memory-requirements": ("resources.limits.memory",),
+    "sensitive-host-mounts": ("volumes.hostPath",),
+    "docker-sock": ("volumes.hostPath",),
+    "latest-tag": ("image.tag",),
 }
 # Checks about network policies name no field: they are about an object that is not there.
 NETWORK_CHECKS: dict[tuple[str, str], str] = {
@@ -92,6 +109,8 @@ def _fields(finding: Finding) -> set[str]:
     for check in finding.checks:
         if check.tool == "trivy":
             keys.update(TRIVY_FIELDS.get(check.id, ()))
+        if check.tool == "kubelinter":
+            keys.update(KUBELINTER_FIELDS.get(check.id, ()))
         if network := NETWORK_CHECKS.get((check.tool, check.id)):
             keys.add(network)
     return keys

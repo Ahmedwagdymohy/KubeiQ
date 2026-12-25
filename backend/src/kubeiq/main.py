@@ -17,6 +17,7 @@ from kubeiq.auth import plan
 from kubeiq.auth.deps import current_principal
 from kubeiq.auth.master import master_key
 from kubeiq.clusters.registry import get_registry
+from kubeiq.core import manifest_checks
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.core.extensions import Extensions, load_extensions
 from kubeiq.core.logging import setup_logging
@@ -29,6 +30,7 @@ from kubeiq.investigations import repository
 from kubeiq.investigations.runner import get_runner
 from kubeiq.mcp.server import create_manager
 from kubeiq.notifications import engine as alerts
+from kubeiq.products.security import manifests
 from kubeiq.products.security import service as security
 from kubeiq.settings.service import (
     refresh_clouds_forever,
@@ -51,6 +53,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
     settings = settings or get_settings()
     extensions = load_extensions() if extensions is None else extensions
     plan.use(extensions.plan_source)
+    manifest_checks.use(manifests.check_edit)
     setup_logging(settings.log_level, settings.log_json)
 
     @asynccontextmanager

@@ -31,7 +31,7 @@ def normalize_id(raw: str) -> str:
     return f"{match.group(1)}-{int(match.group(2)):04d}" if match else raw
 
 
-def _category(check_id: str, target: Target) -> Category:
+def category(check_id: str, target: Target) -> Category:
     if target.kind in _ACCESS_KINDS:
         return "access"
     if check_id in _NETWORK_IDS:
@@ -119,7 +119,7 @@ def _config(result: ScanResult, target: Target, item: dict[str, Any]) -> None:
                 key=f"trivy:{check_id}:{target.ref}:{message}",
                 title=m.get("Title") or check_id,
                 severity=severity,
-                category=_category(check_id, target),
+                category=category(check_id, target),
                 target=target,
                 checks=[Check(tool="trivy", id=check_id, name=m.get("Title") or check_id)],
                 description=" ".join(x for x in (m.get("Description"), message) if x),
