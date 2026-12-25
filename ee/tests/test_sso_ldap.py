@@ -93,7 +93,7 @@ def test_an_empty_password_is_never_a_sign_in(on: Office, ldap: FakeLdap) -> Non
 def test_a_name_cannot_change_the_search(on: Office, ldap: FakeLdap) -> None:
     for name in ("*", "a*", "alice)(uid=*", "*)(|(uid=*", "alice\0", "\\61lice"):
         _, done = sign_in(on, name, "alice-secret")
-        assert done.status_code == 401, name
+        assert done.status_code == (422 if "\0" in name else 401), name
     assert not [b for b in ldap.binds if b[0] != SERVICE_DN]
 
 

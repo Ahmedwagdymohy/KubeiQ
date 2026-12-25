@@ -19,5 +19,6 @@ class Person:
     until: datetime | None = None  # when the provider ends their session
 
     def __post_init__(self) -> None:
-        if not self.subject or len(self.subject) > MAX_SUBJECT or len(self.issuer) > 512:
+        usable = self.subject and self.subject.isprintable() and len(self.subject) <= MAX_SUBJECT
+        if not usable or len(self.issuer) > 512:
             raise SignInError("failed", "The provider sent no usable id for this person")

@@ -21,7 +21,7 @@ from kubeiq.api.signin import after_password, after_redirect, app_url, safe_next
 from kubeiq.api.v1.two_factor import confirm_password, use_code
 from kubeiq.auth import oauth, plan, repository, two_factor
 from kubeiq.auth.deps import COOKIE, LoginThrottle, SignedInUser, throttle
-from kubeiq.auth.models import CodeNeeded, LoginIn, Me
+from kubeiq.auth.models import NO_CONTROL_CHARACTERS, CodeNeeded, LoginIn, Me
 from kubeiq.auth.oauth import SignInError
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import SignInTicket, User
@@ -358,7 +358,7 @@ class ConnectIn(BaseModel):
 
     password: str = Field(default="", max_length=256)
     code: str = Field(default="", max_length=64)
-    directory_username: str = Field(default="", max_length=254)
+    directory_username: str = Field(default="", max_length=254, pattern=NO_CONTROL_CHARACTERS)
     directory_password: str = Field(default="", max_length=256)
 
 

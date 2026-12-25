@@ -14,8 +14,12 @@ USERNAME = r"^[a-z0-9]([a-z0-9._@+-]*[a-z0-9])?$"  # an email address works too
 AuthProvider = Literal["password", "google", "oidc", "saml", "ldap"]
 
 
+# Postgres cannot store a NUL, and failed names are recorded.
+NO_CONTROL_CHARACTERS = r"^[^\x00-\x1f\x7f]*$"
+
+
 class LoginIn(BaseModel):
-    username: str = Field(min_length=1, max_length=254)
+    username: str = Field(min_length=1, max_length=254, pattern=NO_CONTROL_CHARACTERS)
     password: str = Field(min_length=1, max_length=256)
 
 

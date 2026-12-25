@@ -105,6 +105,8 @@ def test_the_nonce_ties_the_token_to_this_sign_in(on: Office, idp: FakeOidc) -> 
         ({"iat": int(time.time()) + 3600}, "ImmatureSignatureError"),
         ({"sub": ""}, "no usable id"),
         ({"sub": "x" * 300}, "no usable id"),
+        ({"sub": "person-1\0"}, "no usable id"),
+        ({"sub": "\ud800"}, "no usable id"),
     ],
 )
 def test_a_token_that_is_not_for_us_or_not_for_now(
