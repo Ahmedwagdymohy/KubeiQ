@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     # default; loopback and cloud metadata addresses are refused either way.
     allow_private_webhooks: bool = False
 
+    # Ask public registries for existing tags when an image's tag does not exist (ADR 0030). The
+    # switch in Settings overrides this once an admin has used it.
+    registry_lookup: bool = False
+
     # Cluster Security scanners (ADR 0016). Unset: KubeiQ installs pinned, verified versions into
     # <data_dir>/scanners on first use. Set to use binaries you provide (air-gapped installs).
     trivy_path: str | None = None

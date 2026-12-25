@@ -62,6 +62,20 @@ class Diagnosis(BaseModel):
     problem: str | None = None
     # What makes this the same problem as an earlier one (Team Memory).
     signature: Signature | None = None
+    # An image tag in the commands that is only a suggestion (ADR 0030); the fix step says so.
+    suggested: str | None = None
+
+    @property
+    def short_fix(self) -> str | None:
+        """The first command for a place that has no room for the fix step beside it (an alert, a
+        list). A suggestion without the words that call it one would read as the answer, so it is
+        left for the reader to fill in."""
+        if not self.commands:
+            return None
+        command = self.commands[0]
+        return (
+            command.replace(f":{self.suggested}", ":<existing-tag>") if self.suggested else command
+        )
 
 
 class DiagnosisReport(BaseModel):
@@ -181,6 +195,7 @@ def from_rules(incident: Incident, bundle: EvidenceBundle, note: str | None = No
         change=_change(incident, commands),
         problem=incident.root.type,
         signature=signature_of(incident),
+        suggested=incident.root.details.get("suggested"),
     )
 
 
@@ -217,6 +232,7 @@ def from_agent(
         change=_change(incident, commands),
         problem=incident.root.type,
         signature=signature_of(incident),
+        suggested=incident.root.details.get("suggested"),
         model=model,
         fell_back=fell_back,
     )

@@ -70,6 +70,7 @@ class Ask(BaseModel):
     label: str
     hint: str
     secret: bool = False  # it may hold a credential: hidden while typing, never logged
+    value: str | None = None  # filled in to begin with; the person still has to send it
 
 
 class Edit(BaseModel):
@@ -106,9 +107,18 @@ def ask(change: Change) -> Ask | None:
             secret=True,
         )
     if isinstance(change, SetImage) and change.image is None:
+        repository = image_repository(change.was)
+        hint = f"A tag of {repository} that exists in the registry"
+        suggested = change.suggested
+        if suggested is None or not _TAG.fullmatch(suggested):
+            return Ask(label="Tag", hint=hint)
         return Ask(
             label="Tag",
-            hint=f"A tag of {image_repository(change.was)} that exists in the registry",
+            hint=(
+                f"{suggested} exists in the registry and is the closest to the missing one. It is "
+                "a suggestion: check that it is the version you want"
+            ),
+            value=suggested,
         )
     if isinstance(change, SetResource) and change.value is None:
         example = "250m" if change.resource == "cpu" else "256Mi"

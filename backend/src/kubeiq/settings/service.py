@@ -18,6 +18,7 @@ from kubeiq.clusters.registry import (
     get_token_source,
     get_uploaded_source,
 )
+from kubeiq.core.config import Settings
 from kubeiq.settings import repository
 from kubeiq.settings.crypto import decrypt
 
@@ -81,3 +82,16 @@ async def changes_enabled(session: AsyncSession) -> bool:
     """Cluster changes (scale, restart, delete, ...) are off until an admin turns them on."""
     value = await repository.get_value(session, repository.CHANGES_KEY)
     return bool(value and value.get("enabled"))
+
+
+async def sharing_enabled(session: AsyncSession) -> bool:
+    """Public links to incident reports (ADR 0029): off until an admin turns them on."""
+    value = await repository.get_value(session, repository.SHARING_KEY)
+    return bool(value and value.get("enabled"))
+
+
+async def registry_lookup(session: AsyncSession, base: Settings) -> bool:
+    """Asking public registries for tags (ADR 0030): off unless an admin or the server's
+    environment turns it on."""
+    value = await repository.get_value(session, repository.REGISTRY_KEY)
+    return base.registry_lookup if value is None else bool(value.get("enabled"))

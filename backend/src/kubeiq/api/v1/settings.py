@@ -81,6 +81,7 @@ from kubeiq.settings.models import (
     KubeconfigIn,
     KubeconfigOut,
     LocalKubeconfig,
+    RegistrySettings,
     TestResult,
     WorkspaceSettings,
 )
@@ -412,6 +413,26 @@ async def put_changes(
     await repository.put_value(session, repository.CHANGES_KEY, {"enabled": body.enabled})
     await audit.record(
         session, admin.username, "settings.changes", detail="on" if body.enabled else "off"
+    )
+    return body
+
+
+@router.get("/registry-lookup", response_model=RegistrySettings)
+async def get_registry_lookup(session: SessionDep, base: SettingsDep) -> RegistrySettings:
+    return RegistrySettings(enabled=await service.registry_lookup(session, base))
+
+
+@router.put("/registry-lookup", response_model=RegistrySettings)
+async def put_registry_lookup(
+    body: RegistrySettings, session: SessionDep, admin: AdminUser
+) -> RegistrySettings:
+    """Whether scans may ask public registries for existing tags (ADR 0030)."""
+    await repository.put_value(session, repository.REGISTRY_KEY, body.model_dump())
+    await audit.record(
+        session,
+        admin.username,
+        "settings.registry_lookup",
+        detail="on" if body.enabled else "off",
     )
     return body
 

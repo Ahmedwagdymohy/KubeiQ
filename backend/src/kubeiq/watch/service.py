@@ -98,7 +98,7 @@ def _update(incident: WatchIncident, diagnosis: Diagnosis, now: datetime) -> Non
     incident.type = _type(diagnosis)
     incident.title = diagnosis.title[:512]
     incident.root_cause = diagnosis.root_cause
-    incident.command = diagnosis.commands[0] if diagnosis.commands else None
+    incident.command = diagnosis.short_fix
     incident.source = diagnosis.source
     incident.diagnosis = {**diagnosis.model_dump(mode="json"), "changes": changes, **signed}
 

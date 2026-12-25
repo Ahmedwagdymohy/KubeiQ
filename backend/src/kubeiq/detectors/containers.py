@@ -2,9 +2,17 @@
 
 import json
 import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from shlex import quote
 
-from kubeiq.collectors.models import ContainerSnapshot, EvidenceBundle, PodSnapshot
+from kubeiq.collectors.models import (
+    ContainerSnapshot,
+    EventRecord,
+    EvidenceBundle,
+    NearbyTag,
+    PodSnapshot,
+)
 from kubeiq.detectors import applog, changes, rbac
 from kubeiq.detectors.commands import (
     image_repository,
@@ -269,48 +277,82 @@ def detect_oom(bundle: EvidenceBundle) -> list[Finding]:
     return findings
 
 
+_NOT_FOUND = "not found in the registry"
+
+
+def _failed_pulls(
+    bundle: EvidenceBundle,
+) -> Iterator[tuple[PodSnapshot, ContainerSnapshot, list[EventRecord], str]]:
+    for pod in bundle.unhealthy_pods:
+        for c in pod.containers:
+            if c.reason in _PULL_ERRORS:
+                events = [
+                    e
+                    for e in events_for(bundle, pod.ref)
+                    if e.reason in {"Failed", "ErrImagePull", "InspectFailed"}
+                ]
+                yield pod, c, events, " ".join([c.message or "", *(e.message for e in events)])
+
+
+def unknown_tags(bundle: EvidenceBundle) -> list[str]:
+    """Images whose tag does not exist and for which no running container suggests another: the
+    ones worth asking the registry about."""
+    images = []
+    for _, c, _, text in _failed_pulls(bundle):
+        if _NOT_FOUND not in _classify_pull_error(c, text)[0]:
+            continue
+        if running_image(bundle, image_repository(c.image), exclude=c.image) is None:
+            images.append(c.image)
+    return list(dict.fromkeys(images))
+
+
 @detector("image_pull")
 def detect_image_pull(bundle: EvidenceBundle) -> list[Finding]:
     findings = []
-    for pod in bundle.unhealthy_pods:
-        for c in pod.containers:
-            if c.reason not in _PULL_ERRORS:
-                continue
-            events = [
-                e
-                for e in events_for(bundle, pod.ref)
-                if e.reason in {"Failed", "ErrImagePull", "InspectFailed"}
-            ]
-            text = " ".join([c.message or "", *(e.message for e in events)])
-            cause, fix, certainty = _classify_pull_error(c, text)
-            workload = workload_of(pod)
-            fixes, change = _pull_fix(bundle, pod, c, workload, cause)
-            findings.append(
-                Finding(
-                    detector="image_pull",
-                    type="ImagePullBackOff",
-                    severity=Severity.CRITICAL,
-                    resource=pod.ref,
-                    workload=workload,
-                    summary=f"Container '{c.name}' cannot pull image {c.image}",
-                    cause=cause,
-                    certainty=certainty,
-                    fix=fix,
-                    evidence=[e.ref for e in events],
-                    commands=[
-                        *fixes,
-                        f"kubectl describe pod {pod.name} {_kubectl_ns(pod)}",
-                    ],
-                    change=change,
-                    details={"container": c.name, "image": c.image, "message": text.strip()[:500]},
-                )
+    for pod, c, events, text in _failed_pulls(bundle):
+        cause, fix, certainty = _classify_pull_error(c, text)
+        workload = workload_of(pod)
+        pull = _pull_fix(bundle, pod, c, workload, cause)
+        details = {"container": c.name, "image": c.image, "message": text.strip()[:500]}
+        if pull.registry:
+            details["registry"] = pull.registry
+        if pull.suggested:
+            details["suggested"] = pull.suggested
+        findings.append(
+            Finding(
+                detector="image_pull",
+                type="ImagePullBackOff",
+                severity=Severity.CRITICAL,
+                resource=pod.ref,
+                workload=workload,
+                summary=f"Container '{c.name}' cannot pull image {c.image}",
+                cause=cause,
+                certainty=certainty,
+                fix=pull.fix or fix,
+                evidence=[e.ref for e in events],
+                commands=[
+                    *pull.commands,
+                    f"kubectl describe pod {pod.name} {_kubectl_ns(pod)}",
+                ],
+                change=pull.change,
+                details=details,
             )
+        )
     return findings
+
+
+@dataclass(frozen=True)
+class _PullFix:
+    commands: list[str] = field(default_factory=list)
+    change: changes.SetImage | None = None
+    fix: str | None = None  # instead of the general advice
+    registry: str | None = None  # what the registry said, as evidence
+    suggested: str | None = None  # the tag in the command, when it is only a suggestion
 
 
 def _pull_fix(
     bundle: EvidenceBundle, pod: PodSnapshot, c: ContainerSnapshot, workload: str, cause: str
-) -> tuple[list[str], changes.SetImage | None]:
+) -> _PullFix:
     ns = _kubectl_ns(pod)
     if "pull secret" in cause:
         registry = c.image.split("/")[0] if "." in c.image.split("/")[0] else "docker.io"
@@ -318,21 +360,56 @@ def _pull_fix(
             {"spec": {"template": {"spec": {"imagePullSecrets": [{"name": "regcred"}]}}}},
             separators=(",", ":"),
         )
-        return [
-            f"kubectl create secret docker-registry regcred --docker-server={quote(registry)} "
-            f"--docker-username=<registry-username> --docker-password=<registry-password> {ns}",
-            f"kubectl patch {target(workload)} {ns} -p '{patch}'",
-        ], None
-    if "not found" in cause or "Invalid image" in cause:
-        repository = image_repository(c.image)
-        # Kubernetes takes almost any text as an image name, and people paste this into a shell.
-        running = running_image(bundle, repository, exclude=c.image)
-        image = quote(running) if running else f"{quote(repository)}:<existing-tag>"
-        return (
-            [f"kubectl set image {target(workload)} {c.name}={image} {ns}"],
-            changes.image(workload, c, running),
+        return _PullFix(
+            [
+                f"kubectl create secret docker-registry regcred --docker-server={quote(registry)} "
+                f"--docker-username=<registry-username> --docker-password=<registry-password> {ns}",
+                f"kubectl patch {target(workload)} {ns} -p '{patch}'",
+            ]
         )
-    return [], None
+    if _NOT_FOUND not in cause and "Invalid image" not in cause:
+        return _PullFix()
+    repository = image_repository(c.image)
+    # Kubernetes takes almost any text as an image name, and people paste this into a shell.
+    running = running_image(bundle, repository, exclude=c.image)
+    near = None if running else next((n for n in bundle.nearby_tags if n.image == c.image), None)
+    suggested = near.tag if near and near.compatible else None
+    if running:
+        image = quote(running)
+    elif suggested:
+        image = quote(f"{repository}:{suggested}")
+    else:
+        image = f"{quote(repository)}:<existing-tag>"
+    return _PullFix(
+        [f"kubectl set image {target(workload)} {c.name}={image} {ns}"],
+        changes.image(workload, c, running, suggested),
+        _tag_advice(near) if near else None,
+        _registry_says(near) if near else None,
+        suggested,
+    )
+
+
+def _tag_advice(near: NearbyTag) -> str | None:
+    """A tag from a registry is a suggestion: only a person knows which version was meant."""
+    if near.tag is None:
+        return None
+    if near.compatible:
+        return (
+            f"The tag {near.tag} exists in {near.registry} and is the closest to {near.wanted}. "
+            "This is a suggestion: check that it is the version you want before you set it"
+        )
+    return (
+        f"Set a tag that exists. The closest in {near.registry} is {near.tag}, which is a "
+        f"different major version from {near.wanted}: check that your app works with it first"
+    )
+
+
+def _registry_says(near: NearbyTag) -> str:
+    if near.exists:
+        return f"{near.registry} has the tag {near.wanted} of {near.repository} now"
+    count = f"{near.read} tags" if near.complete else f"the first {near.read} tags"
+    closest = f"The closest is {near.tag}" if near.tag else "None of them is close to it"
+    return f"{near.wanted} is not among {count} of {near.repository} in {near.registry}. {closest}"
 
 
 def _classify_pull_error(c: ContainerSnapshot, text: str) -> tuple[str, str, Certainty]:
@@ -344,7 +421,7 @@ def _classify_pull_error(c: ContainerSnapshot, text: str) -> tuple[str, str, Cer
         )
     if re.search(r"(?i)not found|manifest unknown|does not exist|no such manifest", text):
         return (
-            f"Image {c.image} not found in the registry (wrong tag or name)",
+            f"Image {c.image} {_NOT_FOUND} (wrong tag or name)",
             "Set the full image name with a tag that exists in the registry",
             Certainty.HIGH,
         )
