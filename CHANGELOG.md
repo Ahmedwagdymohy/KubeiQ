@@ -20,6 +20,11 @@ some namespaces. Nothing else changes, and there is no database migration.
 Only 0.4.0 is affected. To see whether it was used, look in Activity for `k8s.drain`, and for
 `k8s.create` and `k8s.edit` of cluster-wide kinds.
 
+### Fixed
+
+- Pages no longer flash and redraw on a slow connection, when their code arrives after the app's
+  first requests are answered (a hydration error on six of the eight main pages).
+
 ## 0.4.0 — 2026-12-21
 
 ### Upgrading from 0.3.0
