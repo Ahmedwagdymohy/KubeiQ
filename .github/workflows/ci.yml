@@ -135,7 +135,7 @@ jobs:
           pnpm exec playwright install --with-deps chromium
           npx --yes wait-on -t 90000 http://localhost:3000/login http-get://localhost:8000/api/v1/auth/providers
       - working-directory: frontend
-        run: pnpm exec playwright test e2e/smoke.spec.ts
+        run: pnpm exec playwright test e2e/map-graph.spec.ts e2e/smoke.spec.ts
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

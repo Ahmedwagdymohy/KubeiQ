@@ -79,6 +79,24 @@ Every change asks first. Deleting an object asks you to type its name; an admin 
 under **Settings › General** with **Type the name to delete**, except on production clusters,
 where it is always on.
 
+### What a Change Affects
+
+The confirmation of a delete, drain, scale or restart also shows what depends on the object:
+
+- Services, Ingresses and Gateway API routes that send traffic to it
+- Pods that stop, move or do not come back, and DaemonSet pods that stay
+- PodDisruptionBudgets that hold a drain back
+- An autoscaler that will undo a scale
+- Volume claims, and whether their data stays
+
+It informs and never blocks. If the cluster is slow or does not answer, KubeiQ says it could not
+check and you can still continue. Objects in namespaces you have no access to are counted, not
+named. KubeiQ reads this from the cluster when the confirmation opens, up to 500 pods and 1,000
+objects of each kind, and says so when there is more. It cannot see what calls the object from
+outside the cluster, or an application that reaches it by a name in its own settings.
+
+For kinds KubeiQ has no rules for (most custom resources) it says so.
+
 ## Production Clusters
 
 Label a cluster `production` under **Settings › Clusters › Edit › General › Labels**. Every
