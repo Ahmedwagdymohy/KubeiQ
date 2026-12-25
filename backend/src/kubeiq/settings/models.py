@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from kubeiq.clusters.aks import AksIdentity, AksScope, AksScopeStatus
+from kubeiq.clusters.eks import EksIdentity, EksScope, EksScopeStatus
 from kubeiq.clusters.gke import GkeIdentity, GkeProject, GkeProjectStatus
 
 
@@ -67,6 +69,24 @@ class GkeSettingsIn(BaseModel):
 class GkeSettingsOut(BaseModel):
     identity: GkeIdentity
     projects: list[GkeProjectStatus]
+
+
+class EksSettingsIn(BaseModel):
+    scopes: list[EksScope] = Field(max_length=50)
+
+
+class EksSettingsOut(BaseModel):
+    identity: EksIdentity
+    scopes: list[EksScopeStatus]
+
+
+class AksSettingsIn(BaseModel):
+    scopes: list[AksScope] = Field(max_length=50)
+
+
+class AksSettingsOut(BaseModel):
+    identity: AksIdentity
+    scopes: list[AksScopeStatus]
 
 
 class GoogleSettingsIn(BaseModel):

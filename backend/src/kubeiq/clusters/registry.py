@@ -1,13 +1,16 @@
 """Single entry point that aggregates all cluster sources."""
 
 import asyncio
-from functools import lru_cache
+from collections.abc import Callable
+from functools import lru_cache, partial
 
 from kubernetes.client import ApiClient, CoreV1Api, VersionApi
 from kubernetes.client.exceptions import ApiException
 from loguru import logger
 
+from kubeiq.clusters.aks import AksSource
 from kubeiq.clusters.base import ClusterInfo, ClusterNotFoundError, ClusterSource, ClusterStatus
+from kubeiq.clusters.eks import EksSource
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.gke import GkeSource
 from kubeiq.clusters.kubeconfig import KubeconfigSource
@@ -43,9 +46,12 @@ class ClusterRegistry:
         raise ClusterNotFoundError(cluster_id)
 
     def api_client(self, cluster_id: str) -> ApiClient:
+        return self._source(cluster_id).api_client(cluster_id)
+
+    def _source(self, cluster_id: str) -> ClusterSource:
         for source in self._sources:
             if cluster_id.startswith(f"{source.method.value}:"):
-                return source.api_client(cluster_id)
+                return source
         raise ClusterNotFoundError(cluster_id)
 
     async def check(self, cluster_id: str) -> ClusterStatus:
@@ -54,28 +60,34 @@ class ClusterRegistry:
         if login:
             # Without the CLI the client sends no credentials at all; say so instead of probing.
             return ClusterStatus(reachable=False, can_read=False, error=needs_login(login))
-        server = None
+        source = self._source(cluster_id)
         try:
-            client = self.api_client(cluster_id)
-            server = client.configuration.host
-            info = await asyncio.to_thread(
-                VersionApi(client).get_code, _request_timeout=PROBE_TIMEOUT_SECONDS
-            )
+            client = source.api_client(cluster_id)
         except ClusterNotFoundError:
             raise
         except Exception as exc:
-            logger.debug("Probe failed for {}: {}", cluster_id, exc)
-            return ClusterStatus(reachable=False, error=describe_error(exc, server))
-        return await probe_read(client, ClusterStatus(reachable=True, version=info.git_version))
+            logger.debug("No client for {}: {}", cluster_id, exc)
+            return ClusterStatus(reachable=False, error=describe_error(exc))
+        return await test_client(client, explain=partial(source.explain, cluster_id))
 
 
-async def test_client(client: ApiClient, wait: float = PROBE_TIMEOUT_SECONDS) -> ClusterStatus:
-    """Probe a client that is not registered yet (a connection being added)."""
+Explain = Callable[[Exception], ClusterStatus | None]
+
+
+async def test_client(
+    client: ApiClient, wait: float = PROBE_TIMEOUT_SECONDS, explain: Explain | None = None
+) -> ClusterStatus:
+    """Probe a client, also one that is not registered yet (a connection being added)."""
     try:
         info = await asyncio.to_thread(VersionApi(client).get_code, _request_timeout=wait)
     except Exception as exc:
-        return ClusterStatus(reachable=False, error=describe_error(exc, client.configuration.host))
-    return await probe_read(client, ClusterStatus(reachable=True, version=info.git_version))
+        logger.debug("Probe failed for {}: {}", client.configuration.host, exc)
+        return (explain(exc) if explain else None) or ClusterStatus(
+            reachable=False, error=describe_error(exc, client.configuration.host)
+        )
+    return await probe_read(
+        client, ClusterStatus(reachable=True, version=info.git_version), explain
+    )
 
 
 def needs_login(command: str) -> str:
@@ -87,7 +99,9 @@ def needs_login(command: str) -> str:
     )
 
 
-async def probe_read(client: ApiClient, status: ClusterStatus) -> ClusterStatus:
+async def probe_read(
+    client: ApiClient, status: ClusterStatus, explain: Explain | None = None
+) -> ClusterStatus:
     """Any signed-in identity may read the version; listing namespaces needs KubeiQ's role."""
     try:
         await asyncio.to_thread(
@@ -95,7 +109,9 @@ async def probe_read(client: ApiClient, status: ClusterStatus) -> ClusterStatus:
         )
     except ApiException as exc:
         if exc.status in (401, 403):
-            return status.model_copy(update={"can_read": False, "error": NO_READ_ACCESS})
+            known = explain(exc) if explain else None
+            error = (known.error if known else None) or NO_READ_ACCESS
+            return status.model_copy(update={"can_read": False, "error": error})
         return status
     except Exception:
         return status  # slow or flaky: the version answered, so do not call it broken
@@ -119,6 +135,16 @@ def get_gke_source() -> GkeSource:
 
 
 @lru_cache
+def get_eks_source() -> EksSource:
+    return EksSource()
+
+
+@lru_cache
+def get_aks_source() -> AksSource:
+    return AksSource()
+
+
+@lru_cache
 def get_token_source() -> TokenSource:
     return TokenSource(get_settings().kubeconfig_localhost_alias)
 
@@ -126,5 +152,12 @@ def get_token_source() -> TokenSource:
 @lru_cache
 def get_registry() -> ClusterRegistry:
     return ClusterRegistry(
-        [get_local_source(), get_uploaded_source(), get_gke_source(), get_token_source()]
+        [
+            get_local_source(),
+            get_uploaded_source(),
+            get_gke_source(),
+            get_eks_source(),
+            get_aks_source(),
+            get_token_source(),
+        ]
     )

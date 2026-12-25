@@ -24,6 +24,10 @@
 #   --changes                also allow the changes Cluster Manager offers (scale, restart, ...)
 #   --google-identity EMAIL  GKE with Google identity: grant the read-only role to this Google
 #                            service account instead of creating a token. Nothing to add.
+#   --user USER              clusters that sign KubeiQ in through their cloud: grant the read-only
+#                            role to this Kubernetes user instead of creating a token
+#                            (AKS with Entra ID: the object ID of KubeiQ's managed identity)
+#   --group GROUP            the same for a Kubernetes group (EKS: the group of an access entry)
 #   --kubeiq URL             KubeiQ's address, for --code     (default: where this script came from)
 #   --remove                 remove everything this script created
 #
@@ -39,7 +43,7 @@ say() { printf '\033[36m==>\033[0m %s\n' "$1" >&2; }
 fail() { printf '\033[31merror:\033[0m %s\n' "$1" >&2; exit 1; }
 
 main() {
-  name="" context="" server="" changes=0 identity="" remove=0 code=""
+  name="" context="" server="" changes=0 identity="" user="" group="" remove=0 code=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --code) code="${2:?--code needs a value}"; shift 2 ;;
@@ -48,9 +52,11 @@ main() {
       --server) server="${2:?--server needs a value}"; shift 2 ;;
       --changes) changes=1; shift ;;
       --google-identity) identity="${2:?--google-identity needs an email}"; shift 2 ;;
+      --user) user="${2:?--user needs a name}"; shift 2 ;;
+      --group) group="${2:?--group needs a name}"; shift 2 ;;
       --kubeiq) KUBEIQ_URL="${2:?--kubeiq needs a URL}"; shift 2 ;;
       --remove) remove=1; shift ;;
-      -h | --help) sed -n '2,30p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2; exit 0 ;;
+      -h | --help) sed -n '2,34p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' >&2; exit 0 ;;
       *) fail "Unknown option $1 (see --help)" ;;
     esac
   done
@@ -79,7 +85,8 @@ main() {
 
   if [ "$remove" = 1 ]; then
     say "Removing KubeiQ access from $context"
-    k delete clusterrolebinding kubeiq-readonly kubeiq-changes kubeiq-readonly-google kubeiq-changes-google --ignore-not-found >&2
+    k delete clusterrolebinding kubeiq-readonly kubeiq-changes kubeiq-readonly-google kubeiq-changes-google \
+      kubeiq-readonly-user kubeiq-changes-user kubeiq-readonly-group kubeiq-changes-group --ignore-not-found >&2
     k delete clusterrole kubeiq-readonly kubeiq-changes --ignore-not-found >&2
     k delete namespace "$NAMESPACE" --ignore-not-found >&2
     say "Done. KubeiQ can no longer read this cluster"
@@ -93,9 +100,21 @@ main() {
 
   if [ -n "$identity" ]; then
     # GKE maps a Google service account to a Kubernetes user named by its email.
-    bind kubeiq-readonly-google kubeiq-readonly "$identity"
-    [ "$changes" = 1 ] && bind kubeiq-changes-google kubeiq-changes "$identity"
+    bind kubeiq-readonly-google kubeiq-readonly --user "$identity"
+    [ "$changes" = 1 ] && bind kubeiq-changes-google kubeiq-changes --user "$identity"
     say "Done. $identity can now read this cluster. Nothing else to add in KubeiQ"
+    exit 0
+  fi
+
+  if [ -n "$user$group" ]; then
+    # EKS and AKS sign KubeiQ in themselves; only what it may read is decided in the cluster.
+    for kind in user group; do
+      if [ "$kind" = user ]; then subject="$user"; else subject="$group"; fi
+      [ -n "$subject" ] || continue
+      bind "kubeiq-readonly-$kind" kubeiq-readonly "--$kind" "$subject"
+      [ "$changes" = 1 ] && bind "kubeiq-changes-$kind" kubeiq-changes "--$kind" "$subject"
+      say "Done. The $kind $subject can now read this cluster. Nothing else to add in KubeiQ"
+    done
     exit 0
   fi
 
@@ -217,9 +236,9 @@ remember_network() {
   cat "$tmp/env" >"$env"
 }
 
-# bind NAME ROLE EMAIL: a ClusterRoleBinding of ROLE to the Kubernetes user EMAIL
+# bind NAME ROLE --user|--group SUBJECT: a ClusterRoleBinding of ROLE to a Kubernetes user or group
 bind() {
-  k create clusterrolebinding "$1" --clusterrole "$2" --user "$3" --dry-run=client -o yaml | k apply -f - >&2
+  k create clusterrolebinding "$1" --clusterrole "$2" "$3" "$4" --dry-run=client -o yaml | k apply -f - >&2
 }
 
 main "$@"

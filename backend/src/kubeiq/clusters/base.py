@@ -16,6 +16,8 @@ class ConnectionMethod(StrEnum):
     KUBECONFIG = "kubeconfig"
     UPLOAD = "upload"  # kubeconfig files added in Settings, stored encrypted
     GKE = "gke"  # Google Kubernetes Engine through the machine's Google identity (ADR 0011)
+    EKS = "eks"  # Amazon EKS through the machine's IAM role (ADR 0027)
+    AKS = "aks"  # Azure Kubernetes Service through the machine's managed identity (ADR 0027)
     TOKEN = "token"  # noqa: S105 - planned: ServiceAccount bearer token (Phase 4)
     AGENT = "agent"  # planned: outbound in-cluster agent (Phase 5)
 
@@ -74,6 +76,10 @@ class ClusterSource(ABC):
     @abstractmethod
     def api_client(self, cluster_id: str) -> ApiClient:
         """Return a client for the cluster. Raises ``ClusterNotFoundError`` if unknown."""
+
+    def explain(self, cluster_id: str, exc: Exception) -> ClusterStatus | None:
+        """What a failed probe means for this kind of connection; None: the usual description."""
+        return None
 
     def make_id(self, name: str) -> str:
         return f"{self.method.value}:{name}"
