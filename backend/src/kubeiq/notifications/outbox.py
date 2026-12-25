@@ -19,7 +19,7 @@ from kubeiq.notifications.models import Alert
 
 WAITS = timedelta(hours=24)  # a message that could not go out by then is old news
 KEEP = timedelta(days=2)
-BATCH = 50
+BATCH = 50  # sent in one round
 
 
 async def put(
@@ -82,23 +82,27 @@ async def deliver(session: AsyncSession, now: datetime | None = None) -> list[Al
             AlertOutbox.created_at >= now - WAITS,
         )
         .order_by(AlertOutbox.created_at)
-        .limit(BATCH)
     )
     waiting = [(row.key, Alert.model_validate(row.alert)) for row in rows.all()]
     if not waiting:
         return []
     clusters = await auth_repository.project_clusters(session) - await membership.hidden(session)
-    sent = []
+    sent: list[Alert] = []
+    down: set[str] = set()  # channels nothing got through to in this round
     for key, alert in waiting:
+        if len(sent) >= BATCH:
+            break
         if alert.cluster_id and alert.cluster_id not in clusters:
             continue
-        if not await service.receivers(session, alert, now):
-            continue  # quiet hours, or no channel wants it
+        wanted = {channel["id"] for channel in await service.receivers(session, alert, now)}
+        if wanted <= down:
+            continue  # quiet hours, no channel wants it, or those that do are down
         if not await _mark(session, key, now):
             continue  # another process has it
         if await service.dispatch(session, alert, now):
             sent.append(alert)
         else:
+            down |= wanted
             await _mark(session, key, None)
     return sent
 

@@ -290,6 +290,46 @@ def test_one_message_for_a_scan(client: TestClient) -> None:
     assert len(waiting()) == 1  # nothing new in the next
 
 
+def test_a_message_nobody_can_get_holds_up_no_other(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More of them than one round sends: for a cluster without a channel, then for a channel that
+    is down. Another channel's message still goes out."""
+    tried: list[str] = []
+
+    def send(kind: str, config: dict[str, Any], alert: Alert) -> None:
+        tried.append(kind)
+        if kind == "slack":
+            raise RuntimeError("down")
+
+    monkeypatch.setattr(channels, "send", send)
+    monkeypatch.setattr(outbox, "BATCH", 3)
+    slack = {"id": "s", "type": "slack", "name": "Down", "config": {}, "enabled": True}
+    teams = {"id": "t", "type": "teams", "name": "Up", "config": {}, "enabled": True}
+
+    def alert(n: int) -> Alert:
+        key = f"security.new:{n}"
+        return Alert(
+            key=key, rule="security.new", cluster_id=None, cluster=None, title=str(n), text=""
+        )
+
+    async def receivers(_: Any, message: Alert, __: datetime) -> list[dict[str, Any]]:
+        number = int(message.title)
+        return [] if number < 5 else [slack] if number < 10 else [teams]
+
+    async def run() -> list[Alert]:
+        async with get_sessionmaker()() as session:
+            for n in range(12):
+                await outbox.put(session, alert(n), datetime.now(UTC) - timedelta(minutes=20 - n))
+            await session.commit()
+            return await outbox.deliver(session)
+
+    monkeypatch.setattr(outbox.service, "receivers", receivers)
+    monkeypatch.setattr(outbox.service, "decrypted", lambda channel: channel)
+    assert [a.title for a in asyncio.run(run())] == ["10", "11"]
+    assert tried.count("slack") == 1  # asked once, not once for each message
+
+
 def test_no_message_after_an_upgrade_or_a_failure(client: TestClient) -> None:
     scan(found(finding("web")))
     now = found(finding("web"), finding("api"), vulnerabilities=[cve("CVE-9", "web")])
