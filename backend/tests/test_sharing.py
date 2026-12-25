@@ -270,7 +270,7 @@ def test_a_cluster_name_loses_accounts_and_users(name: str, shown: str) -> None:
 
 
 def test_markup_in_the_cluster_is_carried_as_text(client: TestClient) -> None:
-    """The page shows it as text (frontend/e2e); here it must not become anything either."""
+    """The page renders every field as text; the API must not answer with anything but JSON."""
     project(client)
     allow(client)
     evil = "<script>alert(1)</script> [x](javascript:alert(1))"
