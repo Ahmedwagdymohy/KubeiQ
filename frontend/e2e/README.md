@@ -27,4 +27,7 @@ cd frontend && KUBEIQ_MASTER_KEY=local-smoke-key PW_CHANNEL=chrome pnpm exec pla
 and printed times. It needs no browser and no KubeiQ:
 `pnpm exec playwright test e2e/map-graph.spec.ts`.
 
+`columns.spec.ts` (column widths) and `overview-layout.spec.ts` (the user's arrangement of the Overview)
+check their logic the same way.
+
 Set `KUBEIQ_SHOTS=/some/folder` to save a screenshot of every step.
