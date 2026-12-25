@@ -121,6 +121,38 @@ def redact(text: str) -> str:
     return _CANDIDATE_40.sub(_mask_random, _CANDIDATE.sub(_mask_random, text))
 
 
+# What a command line adds to the patterns above: a secret as the word after its option.
+_COMMAND_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    # --password x, --api-token 'x', -pass x, sshpass -p x, redis-cli -a x
+    (
+        re.compile(
+            rf"""(?ix)(?P<pre>(?<![^\s"'=(])--?(?:{_SENSITIVE_KEY})\s+)(?!-|\[REDACTED\])"""
+            r"""(?:"[^"]*"|'[^']*'|[^\s"')]+)"""
+        ),
+        rf"\g<pre>{MASK}",
+    ),
+    (
+        re.compile(r"(?i)(?P<pre>\bsshpass\s+-p\s*|\bredis-cli\b[^|;&\n]*?\s-a\s*)[^\s]+"),
+        rf"\g<pre>{MASK}",
+    ),
+    # curl -u name:secret
+    (
+        re.compile(r"""(?P<pre>(?:^|\s)(?:-u|--user|--proxy-user)[\s=]*["']?[^\s:"']+:)[^\s"']+"""),
+        rf"\g<pre>{MASK}",
+    ),
+    # mysql -psecret. A number is a port.
+    (re.compile(r"(?P<pre>\s-p)(?![\d:./]+(?:\s|$)|\[REDACTED\])[^\s=-][^\s]*"), rf"\g<pre>{MASK}"),
+]
+
+
+def redact_command(text: str) -> str:
+    """``redact`` for text with a command line in it, such as what Falco reports."""
+    text = redact(text)
+    for pattern, replacement in _COMMAND_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def is_sensitive_name(name: str) -> bool:
     """True if an env var / config key name suggests it holds a secret."""
     return bool(_SENSITIVE_NAME.match(name))

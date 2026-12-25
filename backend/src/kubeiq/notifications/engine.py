@@ -21,7 +21,7 @@ from kubeiq.db.models import DEFAULT_ORG, AlertState
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.intake import service as intake
 from kubeiq.memory import service as memory
-from kubeiq.notifications import sentence, service
+from kubeiq.notifications import outbox, sentence, service
 from kubeiq.notifications.models import Alert, Rules, failing_key
 from kubeiq.security.redaction import redact
 from kubeiq.watch import service as watch
@@ -367,6 +367,12 @@ async def investigation_finished(cluster_id: str, investigation_id: str, report:
 
 async def run_forever(registry: ClusterRegistry, interval: float) -> None:
     while True:
+        try:
+            # First: it needs no cluster, and looking at one that is down takes a while.
+            async with get_sessionmaker()() as session:
+                await outbox.deliver(session)
+        except Exception:
+            logger.exception("Could not send waiting messages")
         try:
             await evaluate(registry)
         except Exception:
