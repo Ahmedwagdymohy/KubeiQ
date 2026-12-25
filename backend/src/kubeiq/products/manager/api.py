@@ -331,16 +331,20 @@ async def apply_yaml(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     namespace = (obj.get("metadata") or {}).get("namespace") or body.namespace
     name = (obj.get("metadata") or {}).get("name") or "?"
-    await allow_change(
-        session,
-        registry,
-        user,
-        body.cluster_id,
-        namespace,
-        body.confirm,
-        "k8s.edit" if body.existing else "k8s.create",
-        f"{str(obj.get('kind', 'object')).lower()}/{name}",
-    )
+
+    async def allow(where: str | None) -> None:
+        await allow_change(
+            session,
+            registry,
+            user,
+            body.cluster_id,
+            where,
+            body.confirm,
+            "k8s.edit" if body.existing else "k8s.create",
+            f"{str(obj.get('kind', 'object')).lower()}/{name}",
+        )
+
+    await allow(namespace)
     api = _client(registry, body.cluster_id)
     try:
         kinds = [k for c in await discover(body.cluster_id, api) for k in c.kinds]
@@ -349,6 +353,10 @@ async def apply_yaml(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
+    if not kind.namespaced and namespace:
+        # The request names a namespace the object does not live in: it needs the whole cluster.
+        namespace = None
+        await allow(None)
     target = f"{kind.resource}/{obj['metadata']['name']}"
     action = "k8s.edit" if body.existing else "k8s.create"
     try:
@@ -488,6 +496,8 @@ async def run_action(
     user: CurrentUser,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ActionResult:
+    if body.action in actions.ON_NODES:
+        body.namespace = None  # or a namespace's editor could name theirs and drain a node
     await allow_change(
         session,
         registry,

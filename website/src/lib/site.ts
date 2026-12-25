@@ -22,7 +22,7 @@ export const READONLY_ROLE_URL = `${GITHUB_URL}/blob/main/deploy/rbac/kubeiq-rea
 export const WAITLIST_URL = `${GITHUB_URL}/issues/new?template=waitlist.yml`;
 
 /** The release this site describes, as a git tag: used to show how to pin a version. */
-export const RELEASE_TAG = "v0.4.0";
+export const RELEASE_TAG = "v0.4.1";
 
 /** The one install command. Every "Get Started" leads to /install, which shows this. */
 export const INSTALL_COMMAND =
