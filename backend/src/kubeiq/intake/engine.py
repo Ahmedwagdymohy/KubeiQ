@@ -167,7 +167,7 @@ class Intake:
             return False
         names = await self._cluster_names(session)
         sent = await _sent_titles(session)
-        for alert, source in rows:
+        for alert, source in sorted(rows, key=lambda row: row[0].id):  # see service.lock_alerts
             values = _outcome(alert, source, names, sent)
             await session.execute(
                 update(IntakeAlert)
@@ -432,9 +432,11 @@ class Intake:
 
 async def _set(session: AsyncSession, alerts: list[IntakeAlert], **values: object) -> None:
     """Straight to the database: a delivery may change or drop these rows meanwhile."""
+    these = IntakeAlert.id.in_([a.id for a in alerts])
+    await service.lock_alerts(session, these)
     await session.execute(
         update(IntakeAlert)
-        .where(IntakeAlert.id.in_([a.id for a in alerts]))
+        .where(these)
         .values(**values)
         .execution_options(synchronize_session=False)
     )
