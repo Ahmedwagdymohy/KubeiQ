@@ -174,6 +174,12 @@ main information the word is shown.
 - **Incident list**: one row per issue — severity dot, workload name, "Kind in namespace",
   short root cause, confidence number, chevron. Click to expand: How to fix → commands →
   Check that it worked → Why it happens → Prevent it next time → Impact → Affected resources.
+- **What Changed** (`components/shared/what-changed.tsx`): the Evidence fold's box, above Why It
+  Happens. The summary line carries "Broke 4 minutes after ..." and the fold opens by itself only
+  when that can be said; otherwise it says how many changes came before. Per change: kind label,
+  sentence, link, when and by whom, the fields as "before → after" in mono, then Undo This Change
+  as a terminal block. Nothing found renders nothing. Resolved incidents keep it folded, without
+  the commands.
 - **Share** (Cluster Doctor): an outlined "Share" menu beside Re-run for the whole investigation, and
   "Share this issue" at the end of each expanded issue: Copy for Slack, Copy as Markdown, Download
   Markdown, Print or Save as PDF. **On paper** (`report-sheet.tsx`, `.print-report`) the report stands

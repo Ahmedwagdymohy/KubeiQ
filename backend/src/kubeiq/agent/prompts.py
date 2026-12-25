@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from kubeiq.agent.diagnosis import Diagnosis
+from kubeiq.changes.models import Change
 from kubeiq.collectors.models import EvidenceBundle
 from kubeiq.detectors.models import Finding, Incident
 
@@ -20,6 +21,9 @@ How to work:
 - Correlate signals (pod state, exit codes, logs, events, rollout status, endpoints) and
   separate the root cause from its symptoms.
 - Be specific: name the exact resource, container, setting, value or log line.
+- changes_before_it_started lists what changed shortly before. A change is a lead, not proof:
+  blame it only when the logs, events or spec show that it causes this failure. When it does,
+  its rollback commands are a valid fix.
 - If the evidence is insufficient, say what is missing and lower your confidence.
 - Secrets are redacted as [REDACTED]; that is expected and not a problem by itself.
 
@@ -75,7 +79,20 @@ def _finding_view(f: Finding) -> dict[str, Any]:
     return view
 
 
-def build_incident_context(incident: Incident, bundle: EvidenceBundle) -> str:
+def _change_view(change: Change) -> dict[str, Any]:
+    view = change.model_dump(
+        mode="json",
+        include={"kind", "ref", "at", "since", "title", "by", "via", "relation", "rollback"},
+        exclude_none=True,
+    )
+    view["seconds_before_start"] = change.gap_seconds
+    view["details"] = [d.model_dump(exclude_defaults=True) for d in change.details]
+    return view
+
+
+def build_incident_context(
+    incident: Incident, bundle: EvidenceBundle, changes: list[Change] | None = None
+) -> str:
     affected = set(incident.affected)
     pods = [p for p in bundle.pods if p.ref in affected][:3]
     pod_refs = {p.ref for p in pods}
@@ -96,6 +113,7 @@ def build_incident_context(incident: Incident, bundle: EvidenceBundle) -> str:
         "logs": [
             {"container": lg.ref, "previous": lg.previous, "lines": lg.lines[-60:]} for lg in logs
         ],
+        "changes_before_it_started": [_change_view(c) for c in changes or []],
         "evidence_gaps": [g.model_dump() for g in bundle.gaps],
     }
     return "Investigate this incident and find the root cause.\n\n" + json.dumps(
@@ -126,7 +144,7 @@ Style:
 
 
 def build_chat_context(diagnosis: Diagnosis, cluster_id: str) -> str:
-    view = diagnosis.model_dump(
+    view: dict[str, Any] = diagnosis.model_dump(
         mode="json",
         include={
             "title",
@@ -146,6 +164,8 @@ def build_chat_context(diagnosis: Diagnosis, cluster_id: str) -> str:
         },
         exclude_none=True,
     )
+    if diagnosis.changes:
+        view["changes_before_it_started"] = [_change_view(c) for c in diagnosis.changes]
     return "The incident and its diagnosis:\n\n" + json.dumps(
         {"cluster": cluster_id, **view}, indent=1
     )

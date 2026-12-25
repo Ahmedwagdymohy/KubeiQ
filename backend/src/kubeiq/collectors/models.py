@@ -5,7 +5,7 @@ Every item carries a ``ref`` like ``Pod/default/payment-7f9`` so findings can po
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -72,6 +72,7 @@ class Condition(BaseModel):
     status: str
     reason: str | None = None
     message: str | None = None
+    since: datetime | None = None  # last transition
 
 
 class PodSnapshot(BaseModel):
@@ -113,6 +114,8 @@ class WorkloadSnapshot(BaseModel):
     updated: int
     selector: dict[str, str] = Field(default_factory=dict)
     conditions: list[Condition] = Field(default_factory=list)
+    # The object as the API returned it, for comparing specs (kubeiq/changes). Never serialized.
+    raw: Any = Field(default=None, exclude=True, repr=False)
 
 
 class ServiceSnapshot(BaseModel):
@@ -134,6 +137,8 @@ class NodeSnapshot(BaseModel):
     pressure: list[str] = Field(default_factory=list)  # e.g. ["MemoryPressure"]
     taints: list[str] = Field(default_factory=list)
     allocatable: dict[str, str] = Field(default_factory=dict)
+    created_at: datetime | None = None
+    uid: str | None = None
 
 
 class LogExcerpt(BaseModel):

@@ -9,6 +9,7 @@ from kubeiq.agent.diagnosis import DiagnosisReport
 from kubeiq.agent.llm import get_llm
 from kubeiq.agent.service import diagnose
 from kubeiq.auth.deps import CurrentUser, check
+from kubeiq.changes.service import ChangeFinder
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.collectors.models import Scope
@@ -33,4 +34,6 @@ async def run_diagnosis(
         api = registry.api_client(scope.cluster_id)
     except ClusterNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return await diagnose(api, scope, settings, get_llm(settings))
+    return await diagnose(
+        api, scope, settings, get_llm(settings), changes=ChangeFinder(scope.cluster_id)
+    )

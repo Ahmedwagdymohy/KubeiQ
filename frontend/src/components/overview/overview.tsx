@@ -9,6 +9,7 @@ import { CheckIcon, RefreshIcon } from "@/components/icons";
 import { ClusterCards, SIZES, type CardSize, type CardSort } from "@/components/overview/cluster-cards";
 import { type ClusterHealth, useFleet } from "@/components/overview/use-fleet";
 import { primaryButton, secondaryButton } from "@/components/settings/fields";
+import { WhatChanged } from "@/components/shared/what-changed";
 import { EmptyState, ErrorState, Skeleton } from "@/components/states";
 import { Dot, TimeAgo } from "@/components/ui";
 import { useClusterName } from "@/hooks/use-cluster-name";
@@ -745,6 +746,7 @@ function NeedsAttention({
                     {incident.recurrence > 1 && (
                       <span className="text-warning"> · {timesText(incident.recurrence)}</span>
                     )}
+                    {incident.changes[0]?.headline && ` · ${incident.changes[0].headline}`}
                   </span>
                 )}
               </div>
@@ -824,6 +826,7 @@ function ResolvedRecently() {
                   {nameOf(i.cluster_id)} · lasted {lasted(i.first_seen, i.resolved_at ?? i.last_seen)} · resolved{" "}
                   <TimeAgo value={i.resolved_at} />
                 </span>
+                <WhatChanged changes={i.changes} clusterId={i.cluster_id} resolved className="mt-1.5" />
               </div>
             </li>
           );

@@ -24,12 +24,18 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   and nothing is sent anywhere. When a license ends everything stays on for 14 days; after that only
   adding more than Free allows is refused. Paid plans are not on sale yet, so this version accepts no
   keys (ADR 0020).
+- **What Changed**: diagnoses and incidents show the rollout, ConfigMap edit, scaling or node change
+  that came just before, who made it when it went through KubeiQ, and the commands to undo it. Works
+  on the first scan; Watch keeps a 14-day journal (`KUBEIQ_CHANGE_JOURNAL_DAYS`, 0 turns it off).
+  Secret and ConfigMap values are never stored (ADR 0019).
 - **Incident reports** in Cluster Doctor: share an investigation or one issue as a Slack message, a
   Markdown post-mortem or a PDF, with first seen and resolved times from Watch.
 
 ### Changed
 
 - Resetting a user's password also revokes their API tokens.
+- The read-only role adds `controllerrevisions`. Apply it again on connected clusters to see changes
+  of StatefulSets and DaemonSets from the first scan.
 
 ### Fixed
 

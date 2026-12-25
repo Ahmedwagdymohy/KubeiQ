@@ -2,6 +2,7 @@
 
 import json
 import re
+from shlex import quote
 
 from kubeiq.collectors.models import ContainerSnapshot, EvidenceBundle, PodSnapshot
 from kubeiq.detectors import applog, rbac
@@ -312,13 +313,15 @@ def _pull_fix_commands(
             separators=(",", ":"),
         )
         return [
-            f"kubectl create secret docker-registry regcred --docker-server={registry} "
+            f"kubectl create secret docker-registry regcred --docker-server={quote(registry)} "
             f"--docker-username=<registry-username> --docker-password=<registry-password> {ns}",
             f"kubectl patch {target(workload)} {ns} -p '{patch}'",
         ]
     if "not found" in cause or "Invalid image" in cause:
         repository = image_repository(c.image)
-        image = running_image(bundle, repository, exclude=c.image) or f"{repository}:<existing-tag>"
+        # Kubernetes takes almost any text as an image name, and people paste this into a shell.
+        running = running_image(bundle, repository, exclude=c.image)
+        image = quote(running) if running else f"{quote(repository)}:<existing-tag>"
         return [f"kubectl set image {target(workload)} {c.name}={image} {ns}"]
     return []
 

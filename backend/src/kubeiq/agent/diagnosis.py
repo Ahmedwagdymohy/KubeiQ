@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from kubeiq.agent.evidence import EvidenceItem, resolve
+from kubeiq.changes.models import Change
 from kubeiq.collectors.models import EvidenceBundle, Gap
 from kubeiq.detectors.commands import arrange, verify_commands
 from kubeiq.detectors.models import Certainty, Incident, Severity
@@ -50,6 +51,8 @@ class Diagnosis(BaseModel):
     source: Literal["rules", "ai"]
     agent_steps: list[ToolStep] = Field(default_factory=list)
     note: str | None = None
+    # What changed before it started, most likely first. None: not looked at.
+    changes: list[Change] | None = None
 
 
 class DiagnosisReport(BaseModel):

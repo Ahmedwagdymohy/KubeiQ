@@ -13,6 +13,8 @@ from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport, from_agent, from_
 from kubeiq.agent.llm import LLMClient, LLMError
 from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
+from kubeiq.changes.models import Change
+from kubeiq.changes.service import ChangeFinder
 from kubeiq.collectors.models import EvidenceBundle, ProgressEvent, Scope
 from kubeiq.collectors.runner import ProgressCallback, collect_evidence
 from kubeiq.core.config import Settings
@@ -33,8 +35,10 @@ async def diagnose(
     on_progress: ProgressCallback | None = None,
     skip_ai: set[str] | None = None,
     no_llm_note: str = NO_LLM_NOTE,
+    changes: ChangeFinder | None = None,
 ) -> DiagnosisReport:
-    """``skip_ai``: workloads the model has already looked at (Watch asks once per incident)."""
+    """``skip_ai``: workloads the model has already looked at (Watch asks once per incident).
+    ``changes``: finds what changed before each incident; None leaves that out."""
     started = time.monotonic()
 
     async def emit(
@@ -53,6 +57,8 @@ async def diagnose(
         "completed",
         f"{found} problem{'' if found == 1 else 's'} found" if found else "No problems found",
     )
+
+    changed = await changes.find(api, bundle, incidents) if changes else {}
 
     # The model reads only what the scan covers: a scan of one namespace never leaves it.
     tools = ScopedTools(AgentTools(api), {scope.namespace} if scope.namespace else None, nodes=True)
@@ -76,12 +82,24 @@ async def diagnose(
         # Investigate unclear incidents concurrently; each is independent.
         results = await asyncio.gather(
             *(
-                _investigate_one(incident, bundle, llm, tools, settings, emit, on_progress)
+                _investigate_one(
+                    incident,
+                    bundle,
+                    llm,
+                    tools,
+                    settings,
+                    emit,
+                    on_progress,
+                    changes.for_model(incident, changed.get(incident.id, [])) if changes else [],
+                )
                 for _, incident in ai_jobs
             )
         )
         for (index, _), diagnosis in zip(ai_jobs, results, strict=True):
             diagnoses[index] = diagnosis
+    for incident, result in zip(incidents, diagnoses, strict=True):
+        if result is not None:
+            result.changes = changed.get(incident.id)
 
     return DiagnosisReport(
         cluster_id=scope.cluster_id,
@@ -110,12 +128,13 @@ async def _investigate_one(
     settings: Settings,
     emit: _Emit,
     on_progress: ProgressCallback | None,
+    changes: list[Change],
 ) -> Diagnosis:
     name = incident.workload.split("/")[-1]
     await emit("agent", "started", f"{name}: investigating")
     try:
         answer, steps = await investigate(
-            incident, bundle, llm, tools, settings.agent_max_steps, on_progress
+            incident, bundle, llm, tools, settings.agent_max_steps, on_progress, changes
         )
     except (LLMError, AgentFailedError) as exc:
         logger.warning("AI investigation failed for {}: {}", incident.id, exc)

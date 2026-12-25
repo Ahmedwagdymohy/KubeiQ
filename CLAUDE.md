@@ -44,6 +44,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0015 | Usage history: a sample per cluster per minute in our own database, 10-minute averages after a day, 7 days; disk only from the kubelet, never guessed |
 | 0016 | Cluster Security runs Trivy and Kubescape as pinned, checksum-verified subprocesses through a local read-only proxy (no writes, no Secrets, no exec); results merged and ranked; AI explains and drafts fixes |
 | 0018 | Personal API tokens (read-only, act as their user, enforced in `auth/deps.py`) and a stateless MCP server at `/api/v1/mcp` on the official SDK |
+| 0019 | What Changed: the cluster's own memory plus a journal of keyed fingerprints on Watch's schedule; "broke after" only when time, relation and earlier health support it |
 | 0020 | License keys: Ed25519-signed, checked offline against public keys in the code only (no setting can change them); `ee/` registers through `core/extensions.py`; after expiry and 14 days of grace only adding more is refused |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
@@ -64,6 +65,7 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     detectors/      deterministic rule engine (CrashLoopBackOff, ImagePull, OOM, ...)
     agent/          LLM agent: tools, prompts, structured output; chat.converse = the shared tool-calling chat loop,
                     scoped.py = assistant tools limited to the user's namespaces, log_analysis.py
+    changes/        What Changed: cluster memory + change journal, correlation with incidents, undo commands
     investigations/ orchestration, async jobs, progress events, reports to share (report.py facts,
                     report_text.py Slack and Markdown; cluster text is always escaped there)
     watch/          Watch: scheduled scans, incident history (watch_incidents); alerts are built from it

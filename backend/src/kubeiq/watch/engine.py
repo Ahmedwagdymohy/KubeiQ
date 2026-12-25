@@ -12,6 +12,9 @@ from kubeiq.agent.llm import LLMClient, get_llm
 from kubeiq.agent.service import diagnose
 from kubeiq.auth import membership
 from kubeiq.auth import repository as auth_repository
+from kubeiq.changes import journal
+from kubeiq.changes.models import problem
+from kubeiq.changes.service import ChangeFinder
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.collectors.models import Scope
 from kubeiq.core.config import Settings, get_settings
@@ -35,12 +38,25 @@ async def scan_cluster(
     llm: LLMClient | None = None
     known: set[str] = set()
     async with get_sessionmaker()() as session:
+        open_now = await service.open_incidents(session, cluster_id)
+        # What changed before an incident does not change while it lasts: looked up once.
+        looked = {
+            i.workload: problem(i.title) for i in open_now if service.changes_of(i) is not None
+        }
         if use_model and not await budget.exhausted(session, settings):
             llm = get_llm(settings)
             # The model looks at an incident once, when it is new.
-            known = {i.workload for i in await service.open_incidents(session, cluster_id)}
+            known = {i.workload for i in open_now}
     report = await asyncio.wait_for(
-        diagnose(api, Scope(cluster_id=cluster_id), settings, llm, skip_ai=known), SCAN_TIMEOUT
+        diagnose(
+            api,
+            Scope(cluster_id=cluster_id),
+            settings,
+            llm,
+            skip_ai=known,
+            changes=ChangeFinder(cluster_id, record=True, known=looked),
+        ),
+        SCAN_TIMEOUT,
     )
     async with get_sessionmaker()() as session:
         opened, resolved = await service.sync(session, report, now)
@@ -76,6 +92,7 @@ async def scan_once(registry: ClusterRegistry, now: datetime | None = None) -> i
     async with get_sessionmaker()() as session:
         await service.drop_cluster(session, set(clusters))
         await service.forget_old(session, now)
+        await journal.prune(session, set(clusters), settings.change_journal_days, now)
     last_scan = now
     return scanned
 

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Evidence } from "@/components/doctor/evidence";
 import { ShareReport } from "@/components/doctor/report";
 import { managerHref, mapHref, parseRef } from "@/components/doctor/resource-links";
+import { WhatChanged } from "@/components/shared/what-changed";
 import { ChevronIcon, SparkleIcon } from "@/components/icons";
 import { Dot, hasPlaceholder, RichText, Terminal } from "@/components/ui";
 import type { Diagnosis, Severity } from "@/lib/api";
@@ -161,6 +162,8 @@ function IncidentRow({
               <Terminal commands={diagnosis.verify ?? []} />
             </Block>
           )}
+
+          <WhatChanged changes={diagnosis.changes} clusterId={clusterId} />
 
           <Block title="Why It Happens">
             <p className="text-muted">

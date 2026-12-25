@@ -66,6 +66,8 @@ Only what one investigation needs, never the whole cluster:
   warning events, workload replica counts
 - Log excerpts of unhealthy containers only: error-looking lines plus the tail, at most 120 lines
   per container run and 500 characters per line
+- What changed shortly before the incident, as [What Changed](watch-and-alerts.md#what-changed)
+  shows it: fields and masked values, ConfigMap keys without their values
 - What the model asks for through its read-only tools: pod logs, a pod, events, a workload, a
   Service, a node, the pods of a namespace, and the keys and values of a ConfigMap (each value
   capped and masked)

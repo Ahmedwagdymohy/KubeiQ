@@ -168,7 +168,8 @@ and `watch` on:
 
 - Pods and pod logs, events, Services, endpoints and EndpointSlices, nodes, namespaces,
   ConfigMaps, PersistentVolumes and claims, ServiceAccounts, ResourceQuotas, LimitRanges
-- Deployments, ReplicaSets, StatefulSets, DaemonSets, Jobs, CronJobs, HorizontalPodAutoscalers
+- Deployments, ReplicaSets, StatefulSets, DaemonSets, ControllerRevisions (their earlier versions),
+  Jobs, CronJobs, HorizontalPodAutoscalers
 - Ingresses, IngressClasses, NetworkPolicies, Gateway API gateways and routes
 - StorageClasses, PodDisruptionBudgets, PriorityClasses, RBAC roles and bindings,
   CustomResourceDefinitions

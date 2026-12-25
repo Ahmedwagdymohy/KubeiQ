@@ -42,6 +42,39 @@ out of every project are dropped.
 **Overview** shows open incidents under **Needs Attention** with since when, and the ones
 resolved in the last 24 hours under **Resolved Recently**.
 
+### What Changed
+
+When something changed in the day before an incident started, the incident says so: in Cluster
+Doctor as **What Changed** on the diagnosis, on **Overview** under **Needs Attention** and
+**Resolved Recently**.
+
+| Change | What you see |
+|--------|--------------|
+| Rollout | The fields that differ between the two versions: image, environment, resources, probes, volumes |
+| Restart | That the workload was restarted, when nothing else changed with it |
+| ConfigMap | The keys that changed. KubeiQ does not store or show their values |
+| Scale | The replicas before and after. Moves made by an autoscaler are left out |
+| Node | A node that joined, left or was cordoned |
+
+Each one shows how long before the incident it happened, the KubeiQ user who made it (or the tool,
+such as kubectl or Helm) and, when there is a way back, the commands under **Undo This Change**.
+
+- **Broke 4 minutes after ...** appears only when the timing is known, the failing pods run or read
+  what changed, that kind of change can cause this problem and the workload was healthy before. It is
+  a fact about time, not proof of the cause. Without all of that, the change is only listed.
+- When nothing is found, nothing is shown.
+- **Values that may be secret are never stored or shown**: they read "changed, value hidden".
+- You see only the changes in namespaces you may read. Node changes need access to the whole cluster.
+
+The first scan already works, from what the cluster remembers (earlier versions of a workload, the
+time of the last edit). Watch adds a journal of its own from then on, which also knows which
+ConfigMap keys changed, earlier replica counts and nodes that are gone. The journal is kept for 14
+days; set `KUBEIQ_CHANGE_JOURNAL_DAYS` in `~/kubeiq/backend/.env` to change that. `0` turns the
+journal off and deletes it.
+
+For StatefulSets and DaemonSets, clusters connected before this version need the read-only role
+applied again: see [The Read-Only Role](connect-clusters.md#the-read-only-role).
+
 ### The Model Opt-In
 
 Scans run all day, so the model is off for Watch even when one is configured. When you turn it
