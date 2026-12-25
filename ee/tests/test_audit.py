@@ -101,6 +101,21 @@ class KubeiQ:
         return app
 
 
+@pytest.fixture(autouse=True)
+def _one_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``client`` is a second app on the same data. Its loops would take events the test waits for,
+    and send them to the address for real."""
+    register = audit.register
+
+    def quiet(extensions: Extensions, own: stream.Stream | None = None) -> None:
+        tasks = list(extensions.tasks)
+        register(extensions, own)
+        if own is None:
+            extensions.tasks[:] = tasks
+
+    monkeypatch.setattr(audit, "register", quiet)
+
+
 @pytest.fixture
 def receiver() -> Receiver:
     return Receiver()
@@ -505,17 +520,18 @@ def test_a_crash_before_the_place_is_stored_sends_twice_and_never_skips(
 ) -> None:
     app = kubeiq.licensed()
     app.put(STREAM, json=ON)
-    until(lambda: receiver.got)
-    real, broken = stream._store, [True]
+    until(lambda: receiver.got and not app.get(SETTINGS).json()["stream"]["webhook"]["behind"])
+    real, broken, failed = stream._store, [True], []
 
     async def store(*args: Any) -> None:
         if broken:
+            failed.append(args)
             raise OSError("database went away")
         await real(*args)
 
     monkeypatch.setattr(stream, "_store", store)
     ids = add(app, event("deployments/a"), event("deployments/b"))
-    until(lambda: receiver.targets, "the first delivery")
+    until(lambda: failed, "the first delivery")
     broken.clear()
     kubeiq.start()
     until(lambda: "deployments/b" in receiver.targets)
