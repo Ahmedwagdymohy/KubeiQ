@@ -8,12 +8,6 @@ export const SITE_NAME = "KubeiQ";
 export const SITE_DESCRIPTION =
   "Open source, self-hosted AI for Kubernetes. KubeiQ finds why workloads fail and gives you the commands to fix them, read-only by default, with or without an AI model.";
 
-/** Where the site is served. Change it here when the real domain is ready. */
-export const SITE_URL = "https://kubeiq.pages.dev";
-export const SITE_NAME = "KubeiQ";
-export const SITE_DESCRIPTION =
-  "Open source, self-hosted AI for Kubernetes. KubeiQ finds why workloads fail and gives you the commands to fix them, read-only by default, with or without an AI model.";
-
 export const GITHUB_URL = "https://github.com/Ahmedwagdymohy/KubeiQ";
 export const DOCS_URL = `${GITHUB_URL}/tree/main/docs/user`;
 export const LICENSE_URL = `${GITHUB_URL}/blob/main/LICENSE`;
