@@ -14,6 +14,7 @@ RuleId = Literal[
     "investigation.critical",
     "event.reason",
     "plan.limit",
+    "alert.diagnosed",
 ]
 RULES: list[tuple[str, str]] = [
     ("cluster.unreachable", "A cluster becomes unreachable, and when it is back"),
@@ -23,6 +24,7 @@ RULES: list[tuple[str, str]] = [
     ("investigation.critical", "Cluster Doctor finds a critical issue"),
     ("event.reason", "A warning event with one of the chosen reasons"),
     ("plan.limit", "The plan's user, project or cluster limit is reached"),
+    ("alert.diagnosed", "An alert from another tool was diagnosed (Alert Intake)"),
 ]
 # Fields that hold credentials, per channel type: stored encrypted, shown as "configured".
 SECRET_FIELDS: dict[str, set[str]] = {
@@ -105,6 +107,14 @@ class Alert(BaseModel):
     text: str
     link: str | None = None
     resolved: bool = False
+
+
+def failing_key(cluster_id: str, workload: str) -> str:
+    """The alert key of a failing workload (``Deployment/shop/web``), the same for Watch and
+    Alert Intake, so one does not repeat what the other already said."""
+    parts = workload.split("/")
+    namespace = parts[1] if len(parts) == 3 else ""
+    return f"workload.failing:{cluster_id}:{namespace}/{parts[0]}/{parts[-1]}"
 
 
 def new_id() -> str:

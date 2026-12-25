@@ -66,6 +66,7 @@ async def investigate(
     max_steps: int,
     on_progress: ProgressCallback | None = None,
     changes: list[Change] | None = None,
+    alerts: list[dict[str, str]] | None = None,
 ) -> tuple[AgentAnswer, list[ToolStep]]:
     async def emit(detail: str) -> None:
         if on_progress:
@@ -75,7 +76,7 @@ async def investigate(
     known_tools = {spec["function"]["name"] for spec in TOOL_SPECS}
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": build_incident_context(incident, bundle, changes)},
+        {"role": "user", "content": build_incident_context(incident, bundle, changes, alerts)},
     ]
     steps: list[ToolStep] = []
 

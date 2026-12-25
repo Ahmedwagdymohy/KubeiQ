@@ -6,6 +6,7 @@ worker pods; the API contract (create -> stream events -> fetch result) stays th
 
 import asyncio
 import itertools
+from collections.abc import Callable
 from functools import lru_cache
 
 from loguru import logger
@@ -22,10 +23,16 @@ from kubeiq.collectors.models import ProgressEvent, Scope
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import Investigation
 from kubeiq.db.session import get_sessionmaker
+from kubeiq.intake import service as intake
 from kubeiq.investigations import repository
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import EventOut
 from kubeiq.settings.service import effective_settings
+
+NOT_FOR_ALERTS = (
+    "Rules could not pin down the cause, and this alert source does not use the AI model. "
+    "Investigate again for a deeper look"
+)
 
 
 class InvestigationRunner:
@@ -36,6 +43,8 @@ class InvestigationRunner:
         self._slots = asyncio.Semaphore(settings.max_concurrent_investigations)
         self._tasks: set[asyncio.Task[None]] = set()
         self._sequences: dict[str, itertools.count[int]] = {}
+        # Told the id of every investigation that ended (Alert Intake waits for its own).
+        self.on_finish: Callable[[str], None] | None = None
 
     def start(self, investigation: Investigation) -> None:
         task = asyncio.create_task(
@@ -70,6 +79,11 @@ class InvestigationRunner:
             settings = await effective_settings(session, self.settings)
             llm = get_llm(settings)
             note = NO_LLM_NOTE
+            brief = None
+            if investigation.origin:
+                brief = await intake.brief(session, investigation.id, investigation.origin)
+                if llm is not None and not brief.use_model:
+                    llm, note = None, NOT_FOR_ALERTS
             if llm is not None and await budget.exhausted(session, settings):
                 llm, note = None, budget.BUDGET_REACHED
             await repository.mark_running(session, investigation, llm.model if llm else None)
@@ -86,6 +100,7 @@ class InvestigationRunner:
                     progress,
                     no_llm_note=note,
                     changes=ChangeFinder(investigation.cluster_id),
+                    brief=brief,
                 )
             except asyncio.CancelledError:
                 await repository.mark_failed(session, investigation, "Cancelled during shutdown")
@@ -108,7 +123,8 @@ class InvestigationRunner:
                 usage = getattr(llm, "usage", None)
                 investigation.tokens = usage.tokens if usage else None
                 await repository.mark_completed(session, investigation, report)
-                if not report.healthy:
+                # Alert Intake says what it found itself, once, tied to the alert.
+                if not report.healthy and not investigation.origin:
                     from kubeiq.notifications.engine import investigation_finished
 
                     task = asyncio.create_task(
@@ -119,6 +135,8 @@ class InvestigationRunner:
             finally:
                 self.broker.close(investigation_id)
                 self._sequences.pop(investigation_id, None)
+                if self.on_finish:
+                    self.on_finish(investigation_id)
 
     async def _fail(self, session: AsyncSession, investigation: Investigation, error: str) -> None:
         await self._record(
