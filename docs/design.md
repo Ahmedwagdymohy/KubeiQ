@@ -170,6 +170,12 @@ main information the word is shown.
 - **Incident list**: one row per issue — severity dot, workload name, "Kind in namespace",
   short root cause, confidence number, chevron. Click to expand: How to fix → commands →
   Check that it worked → Why it happens → Prevent it next time → Impact → Affected resources.
+- **Share** (Cluster Doctor): an outlined "Share" menu beside Re-run for the whole investigation, and
+  "Share this issue" at the end of each expanded issue: Copy for Slack, Copy as Markdown, Download
+  Markdown, Print or Save as PDF. **On paper** (`report-sheet.tsx`, `.print-report`) the report stands
+  alone, always light: logo and time, title, facts, Summary, Timeline, then one section per root cause.
+  Commands sit in light bordered blocks (no dark terminal, no `$`) and wrap; blocks and headings are
+  not split across pages; page numbers at the bottom right.
 - **Ask KubeiQ** (Cluster Doctor results): a round cyan button with a flat sparkle at the bottom
   right opens a 460px chat card above it (full screen on a phone). The card has a header, an issue
   picker (severity dot, name; follows the issue opened last) and one thread per issue: question,

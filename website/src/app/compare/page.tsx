@@ -32,7 +32,7 @@ const GROUPS: { title: string; intro: string; rows: Row[] }[] = [
       { name: "Applying a fix for you", state: "no", note: "KubeiQ gives you the command. You run it" },
       { name: "What changed before a failure", state: "no", note: "Timeline shows the events around a failure" },
       { name: "Taking in alerts from other tools", state: "no", note: "KubeiQ sends alerts and does not receive them" },
-      { name: "Incident reports as PDF", state: "no", note: "Every investigation has a link you can share with people who can sign in" },
+      { name: "Incident reports as PDF, Markdown or a Slack message", state: "yes", note: "For an investigation or one issue. A public link for people without an account is not there yet" },
     ],
   },
   {

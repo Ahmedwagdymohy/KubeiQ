@@ -1,10 +1,10 @@
-"""Investigations: start in the background, stream progress over SSE, browse history, and ask
-follow-up questions on an incident."""
+"""Investigations: start in the background, stream progress over SSE, browse history, share
+a report, and ask follow-up questions on an incident."""
 
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -19,12 +19,13 @@ from kubeiq.agent.llm import LLMClient, LLMError, get_llm
 from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
 from kubeiq.auth.deps import CurrentUser, Principal, check, reads
+from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import Investigation, InvestigationStatus
 from kubeiq.db.session import get_session, get_sessionmaker
-from kubeiq.investigations import repository
+from kubeiq.investigations import report, repository
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import (
     ChatMessageOut,
@@ -35,9 +36,11 @@ from kubeiq.investigations.models import (
     InvestigationRequest,
     InvestigationSummary,
 )
+from kubeiq.investigations.report import IncidentReport
 from kubeiq.investigations.runner import InvestigationRunner, get_broker, get_runner
 from kubeiq.security.redaction import redact
 from kubeiq.settings.service import effective_settings
+from kubeiq.watch import service as watch
 
 router = APIRouter(prefix="/investigations", tags=["investigations"])
 
@@ -102,6 +105,45 @@ async def stream_events(
         if investigation is None or not _visible(user, investigation):
             raise HTTPException(status_code=404, detail="Investigation not found")
     return EventSourceResponse(_events(investigation_id, request, broker), ping=15)
+
+
+@router.get("/{investigation_id}/report", response_model=IncidentReport)
+async def get_report(
+    investigation_id: str,
+    session: Session,
+    registry: Annotated[ClusterRegistry, Depends(get_registry)],
+    user: CurrentUser,
+    incident_id: str | None = None,
+) -> IncidentReport:
+    """The investigation, or one of its incidents, to share: the facts, a Slack message and a
+    Markdown post-mortem. Times from Watch only where the reader may see that incident."""
+    investigation = await _readable(session, user, investigation_id)
+    if not investigation.report:
+        raise HTTPException(status_code=409, detail="This investigation has no result to share")
+    if incident_id is not None:
+        _diagnosis(investigation, incident_id)
+    found = DiagnosisReport.model_validate(investigation.report)
+    cluster_id = investigation.cluster_id
+    incidents = await watch.during(
+        session,
+        cluster_id,
+        [d.workload for d in found.diagnoses],
+        report.scan_time(investigation),
+    )
+    visible = {
+        workload: incident
+        for workload, incident in incidents.items()
+        if user.access.can("read", cluster_id, incident.namespace)
+    }
+    name = (await meta.get(session, cluster_id)).display_name or _cluster_name(registry, cluster_id)
+    return report.build(investigation, found, name, visible, datetime.now(UTC), incident_id)
+
+
+def _cluster_name(registry: ClusterRegistry, cluster_id: str) -> str:
+    try:
+        return registry.get_cluster(cluster_id).name
+    except ClusterNotFoundError:  # removed since: its id without the source
+        return cluster_id.split(":", 1)[-1].split("/")[-1]
 
 
 @router.get("/{investigation_id}/chat", response_model=ChatThread)

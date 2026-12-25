@@ -119,9 +119,10 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 
 ## Later — Cluster Doctor features
 - [x] "Explain" chat on each incident: ask follow-up questions with the incident's evidence as context
-- [ ] PDF reports: download a professional investigation report in the KubeiQ theme
+- [x] Incident reports: Slack message, Markdown post-mortem and PDF from the browser
+- [ ] Public share page for an incident report
 - [ ] Registry tag lookup: when no running image of the same repository exists, suggest the nearest existing tag from the registry (optional, off in air-gapped installs)
-- [ ] One-command Job re-run (re-create a failed Job from its own spec) once tested across Kubernetes versions
+- [x] One-command Job re-run, also for CronJobs and manual selectors (tested on Kubernetes 1.37)
 
 ## Later — LLM configuration
 - [x] Provider picker in the UI (model, endpoint, key) instead of env vars only

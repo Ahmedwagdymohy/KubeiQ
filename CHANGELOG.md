@@ -19,6 +19,8 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   date and last use, shown once, revocable and recorded in Activity.
 - **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
   incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **Incident reports** in Cluster Doctor: share an investigation or one issue as a Slack message, a
+  Markdown post-mortem or a PDF, with first seen and resolved times from Watch.
 
 ### Changed
 
@@ -29,6 +31,8 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - Pages no longer flash and redraw on a slow connection, when their code arrives after the app's
   first requests are answered (a hydration error on six of the eight main pages).
 - Times in Users, Activity and other lists were off by your time zone on installs that use SQLite.
+- The command that runs a failed Job again no longer loses Jobs with `manualSelector`, and runs a
+  CronJob's Job from the CronJob as it is now.
 
 ## 0.4.0 — 2026-12-21
 

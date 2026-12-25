@@ -132,6 +132,48 @@ export type Investigation = InvestigationSummary & {
   events: ProgressEvent[];
 };
 
+/** One diagnosis in a report; the times come from Watch and are null when it has no record. */
+export type IssueReport = {
+  incident_id: string;
+  title: string;
+  workload: string;
+  kind: string;
+  namespace: string | null;
+  severity: Severity;
+  confidence: number;
+  since: string | null;
+  recurrence: string | null;
+  resolved: string | null;
+  state: string | null;
+  root_cause: string;
+  explanation: string;
+  evidence: EvidenceItem[];
+  fix_steps: string[];
+  commands: string[];
+  /** The commands change something; otherwise they are where to look next. */
+  fixes: boolean;
+  verify: string[];
+  prevention: string | null;
+  impact: string[];
+  affected: string[];
+};
+
+/** An investigation, or one of its issues, to share. The texts are written on the server. */
+export type IncidentReport = {
+  title: string;
+  single: boolean;
+  made: string;
+  facts: { label: string; value: string }[];
+  summary: string;
+  timeline: { when: string; label: string; text: string }[];
+  timeline_note: string | null;
+  issues: IssueReport[];
+  link: string | null;
+  filename: string;
+  slack: string;
+  markdown: string;
+};
+
 export type ChatMessage = {
   id: number;
   role: "user" | "assistant";
@@ -841,6 +883,8 @@ export const api = {
   /** The same list for one cluster (or all of them when `clusterId` is null). */
   investigationHistory: (clusterId: string | null, limit = 20, before?: string) =>
     request<InvestigationSummary[]>(`/api/v1/investigations?${query({ cluster_id: clusterId, limit, before })}`),
+  report: (investigationId: string, incidentId: string | null) =>
+    request<IncidentReport>(`/api/v1/investigations/${investigationId}/report?${query({ incident_id: incidentId })}`),
   chat: (investigationId: string, incidentId: string) =>
     request<ChatThread>(
       `/api/v1/investigations/${investigationId}/chat?${query({ incident_id: incidentId })}`,

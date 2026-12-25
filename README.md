@@ -381,7 +381,7 @@ Highlights from [docs/ROADMAP.md](docs/ROADMAP.md):
 - [x] Sign in with Google
 - [ ] SSO (OIDC, LDAP), custom roles and audit export
 - [x] Scheduled scans (Watch) and alerts
-- [ ] PDF reports
+- [x] Incident reports: a Slack message, Markdown and PDF
 
 ## Contributing
 

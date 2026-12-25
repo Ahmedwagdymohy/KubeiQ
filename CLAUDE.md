@@ -63,7 +63,8 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     detectors/      deterministic rule engine (CrashLoopBackOff, ImagePull, OOM, ...)
     agent/          LLM agent: tools, prompts, structured output; chat.converse = the shared tool-calling chat loop,
                     scoped.py = assistant tools limited to the user's namespaces, log_analysis.py
-    investigations/ orchestration, async jobs, progress events
+    investigations/ orchestration, async jobs, progress events, reports to share (report.py facts,
+                    report_text.py Slack and Markdown; cluster text is always escaped there)
     watch/          Watch: scheduled scans, incident history (watch_incidents); alerts are built from it
     security/       redaction of secrets/PII before anything reaches an LLM
     notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine

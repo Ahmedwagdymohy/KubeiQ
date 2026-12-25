@@ -190,3 +190,23 @@ export const DistributionIcon = (props: IconProps) => (
     <rect x="16" y="8" width="4" height="12" rx="1" />
   </Icon>
 );
+
+export const ShareIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 15V3.5M8 7l4-3.5L16 7" />
+    <path d="M7 11H5.5v9.5h13V11H17" />
+  </Icon>
+);
+
+export const DownloadIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 20h14" />
+  </Icon>
+);
+
+export const PrintIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M7 8V3.5h10V8M7 17H4V8h16v9h-3" />
+    <path d="M7 14h10v6.5H7z" />
+  </Icon>
+);

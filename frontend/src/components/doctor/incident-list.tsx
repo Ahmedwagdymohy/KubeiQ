@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Evidence } from "@/components/doctor/evidence";
+import { ShareReport } from "@/components/doctor/report";
 import { managerHref, mapHref, parseRef } from "@/components/doctor/resource-links";
 import { ChevronIcon, SparkleIcon } from "@/components/icons";
 import { Dot, hasPlaceholder, RichText, Terminal } from "@/components/ui";
@@ -28,12 +29,14 @@ export function initialIncident(diagnoses: Diagnosis[], focus: string | null): s
 }
 
 export function IncidentList({
+  investigationId,
   diagnoses,
   clusterId,
   focus = null,
   onOpen,
   onAsk,
 }: {
+  investigationId: string;
   diagnoses: Diagnosis[];
   /** The cluster that was scanned; Affected Resources link to it in Cluster Manager and the Map. */
   clusterId: string;
@@ -48,6 +51,7 @@ export function IncidentList({
       {diagnoses.map((diagnosis) => (
         <IncidentRow
           key={diagnosis.incident_id}
+          investigationId={investigationId}
           diagnosis={diagnosis}
           clusterId={clusterId}
           focused={diagnosis === focused}
@@ -65,6 +69,7 @@ export function IncidentList({
 }
 
 function IncidentRow({
+  investigationId,
   diagnosis,
   clusterId,
   focused,
@@ -72,6 +77,7 @@ function IncidentRow({
   onToggle,
   onAsk,
 }: {
+  investigationId: string;
   diagnosis: Diagnosis;
   clusterId: string;
   focused: boolean;
@@ -196,16 +202,19 @@ function IncidentRow({
 
           {diagnosis.note && <p className="text-sm text-warning">{diagnosis.note}</p>}
 
-          {onAsk && (
-            <button
-              type="button"
-              onClick={onAsk}
-              className="inline-flex items-center gap-2 self-start text-sm font-medium text-accent hover:underline"
-            >
-              <SparkleIcon />
-              Ask about this issue
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+            {onAsk && (
+              <button
+                type="button"
+                onClick={onAsk}
+                className="inline-flex items-center gap-2 text-sm font-medium text-accent hover:underline"
+              >
+                <SparkleIcon />
+                Ask about this issue
+              </button>
+            )}
+            <ShareReport investigationId={investigationId} incidentId={diagnosis.incident_id} />
+          </div>
         </div>
       )}
     </li>

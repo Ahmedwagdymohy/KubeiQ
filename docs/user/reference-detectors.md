@@ -107,8 +107,8 @@ These leave no pod to look at. KubeiQ reads the reason from the controller's eve
 
 | Failure | Root cause KubeiQ gives | Fix offered |
 |---------|-------------------------|-------------|
-| Job failed | The error line from the Job's log, quoted | A command that re-creates the Job from its own spec, to run it again once the cause is fixed |
-| Job stopped at its deadline | `Job <name> ran longer than its activeDeadlineSeconds (<n>s) and was stopped` | The same re-run command with `<deadline-seconds>` to fill in |
+| Job failed | The error line from the Job's log, quoted | A command that re-creates the Job from its own spec (needs `jq`), to run it again once the cause is fixed. For a Job of a CronJob, a command that starts it again from the CronJob as it is now, under the same name |
+| Job stopped at its deadline | `Job <name> ran longer than its activeDeadlineSeconds (<n>s) and was stopped` | The same re-run command with `<deadline-seconds>` to fill in. For a Job of a CronJob, a `kubectl patch cronjob` that sets the deadline there, then the re-run |
 | CronJob missed too many runs | `CronJob <name> missed more than 100 runs in a row and stopped scheduling` | `kubectl patch cronjob <name> --type merge -p '{"spec":{"startingDeadlineSeconds":300}}'` |
 | CronJob schedule cannot be read | `CronJob <name> has a schedule Kubernetes cannot read: <schedule>` | `kubectl patch cronjob` with `<schedule>` to fill in |
 | CronJob not starting its Jobs for another reason | The controller's event message, quoted | Guidance |

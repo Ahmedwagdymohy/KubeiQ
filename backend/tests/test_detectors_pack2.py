@@ -1,7 +1,13 @@
 """Detector Pack 2: storage, quota, admission, autoscalers, Ingress, Jobs, evictions, DNS."""
 
+import json
+import re
+import shutil
+import subprocess
 from datetime import timedelta
 from typing import Any
+
+import pytest
 
 from kubeiq.collectors.models import (
     AutoscalerSnapshot,
@@ -19,6 +25,7 @@ from kubeiq.collectors.models import (
 )
 from kubeiq.detectors.commands import is_fix
 from kubeiq.detectors.correlate import correlate
+from kubeiq.detectors.jobs import rerun_command
 from kubeiq.detectors.models import Certainty, Severity
 from kubeiq.detectors.registry import run_detectors
 from tests.test_detectors import NOW, bundle, container, event, only_incident, pod
@@ -371,6 +378,75 @@ def test_job_stopped_at_its_deadline() -> None:
         root.cause == "Job export ran longer than its activeDeadlineSeconds (20s) and was stopped"
     )
     assert ".spec.activeDeadlineSeconds = <deadline-seconds>' | kubectl replace" in root.commands[0]
+
+    # From a CronJob: the deadline belongs to the CronJob, or the next run fails the same way.
+    job.owner = "CronJob/exports"
+    root = only_incident(bundle(jobs=[job])).root
+    assert root.commands[:2] == [
+        "kubectl patch cronjob exports -n shop --type merge -p "
+        '\'{"spec":{"jobTemplate":{"spec":{"activeDeadlineSeconds":<deadline-seconds>}}}}\'',
+        "kubectl create job export --from=cronjob/exports -n shop "
+        "--dry-run=client -o json | kubectl replace --force -f -",
+    ]
+
+
+UID = "3b26bcb2-65c8-49a6-8681-4db81d4899db"
+GENERATED = {
+    "batch.kubernetes.io/controller-uid": UID,
+    "batch.kubernetes.io/job-name": "export",
+    "controller-uid": UID,
+    "job-name": "export",
+}
+
+
+def _sent_again(job: dict[str, Any], change: str = "") -> dict[str, Any]:
+    """What the re-run command hands to ``kubectl replace``, using the jq step it contains."""
+    jq = shutil.which("jq")
+    if jq is None:
+        pytest.skip("jq is not installed")
+    step = re.search(r"jq '([^']+)'", rerun_command("export", "shop", change))
+    assert step
+    done = subprocess.run(  # noqa: S603 - our own command on our own input
+        [jq, step.group(1)], input=json.dumps(job), capture_output=True, text=True, check=True
+    )
+    return dict(json.loads(done.stdout))
+
+
+def _job_object(labels: dict[str, str], spec: dict[str, Any]) -> dict[str, Any]:
+    owner = {"kind": "Workflow", "name": "w", "uid": "1", "controller": True}
+    template = {"metadata": {"labels": dict(labels)}, "spec": {"restartPolicy": "Never"}}
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+            "name": "export",
+            "namespace": "shop",
+            "uid": UID,
+            "resourceVersion": "1",
+            "creationTimestamp": "2026-12-25T05:43:36Z",
+            "labels": dict(labels),
+            "ownerReferences": [owner],
+        },
+        "spec": {"backoffLimit": 0, "template": template} | spec,
+        "status": {"failed": 1},
+    }
+
+
+def test_rerun_drops_what_the_api_server_generated() -> None:
+    selector = {"matchLabels": {"batch.kubernetes.io/controller-uid": UID}}
+    job = _job_object(GENERATED | {"app": "export"}, {"selector": selector})
+    sent = _sent_again(job, ".spec.activeDeadlineSeconds = 600")
+    assert UID not in json.dumps(sent) and "status" not in sent
+    assert "selector" not in sent["spec"] and sent["spec"]["activeDeadlineSeconds"] == 600
+    assert sent["metadata"]["labels"]["app"] == "export"
+    assert sent["spec"]["template"]["metadata"]["labels"]["app"] == "export"
+    assert sent["metadata"]["ownerReferences"][0]["name"] == "w"  # still belongs to its owner
+
+
+def test_rerun_keeps_a_selector_the_author_wrote() -> None:
+    selector = {"matchLabels": {"app": "export"}}
+    job = _job_object({"app": "export"}, {"manualSelector": True, "selector": selector})
+    assert _sent_again(job)["spec"]["selector"] == selector
 
 
 def test_cronjob_that_missed_too_many_runs() -> None:
