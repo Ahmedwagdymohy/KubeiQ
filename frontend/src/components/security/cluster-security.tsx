@@ -8,6 +8,7 @@ import { ShieldIcon } from "@/components/icons";
 import { ComplianceView } from "@/components/security/compliance";
 import { FindingPanel } from "@/components/security/finding-panel";
 import { FindingsView } from "@/components/security/findings";
+import { NetworkView } from "@/components/security/network";
 import { OverviewView } from "@/components/security/overview";
 import { VulnerabilitiesView } from "@/components/security/vulnerabilities";
 import { useScopedClusters } from "@/components/shell/status-bar";
@@ -15,12 +16,13 @@ import { Spinner } from "@/components/ui";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
 
-type Tab = "overview" | "findings" | "vulnerabilities" | "compliance";
+type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network";
 const TABS: [Tab, string][] = [
   ["overview", "Overview"],
   ["findings", "Findings"],
   ["vulnerabilities", "Vulnerabilities"],
   ["compliance", "Compliance"],
+  ["network", "Network"],
 ];
 
 /**
@@ -54,7 +56,7 @@ export function ClusterSecurity() {
   useEffect(() => {
     if (!done || finished.current === done.id) return;
     if (finished.current !== null) {
-      for (const key of ["security-overview", "security-findings", "security-vulnerabilities", "security-controls"]) {
+      for (const key of ["security-overview", "security-findings", "security-vulnerabilities", "security-controls", "security-network", "security-policies"]) {
         void queryClient.invalidateQueries({ queryKey: [key, cluster] });
       }
     }
@@ -135,6 +137,7 @@ export function ClusterSecurity() {
           {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled)} onOpen={setOpen} onTab={goToHash} />}
           {tab === "findings" && <FindingsView cluster={cluster} onOpen={setOpen} />}
           {tab === "vulnerabilities" && <VulnerabilitiesView cluster={cluster} />}
+          {tab === "network" && <NetworkView cluster={cluster} />}
           {tab === "compliance" && <ComplianceView cluster={cluster} />}
         </>
       )}

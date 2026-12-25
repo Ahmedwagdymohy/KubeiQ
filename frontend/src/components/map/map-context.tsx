@@ -2,8 +2,15 @@
 
 import { createContext, useContext } from "react";
 
-export type MapSelection = { selectedId: string | null; select: (id: string | null) => void };
+import type { WorkloadCoverage } from "@/lib/api";
 
-export const MapContext = createContext<MapSelection>({ selectedId: null, select: () => {} });
+export type MapSelection = {
+  selectedId: string | null;
+  select: (id: string | null) => void;
+  /** The Network layer, by object id. Null while the layer is off. */
+  coverage: Map<string, WorkloadCoverage> | null;
+};
+
+export const MapContext = createContext<MapSelection>({ selectedId: null, select: () => {}, coverage: null });
 
 export const useMapSelection = () => useContext(MapContext);

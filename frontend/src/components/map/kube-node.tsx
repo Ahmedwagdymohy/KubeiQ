@@ -15,7 +15,8 @@
  *
  * Modified by the KubeiQ Authors: adapted from Headlamp's resourceMap/nodes/KubeObjectNode.tsx
  * and GroupNode.tsx. Rewritten with Tailwind and KubeiQ tokens; status comes from KubeiQ's
- * detectors; no hover glance or activity drawer. Groups by namespace, node and app label have their own card. The badge uses the accent-ink token and nodes
+ * detectors; no hover glance or activity drawer. Groups by namespace, node and app label have their own card. With the Network layer on, the
+ * second line says what protects the traffic. The badge uses the accent-ink token and nodes
  * show the app's focus ring.
  */
 "use client";
@@ -25,8 +26,10 @@ import { memo } from "react";
 
 import { KubeIcon, kindLabel } from "@/components/map/kube-icon";
 import { useMapSelection } from "@/components/map/map-context";
-import type { MapStatus } from "@/lib/api";
-import { countsOf, getMainNode, statusOf, type GraphNode } from "@/lib/map/graph";
+import { CoverageLabel } from "@/components/shared/coverage";
+import type { MapNode, MapStatus } from "@/lib/api";
+import { coverageLine } from "@/lib/network";
+import { countsOf, forEachNode, getMainNode, statusOf, type GraphNode } from "@/lib/map/graph";
 import type { FlowNodeData } from "@/lib/map/layout";
 
 const TONE: Record<MapStatus, string> = {
@@ -58,6 +61,14 @@ function titleOf(node: GraphNode): { kind: string; name: string } | null {
   return { kind, name: node.group.label };
 }
 
+function resourcesOf(graph: GraphNode): MapNode[] {
+  const found: MapNode[] = [];
+  forEachNode(graph, (n) => {
+    if (n.resource) found.push(n.resource);
+  });
+  return found;
+}
+
 /** The line under the name: the kind, and how much a group holds. */
 function subtitleOf(node: GraphNode, kind: string | undefined, objects: number): string {
   if (node.group?.by === "node") return `${objects} ${objects === 1 ? "pod" : "pods"}`;
@@ -66,7 +77,7 @@ function subtitleOf(node: GraphNode, kind: string | undefined, objects: number):
 }
 
 export const KubeNode = memo(function KubeNode({ id, data }: NodeProps<Node<FlowNodeData>>) {
-  const { selectedId, select } = useMapSelection();
+  const { selectedId, select, coverage } = useMapSelection();
   const node = data.node;
   const selected = selectedId === id;
 
@@ -92,6 +103,7 @@ export const KubeNode = memo(function KubeNode({ id, data }: NodeProps<Node<Flow
   const title = titleOf(node);
   const status = statusOf(node);
   const { objects: size, problems } = countsOf(node);
+  const network = coverage && coverageLine(resourcesOf(node), coverage);
   // An app's icon has its main object's colour; a namespace or a node has no state of its own.
   const tone = node.group ? status : (node.resource ?? getMainNode(node.nodes ?? [])?.resource)?.status;
 
@@ -126,9 +138,11 @@ export const KubeNode = memo(function KubeNode({ id, data }: NodeProps<Node<Flow
           <span className="line-clamp-2 break-all text-sm font-medium leading-tight text-fg" title={title?.name}>
             {title?.name}
           </span>
-          <span className="truncate text-xs text-subtle">
-            {subtitleOf(node, title?.kind, size)}
-          </span>
+          {network ? (
+            <CoverageLabel {...network} className="text-xs" />
+          ) : (
+            <span className="truncate text-xs text-subtle">{subtitleOf(node, title?.kind, size)}</span>
+          )}
         </span>
         <Handle type="source" position={Position.Right} style={hidden} isConnectable={false} />
       </div>

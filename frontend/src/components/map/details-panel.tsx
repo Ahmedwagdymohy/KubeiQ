@@ -5,7 +5,8 @@ import Link from "next/link";
 import { CloseIcon } from "@/components/icons";
 import { KubeIcon, kindLabel } from "@/components/map/kube-icon";
 import { Dot } from "@/components/ui";
-import type { ClusterMap, MapNode } from "@/lib/api";
+import { CoverageFacts } from "@/components/shared/coverage";
+import type { ClusterMap, MapNode, WorkloadCoverage } from "@/lib/api";
 import { logsLink, managerLink } from "@/lib/map/links";
 
 const secondary = "rounded-lg border border-control px-3 py-2 text-center text-sm font-medium text-fg transition-colors hover:bg-surface";
@@ -24,12 +25,15 @@ export function DetailsPanel({
   map,
   onSelect,
   onClose,
+  coverage = null,
   bare = false,
 }: {
   node: MapNode;
   map: ClusterMap;
   onSelect: (id: string) => void;
   onClose: () => void;
+  /** What protects its traffic, while the Network layer is on. */
+  coverage?: WorkloadCoverage | null;
   /** Inside a sheet, which has its own title and close button. */
   bare?: boolean;
 }) {
@@ -113,6 +117,13 @@ export function DetailsPanel({
             </div>
           )}
         </div>
+
+        {coverage && (
+          <div className="flex flex-col gap-3">
+            <p className="text-sm font-medium text-muted">Network</p>
+            <CoverageFacts workload={coverage} />
+          </div>
+        )}
 
         {Object.keys(node.facts).length > 0 && (
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">

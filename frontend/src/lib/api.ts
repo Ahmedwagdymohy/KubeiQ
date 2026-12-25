@@ -1007,14 +1007,38 @@ export class ApiError extends Error {
   }
 }
 
+export type TrafficState = "denied" | "limited" | "open" | "none" | "partial" | "exempt" | "unknown";
+export type TrafficDirection = { state: TrafficState; policies: string[]; note: string | null };
+export type WorkloadCoverage = {
+  kind: string;
+  name: string;
+  namespace: string;
+  ingress: TrafficDirection;
+  egress: TrafficDirection;
+  /** Null: the cluster has no Istio. */
+  mtls: { state: "strict" | "permissive" | "disabled" | "partial" | "outside" | "unknown"; source: string | null; note: string | null } | null;
+};
+export type NetworkSummary = {
+  enforcement: "enforced" | "not_enforced" | "unknown";
+  plugin: string | null;
+  enforcement_note: string | null;
+  policies: number;
+  calico: boolean;
+  istio: boolean;
+  missing: string[];
+};
+export type NetworkCoverage = NetworkSummary & { workloads: WorkloadCoverage[] };
+export type SecurityNetwork = { summary: NetworkSummary | null; workloads: WorkloadCoverage[] };
+export type PolicyRule = { kind: string; name: string; action: string; violations: number; listed: number; audited_at: string | null };
 export type SecuritySeverity = "critical" | "high" | "medium" | "low";
 export type SecurityTarget = { kind: string; name: string; namespace: string | null };
-export type SecurityCheck = { tool: "trivy" | "kubescape"; id: string; name: string; frameworks: string[] };
+export type SecurityTool = "trivy" | "kubescape" | "kubelinter" | "gatekeeper" | "kubeiq";
+export type SecurityCheck = { tool: SecurityTool; id: string; name: string; frameworks: string[] };
 export type SecurityFinding = {
   key: string;
   title: string;
   severity: SecuritySeverity;
-  category: "workload" | "access" | "network" | "cluster" | "image";
+  category: "workload" | "access" | "network" | "policy" | "cluster" | "image" | "infrastructure";
   target: SecurityTarget;
   checks: SecurityCheck[];
   description: string;
@@ -1045,7 +1069,8 @@ export type SecurityControl = {
   note: string | null;
 };
 export type SecurityFramework = { name: string; score: number; passed: number; failed: number; skipped: number };
-export type SecurityToolRun = { tool: string; version: string; ok: boolean; seconds: number; error: string | null };
+/** ``notes``: absent in scans made before they existed. */
+export type SecurityToolRun = { tool: SecurityTool; version: string; ok: boolean; seconds: number; error: string | null; notes?: string[] };
 export type SecurityScan = {
   id: string;
   status: "running" | "completed" | "failed";
@@ -1228,6 +1253,8 @@ export const api = {
   securityVulnerabilities: (clusterId: string) =>
     request<SecurityVulnerability[]>(`/api/v1/security/vulnerabilities?${query({ cluster_id: clusterId })}`),
   securityControls: (clusterId: string) => request<SecurityControl[]>(`/api/v1/security/controls?${query({ cluster_id: clusterId })}`),
+  securityNetwork: (clusterId: string) => request<SecurityNetwork>(`/api/v1/security/network?${query({ cluster_id: clusterId })}`),
+  securityPolicies: (clusterId: string) => request<PolicyRule[]>(`/api/v1/security/policies?${query({ cluster_id: clusterId })}`),
   securitySummary: (clusterId: string) => request<PostureSummary>("/api/v1/security/summary", json("POST", { cluster_id: clusterId })),
   securityFix: (clusterId: string, key: string) => request<FindingFix>("/api/v1/security/fix", json("POST", { cluster_id: clusterId, key })),
   distribution: (clusterId: string, namespace: string | null) =>
@@ -1400,6 +1427,8 @@ export const api = {
       `/api/v1/map?cluster_id=${encodeURIComponent(clusterId)}` +
         (namespace ? `&namespace=${encodeURIComponent(namespace)}` : ""),
     ),
+  mapNetwork: (clusterId: string, namespace: string | null) =>
+    request<NetworkCoverage>(`/api/v1/map/network?${query({ cluster_id: clusterId, namespace })}`),
 };
 
 /** Server-sent "change" events while objects of a kind change (lists refetch on each batch). */
