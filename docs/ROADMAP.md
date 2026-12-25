@@ -126,7 +126,7 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Cluster Security phase 2: network coverage, Gatekeeper violations, manifest check, private registries (ADR 0032)
 - [ ] Pin and install KubeLinter automatically (checksums, parser checked against a real report)
 - [ ] Try network coverage on real clusters with Calico, Cilium, Istio and Gatekeeper
-- [ ] Cluster Security phase 3: kube-bench and node CIS checks, Falco runtime alerts, scheduled scans (09)
+- [x] Cluster Security phase 3: scheduled scans, what is new since the last scan, node checks from kube-bench, runtime alerts from Falco (09, ADR 0035)
 
 ## Later — Cluster Doctor features
 - [x] "Explain" chat on each incident: ask follow-up questions with the incident's evidence as context

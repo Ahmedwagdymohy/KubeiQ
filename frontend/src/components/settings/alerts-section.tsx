@@ -13,7 +13,7 @@ import { useClusterName } from "@/hooks/use-cluster-name";
 import { api, apiOrigin, type AlertMapping, type AlertRule, type AlertSender, type AlertSource, type AlertSourceInput, type SourceAlert } from "@/lib/api";
 
 const KEY = ["alert-sources"];
-const SENDERS: Record<AlertSender, string> = { alertmanager: "Alertmanager", pagerduty: "PagerDuty", opsgenie: "Opsgenie" };
+const SENDERS: Record<AlertSender, string> = { alertmanager: "Alertmanager", pagerduty: "PagerDuty", opsgenie: "Opsgenie", falco: "Falco" };
 const list = (text: string) => text.split(",").map((part) => part.trim()).filter(Boolean);
 
 /** Settings › Alert Intake: which tools may send alerts, and what became of those alerts. */
@@ -32,7 +32,7 @@ export function AlertsSection() {
     <Section
       id="alerts"
       title="Alert Intake"
-      description="Alerts from Alertmanager, PagerDuty or Opsgenie start an investigation of the workload they are about. The diagnosis shows on Overview and in Cluster Doctor"
+      description="Alerts from Alertmanager, PagerDuty or Opsgenie start an investigation of the workload they are about. The diagnosis shows on Overview and in Cluster Doctor. Alerts from Falco show in Cluster Security, under Runtime"
     >
       <div className="flex flex-col gap-6">
         <div className="flex items-center justify-between gap-3">
@@ -148,7 +148,7 @@ function SourceCard({ source, secret, onSecret }: { source: AlertSource; secret?
       <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-[13px] text-subtle">
         <span className="break-words">{covers}</span>
         <span>{source.last_used_at ? <>Last alert <TimeAgo value={source.last_used_at} /></> : "Nothing received yet"}</span>
-        {source.firing > 0 && <span>{source.firing} firing</span>}
+        {source.firing > 0 && <span>{source.kind !== "falco" ? `${source.firing} firing` : source.firing === 1 ? "1 alert" : `${source.firing} alerts`}</span>}
         {source.unmatched > 0 && <span className="text-warning">{source.unmatched} not matched</span>}
       </p>
       {!source.enabled && <p className="text-[13px] text-warning">Paused: alerts are accepted and dropped</p>}
@@ -206,7 +206,7 @@ function SourceAlerts({ id }: { id: string }) {
 }
 
 const WORKING = new Set(["received", "waiting", "investigating"]);
-const CRITICAL = new Set(["critical", "high", "error", "page", "p1", "p2"]);
+const CRITICAL = new Set(["critical", "high", "error", "page", "p1", "p2", "emergency", "alert"]);
 
 function AlertRow({ alert }: { alert: SourceAlert }) {
   const nameOf = useClusterName();
@@ -215,12 +215,12 @@ function AlertRow({ alert }: { alert: SourceAlert }) {
   return (
     <li className="flex items-start gap-3 py-3 text-sm first:pt-0 last:pb-0">
       <span className="pt-1">
-        <Dot tone={over ? "healthy" : CRITICAL.has(alert.severity ?? "") ? "critical" : "warning"} label={over ? "Resolved" : "Firing"} />
+        <Dot tone={over ? "healthy" : CRITICAL.has(alert.severity ?? "") ? "critical" : "warning"} label={alert.runtime ? "Happened" : over ? "Resolved" : "Firing"} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="break-words font-medium">{alert.title}</span>
         <span className="text-[13px] text-subtle">
-          {over ? "Resolved" : "Firing"} · <TimeAgo value={alert.last_seen} />
+          {alert.runtime ? "Last seen" : over ? "Resolved" : "Firing"} · <TimeAgo value={alert.last_seen} />
           {alert.count > 1 && ` · received ${alert.count} times`}
           {about && ` · ${about}`}
         </span>
@@ -244,6 +244,11 @@ function AlertRow({ alert }: { alert: SourceAlert }) {
           </details>
         )}
       </div>
+      {alert.state === "recorded" && (
+        <Link href="/security#runtime" className="shrink-0 text-accent hover:underline">
+          Open<span className="max-sm:sr-only"> Runtime</span>
+        </Link>
+      )}
       {alert.investigation_id && !WORKING.has(alert.state) && (
         <Link
           href={`/doctor?id=${alert.investigation_id}${alert.workload ? `&focus=${encodeURIComponent(alert.workload)}` : ""}`}
@@ -319,6 +324,25 @@ receivers:
             <>Add a header named <b>Authorization</b> with this value:</>,
             <CodeBlock key="header" text={header} className="whitespace-pre-wrap break-all" />,
             <>Turn on sending the alert&apos;s description and details, and send at least the actions <b>Create</b> and <b>Close</b>. KubeiQ reads the cluster, namespace and workload from the details, the tags, the message and the description.</>,
+          ]}
+        />
+      )}
+      {source.kind === "falco" && (
+        <Steps
+          steps={[
+            <>KubeiQ takes Falco&apos;s alerts from <b>falcosidekick</b>, which you run next to Falco. KubeiQ installs neither. Add this to falcosidekick&apos;s <code className="font-mono text-xs">config.yaml</code>:</>,
+            <CodeBlock
+              key="config"
+              text={`customfields:
+  cluster: "<the cluster's name in KubeiQ>"
+webhook:
+  address: ${url}
+  minimumpriority: warning
+  customHeaders:
+    Authorization: "${header}"`}
+            />,
+            <>With the Helm chart, the same goes under <code className="font-mono text-xs">falcosidekick.config</code> in Falco&apos;s values. A source with one cluster does not need the <b>cluster</b> field.</>,
+            <>Repeats of one rule about one workload are one alert. Emergency, Alert and Critical show as critical, Error as high, Warning as medium and Notice as low. Lower priorities are dropped.</>,
           ]}
         />
       )}
@@ -421,7 +445,7 @@ function SourceForm({ source, onDone }: { source?: AlertSource; onDone: (saved?:
       </Field>
       <div className="flex flex-col gap-2">
         <span className="text-sm font-medium">Clusters and Namespaces</span>
-        <p className="text-[13px] text-subtle">Alerts about anything else are kept on this page and start nothing</p>
+        <p className="text-[13px] text-subtle">{kind === "falco" ? "Alerts about anything else are kept on this page only. For alerts about the nodes themselves, leave the namespaces empty" : "Alerts about anything else are kept on this page and start nothing"}</p>
         {scopes.map((scope, index) => (
           <div key={index} className="grid items-center gap-2 sm:grid-cols-[1fr_1fr_auto]">
             <select className={input} value={scope.cluster_id} onChange={(e) => setScope(index, { cluster_id: e.target.value })} aria-label="Cluster" required>
@@ -454,8 +478,10 @@ function SourceForm({ source, onDone }: { source?: AlertSource; onDone: (saved?:
         </Field>
       )}
       <div className="flex flex-col gap-1.5">
-        <Switch checked={useModel} onChange={setUseModel} label="Let the AI model look at what the rules cannot explain" />
-        <p className="pl-12 text-[13px] text-subtle">Off by default: alerts arrive with nobody watching. When on, it stays within the daily token budget set under AI Model</p>
+        <Switch checked={useModel} onChange={setUseModel} label={kind === "falco" ? "Let the AI model say what each alert may mean" : "Let the AI model look at what the rules cannot explain"} />
+        <p className="pl-12 text-[13px] text-subtle">
+          {kind === "falco" && "The model gets the command lines Falco reports, with known secrets masked. "}Off by default: alerts arrive with nobody watching. When on, it stays within the daily token budget set under AI Model
+        </p>
       </div>
       {labels && (
         <div className="flex flex-col gap-4 border-t border-border pt-4">

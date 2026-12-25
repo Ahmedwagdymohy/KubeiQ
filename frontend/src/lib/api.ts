@@ -504,7 +504,7 @@ export type WatchIncident = {
   resolution: Episode | null; // how this one ended, once resolved
 };
 
-export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie";
+export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie" | "falco";
 /** An alert another tool delivered, and what KubeiQ made of it. */
 export type IntakeAlert = {
   id: string;
@@ -514,7 +514,7 @@ export type IntakeAlert = {
   summary: string | null;
   severity: string | null; // the sender's word for it
   status: "firing" | "resolved";
-  state: "received" | "waiting" | "investigating" | "diagnosed" | "clear" | "unmatched" | "skipped" | "ignored" | "failed";
+  state: "received" | "waiting" | "investigating" | "diagnosed" | "clear" | "unmatched" | "skipped" | "ignored" | "failed" | "recorded";
   reason: string | null; // why there is no diagnosis
   cluster_id: string | null;
   namespace: string | null;
@@ -527,6 +527,7 @@ export type IntakeAlert = {
   resolved_at: string | null;
   investigation_id: string | null;
   incident_id: string | null; // the Watch incident on the same workload
+  runtime: boolean; // from Falco: shown in Cluster Security, never investigated
 };
 export type SourceAlert = IntakeAlert & { labels: Record<string, string> };
 export type AlertRule = { label: string; value: string; cluster_id: string | null; namespace: string | null; workload: string | null };
@@ -1135,13 +1136,13 @@ export type SecurityTarget = { kind: string; name: string; namespace: string | n
 /** ``access``: the registry asked for credentials, or refused those it got. */
 export type FailedImage = { image: string; reason: "access" | "other" };
 export type ImageRegistry = { host: string; username: string; password_set: boolean; created_by: string; updated_at: string };
-export type SecurityTool = "trivy" | "kubescape" | "kubelinter" | "gatekeeper" | "kubeiq";
+export type SecurityTool = "trivy" | "kubescape" | "kubelinter" | "gatekeeper" | "kubeiq" | "kube-bench";
 export type SecurityCheck = { tool: SecurityTool; id: string; name: string; frameworks: string[] };
 export type SecurityFinding = {
   key: string;
   title: string;
   severity: SecuritySeverity;
-  category: "workload" | "access" | "network" | "policy" | "cluster" | "image" | "infrastructure";
+  category: "workload" | "access" | "network" | "policy" | "cluster" | "image" | "infrastructure" | "node";
   target: SecurityTarget;
   checks: SecurityCheck[];
   description: string;
@@ -1152,6 +1153,8 @@ export type SecurityFinding = {
   /** A manifest check: where it is written. */
   file?: string | null;
   line?: number | null;
+  /** Not there in the scan before. */
+  new?: boolean;
 };
 export type ManifestReport = {
   findings: SecurityFinding[];
@@ -1173,6 +1176,7 @@ export type SecurityVulnerability = {
   title: string;
   url: string | null;
   workloads: SecurityTarget[];
+  new?: boolean;
 };
 export type SecurityControl = {
   framework: string;
@@ -1196,12 +1200,85 @@ export type SecurityScan = {
   finished_at: string | null;
   score: number | null;
   error: string | null;
+  trigger: "manual" | "schedule";
 };
+export type ScanPlan = {
+  mode: "off" | "hours" | "daily" | "weekly";
+  every: number; // hours
+  hour: number;
+  weekday: number; // 0 is Monday
+  timezone: string;
+};
+/** ``note``: why there was no scan the last time it was due. */
+export type ScanSchedule = ScanPlan & { next_run_at: string | null; note: string | null; note_at: string | null };
 export type SecurityStatus = {
   latest: SecurityScan | null;
   last_completed: SecurityScan | null;
   tools: { name: string; version: string; installed: boolean; custom: boolean }[];
   can_scan: boolean;
+  schedule: ScanSchedule;
+  last_scheduled: SecurityScan | null;
+};
+export type FixedItem = { kind: "finding" | "vulnerabilities"; title: string; severity: SecuritySeverity; target: SecurityTarget };
+export type SecurityChanges = {
+  state: "first" | "compared" | "none";
+  since: string | null;
+  notes: string[]; // what could not be compared, and why
+  findings: number;
+  vulnerabilities: number;
+  critical: number;
+  top: SecurityFinding[];
+  fixed: FixedItem[];
+  fixed_total: number;
+};
+export type NodeCheck = {
+  name: string;
+  state: "ok" | "old" | "unreadable" | "waiting" | "missing";
+  finished_at: string | null;
+  benchmark: string | null;
+  passed: number;
+  failed: number;
+  manual: number;
+  note: string | null;
+};
+export type NodeChecks = {
+  /** As of the last scan. */
+  scan: {
+    state: "not_installed" | "waiting" | "ok" | "old" | "unreadable" | "unknown";
+    note: string | null;
+    managed: boolean;
+    checked_at: string | null;
+    nodes: NodeCheck[];
+  } | null;
+  /** At this moment, or null with the problem. */
+  now: {
+    installed: boolean;
+    suspended: boolean;
+    schedule: string | null;
+    last_finished_at: string | null;
+    nodes: number;
+    reported: number;
+    waiting: string | null;
+  } | null;
+  problem: string | null;
+  namespace: string;
+};
+export type RuntimeAlert = {
+  id: string;
+  source: string;
+  title: string;
+  level: SecuritySeverity;
+  priority: string; // Falco's word
+  namespace: string | null;
+  pod: string | null;
+  workload: SecurityTarget | null;
+  facts: Record<string, string>;
+  events: { at: string; text: string }[];
+  count: number;
+  first_seen: string;
+  last_seen: string;
+  triage: ({ urgency: "now" | "soon" | "unclear" | null; meaning: string; check: string[]; error: string | null } & AnsweredBy) | null;
+  asking: boolean;
 };
 export type PostureSummary = {
   headline: string;
@@ -1221,8 +1298,9 @@ export type SecurityOverview = {
   tools: SecurityToolRun[];
   refused: Record<string, number>;
   top: SecurityFinding[];
-  history: { at: string; score: number | null }[];
+  history: { at: string; score: number | null; critical: number | null; high: number | null }[];
   ai_summary: PostureSummary | null;
+  changes: SecurityChanges | null;
 };
 export type FindingFix = {
   summary: string;
@@ -1374,6 +1452,13 @@ export const api = {
     request<TimelineItem[]>(`/api/v1/insights/timeline?${query({ cluster_id: clusterId, namespace })}`),
   securityStatus: (clusterId: string) => request<SecurityStatus>(`/api/v1/security/status?${query({ cluster_id: clusterId })}`),
   startSecurityScan: (clusterId: string) => request<SecurityScan>("/api/v1/security/scans", json("POST", { cluster_id: clusterId })),
+  saveSecuritySchedule: (clusterId: string, body: ScanPlan) =>
+    request<ScanSchedule>("/api/v1/security/schedule", json("PUT", { cluster_id: clusterId, ...body })),
+  securityNodes: (clusterId: string) => request<NodeChecks>(`/api/v1/security/nodes?${query({ cluster_id: clusterId })}`),
+  nodeChecksInstall: (clusterId: string, image?: string) =>
+    request<{ command: string; complete: boolean }>(`/api/v1/security/nodes/install?${query({ cluster_id: clusterId, image })}`),
+  securityRuntime: (clusterId: string) =>
+    request<{ connected: boolean; alerts: RuntimeAlert[] }>(`/api/v1/security/runtime?${query({ cluster_id: clusterId })}`),
   securityOverview: (clusterId: string) => request<SecurityOverview>(`/api/v1/security/overview?${query({ cluster_id: clusterId })}`),
   securityFindings: (clusterId: string) => request<SecurityFinding[]>(`/api/v1/security/findings?${query({ cluster_id: clusterId })}`),
   securityVulnerabilities: (clusterId: string) =>

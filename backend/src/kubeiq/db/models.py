@@ -20,6 +20,7 @@ from sqlalchemy import (
     TypeDecorator,
     UniqueConstraint,
     false,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -563,6 +564,19 @@ class AlertState(Base):
     last_sent: Mapped[datetime | None]
 
 
+class AlertOutbox(Base):
+    """A message to the notification channels that is said once (a finished scan's new findings),
+    kept until it could go out: quiet hours, a channel that is down (notifications/outbox.py)."""
+
+    __tablename__ = "alert_outbox"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    alert: Mapped[dict[str, Any]]
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    sent_at: Mapped[datetime | None]
+
+
 class WatchIncident(Base):
     """A problem Watch found and follows: open while scans keep seeing it, resolved when a scan
     no longer does. One open incident per workload; when it comes back, a new row."""
@@ -619,7 +633,7 @@ class AlertSource(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
     name: Mapped[str] = mapped_column(String(64))
-    kind: Mapped[str] = mapped_column(String(16))  # alertmanager, pagerduty or opsgenie
+    kind: Mapped[str] = mapped_column(String(16))  # alertmanager, pagerduty, opsgenie, falco
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     secret_hash: Mapped[str] = mapped_column(String(64))
     hint: Mapped[str] = mapped_column(String(8))  # the secret's last characters
@@ -677,6 +691,13 @@ class IntakeAlert(Base):
     posted_at: Mapped[datetime | None]
     posted_key: Mapped[str | None] = mapped_column(String(1024))
     posted_title: Mapped[str | None] = mapped_column(Text)
+    # A security event from Falco, not a broken workload: never investigated by Cluster Doctor.
+    runtime: Mapped[bool] = mapped_column(Boolean, default=False)
+    events: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)  # what it said: first, latest
+    # What the model made of a runtime alert, when the source allows it (intake/triage.py).
+    triage_state: Mapped[str | None] = mapped_column(String(16))  # running|done|failed
+    triage: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    triaged_at: Mapped[datetime | None]
 
 
 class ChangeState(Base):
@@ -839,7 +860,18 @@ class SecurityScan(Base):
     counts, frameworks and how each scanner ran; the rows are in ``security_items``."""
 
     __tablename__ = "security_scans"
-    __table_args__ = (Index("ix_security_scans_cluster", "cluster_id", "started_at"),)
+    __table_args__ = (
+        Index("ix_security_scans_cluster", "cluster_id", "started_at"),
+        # One scan of a cluster at a time, also when several KubeiQ processes share the database.
+        Index(
+            "uq_security_scans_running",
+            "org_id",
+            "cluster_id",
+            unique=True,
+            sqlite_where=text("status = 'running'"),
+            postgresql_where=text("status = 'running'"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
@@ -853,6 +885,31 @@ class SecurityScan(Base):
     summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     error: Mapped[str | None] = mapped_column(Text)
     ai_summary: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    trigger: Mapped[str] = mapped_column(String(16), default="manual")  # manual|schedule
+    heartbeat_at: Mapped[datetime | None]  # the process running it is alive (products/security)
+    # False once only the score and the counts are left (products/security/service.py: prune).
+    detailed: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class SecuritySchedule(Base):
+    """When Cluster Security scans a cluster by itself. ``next_run_at`` is also the claim: the
+    process that moves it on is the one that starts the scan."""
+
+    __tablename__ = "security_schedules"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(16), default="off")  # off|hours|daily|weekly
+    every: Mapped[int] = mapped_column(Integer, default=24)  # hours, for mode "hours"
+    hour: Mapped[int] = mapped_column(Integer, default=2)  # in ``timezone``
+    weekday: Mapped[int] = mapped_column(Integer, default=0)  # 0 is Monday
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC")
+    next_run_at: Mapped[datetime | None]
+    # Why the last time it was due no scan started, and when that was.
+    note: Mapped[str | None] = mapped_column(Text)
+    note_at: Mapped[datetime | None]
+    updated_by: Mapped[str] = mapped_column(String(254))
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
 
 
 class SecurityItem(Base):
@@ -865,7 +922,7 @@ class SecurityItem(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
     scan_id: Mapped[str] = mapped_column(ForeignKey("security_scans.id", ondelete="CASCADE"))
-    type: Mapped[str] = mapped_column(String(16))  # finding|vulnerability|control
+    type: Mapped[str] = mapped_column(String(16))  # finding|vulnerability|control|coverage|fixed
     position: Mapped[int] = mapped_column(Integer)
     namespace: Mapped[str | None] = mapped_column(String(253))
     severity: Mapped[str] = mapped_column(String(16))

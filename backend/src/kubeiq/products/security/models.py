@@ -1,5 +1,6 @@
 """What a security scan produces, the same whichever scanner found it."""
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -9,9 +10,11 @@ from kubeiq.network.models import WorkloadCoverage
 Severity = Literal["critical", "high", "medium", "low"]
 SEVERITIES: tuple[Severity, ...] = ("critical", "high", "medium", "low")
 WEIGHT: dict[Severity, int] = {"critical": 10, "high": 6, "medium": 3, "low": 1}
-Category = Literal["workload", "access", "network", "policy", "cluster", "image", "infrastructure"]
+Category = Literal[
+    "workload", "access", "network", "policy", "cluster", "image", "infrastructure", "node"
+]
 # kubeiq: what KubeiQ works out itself, from the cluster's own objects.
-Source = Literal["trivy", "kubescape", "kubelinter", "gatekeeper", "kubeiq"]
+Source = Literal["trivy", "kubescape", "kubelinter", "gatekeeper", "kubeiq", "kube-bench"]
 
 
 def severity_of(value: str | None) -> Severity:
@@ -64,6 +67,7 @@ class Finding(BaseModel):
     reasons: list[str] = Field(default_factory=list)  # why the risk is higher
     file: str | None = None  # a manifest scan: where it is written
     line: int | None = None
+    new: bool = False  # it was not there when these scanners looked before (compare.py)
 
     @property
     def tools(self) -> list[str]:
@@ -82,6 +86,7 @@ class Vulnerability(BaseModel):
     title: str = ""
     url: str | None = None
     workloads: list[Target] = Field(default_factory=list)
+    new: bool = False  # not in at least one of these workloads before (compare.py)
 
 
 class Control(BaseModel):
@@ -112,6 +117,7 @@ class ToolRun(BaseModel):
     seconds: float = 0
     error: str | None = None
     notes: list[str] = Field(default_factory=list)  # it ran, but could not read all of it
+    rules: str | None = None  # which edition of its rules, for scanners that download them
 
 
 class PolicyRule(BaseModel):
@@ -131,6 +137,50 @@ class FailedImage(BaseModel):
     image: str
     # access: the registry asked for credentials, or refused those it got.
     reason: Literal["access", "other"] = "other"
+
+
+NodeState = Literal["ok", "old", "unreadable", "waiting", "missing"]
+
+
+class NodeResult(BaseModel):
+    """What kube-bench said about one node, or why there is nothing."""
+
+    name: str
+    state: NodeState
+    finished_at: datetime | None = None
+    benchmark: str | None = None
+    passed: int = 0
+    failed: int = 0
+    manual: int = 0  # checks a person has to judge
+    note: str | None = None
+
+
+class NodeChecks(BaseModel):
+    """kube-bench in a cluster, as of the scan (nodes.py)."""
+
+    state: Literal["not_installed", "waiting", "ok", "old", "unreadable", "unknown"]
+    note: str | None = None
+    managed: bool = False  # the provider runs the control plane
+    checked_at: datetime | None = None  # the oldest result that was used
+    nodes: list[NodeResult] = Field(default_factory=list)
+
+
+class FixedItem(BaseModel):
+    """Something the scan before reported and this one does not: fixed, or the object is gone."""
+
+    kind: Literal["finding", "vulnerabilities"]
+    title: str
+    severity: Severity
+    target: Target
+
+
+class Comparison(BaseModel):
+    """This scan beside the one before. The new findings and vulnerabilities are marked, what is
+    fixed is in rows of its own, so each reader sees their namespaces' only."""
+
+    state: Literal["first", "compared", "none"]  # none: no scanner could be compared
+    since: datetime | None = None  # when the scan before started
+    notes: list[str] = Field(default_factory=list)  # what was left out, and why
 
 
 class ScanResult(BaseModel):

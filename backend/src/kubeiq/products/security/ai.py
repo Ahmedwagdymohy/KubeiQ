@@ -149,7 +149,8 @@ def summary_input(
         ],
         "top_findings": [
             {
-                "title": f.title,
+                # kube-bench's words come from a pod's log, which others may write.
+                "title": f.title if f.target.kind != "Node" else "A CIS Benchmark check of a node",
                 "severity": f.severity,
                 "object": f.target.ref,
                 "risk": f.risk,
@@ -250,6 +251,9 @@ def _patched_containers(patch: Any) -> set[str]:
 
 
 async def fix(llm: LLMClient, api: ApiClient, finding: Finding) -> FindingFix:
+    if finding.target.kind == "Node":
+        # Its text comes from a pod's log, and the change is made on the node, not with kubectl.
+        raise ValueError("This is changed on the node. The steps in the finding say how")
     obj = await asyncio.to_thread(read_object, api, finding.target)
     text = yaml.safe_dump(obj, sort_keys=False)[:MAX_OBJECT_CHARS] if obj else "(not available)"
     facts = {

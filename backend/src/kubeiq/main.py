@@ -31,6 +31,7 @@ from kubeiq.investigations.runner import get_runner
 from kubeiq.mcp.server import create_manager
 from kubeiq.notifications import engine as alerts
 from kubeiq.products.security import manifests
+from kubeiq.products.security import schedule as security_schedule
 from kubeiq.products.security import service as security
 from kubeiq.settings.service import (
     refresh_clouds_forever,
@@ -69,7 +70,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             await plan.load(session)
             interrupted = await repository.fail_interrupted(session)
             resumed = await repository.requeue_interrupted(session)
-            await security.fail_interrupted(session)
+            await security.sweep(session)
             await fixes.fail_interrupted(session)
             await sharing.forget_expired(session)
             await sync_uploaded_clusters(session)
@@ -91,6 +92,8 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             )
         if settings.watch:
             tasks.append(asyncio.create_task(watch.run_forever(get_registry())))
+        if settings.security_schedule:
+            tasks.append(asyncio.create_task(security_schedule.run_forever(get_registry())))
         extra = [asyncio.create_task(run()) for run in extensions.tasks]
         # Before the resumed investigations end, so none of them ends unheard.
         app.state.intake = Intake(get_registry(), get_runner())
@@ -101,6 +104,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         logger.info("KubeiQ shutting down")
         for task in tasks + extra:
             task.cancel()
+        await security.shutdown()
         if extra:  # they may finish what they are in the middle of
             await asyncio.wait(extra, timeout=EXTENSION_STOP_SECONDS)
         await checker.shutdown()

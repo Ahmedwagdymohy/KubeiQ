@@ -267,12 +267,16 @@ main information the word is shown.
   workload's traffic, with a lock beside it (closed and cyan: "Limited", "Closed"; open and amber:
   "Open to all"; no lock and grey: "Node network", "Not known"). A strip under the toolbar has the count
   and why it may be less than certain; the details panel gets Incoming, Outgoing and Mutual TLS.
-- **Cluster Security**: tabs Overview, Findings, Vulnerabilities, Compliance, Network, Manifests; the row
+- **Cluster Security**: tabs Overview, Findings, Vulnerabilities, Compliance, Network, Runtime, Manifests; the row
   of tabs scrolls on a phone. Network coverage uses the same words and locks as the map
   (`lib/network.ts`, `shared/coverage.tsx`). Manifests: a dark textarea that also takes a dropped file,
   Check YAML and Upload a File, then problems per file with the object and the line, and "Not Checked"
   with the reason for each file that was skipped. Images that were not scanned are a closed amber line above
-  the vulnerabilities, never silence.
+  the vulnerabilities, never silence. One quiet line under the title has the scan schedule, how the last
+  scheduled scan went and when the next is. "Since the Last Scan" on Overview lists new (an outlined cyan
+  "New" tag) and fixed side by side, then what was not compared in small text. Node Checks sit under
+  Compliance with one sentence on where they stand. Runtime alerts open in place: what the model says
+  first, then Falco's own words in mono as text, never as a command block to copy.
 
 - **Cluster Manager**: toolbar (cluster, namespace), kind sidebar grouped by category with a
   filter and an icon per kind (`manager/kind-icons.tsx`, drawn in our stroke style; the active

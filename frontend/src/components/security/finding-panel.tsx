@@ -37,9 +37,14 @@ export function FindingPanel({
     return () => document.removeEventListener("keydown", escape);
   }, [onClose]);
 
+  // A node's finding is changed on the node, and its words come from a pod's log: the model gets
+  // the check's number only.
+  const onNode = finding.target.kind === "Node";
   const explain = () =>
     openAssistant(
-      `Explain this security finding on ${finding.target.kind} ${targetLabel(finding.target)}: "${finding.title}" (${finding.checks
+      onNode
+        ? `Explain check ${finding.checks[0]?.id} of the CIS Kubernetes Benchmark (kube-bench). Is it a real risk, and how do I fix it safely on a node?`
+        : `Explain this security finding on ${finding.target.kind} ${targetLabel(finding.target)}: "${finding.title}" (${finding.checks
         .map((c) => `${toolLabel(c.tool)} ${c.id}`)
         .join(", ")}). Is it a real risk in this cluster, and how do I fix it safely?`,
     );
@@ -70,7 +75,7 @@ export function FindingPanel({
 
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4 text-sm">
         <div className="flex flex-wrap gap-2">
-          {aiEnabled && (
+          {aiEnabled && !onNode && (
             <button
               type="button"
               onClick={() => fix.mutate()}
@@ -149,7 +154,7 @@ export function FindingPanel({
         {finding.remediation && (
           <section className="flex flex-col gap-1.5">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">How to fix it</h3>
-            <p className="leading-relaxed text-muted">{finding.remediation}</p>
+            <p className="whitespace-pre-line leading-relaxed text-muted">{finding.remediation}</p>
           </section>
         )}
 

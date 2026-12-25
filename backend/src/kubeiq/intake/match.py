@@ -38,6 +38,12 @@ class ClusterNames:
     names: frozenset[str]  # lower case
 
 
+def pod_stem(name: str) -> str:
+    """What a pod's name says about its workload, without the part Kubernetes adds: the same for
+    every pod of a Deployment. Only for telling repeats apart; it may cut too much or too little."""
+    return re.sub(rf"(?:-{_RANDOM}{{6,10}})?-{_RANDOM}{{5}}$|-\d+$", "", name) or name
+
+
 class NoMatchError(Exception):
     """Says in one sentence why an alert could not be matched, for the source's page."""
 
@@ -81,19 +87,27 @@ def _cluster(
 
 
 def find_target(
-    raw: dict[str, str], mapping: Mapping, scopes: list[SourceScope], clusters: list[ClusterNames]
+    raw: dict[str, str],
+    mapping: Mapping,
+    scopes: list[SourceScope],
+    clusters: list[ClusterNames],
+    nodes: bool = False,
 ) -> Target:
     """What the alert is about. Raises ``NoMatchError`` rather than guess: a wrong guess would
-    show a diagnosis under an alert it does not explain. ``clusters`` are the source's own."""
+    show a diagnosis under an alert it does not explain. ``clusters`` are the source's own.
+    ``nodes``: an alert may be about a node, which no namespace names."""
     if not clusters:
         raise NoMatchError("None of this source's clusters is in a project any more")
     labels = {name.lower(): value for name, value in raw.items()}
     rule = _rule(labels, mapping.rules)
     cluster_id = _cluster(labels, mapping, rule, clusters)
 
+    allowed = next((s.namespaces for s in scopes if s.cluster_id == cluster_id), None)
     namespace = rule.namespace if rule else None
     if namespace is None:
         found = _first(labels, mapping.namespace)
+        if found is None and nodes and allowed == []:
+            return Target(cluster_id=cluster_id, namespace=None)
         if found is None:
             raise NoMatchError(
                 f"No label names the namespace (looked for {', '.join(mapping.namespace)}). "
@@ -102,7 +116,6 @@ def find_target(
         if not is_namespace(found[1]):
             raise NoMatchError(f"{found[0]} is not a valid namespace name")
         namespace = found[1]
-    allowed = next((s.namespaces for s in scopes if s.cluster_id == cluster_id), None)
     if allowed is None or (allowed and namespace not in allowed):
         raise NoMatchError(f"Namespace {namespace} is outside what this source covers")
 

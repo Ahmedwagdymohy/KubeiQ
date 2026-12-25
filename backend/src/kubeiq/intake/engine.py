@@ -12,14 +12,19 @@ from datetime import UTC, datetime, timedelta
 
 from loguru import logger
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.agent.connection import Task
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
+from kubeiq.agent.llm import LLMError
+from kubeiq.agent.routing import get_llm
 from kubeiq.auth import membership
 from kubeiq.auth import repository as auth_repository
 from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.registry import ClusterRegistry
+from kubeiq.core.config import get_settings
 from kubeiq.db.models import (
     DEFAULT_ORG,
     AlertSource,
@@ -29,13 +34,15 @@ from kubeiq.db.models import (
     InvestigationStatus,
 )
 from kubeiq.db.session import get_sessionmaker
-from kubeiq.intake import service
+from kubeiq.intake import service, triage
 from kubeiq.intake.match import ClusterNames, NoMatchError, about, find_target
 from kubeiq.intake.models import Target
 from kubeiq.investigations import repository
 from kubeiq.investigations.runner import InvestigationRunner
+from kubeiq.notifications import outbox
 from kubeiq.notifications import service as notify
 from kubeiq.notifications.models import RULES, Alert, Rules, failing_key
+from kubeiq.notifications.plain import plain_name
 from kubeiq.watch import service as watch
 
 MAX_RUNNING = 2  # of the runner's slots; the others stay free for people
@@ -43,17 +50,15 @@ MAX_PER_HOUR = 20  # investigations one source may start
 REUSE = timedelta(minutes=10)  # a scan this recent answers for the same namespace
 OWN_WINDOW = timedelta(days=2)
 BATCH = 200
+LOOK_BACK = timedelta(hours=1)  # runtime alerts older than this are only shown
+ASKED_TOO_LONG = timedelta(minutes=10)
+MAX_POSTS = 10  # runtime alerts sent to the channels in an hour
+RECORDED = (
+    "A security event, not a broken workload, so Cluster Doctor does not look for a cause. It is "
+    "in Cluster Security, under Runtime"
+)
 _ESSENTIAL = {"pods", "workloads"}  # without these a scan cannot say that all is well
-_UNSAFE = re.compile(r"[<>\[\]*`|~\\@#]")
 _OWN_KEY = re.compile(rf"^(?:{'|'.join(re.escape(rule) for rule, _ in RULES)}):")
-
-
-def plain_name(text: str) -> str:
-    """An alert's name for a chat message: nothing a channel would turn into a link, a mention
-    or formatting. The sender chose these words."""
-    text = _UNSAFE.sub("", text).replace("://", " ").replace("www.", "www ")
-    text = " ".join(text.split())
-    return text if len(text) <= 100 else f"{text[:99].rstrip()}…"
 
 
 def _words(text: str) -> str:
@@ -79,6 +84,7 @@ class Intake:
         self._worker: asyncio.Task[None] | None = None
         self._again = False
         self._finishing: set[asyncio.Task[None]] = set()
+        self._triaging: set[asyncio.Task[None]] = set()
 
     # --- Life -----------------------------------------------------------------------------
 
@@ -111,7 +117,7 @@ class Intake:
 
     async def shutdown(self) -> None:
         self.runner.on_finish = None
-        tasks = [t for t in (self._worker, *self._finishing) if t and not t.done()]
+        tasks = [t for t in (self._worker, *self._finishing, *self._triaging) if t and not t.done()]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -149,6 +155,7 @@ class Intake:
     async def round(self) -> None:
         async with get_sessionmaker()() as session:
             more = await self._match(session)
+            await self._runtime(session)
             await self._investigate(session)
         if more:
             self._again = True
@@ -193,6 +200,131 @@ class Intake:
                 names.add(row.display_name)
             result[cluster.id] = ClusterNames(cluster.id, frozenset(n.lower() for n in names))
         return result
+
+    # --- Runtime alerts -------------------------------------------------------------------
+
+    async def _runtime(self, session: AsyncSession) -> None:
+        """Falco's alerts: post the critical ones if an admin asked for that, and let the model
+        say what they mean if the source allows it. No scan: a scan of workloads that finds nothing
+        wrong would seem to answer an alert about an intruder."""
+        now = datetime.now(UTC)
+        fresh = (
+            IntakeAlert.runtime.is_(True),
+            IntakeAlert.state == "recorded",
+            IntakeAlert.last_seen >= now - LOOK_BACK,
+        )
+        loud = await session.scalars(
+            select(IntakeAlert)
+            .where(*fresh, IntakeAlert.severity.in_(service.LOUD))
+            .order_by(IntakeAlert.last_seen.desc())
+            .limit(BATCH)
+            .execution_options(populate_existing=True)
+        )
+        await self._post_runtime(session, list(loud.all()), now)
+
+        # Whoever asked is gone: KubeiQ stopped before the model answered.
+        lost = (
+            IntakeAlert.triage_state == "running",
+            IntakeAlert.triaged_at < now - ASKED_TOO_LONG,
+        )
+        await service.lock_alerts(session, *lost)
+        await session.execute(
+            update(IntakeAlert)
+            .where(*lost)
+            .values(triage_state=None)
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+        waiting = await session.scalars(
+            select(IntakeAlert)
+            .join(AlertSource, AlertSource.id == IntakeAlert.source_id)
+            .where(*fresh, IntakeAlert.triage_state.is_(None), AlertSource.use_model.is_(True))
+            .order_by(IntakeAlert.first_seen)
+            .limit(BATCH)
+            .execution_options(populate_existing=True)
+        )
+        for alert in waiting.all():
+            if len(self._triaging) >= MAX_RUNNING:
+                break  # their turn comes when one of them ends
+            if await self._take_triage(session, alert, now):
+                task = asyncio.create_task(self._triage(alert), name=f"triage-{alert.id}")
+                self._triaging.add(task)
+                task.add_done_callback(self._triaging.discard)
+
+    async def _post_runtime(
+        self, session: AsyncSession, alerts: list[IntakeAlert], now: datetime
+    ) -> None:
+        """One message per alert, again after the cooldown while it goes on. What was run is left
+        out: its words are an attacker's, and a channel has other readers than KubeiQ."""
+        rules = Rules(**(await notify.load(session))["rules"])
+        if "runtime.alert" not in rules.enabled or not alerts:
+            return
+        from kubeiq.notifications.engine import link  # it reads this package
+
+        room = MAX_POSTS - await outbox.recent(session, "runtime.alert", now - timedelta(hours=1))
+        for alert in alerts:
+            if room <= 0 or not alert.cluster_id:
+                return
+            cluster = await self._cluster_name(session, alert.cluster_id)
+            where = f" in {alert.namespace}" if alert.namespace else ""
+            what = plain_name(alert.target or str(alert.labels.get("node") or "") or "a node")
+            times = f"{alert.count} times" if alert.count > 1 else "once"
+            message = Alert(
+                key=f"runtime.alert:{alert.id}",
+                rule="runtime.alert",
+                cluster_id=alert.cluster_id,
+                cluster=cluster,
+                title=f"Falco: {plain_name(alert.title)}: {what}{where} on {cluster}",
+                text=f"Priority {alert.severity}, seen {times}. Look at it in Cluster Security",
+                link=link(f"/security?cluster={alert.cluster_id}#runtime"),
+            )
+            try:
+                room -= await outbox.put(
+                    session, message, now, timedelta(minutes=rules.cooldown_minutes)
+                )
+                await session.commit()
+            except IntegrityError:  # another process left it at the same moment
+                await session.rollback()
+                return
+
+    async def _take_triage(self, session: AsyncSession, alert: IntakeAlert, now: datetime) -> bool:
+        used = await session.scalar(
+            select(func.count())
+            .select_from(IntakeAlert)
+            .where(
+                IntakeAlert.source_id == alert.source_id,
+                IntakeAlert.triaged_at >= now - timedelta(hours=1),
+            )
+        )
+        if int(used or 0) >= MAX_PER_HOUR:
+            return False
+        done = await session.execute(
+            update(IntakeAlert)
+            .where(IntakeAlert.id == alert.id, IntakeAlert.triage_state.is_(None))
+            .values(triage_state="running", triaged_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+        return bool(getattr(done, "rowcount", 0))
+
+    async def _triage(self, alert: IntakeAlert) -> None:
+        """Ask the model once for each alert, not for its repeats."""
+        state = "failed"
+        try:
+            async with get_sessionmaker()() as session:
+                llm = await get_llm(session, get_settings(), Task.RUNTIME_ALERT)
+            if llm is None:
+                result = triage.Triage(error="No AI model is connected")
+            else:
+                result, state = await triage.assess(llm, alert), "done"
+        except (LLMError, ValueError) as exc:
+            result = triage.Triage(error=str(exc)[:300])
+        except Exception as exc:
+            logger.warning("Triage of a runtime alert failed: {}", type(exc).__name__)
+            result = triage.Triage(error="The AI model could not be asked")
+        async with get_sessionmaker()() as session:
+            await _set(session, [alert], triage_state=state, triage=result.model_dump())
+        self.wake()
 
     # --- Investigating --------------------------------------------------------------------
 
@@ -464,6 +596,7 @@ async def _sent_titles(session: AsyncSession) -> list[str]:
     )
     titles = [str(alert.get("title") or "") for alert in rows.all() if alert]
     titles += await service.posted_titles(session, datetime.now(UTC) - OWN_WINDOW)
+    titles += await outbox.titles(session, datetime.now(UTC) - OWN_WINDOW)
     return [words for title in titles if len(words := _words(title)) >= 16]
 
 
@@ -479,18 +612,20 @@ def _outcome(
         "workload": None,
         "root_cause": None,
     }
-    if is_own(alert, sent):
+    # The words in a runtime alert are an attacker's: they must not make KubeiQ take it for its own.
+    if not alert.runtime and is_own(alert, sent):
         return nothing | {"state": "ignored", "reason": "KubeiQ sent this message itself"}
     scopes = service.scopes_of(source)
     clusters = [names[s.cluster_id] for s in scopes if s.cluster_id in names]
     labels = {str(k): str(v) for k, v in alert.labels.items()}
     try:
-        target = find_target(labels, service.mapping_of(source), scopes, clusters)
+        mapping = service.mapping_of(source)
+        target = find_target(labels, mapping, scopes, clusters, nodes=alert.runtime)
     except NoMatchError as exc:
         return nothing | {"state": "unmatched", "reason": str(exc)}
     return {
-        "state": "waiting",
-        "reason": None,
+        "state": "recorded" if alert.runtime else "waiting",
+        "reason": RECORDED if alert.runtime else None,
         "cluster_id": target.cluster_id,
         "namespace": target.namespace,
         "target": target.name,

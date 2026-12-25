@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     # KubeLinter, for the manifest check beside Trivy. Only used when it is set here.
     kube_linter_path: str | None = None
     security_scan_minutes: int = 20  # a scan that takes longer is stopped
+    # Starts the scans admins scheduled. False stops it whatever Settings say, like ``watch``.
+    security_schedule: bool = True
+    # Where an admin installed kube-bench (deploy/kube-bench.yaml).
+    node_checks_namespace: str = "kubeiq-node-checks"
 
     kubeconfig: str | None = None
     # Set to host.docker.internal when running in Docker against kind/minikube/k3d clusters.

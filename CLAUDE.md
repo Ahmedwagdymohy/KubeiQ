@@ -59,6 +59,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0032 | Network coverage read from cluster state (`network/`, "not known" is an answer); uploads checked by Trivy confined by the kernel, no Checkov or Git source; registry logins only to their own host |
 | 0033 | Activity export, retention and live stream (`ee/`): one masked shape for everything that leaves; retention pauses when the license ends and waits for the stream; at-least-once by event number, never in the request |
 | 0034 | Helm releases from metadata only (Secret labels, object annotations), never the payload, also in ConfigMaps; the read-only role stays without Secrets; KubeiQ shows Helm commands and runs none; port-forward is a kubectl command, not a proxy |
+| 0035 | Scheduled scans with the database as scheduler; "new" only against the same scanner version; an admin installs kube-bench and KubeiQ reads it; Falco through Alert Intake, never answered by a Doctor scan |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -88,12 +89,14 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     relations/      what depends on what between objects (ported from Headlamp), shared by the map and
                     Cluster Manager
     changes/        What Changed: cluster memory + change journal, correlation with incidents, undo commands
-    intake/         Alert Intake: sources and their secrets, sender formats, matching alerts to workloads, engine
+    intake/         Alert Intake: sources and their secrets, sender formats, matching alerts to workloads, engine;
+                    triage.py = what a model makes of a runtime alert
     investigations/ orchestration, async jobs, progress events, reports to share (report.py facts,
                     report_text.py Slack and Markdown; cluster text is always escaped there)
     watch/          Watch: scheduled scans, incident history (watch_incidents); alerts are built from it
     security/       redaction of secrets/PII before anything reaches an LLM
-    notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine
+    notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine;
+                    outbox.py = messages that are said once
     network/        what limits each workload's traffic (NetworkPolicy, Calico, Istio); used by Cluster Security and
                     Cluster Map. core/manifest_checks.py = asking for a security check of YAML without importing Security
     sharing/        public links to a report: the cleaned copy, links, limits (api/v1/shares.py)
@@ -111,9 +114,10 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
                     impact/ (what a change affects), namespace overview, helm/ (releases, from metadata),
                     forward.py (port-forward commands)
     products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights
-    products/security/ Cluster Security (ADR 0016, 0032): scanner installs (tools.py), the read-only scan proxy,
+    products/security/ Cluster Security (ADR 0016, 0032, 0035): scanner installs (tools.py), the read-only scan proxy,
                     manifest check (uploads.py, confine.py, manifests.py), registry logins (registry_access.py),
-                    Trivy/Kubescape parsers, merge + risk ranking, AI summary and fixes, /api/v1/security
+                    Trivy/Kubescape parsers, merge + risk ranking, AI summary and fixes, schedule.py, compare.py and
+                    announce.py (what is new), nodes.py (kube-bench results), runtime.py (Falco), /api/v1/security
   tests/
 frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Router, React Query)
   src/app/page.tsx    Overview: cluster ledger (workload health per cluster), failing workloads, recent investigations
@@ -140,7 +144,7 @@ ee/                 Commercial features (separate license): src/kubeiq_ee (licen
                     its packages are the "ee" dependency group
                     (vendor signing tool), tests/
 deploy/             install.sh (the one-line installer), uninstall.sh (removes only what it set up), connect.sh (read-only cluster access; edit here, then
-                    `make sync-connect`), Caddyfile, rbac/
+                    `make sync-connect`), kube-bench.yaml (node checks; same), Caddyfile, rbac/
 examples/           Intentionally broken workloads; expected.yaml is the gate (root cause + working fix, no model)
 docs/               Architecture, roadmap, ADRs, agent.md (planned in-cluster agent),
                     requirements/ (planned product work, one file per area)
@@ -173,7 +177,7 @@ docker compose up --build             # proxy, app, API and Postgres; everything
 make check                            # everything CI runs; run before every commit
 make check-ee                         # commercial code in ee/, with the backend's environment
 make fmt                              # auto-format backend
-make sync-connect                     # after editing deploy/connect.sh or deploy/rbac (KubeiQ serves copies)
+make sync-connect                     # after editing deploy/connect.sh, rbac or kube-bench.yaml (KubeiQ serves copies)
 cd backend && uv run alembic revision --autogenerate -m "..."   # new DB migration
 
 # Local test cluster

@@ -18,6 +18,8 @@ const PAGES: [string, string][] = [
   ["security-vulnerabilities", "/security#vulnerabilities"],
   ["security-compliance", "/security#compliance"],
   ["security-network", "/security#network"],
+  ["security-new", "/security#new"],
+  ["security-runtime", "/security#runtime"],
   ["security-manifests", "/security#manifests"],
   ["timeline", "/timeline"],
   ["distribution", "/distribution"],

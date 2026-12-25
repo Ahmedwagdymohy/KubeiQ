@@ -31,6 +31,13 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - **Cluster Security, network coverage**: which workloads network policies and Istio mutual TLS cover, also as a
   Network layer on the Cluster Map. It says "not known" where it cannot tell. OPA Gatekeeper's rules and
   violations are listed too (ADR 0032).
+- **Cluster Security, scheduled scans**: daily, weekly or every few hours for each cluster, with the last and
+  the next run on the page (ADR 0035).
+- **Cluster Security, what is new** and what is fixed since the last scan, and one notification per scan for
+  new critical findings and critical CVEs with a fix. If you saved notification rules before, turn it on
+  under Settings, Notifications.
+- **Cluster Security, node checks** from kube-bench, which you install yourself, shown as CIS Nodes under Compliance.
+- **Runtime alerts from Falco** through falcosidekick, in Alert Intake and Cluster Security, linked to their workload.
 - **Check manifests before they reach a cluster**: paste or upload Kubernetes YAML, Helm charts or Terraform, or
   use Check Security on an edit in Cluster Manager. Files are checked without a network and then deleted.
 - **Private image registries**: save logins in Settings › Image Registries (encrypted, sent only to that
@@ -99,6 +106,7 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - `POST /api/v1/auth/login` answers 202 when a user has two-factor sign-in on; send the code to
   `POST /api/v1/auth/login/code`.
 - Resetting a user's password also revokes their API tokens.
+- Cluster Security keeps the newest 10 scans whole. Older ones keep one score and its counts per day for 90 days.
 - Google Cloud, AWS and Azure share one **Cloud Identity** section in Settings and on the welcome page. Cloud
   clusters without access have **Fix**, with the commands.
 - If you run your own copy of `deploy/Caddyfile`, take `?Referrer-Policy` from the new one.

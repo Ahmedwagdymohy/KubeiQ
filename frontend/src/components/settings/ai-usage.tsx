@@ -16,6 +16,7 @@ const TASK: Record<string, string> = {
   logs: "Log analysis",
   security_summary: "Security summary",
   alert: "Sentences in alerts",
+  runtime_alert: "Runtime alerts",
   test: "Connection tests",
 };
 

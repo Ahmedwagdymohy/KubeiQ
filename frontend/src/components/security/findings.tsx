@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { KindIcon } from "@/components/manager/kind-icons";
-import { kindResource, SEVERITIES, SeverityPill, SYSTEM_REASON, targetLabel, toolLabel } from "@/components/security/shared";
+import { kindResource, NewTag, SEVERITIES, SeverityPill, SYSTEM_REASON, targetLabel, toolLabel } from "@/components/security/shared";
 import { api, type SecurityFinding, type SecuritySeverity } from "@/lib/api";
 
 const CATEGORIES: [SecurityFinding["category"] | "all", string][] = [
@@ -14,29 +14,32 @@ const CATEGORIES: [SecurityFinding["category"] | "all", string][] = [
   ["network", "Network"],
   ["policy", "Policies"],
   ["cluster", "Cluster"],
+  ["node", "Nodes"],
 ];
 
 /** Every finding, highest risk first, with filters. Kubernetes' own objects are hidden by default. */
-export function FindingsView({ cluster, onOpen }: { cluster: string; onOpen: (f: SecurityFinding) => void }) {
+export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: string; onlyNew?: boolean; onOpen: (f: SecurityFinding) => void }) {
   const data = useQuery({ queryKey: ["security-findings", cluster], queryFn: () => api.securityFindings(cluster) });
   const [severity, setSeverity] = useState<SecuritySeverity | "all">("all");
   const [category, setCategory] = useState<SecurityFinding["category"] | "all">("all");
   const [namespace, setNamespace] = useState("");
   const [text, setText] = useState("");
-  const [system, setSystem] = useState(false);
+  const [system, setSystem] = useState(onlyNew); // a link to what is new shows all of it
+  const [fresh, setFresh] = useState(onlyNew);
   const all = useMemo(() => data.data ?? [], [data.data]);
   const namespaces = useMemo(() => [...new Set(all.map((f) => f.target.namespace ?? ""))].sort(), [all]);
   const q = text.trim().toLowerCase();
   const hiddenSystem = all.filter((f) => f.reasons.includes(SYSTEM_REASON)).length;
   const shown = all.filter(
     (f) =>
+      (!fresh || f.new) &&
       (system || !f.reasons.includes(SYSTEM_REASON)) &&
       (severity === "all" || f.severity === severity) &&
       (category === "all" || f.category === category) &&
       (!namespace || (f.target.namespace ?? "") === namespace) &&
       (!q || `${f.title} ${f.target.kind} ${targetLabel(f.target)} ${f.checks.map((c) => c.id).join(" ")}`.toLowerCase().includes(q)),
   );
-  const filtered = severity !== "all" || category !== "all" || namespace !== "" || q !== "";
+  const filtered = severity !== "all" || category !== "all" || namespace !== "" || q !== "" || fresh;
 
   if (data.isPending) return <p className="text-sm text-muted">Reading findings</p>;
   if (data.error) return <p className="text-sm text-danger">{data.error.message}</p>;
@@ -90,6 +93,10 @@ export function FindingsView({ cluster, onOpen }: { cluster: string; onOpen: (f:
           aria-label="Find a finding or object"
           className="h-8 w-56 rounded-lg border border-control bg-bg px-2.5 text-sm outline-none focus:border-accent"
         />
+        <label className="flex items-center gap-2 text-sm text-muted">
+          <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} className="accent-accent" />
+          Only new
+        </label>
         <label className="ml-auto flex items-center gap-2 text-sm text-muted">
           <input type="checkbox" checked={system} onChange={(e) => setSystem(e.target.checked)} className="accent-accent" />
           Show Kubernetes&apos; own ({hiddenSystem})
@@ -114,6 +121,7 @@ export function FindingsView({ cluster, onOpen }: { cluster: string; onOpen: (f:
                   setCategory("all");
                   setNamespace("");
                   setText("");
+                  setFresh(false);
                 }}
                 className="text-accent hover:underline"
               >
@@ -132,7 +140,10 @@ export function FindingsView({ cluster, onOpen }: { cluster: string; onOpen: (f:
               >
                 <SeverityPill severity={f.severity} />
                 <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-sm font-medium">{f.title}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-sm font-medium">{f.title}</span>
+                    {f.new && <NewTag />}
+                  </span>
                   {f.reasons.filter((r) => r !== SYSTEM_REASON).length > 0 && (
                     <span className="truncate text-xs text-warning">{f.reasons.filter((r) => r !== SYSTEM_REASON).join(" · ")}</span>
                   )}

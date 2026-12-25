@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
-import { SEVERITIES, SeverityCounts, SeverityPill, targetLabel } from "@/components/security/shared";
+import { NewTag, SEVERITIES, SeverityCounts, SeverityPill, targetLabel } from "@/components/security/shared";
 import { useMe } from "@/hooks/use-me";
 import { api, type SecuritySeverity, type SecurityVulnerability } from "@/lib/api";
 
@@ -56,9 +56,10 @@ function NotScanned({ cluster }: { cluster: string }) {
 }
 
 /** Known CVEs per image (Trivy), worst images first; an image opens into its CVEs. */
-export function VulnerabilitiesView({ cluster }: { cluster: string }) {
+export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: string; onlyNew?: boolean }) {
   const data = useQuery({ queryKey: ["security-vulnerabilities", cluster], queryFn: () => api.securityVulnerabilities(cluster) });
-  const [min, setMin] = useState<SecuritySeverity>("high");
+  const [min, setMin] = useState<SecuritySeverity>(onlyNew ? "low" : "high");
+  const [fresh, setFresh] = useState(onlyNew);
   const [fixable, setFixable] = useState(false);
   const [text, setText] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -68,6 +69,7 @@ export function VulnerabilitiesView({ cluster }: { cluster: string }) {
     for (const v of data.data ?? []) {
       if (SEVERITIES.indexOf(v.severity) > SEVERITIES.indexOf(min)) continue;
       if (fixable && !v.fixed) continue;
+      if (fresh && !v.new) continue;
       if (q && !`${v.image} ${v.id} ${v.package} ${v.title}`.toLowerCase().includes(q)) continue;
       const row = by.get(v.image) ?? { image: v.image, vulns: [], counts: { critical: 0, high: 0, medium: 0, low: 0 }, fixable: 0, workloads: [] };
       row.vulns.push(v);
@@ -80,7 +82,7 @@ export function VulnerabilitiesView({ cluster }: { cluster: string }) {
       by.set(v.image, row);
     }
     return [...by.values()].sort((a, b) => b.counts.critical - a.counts.critical || b.counts.high - a.counts.high || b.vulns.length - a.vulns.length);
-  }, [data.data, min, fixable, q]);
+  }, [data.data, min, fixable, fresh, q]);
   const toggle = (image: string) => {
     const next = new Set(open);
     if (next.has(image)) next.delete(image);
@@ -117,6 +119,10 @@ export function VulnerabilitiesView({ cluster }: { cluster: string }) {
           <input type="checkbox" checked={fixable} onChange={(e) => setFixable(e.target.checked)} className="accent-accent" />
           Only with a fix
         </label>
+        <label className="flex items-center gap-2 text-sm text-muted">
+          <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} className="accent-accent" />
+          Only new
+        </label>
         <input
           type="search"
           value={text}
@@ -151,8 +157,11 @@ export function VulnerabilitiesView({ cluster }: { cluster: string }) {
                       ) : (
                         <span className="font-mono text-xs">{v.id}</span>
                       )}
-                      <span className="col-start-2 truncate text-muted sm:col-start-auto" title={v.title}>
-                        {v.title || v.package}
+                      <span className="col-start-2 flex min-w-0 items-center gap-2 text-muted sm:col-start-auto">
+                        <span className="truncate" title={v.title}>
+                          {v.title || v.package}
+                        </span>
+                        {v.new && <NewTag />}
                       </span>
                       <span className="col-start-2 font-mono text-xs text-subtle sm:col-start-auto">
                         {v.package} {v.installed}

@@ -61,6 +61,7 @@ from kubeiq.db.session import get_session
 from kubeiq.memory import service as memory
 from kubeiq.notifications import service as notify
 from kubeiq.notifications.models import Alert, ChannelIn, ClusterAlerts, NotificationsOut, Rules
+from kubeiq.products.security import service as security
 from kubeiq.settings import ai, kubeconfigs, repository, service
 from kubeiq.settings.crypto import decrypt, encrypt
 from kubeiq.settings.models import (
@@ -236,6 +237,7 @@ async def _forget_clusters(session: AsyncSession, cluster_ids: Iterable[str]) ->
     ids = set(cluster_ids)
     await memory.forget_clusters(session, ids)
     await sharing.forget_clusters(session, ids)
+    await security.forget_clusters(session, ids)
 
 
 def _kubeconfig_out(row: repository.StoredKubeconfig) -> KubeconfigOut:

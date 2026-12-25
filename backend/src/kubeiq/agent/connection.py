@@ -17,6 +17,7 @@ class Task(StrEnum):
     LOGS = "logs"
     SECURITY_SUMMARY = "security_summary"
     ALERT = "alert"
+    RUNTIME_ALERT = "runtime_alert"  # what a Falco alert means
     TEST = "test"
 
 
