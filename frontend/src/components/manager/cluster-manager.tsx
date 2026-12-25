@@ -9,6 +9,7 @@ import { Modal, useConfirm } from "@/components/dialog";
 import { DEFAULT_KIND, kindKey } from "@/components/manager/kinds";
 import { KindSidebar } from "@/components/manager/kind-sidebar";
 import { NamespacePicker } from "@/components/shared/namespace-picker";
+import { NamespaceOverviewPage } from "@/components/manager/namespace-overview";
 import { ObjectPanel, type PanelTab } from "@/components/manager/object-panel";
 import { ResourceTable } from "@/components/manager/resource-table";
 import { CreateFromYaml, type YamlDraft } from "@/components/manager/yaml-panel";
@@ -19,6 +20,7 @@ import { useCanEdit } from "@/hooks/use-can-edit";
 import { useAllNamespaces, useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
 import { api } from "@/lib/api";
+import { NAMESPACE_OVERVIEW } from "@/lib/navigation";
 import { resolveCluster, setClusterScope, useClusterPicked, useClusterScope } from "@/lib/scope";
 
 type Selected = { namespace: string | null; name: string };
@@ -159,6 +161,7 @@ export function ClusterManager() {
   const namespace = picked ?? clusters.data?.find((c) => c.id === cluster)?.namespace ?? "";
   const scope = allNamespaces ? namespace : namespace || (namespaces.data?.[0] ?? "");
   const kind = kinds.data?.flatMap((c) => c.kinds).find((k) => kindKey(k) === kindId) ?? null;
+  const overview = kindId === NAMESPACE_OVERVIEW;
   const canCreate = useCanEdit(cluster ?? "", scope || null);
 
   const sync = (next: {
@@ -257,8 +260,9 @@ export function ClusterManager() {
     );
 
   const kindSelect = (className: string) => (
-    <select aria-label="Kind" value={kind ? kindId : ""} onChange={(e) => pickKind(e.target.value)} className={`${control} ${className}`}>
-      {!kind && <option value="">Pick a kind</option>}
+    <select aria-label="Kind" value={kind || overview ? kindId : ""} onChange={(e) => pickKind(e.target.value)} className={`${control} ${className}`}>
+      {!kind && !overview && <option value="">Pick a kind</option>}
+      <option value={NAMESPACE_OVERVIEW}>Namespace Overview</option>
       {kinds.data?.map((category) => (
         <optgroup key={category.name} label={category.name}>
           {category.kinds
@@ -307,7 +311,17 @@ export function ClusterManager() {
           onSelect={pickKind}
         />
         <div className="flex min-w-0 flex-1">
-          <div className={`min-w-0 flex-1 ${selected && kind ? "hidden xl:block" : ""}`}>
+          <div className={`min-w-0 flex-1 ${selected && kind ? "hidden xl:block" : ""} ${overview ? "overflow-y-auto" : ""}`}>
+            {overview && (
+              <NamespaceOverviewPage
+                cluster={cluster}
+                namespace={scope}
+                namespaces={namespaces.data ?? []}
+                loading={namespaces.isPending}
+                onNamespace={pickNamespace}
+                onKind={pickKind}
+              />
+            )}
             {kind && (
               <ResourceTable
                 key={`${cluster}|${kindId}|${scope}`}
@@ -319,9 +333,9 @@ export function ClusterManager() {
                 onNamespace={pickNamespace}
               />
             )}
-            {kinds.isPending && <SkeletonRows rows={10} className="p-6" />}
-            {kinds.error && <ErrorState title="The kinds of this cluster did not load" error={kinds.error} onRetry={() => kinds.refetch()} className="h-full" />}
-            {kinds.data && !kind && (
+            {!overview && kinds.isPending && <SkeletonRows rows={10} className="p-6" />}
+            {!overview && kinds.error && <ErrorState title="The kinds of this cluster did not load" error={kinds.error} onRetry={() => kinds.refetch()} className="h-full" />}
+            {!overview && kinds.data && !kind && (
               <EmptyState
                 className="h-full"
                 title="This Cluster Does Not Have That Kind"
