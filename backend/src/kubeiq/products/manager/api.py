@@ -12,15 +12,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from kubeiq.auth import repository as audit
+from kubeiq.auth.changes import allow_change
 from kubeiq.auth.deps import CurrentUser, Principal, check
-from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
+from kubeiq.clusters.kube import InvalidPathError, resource_path
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.db.session import get_session
 from kubeiq.products.manager import actions, edit, resources, shell, watch
 from kubeiq.products.manager.discovery import discover
-from kubeiq.products.manager.kube import InvalidPathError, resource_path
 from kubeiq.products.manager.models import (
     Action,
     ActionResult,
@@ -32,7 +32,6 @@ from kubeiq.products.manager.models import (
     SearchHit,
     WorkloadPod,
 )
-from kubeiq.settings.service import changes_enabled
 
 router = APIRouter(prefix="/manager", tags=["manager"])
 
@@ -220,53 +219,6 @@ async def pods_of(
     check(user, "read", cluster_id, namespace)
     api = _client(registry, cluster_id)
     return await _call(resources.workload_pods, api, group, version, resource, namespace, name)
-
-
-async def allow_change(
-    session: AsyncSession,
-    registry: ClusterRegistry,
-    user: Principal,
-    cluster_id: str,
-    namespace: str | None,
-    confirm: str | None,
-    action: str = "k8s.change",
-    target: str | None = None,
-) -> None:
-    """ADR 0009: changes are on, the user may edit here, and production names are typed.
-
-    A refused attempt is recorded before the refusal is raised: "every attempt" includes the
-    ones that were not allowed.
-    """
-    try:
-        if not await changes_enabled(session):
-            raise HTTPException(
-                status_code=403,
-                detail="Cluster changes are turned off. An admin can turn them on in Settings",
-            )
-        check(user, "edit", cluster_id, namespace)
-        settings = await meta.get(session, cluster_id)
-        if settings.production:
-            try:
-                name = settings.display_name or registry.get_cluster(cluster_id).name
-            except ClusterNotFoundError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            if (confirm or "").strip() != name:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"{name} is a production cluster. Type its name to confirm this change",
-                )
-    except HTTPException as exc:
-        await audit.record(
-            session,
-            user.username,
-            action,
-            target=target,
-            cluster_id=cluster_id,
-            namespace=namespace,
-            detail=f"Refused: {exc.detail}",
-            ok=False,
-        )
-        raise
 
 
 class ApplyIn(BaseModel):

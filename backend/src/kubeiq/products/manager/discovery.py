@@ -7,7 +7,7 @@ from typing import Any
 
 from kubernetes.client import ApiClient
 
-from kubeiq.products.manager.kube import request
+from kubeiq.clusters.kube import request
 from kubeiq.products.manager.models import Category, Kind
 
 CATEGORIES: dict[str, list[tuple[str, str]]] = {

@@ -8,14 +8,14 @@ from typing import Any
 import yaml
 from kubernetes.client import ApiClient
 
-from kubeiq.products.manager import enrich
-from kubeiq.products.manager.kube import (
+from kubeiq.clusters.kube import (
     METADATA_LIST,
     METADATA_ONLY,
     TABLE,
     request,
     resource_path,
 )
+from kubeiq.products.manager import enrich
 from kubeiq.products.manager.models import (
     Column,
     KubeEvent,

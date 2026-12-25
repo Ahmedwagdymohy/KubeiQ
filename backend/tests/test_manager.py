@@ -3,9 +3,9 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from kubeiq.clusters.kube import InvalidPathError, resource_path
 from kubeiq.products.manager import actions
 from kubeiq.products.manager.discovery import _kinds, categorize, label
-from kubeiq.products.manager.kube import InvalidPathError, resource_path
 from kubeiq.products.manager.models import Action
 from kubeiq.products.manager.resources import clean
 from tests.test_settings import KUBECONFIG

@@ -8,7 +8,7 @@ from typing import Any
 
 from kubernetes.client import ApiClient
 
-from kubeiq.products.manager.kube import request, resource_path
+from kubeiq.clusters.kube import request, resource_path
 from kubeiq.usage.quantity import parse
 
 ENRICHED = {

@@ -7,7 +7,7 @@ from typing import Any
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
 
-from kubeiq.products.manager.kube import request, resource_path
+from kubeiq.clusters.kube import request, resource_path
 from kubeiq.products.manager.models import Action
 
 SCALABLE = {("apps", "deployments"), ("apps", "statefulsets"), ("apps", "replicasets")}
