@@ -5,11 +5,15 @@ import {
   canExpand,
   collapseGraph,
   countsOf,
+  drawingKey,
   forEachNode,
   groupGraph,
   MAX_CARDS,
+  MAX_POD_DOTS,
   omittedFrom,
   pathTo,
+  podsLabel,
+  podsOf,
   resourceAt,
   UNSCHEDULED,
   type GraphNode,
@@ -143,6 +147,46 @@ test("a level with too many cards draws the ones with problems and says what it 
   expect(drawn(shown)).toBe(MAX_CARDS);
   expect(omittedFrom(shown)).toEqual({ omitted: total - MAX_CARDS, of: total });
   expect(countsOf(shown).problems).toBe(countsOf(graph).problems);
+});
+
+/** One app: a Deployment and pods with these statuses. */
+function app(...statuses: MapNode["status"][]) {
+  const nodes = [node("Deployment", "shop", "web"), ...statuses.map((status, i) => node("Pod", "shop", `web-${i}`, { status }))];
+  return groupGraph(nodes, nodes.slice(1).map((p) => edge(p, nodes[0])), EVERYTHING);
+}
+
+test("an app's pods are dots, the ones with problems first, and also words", () => {
+  const strip = podsOf(app("healthy", "warning", "healthy", "error"))!;
+  expect(strip.dots).toEqual(["error", "warning", "healthy", "healthy"]);
+  expect(strip.more).toBe(0);
+  expect(podsLabel(strip)).toBe("4 pods: 1 broken, 1 needs attention, 2 healthy");
+  expect(podsLabel(podsOf(app("healthy"))!)).toBe("1 pod: 1 healthy");
+  // Only pods count, and no pods is no strip.
+  expect(podsOf({ id: "x", resource: node("Deployment", "shop", "web") })).toBeNull();
+});
+
+test("a card with many pods shows as many dots as fit and the rest as a number", () => {
+  const statuses = Array.from({ length: 5000 }, (_, i) => (i > 4996 ? "error" : "healthy") as MapNode["status"]);
+  const strip = podsOf(app(...statuses))!;
+  expect(strip.dots).toHaveLength(MAX_POD_DOTS);
+  expect(strip.dots.slice(0, 4)).toEqual(["error", "error", "error", "healthy"]);
+  expect(strip.more).toBe(5000 - MAX_POD_DOTS);
+  expect(podsLabel(strip)).toBe("5000 pods: 3 broken, 4997 healthy");
+});
+
+test("the map is drawn again when only the pods of a folded card change", () => {
+  const key = (...statuses: MapNode["status"][]) =>
+    drawingKey(collapseGraph(app(...statuses), { selectedId: null, expandAll: false }));
+  // Same worst status and the same number of problems; other dots.
+  expect(key("error", "error", "warning")).not.toBe(key("error", "warning", "warning"));
+  expect(key("error", "warning")).toBe(key("warning", "error"));
+});
+
+test("only folded cards get a strip", async () => {
+  const folded = await layoutGraph(collapseGraph(app("healthy", "error"), { selectedId: null, expandAll: false }), 1.6);
+  expect(folded.nodes.map((n) => n.data.pods?.total)).toEqual([2]);
+  const open = await layoutGraph(collapseGraph(app("healthy", "error"), { selectedId: null, expandAll: true }), 1.6);
+  expect(open.nodes.every((n) => n.data.pods === null)).toBe(true);
 });
 
 const LIMIT_MS = 5000; // well above what it takes on a laptop (printed), below what people put up with

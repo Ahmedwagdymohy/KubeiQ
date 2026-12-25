@@ -15,21 +15,23 @@
  *
  * Modified by the KubeiQ Authors: adapted from Headlamp's resourceMap/graph/graphLayout.tsx.
  * Uses the bundled elkjs build (no worker URL), keeps graph data outside the ELK graph, and
- * drops the layout cache and performance metrics.
+ * drops the layout cache and performance metrics. Folded cards carry a strip of their pods.
  */
 
 import { MarkerType, type Edge, type Node } from "@xyflow/react";
 import ELK, { type ElkExtendedEdge, type ElkNode } from "elkjs/lib/elk.bundled.js";
 
-import { forEachNode, nodeWeight, type GraphNode } from "@/lib/map/graph";
+import { forEachNode, nodeWeight, podsOf, type GraphNode, type PodStrip } from "@/lib/map/graph";
 
 export const NODE_WIDTH = 220;
-export const NODE_HEIGHT = 70;
+/** Room for a name of two lines, the line under it and a strip of pods. */
+export const NODE_HEIGHT = 76;
 
 const elk = new ELK();
 
 export type EdgeSection = NonNullable<ElkExtendedEdge["sections"]>[number];
-export type FlowNodeData = { node: GraphNode };
+/** `pods`: the strip of a folded card. */
+export type FlowNodeData = { node: GraphNode; pods: PodStrip | null };
 export type FlowEdgeData = { sections: EdgeSection[]; offset: { x: number; y: number } };
 
 function toElk(node: GraphNode): ElkNode {
@@ -118,7 +120,7 @@ export async function layoutGraph(
       parentId: parent?.id,
       draggable: false,
       selectable: true,
-      data: { node: graphNode },
+      data: { node: graphNode, pods: graphNode.collapsed ? podsOf(graphNode) : null },
     });
     const offset = { x: parentOffset.x + (node.x ?? 0), y: parentOffset.y + (node.y ?? 0) };
     pushEdges(node, offset);

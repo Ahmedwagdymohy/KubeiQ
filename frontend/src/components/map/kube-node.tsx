@@ -16,7 +16,7 @@
  * Modified by the KubeiQ Authors: adapted from Headlamp's resourceMap/nodes/KubeObjectNode.tsx
  * and GroupNode.tsx. Rewritten with Tailwind and KubeiQ tokens; status comes from KubeiQ's
  * detectors; no hover glance or activity drawer. Groups by namespace, node and app label have their own card. The badge uses the accent-ink token and nodes
- * show the app's focus ring.
+ * show the app's focus ring. Folded cards show their pods as a strip of dots.
  */
 "use client";
 
@@ -26,7 +26,7 @@ import { memo } from "react";
 import { KubeIcon, kindLabel } from "@/components/map/kube-icon";
 import { useMapSelection } from "@/components/map/map-context";
 import type { MapStatus } from "@/lib/api";
-import { countsOf, getMainNode, statusOf, type GraphNode } from "@/lib/map/graph";
+import { countsOf, getMainNode, podsLabel, statusOf, type GraphNode, type PodStrip } from "@/lib/map/graph";
 import type { FlowNodeData } from "@/lib/map/layout";
 
 const TONE: Record<MapStatus, string> = {
@@ -46,6 +46,26 @@ function Badge({ status, count }: { status: MapStatus; count?: number }) {
       }`}
     >
       {count ?? "!"}
+    </span>
+  );
+}
+
+/** As in `Dot`: a diamond is broken, a square needs attention, a circle is healthy. */
+const POD: Record<MapStatus, string> = {
+  healthy: "rounded-full bg-healthy",
+  warning: "rounded-[2px] bg-warning",
+  error: "rotate-45 rounded-[1px] bg-danger",
+};
+
+/** One dot per pod, the ones with problems first, and how many did not fit. */
+function Pods({ strip }: { strip: PodStrip }) {
+  const label = podsLabel(strip);
+  return (
+    <span role="img" aria-label={label} title={label} className="mt-1 flex h-2.5 items-center gap-1">
+      {strip.dots.map((status, i) => (
+        <span key={i} className={`h-2 w-2 shrink-0 ${POD[status]}`} />
+      ))}
+      {strip.more > 0 && <span className="ml-0.5 whitespace-nowrap text-[11px] leading-none tabular-nums text-subtle">+{strip.more.toLocaleString()}</span>}
     </span>
   );
 }
@@ -123,12 +143,13 @@ export const KubeNode = memo(function KubeNode({ id, data }: NodeProps<Node<Flow
         <Handle type="target" position={Position.Left} style={hidden} isConnectable={false} />
         {title && <KubeIcon kind={title.kind} size={34} className={TONE[tone ?? "healthy"]} />}
         <span className="flex min-w-0 flex-col">
-          <span className="line-clamp-2 break-all text-sm font-medium leading-tight text-fg" title={title?.name}>
+          <span className="-mb-0.5 line-clamp-2 break-all pb-0.5 text-sm font-medium leading-tight text-fg" title={title?.name}>
             {title?.name}
           </span>
           <span className="truncate text-xs text-subtle">
             {subtitleOf(node, title?.kind, size)}
           </span>
+          {data.pods && <Pods strip={data.pods} />}
         </span>
         <Handle type="source" position={Position.Right} style={hidden} isConnectable={false} />
       </div>
