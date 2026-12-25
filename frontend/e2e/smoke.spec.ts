@@ -55,6 +55,17 @@ test("sign in, welcome, scan, open an issue, open the object", async ({ page }) 
   await expect(page.getByText(/kubectl set env deployment\/payment DATABASE_URL=/).first()).toBeVisible();
   await shot(page, "06-doctor-issue");
 
+  // Share it: the message is ready to copy, and on paper there is the report without the app.
+  await page.getByRole("button", { name: "Share this issue" }).click();
+  await expect(page.getByRole("menuitem", { name: "Copy for Slack" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  const report = page.locator(".print-report");
+  await expect(report).toBeHidden();
+  await page.emulateMedia({ media: "print" });
+  await expect(report.getByRole("heading", { name: /Incident Report/ })).toBeVisible();
+  await expect(page.getByRole("navigation").first()).toBeHidden();
+  await page.emulateMedia({ media: "screen" });
+
   // Open the object behind it in Cluster Manager.
   await page.getByRole("link", { name: /Open .*payment.* in Cluster Manager/ }).first().click();
   await expect(page).toHaveURL(/\/manager\?.*name=payment/);
