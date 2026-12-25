@@ -1,7 +1,12 @@
 """Settings areas: workspace display settings, user status, About, the danger zone."""
 
-from fastapi.testclient import TestClient
+import asyncio
 
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from kubeiq.db.models import Base, ChangeState, SecurityScan, WatchIncident
+from kubeiq.db.session import get_sessionmaker
 from tests.test_settings import KUBECONFIG
 
 
@@ -70,3 +75,37 @@ def test_reset_keeps_the_admin_and_the_log(client: TestClient) -> None:
     assert client.get("/api/v1/projects").json() == []
     assert [u["username"] for u in client.get("/api/v1/users").json()["users"]] == ["admin"]
     assert client.get("/api/v1/audit").json()[0]["action"] == "settings.reset"
+
+
+def test_reset_empties_every_table_that_is_not_kept_on_purpose(client: TestClient) -> None:
+    async def fill() -> None:
+        async with get_sessionmaker()() as session:
+            session.add(
+                WatchIncident(
+                    cluster_id="c",
+                    workload="Deployment/shop/web",
+                    type="OOMKilled",
+                    severity="critical",
+                    title="Out of memory",
+                    root_cause="The limit is too low",
+                    status="resolved",
+                )
+            )
+            session.add(SecurityScan(cluster_id="c", started_by="admin", status="completed"))
+            session.add(ChangeState(cluster_id="c", ref="Node/a", version="1", data={}))
+            await session.commit()
+
+    async def left() -> set[str]:
+        async with get_sessionmaker()() as session:
+            counts = {
+                name: await session.scalar(select(func.count()).select_from(table))
+                for name, table in Base.metadata.tables.items()
+            }
+        return {name for name, count in counts.items() if count}
+
+    asyncio.run(fill())
+    assert {"watch_incidents", "security_scans", "change_states"} <= asyncio.run(left())
+    done = client.post("/api/v1/settings/danger/reset", json={"confirm": "reset workspace"})
+    assert done.status_code == 204
+    # Only these may survive. A new table that should not be emptied belongs in _KEPT.
+    assert asyncio.run(left()) <= {"users", "auth_sessions", "audit_events"}
