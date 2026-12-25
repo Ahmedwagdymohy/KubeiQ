@@ -336,7 +336,9 @@ async def test_values(
     provider and endpoint."""
     row = await _find(session, connection_id) if connection_id else None
     values = await _checked(body, row)
-    candidate = AIConnection(id=connection_id or "new", name=body.name.strip(), **values)
+    # The name is what Settings shows next to the tokens this test used.
+    name = row.name if row else "Not saved yet"
+    candidate = AIConnection(id=connection_id or "new", name=name, **values)
     return await _test(session, base, _ready(candidate))
 
 

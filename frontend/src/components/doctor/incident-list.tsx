@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Evidence } from "@/components/doctor/evidence";
 import { ShareReport } from "@/components/doctor/report";
 import { managerHref, mapHref, parseRef } from "@/components/doctor/resource-links";
+import { AnsweredBy } from "@/components/shared/answered-by";
 import { WhatChanged } from "@/components/shared/what-changed";
 import { ChevronIcon, SparkleIcon } from "@/components/icons";
 import { Dot, hasPlaceholder, RichText, Terminal } from "@/components/ui";
@@ -203,6 +204,7 @@ function IncidentRow({
             )}
           </Block>
 
+          <AnsweredBy answer={diagnosis} />
           {diagnosis.note && <p className="text-sm text-warning">{diagnosis.note}</p>}
 
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3">

@@ -149,6 +149,7 @@ def test_when_both_fail_the_error_says_both(client: TestClient, models: FakeMode
     models.answers |= {CHEAP_NAME: failure("Timeout"), STRONG_NAME: failure("RateLimitError")}
     [failed] = ask(Task.LOGS)
     assert "did not answer in time" in str(failed) and "rate limit" in str(failed)
+    assert "litellm" not in str(failed) and "Error" not in str(failed)
 
 
 async def test_one_broken_model_is_waited_for_once(models: FakeModels) -> None:

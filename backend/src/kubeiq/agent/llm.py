@@ -354,6 +354,7 @@ def resolve_model(model: str, api_base: str | None) -> str:
         return model
 
 
+_DOWN = "The AI provider is not available right now"
 _HINTS = {
     "AuthenticationError": "The AI provider did not accept the key",
     "PermissionDeniedError": "The key is not allowed to use this model",
@@ -362,6 +363,11 @@ _HINTS = {
     "Timeout": "The AI model did not answer in time",
     "APIConnectionError": "Cannot reach the AI endpoint",
     "BadRequestError": "The AI provider rejected the request",
+    "InternalServerError": _DOWN,
+    "ServiceUnavailableError": _DOWN,
+    "BadGatewayError": _DOWN,
+    "PaymentRequiredError": "The account at the AI provider has no credit left",
+    "ContextWindowExceededError": "The question is too long for this model",
 }
 # Failures of this connection, not of the question. A rejected request is not here: the same
 # question would be rejected elsewhere too, except when it is only too long for this model.
@@ -385,6 +391,8 @@ def _elsewhere(exc: Exception) -> bool:
     return type(exc).__name__ in _ELSEWHERE
 
 
+# "litellm.ServiceUnavailableError: ServiceUnavailableError: OpenAIException - overloaded"
+_NAMES = re.compile(r"^(?:(?:litellm\.)?\w*(?:Error|Exception|Timeout)\s*[:-]\s*)+")
 # LiteLLM appends what a broken endpoint answered, or a traceback. Neither helps, and the answer
 # may come from something that is not an AI endpoint at all.
 _RAW = re.compile(
@@ -395,7 +403,7 @@ _RAW = re.compile(
 def _describe(exc: Exception, key: str | None = None) -> str:
     name = type(exc).__name__
     hint = _HINTS.get(name, f"The AI call failed ({name})")
-    text = _RAW.sub("", str(exc))
+    text = _NAMES.sub("", _RAW.sub("", str(exc)))
     # Providers repeat the key they refused, and some put it in the address. Our masking knows
     # keys by their form; this one is known exactly.
     for form in {key, quote(key, safe="")} if key and len(key) > 4 else ():

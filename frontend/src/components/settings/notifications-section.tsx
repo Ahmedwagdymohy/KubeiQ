@@ -303,6 +303,13 @@ function RulesForm({ rules, available, onSaved }: { rules: AlertRules; available
           {hour(draft.quiet_end, (v) => setDraft({ ...draft, quiet_end: v }), "Quiet hours end")}
         </span>
       </div>
+      <div className="flex flex-col gap-1.5">
+        <Switch checked={draft.ai_summary} onChange={(ai_summary) => setDraft({ ...draft, ai_summary })} label="Add one AI sentence that says what an alert means" />
+        <p className="pl-12 text-[13px] text-subtle">
+          Written by the model for simple work, within the daily budget set under AI Model. An alert never waits long for it: without an
+          answer it goes out as usual
+        </p>
+      </div>
       <p className="text-[13px] text-subtle">
         Clusters send to every channel by default; choose per cluster in Clusters › Edit › Alerts. Set KubeiQ&apos;s
         address (KUBEIQ_APP_URL) so alerts link back to it
