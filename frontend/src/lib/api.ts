@@ -371,6 +371,18 @@ export type User = {
 };
 export type WorkspaceSettings = { show_usage: boolean; namespace_badges: boolean; compact_rows: boolean; confirm_delete: boolean };
 
+/** A personal API token. `token` is its value, only right after it was created. */
+export type ApiToken = {
+  id: string;
+  name: string;
+  hint: string;
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  expired: boolean;
+  token?: string;
+};
+
 export type Users = { users: User[]; max_users: number; plan: string };
 
 export type ProjectScope = { cluster_id: string; namespaces: string[] };
@@ -734,6 +746,10 @@ export const api = {
     request<GoogleSettings>("/api/v1/settings/google", json("PUT", body)),
   changePassword: (current: string, next: string) =>
     request<void>("/api/v1/auth/password", json("POST", { current, new: next })),
+  apiTokens: () => request<ApiToken[]>("/api/v1/me/tokens"),
+  createApiToken: (name: string, expires_days: number | null) =>
+    request<ApiToken>("/api/v1/me/tokens", json("POST", { name, expires_days })),
+  revokeApiToken: (id: string) => request<void>(`/api/v1/me/tokens/${id}`, json("DELETE")),
   users: () => request<Users>("/api/v1/users"),
   inviteUser: (body: { email: string; role: InviteRole; project_id?: string }) =>
     request<User>("/api/v1/users/invite", json("POST", body)),

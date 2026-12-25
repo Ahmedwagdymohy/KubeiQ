@@ -16,6 +16,11 @@ import { exactTime } from "@/lib/time";
 const ACTIONS: Record<string, string> = {
   "auth.login": "Signed in",
   "auth.password": "Changed their password",
+  "auth.token.create": "Created an API token",
+  "auth.token.revoke": "Revoked an API token",
+  "auth.token.refused": "Tried a change with an API token",
+  "mcp.investigate": "Investigated over MCP",
+  "mcp.get_pod_logs": "Read logs over MCP",
   "user.create": "Added user",
   "user.invite": "Invited",
   "user.update": "Updated user",
@@ -63,6 +68,8 @@ const ACTIONS: Record<string, string> = {
 const GROUPS: [string, string][] = [
   ["", "All actions"],
   ["auth.", "Sign-ins"],
+  ["auth.token.", "API tokens"],
+  ["mcp.", "MCP"],
   ["k8s.", "Cluster changes"],
   ["k8s.exec", "Terminals"],
   ["settings.", "Settings"],
@@ -75,11 +82,11 @@ function tone(e: AuditEvent): string {
   if (!e.ok) return "text-danger bg-danger/10";
   if (e.action === "k8s.delete" || e.action.startsWith("settings.reset") || e.action.endsWith(".remove-all")) return "text-danger bg-danger/10";
   if (e.action.startsWith("k8s.")) return "text-warning bg-warning/10";
-  if (e.action.startsWith("auth.")) return "text-muted bg-surface-2";
+  if (e.action.startsWith("auth.") || e.action.startsWith("mcp.")) return "text-muted bg-surface-2";
   return "text-accent bg-accent/10";
 }
 
-const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project" };
+const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP" };
 
 /** An action nobody named yet, in words: "k8s.port-forward" reads "Cluster: port forward". */
 function humanise(action: string): string {
