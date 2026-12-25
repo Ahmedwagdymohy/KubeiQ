@@ -68,6 +68,34 @@ export type EvidenceItem = {
   count: number | null;
 };
 
+/** One changed field. No values when they may be secret (`hidden`) or say nothing. */
+export type ChangeDetail = {
+  part: string;
+  what: string; // "Image of app"
+  action: "changed" | "added" | "removed";
+  before: string | null;
+  after: string | null;
+  hidden: boolean;
+};
+
+/** Something that changed in the cluster before an incident started. */
+export type Change = {
+  kind: "rollout" | "restart" | "config" | "scale" | "node";
+  ref: string; // the changed object, e.g. "ConfigMap/shop/web-config"
+  namespace: string | null;
+  at: string;
+  since: string | null; // set when it is only known to be between `since` and `at`
+  title: string;
+  details: ChangeDetail[];
+  by: string | null; // the KubeiQ user who made it
+  via: string | null; // the tool that wrote it
+  gap_seconds: number | null; // how long before the incident started
+  headline: string | null; // "Broke 4 minutes after ...", only when the facts support it
+  relation: string | null;
+  rollback: string[];
+  rollback_note: string | null;
+};
+
 export type Diagnosis = {
   incident_id: string;
   title: string;
@@ -83,6 +111,7 @@ export type Diagnosis = {
   confidence_reasons: string[];
   evidence: string[];
   proof?: EvidenceItem[]; // missing on reports saved before it existed
+  changes?: Change[] | null; // null or missing: not looked at
   affected: string[];
   related: string[];
   source: "rules" | "ai";
@@ -260,6 +289,7 @@ export type WatchIncident = {
   last_seen: string;
   resolved_at: string | null;
   recurrence: number; // times in the last 7 days, this one included
+  changes: Change[]; // what changed before it started, only what the reader may see
 };
 
 export type WatchSettings = { enabled: boolean; interval_minutes: number; use_model: boolean };
