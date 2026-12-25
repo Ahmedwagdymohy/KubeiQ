@@ -2,7 +2,7 @@ import { Action, rise } from "@/components/ui";
 
 /** What the free core includes today. Paid plans add room and organization features, never these. */
 export const FREE_FEATURES = [
-  "Cluster Doctor, Cluster Map, Cluster Manager, Timeline and Pod Distribution",
+  "Cluster Doctor, Cluster Map, Cluster Manager, Cluster Security, Timeline and Pod Distribution",
   "Watch: scheduled scans and alerts",
   "The assistant, with any AI model or none",
   "The activity log, with search",

@@ -4,7 +4,7 @@ Revision ID: 0013
 Revises: 0010
 Create Date: 2026-12-21 18:00:00
 
-0011 (Cluster Security) and 0012 (KubeiQ Agent) are reserved for the two feature branches.
+0011 and 0012 were never released: Cluster Security and the KubeiQ Agent landed after 0014.
 """
 
 from collections.abc import Sequence

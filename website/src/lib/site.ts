@@ -1,6 +1,12 @@
 import type { ComponentType } from "react";
 
-import { ManagerIcon, MapIcon, StethoscopeIcon } from "@/components/icons";
+import { ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon } from "@/components/icons";
+
+/** Where the site is served. Change it here when the real domain is ready. */
+export const SITE_URL = "https://kubeiq.pages.dev";
+export const SITE_NAME = "KubeiQ";
+export const SITE_DESCRIPTION =
+  "Open source, self-hosted AI for Kubernetes. KubeiQ finds why workloads fail and gives you the commands to fix them, read-only by default, with or without an AI model.";
 
 /** Where the site is served. Change it here when the real domain is ready. */
 export const SITE_URL = "https://kubeiq.pages.dev";
@@ -64,6 +70,12 @@ export const PRODUCTS: Product[] = [
     name: "Cluster Manager",
     description: "Browse every resource, edit YAML, read logs and open a terminal",
     icon: ManagerIcon,
+  },
+  {
+    slug: "security",
+    name: "Cluster Security",
+    description: "Misconfigurations, vulnerable images and compliance, with fixes",
+    icon: ShieldIcon,
   },
 ];
 
