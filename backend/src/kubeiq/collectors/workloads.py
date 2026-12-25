@@ -78,7 +78,11 @@ def _snapshot(
         ready=ready or 0,
         available=available or 0,
         updated=updated or 0,
+        labels=meta.labels or {},
         selector=dict((selector and selector.match_labels) or {}),
+        claim_templates=[
+            t.metadata.name for t in getattr(obj.spec, "volume_claim_templates", None) or []
+        ],
         conditions=[
             Condition(type=c.type, status=c.status, reason=c.reason, message=c.message)
             for c in obj.status.conditions or []

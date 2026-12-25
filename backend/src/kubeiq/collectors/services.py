@@ -46,6 +46,7 @@ def build(services: list[Any], slices: list[Any]) -> list[ServiceSnapshot]:
                 name=meta.name,
                 namespace=meta.namespace,
                 type=spec.type or "ClusterIP",
+                labels=meta.labels or {},
                 selector=spec.selector or {},
                 ports=[f"{p.port}->{p.target_port}/{p.protocol}" for p in spec.ports or []],
                 ready_endpoints=ready[key],

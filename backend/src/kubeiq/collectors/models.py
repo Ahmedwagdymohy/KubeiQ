@@ -111,7 +111,9 @@ class WorkloadSnapshot(BaseModel):
     ready: int
     available: int
     updated: int
+    labels: dict[str, str] = Field(default_factory=dict)
     selector: dict[str, str] = Field(default_factory=dict)
+    claim_templates: list[str] = Field(default_factory=list)  # StatefulSets
     conditions: list[Condition] = Field(default_factory=list)
 
 
@@ -120,6 +122,7 @@ class ServiceSnapshot(BaseModel):
     name: str
     namespace: str
     type: str
+    labels: dict[str, str] = Field(default_factory=dict)
     selector: dict[str, str] = Field(default_factory=dict)
     ports: list[str] = Field(default_factory=list)
     ready_endpoints: int = 0

@@ -4,92 +4,16 @@ import re
 from collections import Counter
 from datetime import UTC, datetime
 
-from kubeiq.collectors.models import EnvSource, EvidenceBundle, Gap, PodSnapshot
+from kubeiq.collectors.models import EvidenceBundle, Gap
 from kubeiq.detectors.models import Incident, Severity
 from kubeiq.health.service import summarize
-from kubeiq.products.map.models import ClusterMap, MapEdge, MapNode, Resource, Status
-from kubeiq.products.map.relations import build_edges
+from kubeiq.products.map.models import ClusterMap, MapNode
+from kubeiq.relations.edges import build_edges
+from kubeiq.relations.models import Edge, Resource, Status
+from kubeiq.relations.resources import resources_from
 
-_VOLUME = re.compile(r"^[^:]+: (configMap|secret|pvc)/(.+)$")
-_REF_KINDS = {"configMap": "ConfigMap", "secret": "Secret", "pvc": "PersistentVolumeClaim"}
 _MISSING_OBJECT = re.compile(r"\b(Secret|ConfigMap) ([\w.-]+) (?:does not exist|is missing key)")
 _RANK: dict[Status, int] = {"healthy": 0, "warning": 1, "error": 2}
-
-
-def _pod_refs(pod: PodSnapshot) -> dict[str, list[str]]:
-    refs: dict[str, set[str]] = {}
-
-    def add(kind: str, name: str) -> None:
-        refs.setdefault(_REF_KINDS[kind], set()).add(name)
-
-    for volume in pod.volumes:
-        found = _VOLUME.match(volume)
-        if found:
-            add(found.group(1), found.group(2))
-    for c in pod.containers:
-        for source in c.env_from:
-            kind, _, name = source.partition("/")
-            if kind in _REF_KINDS:
-                add(kind, name)
-        for env in c.env:
-            if env.ref and env.source in (EnvSource.SECRET, EnvSource.CONFIG_MAP):
-                add(env.source.value, env.ref.split("/")[0])
-    return {kind: sorted(names) for kind, names in refs.items()}
-
-
-def _pod(pod: PodSnapshot) -> Resource:
-    app = [c for c in pod.containers if not c.init]
-    ready = sum(c.ready for c in app)
-    restarts = sum(c.restart_count for c in pod.containers)
-    facts = {"Phase": pod.phase, "Ready": f"{ready}/{len(app)}", "Restarts": str(restarts)}
-    if pod.node:
-        facts["Node"] = pod.node
-    reason = next((c.reason for c in pod.containers if c.reason), None) or pod.reason
-    return Resource(
-        kind="Pod",
-        name=pod.name,
-        namespace=pod.namespace,
-        owner=pod.owner,
-        labels=pod.labels,
-        refs=_pod_refs(pod),
-        facts=facts,
-        status="warning" if pod.unhealthy else "healthy",
-        reason=reason if pod.unhealthy else None,
-    )
-
-
-def resources_from(bundle: EvidenceBundle) -> list[Resource]:
-    resources = [_pod(p) for p in bundle.pods]
-    for w in bundle.workloads:
-        short = w.ready < w.desired
-        resources.append(
-            Resource(
-                kind=w.kind,
-                name=w.name,
-                namespace=w.namespace,
-                selector=w.selector,
-                facts={"Ready": f"{w.ready}/{w.desired}", "Up to date": str(w.updated)},
-                status="warning" if short else "healthy",
-                reason=f"{w.ready} of {w.desired} replicas ready" if short else None,
-            )
-        )
-    for s in bundle.services:
-        empty = bool(s.selector) and s.ready_endpoints == 0
-        facts = {"Type": s.type, "Endpoints": f"{s.ready_endpoints} ready"}
-        if s.ports:
-            facts["Ports"] = ", ".join(s.ports)
-        resources.append(
-            Resource(
-                kind="Service",
-                name=s.name,
-                namespace=s.namespace,
-                selector=s.selector,
-                facts=facts,
-                status="warning" if empty else "healthy",
-                reason="No ready endpoints" if empty else None,
-            )
-        )
-    return resources
 
 
 def _referenced(resources: list[Resource], configmaps: set[str]) -> list[Resource]:
@@ -127,7 +51,7 @@ def _apply_incidents(nodes: dict[str, MapNode], incidents: list[Incident]) -> No
                 node.status, node.reason, node.investigate = status, reason, incident.workload
 
 
-def _propagate_to_owners(nodes: dict[str, MapNode], edges: list[MapEdge]) -> None:
+def _propagate_to_owners(nodes: dict[str, MapNode], edges: list[Edge]) -> None:
     """A ReplicaSet or Job between a failing pod and its workload shares the pod's cause."""
     for edge in edges:
         child, owner = nodes[edge.source], nodes[edge.target]

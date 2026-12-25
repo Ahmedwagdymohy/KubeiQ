@@ -4,6 +4,7 @@ Read-only, and it never lists Secrets. A kind that cannot be read (RBAC, API not
 becomes a ``Gap``; the caller carries on with what it has.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from kubernetes.client import (
@@ -15,8 +16,10 @@ from kubernetes.client import (
     CoreV1Api,
     CustomObjectsApi,
     NetworkingV1Api,
+    PolicyV1Api,
     StorageV1Api,
 )
+from kubernetes.client.exceptions import ApiException
 
 from kubeiq.collectors.models import Gap, Scope
 from kubeiq.core.k8s import REQUEST_TIMEOUT
@@ -50,6 +53,17 @@ _KINDS: dict[str, tuple[type, str | None, str]] = {
         "list_namespaced_config_map",
         "list_config_map_for_all_namespaces",
     ),
+    "services": (CoreV1Api, "list_namespaced_service", "list_service_for_all_namespaces"),
+    "networkpolicies": (
+        NetworkingV1Api,
+        "list_namespaced_network_policy",
+        "list_network_policy_for_all_namespaces",
+    ),
+    "poddisruptionbudgets": (
+        PolicyV1Api,
+        "list_namespaced_pod_disruption_budget",
+        "list_pod_disruption_budget_for_all_namespaces",
+    ),
     # Cluster-wide kinds: the same list whatever the namespace in scope.
     "storageclasses": (StorageV1Api, None, "list_storage_class"),
     "validatingwebhookconfigurations": (
@@ -65,28 +79,87 @@ _KINDS: dict[str, tuple[type, str | None, str]] = {
 }
 
 
+Timeout = tuple[float, float]
+_AT_ONCE = 4  # lists in flight per call
+
+
+def _gap(name: str, exc: Exception) -> Gap:
+    return Gap(collector=name, error=str(exc).splitlines()[0][:200])
+
+
 def list_kinds(
-    api: ApiClient, scope: Scope, names: list[str]
+    api: ApiClient,
+    scope: Scope,
+    names: list[str],
+    limit: int | None = None,
+    timeout: Timeout = REQUEST_TIMEOUT,
 ) -> tuple[dict[str, list[Any]], list[Gap]]:
-    """Objects per kind name, plus a gap for every kind that could not be read."""
-    found: dict[str, list[Any]] = {}
-    gaps: list[Gap] = []
-    for name in names:
+    """Objects per kind name, plus a gap for every kind that could not be read, or not whole
+    when a ``limit`` is given."""
+
+    def read(name: str) -> tuple[list[Any], Gap | None]:
         cls, namespaced, everywhere = _KINDS[name]
         client = cls(api)
+        kw: dict[str, Any] = {"_request_timeout": timeout}
+        if limit:
+            kw["limit"] = limit
         try:
             if scope.namespace and namespaced:
-                result = getattr(client, namespaced)(
-                    scope.namespace, _request_timeout=REQUEST_TIMEOUT
-                )
+                result = getattr(client, namespaced)(scope.namespace, **kw)
             else:
-                result = getattr(client, everywhere)(_request_timeout=REQUEST_TIMEOUT)
+                result = getattr(client, everywhere)(**kw)
         except Exception as exc:  # RBAC or API not served
-            gaps.append(Gap(collector=name, error=str(exc).splitlines()[0][:200]))
-            found[name] = []
-            continue
-        found[name] = list(result.items)
-    return found, gaps
+            return [], _gap(name, exc)
+        more = limit and result.metadata and result.metadata._continue
+        gap = Gap(collector=name, error=f"Only the first {limit} were read") if more else None
+        return list(result.items), gap
+
+    with ThreadPoolExecutor(max_workers=_AT_ONCE) as pool:
+        results = dict(zip(names, pool.map(read, names), strict=True))
+    return (
+        {name: items for name, (items, _) in results.items()},
+        [gap for _, gap in results.values() if gap],
+    )
+
+
+_GATEWAY_API = ("gateways", "httproutes", "grpcroutes")
+
+
+def list_gateway_api(
+    api: ApiClient,
+    scope: Scope,
+    names: tuple[str, ...] = _GATEWAY_API,
+    limit: int | None = None,
+    timeout: Timeout = REQUEST_TIMEOUT,
+) -> tuple[dict[str, list[dict[str, Any]]], list[Gap]]:
+    """Gateways and routes. A cluster without the Gateway API simply has none: no gap."""
+
+    def read(name: str) -> tuple[list[dict[str, Any]], Gap | None]:
+        custom = CustomObjectsApi(api)
+        at = ("gateway.networking.k8s.io", "v1")
+        kw: dict[str, Any] = {"_request_timeout": timeout}
+        if limit:
+            kw["limit"] = limit
+        result: Any
+        try:
+            if scope.namespace:
+                result = custom.list_namespaced_custom_object(*at, scope.namespace, name, **kw)
+            else:
+                result = custom.list_cluster_custom_object(*at, name, **kw)
+        except ApiException as exc:
+            return [], None if exc.status == 404 else _gap(name, exc)
+        except Exception as exc:
+            return [], _gap(name, exc)
+        more = limit and (result.get("metadata") or {}).get("continue")
+        gap = Gap(collector=name, error=f"Only the first {limit} were read") if more else None
+        return list(result.get("items") or []), gap
+
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        results = dict(zip(names, pool.map(read, names), strict=True))
+    return (
+        {name: items for name, (items, _) in results.items()},
+        [gap for _, gap in results.values() if gap],
+    )
 
 
 def list_certificates(api: ApiClient, scope: Scope) -> list[dict[str, Any]]:
