@@ -9,6 +9,7 @@ from kubeiq.changes.models import Change
 from kubeiq.collectors.models import EvidenceBundle, Gap
 from kubeiq.detectors.commands import arrange, verify_commands
 from kubeiq.detectors.models import Certainty, Incident, Severity
+from kubeiq.memory.signature import Signature, signature_of
 
 
 class AgentAnswer(BaseModel):
@@ -53,6 +54,8 @@ class Diagnosis(BaseModel):
     note: str | None = None
     # What changed before it started, most likely first. None: not looked at.
     changes: list[Change] | None = None
+    # What makes this the same problem as an earlier one (Team Memory).
+    signature: Signature | None = None
 
 
 class DiagnosisReport(BaseModel):
@@ -162,6 +165,7 @@ def from_rules(incident: Incident, bundle: EvidenceBundle, note: str | None = No
         related=[f.summary for f in incident.related],
         source="rules",
         note=note,
+        signature=signature_of(incident),
     )
 
 
@@ -190,4 +194,5 @@ def from_agent(
         related=[f.summary for f in incident.related],
         source="ai",
         agent_steps=steps,
+        signature=signature_of(incident),
     )
