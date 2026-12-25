@@ -6,6 +6,7 @@ writes, no Secrets. Its JSON report is parsed into the common models.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import tempfile
@@ -128,6 +129,22 @@ def read_report(name: tools.ToolName, output: Path) -> ScanResult:
     return kubescape.parse(report, kubescape.control_texts(cache_dir("kubescape")))
 
 
+def rules_edition(name: tools.ToolName) -> str | None:
+    """Which rules the scanner used. Both download them, so they change without its version
+    changing, and a new rule finds "new" problems that were always there (compare.py)."""
+    try:
+        if name == "trivy":
+            data = json.loads((cache_dir("trivy") / "policy" / "metadata.json").read_bytes())
+            return str(data.get("Digest") or "")[:100] or None
+        files = sorted(cache_dir("kubescape").glob("*.json"))
+        digest = hashlib.sha256()
+        for path in files:
+            digest.update(path.name.encode() + path.read_bytes())
+        return digest.hexdigest() if files else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def _error(stderr: str, code: int) -> str:
     lines = [line for line in stderr.strip().splitlines() if line.strip()]
     tail = " ".join(lines[-3:])[-_ERROR_TAIL:]
@@ -196,7 +213,8 @@ async def scan(
                 if reads_images:
                     result.images_failed = trivy.failed_images(stderr)
                 results.append(result)
-                runs.append(ToolRun(tool=name, version=tool.version, ok=True))
+                rules = await asyncio.to_thread(rules_edition, name)
+                runs.append(ToolRun(tool=name, version=tool.version, ok=True, rules=rules))
             except TimeoutError:
                 runs.append(
                     ToolRun(

@@ -188,10 +188,11 @@ def test_gatekeeper_with_the_old_role(cluster: FakeApi) -> None:
 
 def test_a_scan_goes_on_without_what_it_may_not_read(cluster: FakeApi) -> None:
     cluster.refuse("/apis", *(f"/apis/apps/v1/{k}" for k in ("deployments", "daemonsets")))
-    state, results, runs = service.read_cluster(None, "x")  # type: ignore[arg-type]
+    state, results, runs, checks = service.read_cluster(None, "x")  # type: ignore[arg-type]
     assert state is not None and [r.tool for r in runs] == ["kubeiq", "gatekeeper"]
     assert all(r.ok for r in runs) and runs[0].notes and runs[1].notes
     assert not [f for r in results for f in r.findings]
+    assert checks.state == "not_installed" or checks.state == "unknown"
 
 
 # --- The API -----------------------------------------------------------------------------------

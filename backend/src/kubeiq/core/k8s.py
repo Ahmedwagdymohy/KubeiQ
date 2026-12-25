@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from kubernetes.client import ApiClient
+from kubernetes.client import ApiClient, CoreV1Api
 from kubernetes.client.exceptions import ApiException
 
 # (connect, read) timeout in seconds for every API request made by collectors.
@@ -34,3 +34,21 @@ def get_json(
         )
     result: dict[str, Any] = json.loads(data)
     return result
+
+
+def get_log(api: ApiClient, namespace: str, pod: str, container: str, most: int) -> bytes:
+    """A container's log as the bytes it wrote, at most ``most``. The typed client parses a log
+    that is one JSON document and returns something else."""
+    response: Any = CoreV1Api(api).read_namespaced_pod_log(
+        pod,
+        namespace,
+        container=container,
+        limit_bytes=most,
+        _preload_content=False,
+        _request_timeout=REQUEST_TIMEOUT,
+    )
+    try:
+        data: bytes = response.read(most)
+        return data
+    finally:
+        response.release_conn()
