@@ -69,7 +69,7 @@ func TestWebSocketClient(t *testing.T) {
 		got <- string(rune('0'+op)) + string(payload) // the pong
 		op, payload = clientFrame(t, rw.Reader)
 		got <- string(rune('0'+op)) + string(payload) // the client's message
-		serverFrame(rw, opClose, []byte{0x11, 0x31}) // 4401
+		serverFrame(rw, opClose, []byte{0x11, 0x31})  // 4401
 		_ = rw.Flush()
 		time.Sleep(50 * time.Millisecond)
 	}))
