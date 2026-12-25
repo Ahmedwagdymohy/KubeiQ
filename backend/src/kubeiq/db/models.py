@@ -272,6 +272,27 @@ class AuthSession(Base):
     expires_at: Mapped[datetime]
 
 
+class ApiToken(Base):
+    """A personal API token (ADR 0018). Acts as its user, reads only. Only a hash is stored."""
+
+    __tablename__ = "api_tokens"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_api_tokens_hash"),
+        UniqueConstraint("user_id", "name", name="uq_api_tokens_user_name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(64))
+    token_hash: Mapped[str] = mapped_column(String(64))
+    hint: Mapped[str] = mapped_column(String(8))  # the last characters, to tell tokens apart
+    scope: Mapped[str] = mapped_column(String(16), default="read")  # the only scope there is
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime | None]  # None: never
+    last_used_at: Mapped[datetime | None]
+
+
 class Project(Base):
     """Access boundary: which clusters and namespaces its members can use."""
 

@@ -18,7 +18,7 @@ from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.agent.llm import LLMClient, LLMError, get_llm
 from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
-from kubeiq.auth.deps import CurrentUser, Principal, check
+from kubeiq.auth.deps import CurrentUser, Principal, check, reads
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.core.config import get_settings
@@ -45,6 +45,7 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 
 
 @router.post("", response_model=InvestigationSummary, status_code=status.HTTP_202_ACCEPTED)
+@reads
 async def start_investigation(
     request: InvestigationRequest,
     session: Session,

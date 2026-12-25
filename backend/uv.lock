@@ -1440,7 +1440,7 @@ requires-dist = [
     { name = "kubernetes", specifier = ">=31" },
     { name = "litellm", specifier = ">=1.60,!=1.82.7,!=1.82.8" },
     { name = "loguru", specifier = ">=0.7" },
-    { name = "mcp", specifier = ">=1.0" },
+    { name = "mcp", specifier = ">=2.3,<3" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pydantic-settings", specifier = ">=2.6" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0" },

@@ -4,6 +4,7 @@ Patterns are intentionally broad: a false positive costs a little context,
 a false negative leaks a credential.
 """
 
+import json
 import math
 import re
 from collections import Counter
@@ -41,6 +42,7 @@ _KNOWN_TOKENS = (
     r"|sk-[A-Za-z0-9_-]{20,}"  # OpenAI and Anthropic style keys
     r"|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{8,}"  # Stripe
     r"|AIza[0-9A-Za-z_-]{30,}|ya29\.[0-9A-Za-z_-]{20,}"  # Google API key, OAuth token
+    r"|kiqpat_[A-Za-z0-9]{20,}"  # our own API tokens
     r"|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"  # SendGrid
     r"|npm_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|dop_v1_[a-f0-9]{40,}|shp(?:at|ss)_[a-f0-9]{30,}"
 )
@@ -127,6 +129,53 @@ def is_sensitive_name(name: str) -> bool:
 def redact_env_value(name: str, value: str) -> str:
     """Mask an environment variable value if its name or content looks secret."""
     return MASK if is_sensitive_name(name) else redact(value)
+
+
+# Field names that point at a secret by name and hold no value (see _NOT_SECRET).
+_NAMES_ONLY = re.compile(rf"(?i)^(?!{_NOT_SECRET})")
+_BINARY = {"binaryData", "caBundle"}
+
+
+def _names_secret(key: str) -> bool:
+    return is_sensitive_name(key) and _NAMES_ONLY.match(key) is None
+
+
+def redact_object(value: Any, key: str = "") -> Any:
+    """A Kubernetes object (or any JSON value) with its secrets masked, structure kept.
+
+    Text redaction alone misses what the structure says: ``{name: DB_PASSWORD, value: x}`` in a
+    container's environment, ``--password x`` as two arguments, and JSON inside annotations.
+    """
+    if isinstance(value, dict):
+        name = value.get("name")
+        clean = {}
+        for k, v in value.items():
+            if k in _BINARY:
+                clean[k] = sorted(v) if isinstance(v, dict) else "[omitted]"
+            elif k == "value" and isinstance(name, str) and isinstance(v, str):
+                clean[k] = redact_env_value(name, v)
+            else:
+                clean[k] = redact_object(v, str(k))
+        return clean
+    if isinstance(value, list):
+        items: list[Any] = []
+        previous: Any = None
+        for item in value:
+            flag = previous if isinstance(previous, str) and previous.startswith("-") else ""
+            hide = flag and "=" not in flag and _names_secret(flag.lstrip("-"))
+            items.append(MASK if hide and isinstance(item, str) else redact_object(item, key))
+            previous = item
+        return items
+    if isinstance(value, str):
+        if _names_secret(key):
+            return MASK if value else value
+        if value.startswith(("{", "[")):
+            try:
+                return json.dumps(redact_object(json.loads(value)))
+            except ValueError:
+                pass
+        return redact(value)
+    return value
 
 
 def redact_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -1,7 +1,8 @@
 """Versioned API router. Feature routers are included here.
 
-Everything except sign-in and connect.sh needs a signed-in user (session cookie or
-``Bearer <master key>``). connect.sh hands over a kubeconfig with a one-time code (ADR 0014).
+Everything except sign-in and connect.sh needs a signed-in user: a session cookie,
+``Bearer <master key>`` or ``Bearer <personal API token>`` (reads only, ADR 0018).
+connect.sh hands over a kubeconfig with a one-time code (ADR 0014).
 """
 
 from fastapi import APIRouter, Depends
@@ -15,9 +16,11 @@ from kubeiq.api.v1 import (
     evidence,
     fleet,
     investigations,
+    mcp,
     me,
     projects,
     settings,
+    tokens,
     users,
     watch,
 )
@@ -39,6 +42,8 @@ protected = APIRouter(dependencies=[Depends(current_principal)])
 protected.include_router(clusters.router)
 protected.include_router(ai.router)
 protected.include_router(me.router)
+protected.include_router(tokens.router)
+protected.include_router(mcp.router)
 protected.include_router(connect.admin)
 protected.include_router(evidence.router)
 protected.include_router(fleet.router)
