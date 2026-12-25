@@ -108,6 +108,7 @@ The key is on the server, readable by whoever installed KubeiQ.
 | Install | How to read it |
 |---------|----------------|
 | The installer | `grep KUBEIQ_MASTER_KEY ~/kubeiq/backend/.env` |
+| Helm | `kubectl -n kubeiq-system exec kubeiq-0 -c backend -- cat /data/.kubeiq-master-key` |
 | Docker Compose by hand, key not set in `backend/.env` | `cd <install-dir> && docker compose exec backend cat /data/.kubeiq-master-key` |
 
 To replace it, set a new `KUBEIQ_MASTER_KEY` in `backend/.env` and recreate the API container:

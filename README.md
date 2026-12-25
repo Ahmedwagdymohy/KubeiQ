@@ -103,7 +103,8 @@ pulls the images and starts everything with Docker Compose. When it finishes:
 3. Optional: open **Settings** to add an AI model, connect more clusters, set up alerts and
    invite your team.
 
-The full walk-through is in [Install](docs/user/install.md).
+The full walk-through is in [Install](docs/user/install.md). To run KubeiQ inside a cluster, use the
+[Helm chart](docs/user/helm.md).
 
 | Task | Command |
 |------|---------|
@@ -377,7 +378,8 @@ Highlights from [docs/ROADMAP.md](docs/ROADMAP.md):
 - [x] Opt-in, audited cluster changes
 - [x] A terminal, files and YAML edit with a diff in Cluster Manager
 - [ ] Port-forward and Helm releases in Cluster Manager
-- [ ] Helm chart and an in-cluster agent for private clusters
+- [x] Helm chart
+- [ ] An in-cluster agent for private clusters
 - [x] Sign in with Google
 - [ ] SSO (OIDC, LDAP), custom roles and audit export
 - [x] Scheduled scans (Watch) and alerts

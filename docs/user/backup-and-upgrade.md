@@ -2,6 +2,9 @@
 
 What to keep safe, how to move to a new version, and what changes when you come from 0.3.0.
 
+This page is for Docker Compose. For the Helm chart, see "Back Up" and "Upgrade" in
+[Install on Kubernetes](helm.md).
+
 ## What to Back Up
 
 | What | Where | Why |
