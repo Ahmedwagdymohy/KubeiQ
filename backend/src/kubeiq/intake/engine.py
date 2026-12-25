@@ -223,11 +223,14 @@ class Intake:
         await self._post_runtime(session, list(loud.all()), now)
 
         # Whoever asked is gone: KubeiQ stopped before the model answered.
+        lost = (
+            IntakeAlert.triage_state == "running",
+            IntakeAlert.triaged_at < now - ASKED_TOO_LONG,
+        )
+        await service.lock_alerts(session, *lost)
         await session.execute(
             update(IntakeAlert)
-            .where(
-                IntakeAlert.triage_state == "running", IntakeAlert.triaged_at < now - ASKED_TOO_LONG
-            )
+            .where(*lost)
             .values(triage_state=None)
             .execution_options(synchronize_session=False)
         )
