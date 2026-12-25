@@ -333,6 +333,11 @@ export function ClusterMapView() {
           <UpdatedAgo at={map.dataUpdatedAt} fetching={map.isFetching} failed={map.isRefetchError} />
         </div>
       </div>
+      {omitted.omitted > 0 && (
+        <p role="status" className="border-b border-border px-5 py-2 text-sm text-muted">
+          Showing {(omitted.of - omitted.omitted).toLocaleString()} of {omitted.of.toLocaleString()}, the ones with problems first. Search or open a group to see the rest
+        </p>
+      )}
 
       <div className="relative flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
@@ -355,11 +360,6 @@ export function ClusterMapView() {
                   </span>
                 ))}
               </nav>
-            )}
-            {omitted.omitted > 0 && (
-              <p role="status" className="rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-muted shadow-sm">
-                Showing {(omitted.of - omitted.omitted).toLocaleString()} of {omitted.of.toLocaleString()}, the ones with problems first. Search or open a group to see the rest
-              </p>
             )}
             {missing && (
               <p role="status" className="flex items-center gap-3 rounded-lg border border-border bg-bg px-3 py-1.5 text-sm text-muted shadow-sm">
