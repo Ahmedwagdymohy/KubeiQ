@@ -100,12 +100,12 @@ inside the stack, so it finishes before the certificate is ready.
 ## Pinning a Version
 
 ```bash
-export KUBEIQ_REF=v0.4.1
+export KUBEIQ_REF=v0.4.2
 curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/install.sh | sh
 ```
 
 `KUBEIQ_REF` is a git tag or branch. The installer checks out that ref and pulls the images with
-the matching tag (`v0.4.1` pulls images tagged `0.4.1`). Without it you get `main`, the latest
+the matching tag (`v0.4.2` pulls images tagged `0.4.2`). Without it you get `main`, the latest
 release.
 
 ## Docker Compose by Hand
@@ -142,7 +142,7 @@ docker compose up --build
 ```
 
 To pull published images instead of building, set `KUBEIQ_VERSION` in `.env` (for example
-`0.4.1`) and run `docker compose pull && docker compose up -d`.
+`0.4.2`) and run `docker compose pull && docker compose up -d`.
 
 Other settings Compose reads from `.env`: `KUBEIQ_DOMAIN`, `KUBEIQ_HTTPS_PORT`,
 `KUBEIQ_DATABASE_URL` (your own Postgres instead of the bundled one) and `KUBECONFIG_DIR` (a
