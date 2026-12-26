@@ -123,9 +123,6 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ### Fixed
 
-- **A crash loop is explained even between two crashes.** When a scan landed in the moment a crashing
-  container was running again, Cluster Doctor missed the cause and showed a vague warning. It now reads
-  the log of the run that crashed, as it does at any other moment.
 - Codes in sign-in addresses are no longer written to the server log.
 - Helm releases kept in ConfigMaps are treated like Secrets: Cluster Manager, the AI and MCP no longer return
   their content.
@@ -138,8 +135,6 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 - The cluster list could fail when two requests saw a new cluster at the same moment.
 - The server log no longer contains the questions sent to the AI model, its answers and parts of its key.
 - The first scan that used the AI model could freeze KubeiQ for everyone for several seconds.
-- Pages no longer flash and redraw on a slow connection, when their code arrives after the app's
-  first requests are answered (a hydration error on six of the eight main pages).
 - Times in Users, Activity and other lists were off by your time zone on installs that use SQLite.
 - The command that runs a failed Job again no longer loses Jobs with `manualSelector`, and runs a
   CronJob's Job from the CronJob as it is now.
@@ -149,6 +144,18 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
   project.
 - Text from a cluster can no longer mention a channel or disguise a link in Slack and Discord alerts,
   and secrets in event messages are masked before an alert is sent.
+
+## 0.4.2 — 2026-12-26
+
+A small fix release. Nothing has to be done before the upgrade, and there is no database migration.
+
+### Fixed
+
+- **A crash loop is explained even between two crashes.** When a scan landed in the moment a crashing
+  container was running again, Cluster Doctor missed the cause and showed a vague warning. It now reads
+  the log of the run that crashed, as it does at any other moment.
+- Pages no longer flash and redraw on a slow connection, when their code arrives after the app's
+  first requests are answered (a hydration error on six of the eight main pages).
 
 ## 0.4.1 — 2026-12-25
 
