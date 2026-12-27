@@ -12,8 +12,10 @@ What to keep safe, how to move to a new version, and what changes when you come 
 | The data directory | `/data` in the `backend` container (volume `kubeiq-data`) | Holds the generated key files when the keys are **not** in `backend/.env` |
 
 **The encryption key matters most.** Saved AI keys, kubeconfigs, cluster tokens, channel
-credentials and the Google client secret are encrypted with it. A database restored without the
-same key cannot decrypt any of them, and they have to be entered again.
+credentials, the Google client secret and the license key are encrypted with it. A database restored
+without the same key cannot decrypt any of them, and they have to be entered again. Two-factor
+secrets are encrypted with it too: without the key, people sign in with a backup code or an admin
+resets it.
 
 Where the key is depends on the install:
 
@@ -73,7 +75,7 @@ be in place before the first `docker compose up`.
    stack. Your env files, keys, port and domain are kept.
 
    ```bash
-   export KUBEIQ_REF=v0.4.2
+   export KUBEIQ_REF=v0.5.0
    curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/install.sh | sh
    ```
 
@@ -87,6 +89,32 @@ For an install made by hand: `git pull` (or check out the tag), then
 locally.
 
 Read the [changelog](../../CHANGELOG.md) before a major or minor upgrade.
+
+## Upgrading from 0.4
+
+Nothing has to be done before the upgrade. Migrations run at startup, and existing data and settings
+are kept. The saved AI model becomes the first entry under **Settings › AI Model**. After the upgrade:
+
+- **Apply the read-only role again** on connected clusters. The new rules let KubeiQ see earlier
+  versions of StatefulSets and DaemonSets, GRPCRoutes, and the policies of Calico, Cilium, Istio and
+  Gatekeeper. Without them everything else works and those parts stay empty. Secrets are still not in
+  the role.
+
+  ```bash
+  kubectl apply -f https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/rbac/kubeiq-readonly.yaml
+  ```
+- **Cluster Security downloads its scanners** on the first scan: Trivy, Kubescape and Trivy's
+  vulnerability database. It needs internet access for that. If you do not want this product, set
+  `KUBEIQ_PRODUCTS=doctor,map,manager` in `backend/.env`.
+- **Notifications about new security findings** are on if you never saved notification rules. If you
+  did, turn them on under **Settings › Notifications**.
+- **Still off until an admin turns them on:** Apply Fix (part of Cluster Changes), public report links,
+  registry lookup, the AI sentence in alerts and required two-factor sign-in.
+- **API clients that sign in with a password:** the sign-in answers 202 for a user with two-factor
+  sign-in on. Use an API token instead.
+- **Your own copy of `deploy/Caddyfile`:** take the changes from the new one.
+
+Going back to 0.4 needs the backup from before the upgrade: 0.4 does not know the new tables.
 
 ## Upgrading from 0.3.0
 
@@ -167,7 +195,7 @@ kubectl apply -f https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/de
 
 ### Worth a Look After Upgrading
 
-- **Settings › AI Model**: set a **Daily token budget** if you use a paid model.
+- **Settings › AI Model**: set a daily token or cost budget if you use a paid model.
 - **Settings › Notifications**: add a channel and review **When to Alert**.
 - **Settings › Clusters**: label production clusters `production`, so changes there ask for the
   cluster's name. See [Cluster Changes](cluster-changes.md).

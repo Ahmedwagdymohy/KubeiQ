@@ -4,6 +4,161 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-27
+
+Cluster Security, and everything between finding a cause and closing the incident. Nothing has to be
+done before the upgrade; existing data is kept. Read
+[Upgrading from 0.4](docs/user/backup-and-upgrade.md#upgrading-from-04).
+
+**Not tried on the real service yet:** EKS and AKS sign-in on a real account, alerts from Alertmanager,
+PagerDuty and Opsgenie, Falco, company sign-in with a real provider, and network coverage on clusters
+with Calico, Cilium, Istio or Gatekeeper. They pass tests against stand-ins. Please open an issue if
+one misbehaves.
+
+**Not on sale yet:** features marked with a Pro or Enterprise license. No license key is accepted, and
+the published images do not contain them.
+
+### Added
+
+- **Cluster Security.** A new product that scans a cluster with Trivy and Kubescape and turns the
+  results into one ranked list: misconfigurations, risky RBAC and image vulnerabilities, with NSA-CISA,
+  MITRE ATT&CK and CIS compliance. The same problem found by both scanners shows once. Findings on
+  workloads that are reachable from outside, run as root or ship critical CVEs with a fix rank first;
+  Kubernetes' own objects are hidden unless you ask. Fix with AI writes a patch and a complete
+  `kubectl patch` command for the live object; KubeiQ never applies it. Scanners only read: a local
+  proxy refuses every write, every Secret and exec, even with an admin kubeconfig, and the scan shows
+  what it refused. Trivy and Kubescape are installed on first use at pinned versions checked against
+  their checksums (ADR 0016).
+- **Choose the products to run.** `KUBEIQ_PRODUCTS` in `backend/.env` takes a comma-separated list of
+  `doctor`, `map`, `manager` and `security`; empty runs all of them, as before. A product that is off is
+  gone from the app, the API and MCP, and does no work in the background. Nothing is deleted (ADR 0037).
+- **Personal API tokens** (Settings, API Tokens): read-only, limited to your projects, with an end
+  date and last use, shown once, revocable and recorded in Activity.
+- **MCP server** at `/api/v1/mcp`: Claude Code, Cursor and other AI tools can investigate and read
+  incidents, diagnoses, logs and objects within your access, with secrets masked (ADR 0018).
+- **Company sign-in** (Enterprise license): OpenID Connect, SAML and LDAP / Active Directory, with groups mapped
+  to roles and projects. People can connect the account they already have under Settings › Account (ADR 0031).
+- **Custom roles** (Pro and Enterprise license): make roles between Viewer and Editor from 14 permissions,
+  such as restart without a terminal or view without logs, and give them to project members or company
+  groups. Viewer, Editor and Admin work as before. When a license ends, everyone keeps the role they
+  have (ADR 0036).
+- **Activity export, retention and live stream** (Enterprise license): download Activity as CSV or JSON Lines,
+  choose how long it is kept, and send every new event to an HTTPS receiver (signed, retried until it
+  arrives) or to KubeiQ's log. Without a license Activity is still kept until you clear it (ADR 0033).
+- **Helm releases** in Cluster Manager: status, revisions, chart, objects with their health, and the commands
+  to get out of a failed or stuck release. Values are never read. Without access to Secrets, releases are
+  recognised by their objects (ADR 0034).
+- **Port-forward**: a ready `kubectl port-forward` command for each port of a Service, pod or workload.
+- **Cluster Security, network coverage**: which workloads network policies and Istio mutual TLS cover, also as a
+  Network layer on the Cluster Map. It says "not known" where it cannot tell. OPA Gatekeeper's rules and
+  violations are listed too (ADR 0032).
+- **Cluster Security, scheduled scans**: daily, weekly or every few hours for each cluster, with the last and
+  the next run on the page (ADR 0035).
+- **Cluster Security, what is new** and what is fixed since the last scan, and one notification per scan for
+  new critical findings and critical CVEs with a fix. If you saved notification rules before, turn it on
+  under Settings, Notifications.
+- **Cluster Security, node checks** from kube-bench, which you install yourself, shown as CIS Nodes under Compliance.
+- **Runtime alerts from Falco** through falcosidekick, in Alert Intake and Cluster Security, linked to their workload.
+- **Check manifests before they reach a cluster**: paste or upload Kubernetes YAML, Helm charts or Terraform, or
+  use Check Security on an edit in Cluster Manager. Files are checked without a network and then deleted.
+- **Private image registries**: save logins in Settings › Image Registries (encrypted, sent only to that
+  registry) and scans read those images. Images that were not scanned are listed.
+- **Public links** to incident reports: share a cleaned, read-only copy with people who have no account. Off
+  until an admin allows it. Links expire after 1, 7 or 30 days, can be revoked and are recorded in
+  Activity (ADR 0029).
+- **Registry lookup**: when an image tag does not exist, KubeiQ can ask the public registry for the closest
+  tag that does and suggest it in the fix. Off by default. It never uses pull secrets (ADR 0030).
+- **EKS and AKS** clusters connect through the identity of the machine KubeiQ runs on, like GKE. KubeiQ finds
+  the clusters of a region or subscription, stores no key, and shows the exact read-only commands for what
+  is missing. AKS clusters need Microsoft Entra ID (ADR 0027).
+- `connect.sh --user` and `--group` bind the read-only role to a user or group.
+- **Several AI connections**: add, test, edit and remove them in Settings, and choose which one does
+  investigations and which one simple work. An optional fallback asks the default model when the chosen
+  one does not answer, and the result says which model answered. The saved model and environment
+  variables keep working (ADR 0026).
+- **AI usage and cost** per day, connection, kind of work and investigation, and a daily budget in US
+  dollars (`KUBEIQ_LLM_DAILY_COST`) next to the one in tokens.
+- An optional AI sentence in alerts, off by default.
+- **Team Memory**: when a problem comes back, the diagnosis and the incident open with how it ended
+  before, for example "Seen 3 times before. Last fixed on 12 Nov by raising the memory limit to 512Mi".
+  Editors can add a note, and people see only what they may read. It is also in incident reports,
+  alerts and MCP. **Rule Candidates** (Settings › Team Memory) lists AI conclusions that keep coming
+  back for the same problem, for admins to copy or dismiss (ADR 0025).
+- **Alert Intake**: Alertmanager, PagerDuty and Opsgenie can send their alerts to KubeiQ. Each alert
+  starts one focused investigation of the workload it names, and the root cause shows on Overview, in
+  Cluster Doctor and, if turned on, in your notification channels. Admins add sources under
+  Settings › Alert Intake, each with its own secret, clusters, namespaces and label mapping. The AI
+  model is off for alerts by default (ADR 0024).
+- **Apply Fix**: Cluster Doctor can make the fixes its rules know exactly (image tag, missing
+  variable, probe port, CPU and memory, Service selector, autoscaler target, Ingress backend). Review
+  the change as the cluster would store it, apply it, see whether the problem is gone, and undo it
+  within 24 hours. Off until an admin turns on Cluster Changes; project editors and admins only; every
+  attempt is recorded; API tokens and MCP can never apply (ADR 0023).
+- **Blast Radius**: Cluster Manager shows what a delete, drain, scale or restart affects before you
+  confirm it: Services and routes, disruption budgets, pods that stop or move, autoscalers and volume
+  claims (ADR 0021).
+- **Namespace Overview** in Cluster Manager: workload health, usage against limits, quotas, default
+  limits and recent warnings.
+- Cluster Map groups by app, namespace, node or app label, and shows NetworkPolicies, Gateway API
+  routes and StatefulSet volume claims. It stays fast on clusters with thousands of objects: it opens
+  by namespace and draws the problems first.
+- **Two-factor sign-in** for users with a password: codes from an authenticator app and ten one-time
+  backup codes, under Settings, Account. Admins can require it for everyone with a password (Settings,
+  Sign-In) and reset it for someone who lost their phone (Settings, Users). The master key never asks
+  for a code, and API tokens are not affected (ADR 0022).
+- **License keys**: an admin adds a Pro or Enterprise key in Settings, License (or
+  `KUBEIQ_LICENSE_KEY`) to raise the user, project and cluster limits. Keys are checked on your server
+  and nothing is sent anywhere. When a license ends everything stays on for 14 days; after that only
+  adding more than Free allows is refused. Paid plans are not on sale yet, so this version accepts no
+  keys (ADR 0020).
+- **What Changed**: diagnoses and incidents show the rollout, ConfigMap edit, scaling or node change
+  that came just before, who made it when it went through KubeiQ, and the commands to undo it. Works
+  on the first scan; Watch keeps a 14-day journal (`KUBEIQ_CHANGE_JOURNAL_DAYS`, 0 turns it off).
+  Secret and ConfigMap values are never stored (ADR 0019).
+- **Incident reports** in Cluster Doctor: share an investigation or one issue as a Slack message, a
+  Markdown post-mortem or a PDF, with first seen and resolved times from Watch.
+- **Resize the columns** of any list in Cluster Manager by dragging or with the keyboard, saved per user and kind.
+- **Edit Layout** on Overview: move cards and change their width, cluster cards included, with the mouse or
+  the keyboard. Saved per user, with Reset Layout.
+- Cluster Map cards show their pods as dots, the ones with problems first.
+
+### Changed
+
+- `POST /api/v1/auth/login` answers 202 when a user has two-factor sign-in on; send the code to
+  `POST /api/v1/auth/login/code`.
+- Resetting a user's password also revokes their API tokens.
+- Cluster Security keeps the newest 10 scans whole. Older ones keep one score and its counts per day for 90 days.
+- Google Cloud, AWS and Azure share one **Cloud Identity** section in Settings and on the welcome page. Cloud
+  clusters without access have **Fix**, with the commands.
+- If you run your own copy of `deploy/Caddyfile`, take `?Referrer-Policy` from the new one.
+- The read-only role adds the policy kinds of Calico, Cilium, Istio and Gatekeeper, for network coverage.
+- The read-only role adds `controllerrevisions` and `grpcroutes`. Apply it again on connected clusters
+  to see changes of StatefulSets and DaemonSets from the first scan, and GRPCRoutes on the map.
+
+### Fixed
+
+- Codes in sign-in addresses are no longer written to the server log.
+- Helm releases kept in ConfigMaps are treated like Secrets: Cluster Manager, the AI and MCP no longer return
+  their content.
+- On SQLite, event numbers are no longer reused after the activity log is cleared.
+- A sign-in name with control characters is refused instead of causing a server error on Postgres.
+- Quick changes to a saved preference could reach the server out of order.
+- AI work running at the same moment could pass the daily token budget together.
+- AI endpoints on cloud metadata addresses are refused, redirects are not followed, and refused forms are
+  no longer repeated in error answers.
+- The cluster list could fail when two requests saw a new cluster at the same moment.
+- The server log no longer contains the questions sent to the AI model, its answers and parts of its key.
+- The first scan that used the AI model could freeze KubeiQ for everyone for several seconds.
+- Times in Users, Activity and other lists were off by your time zone on installs that use SQLite.
+- The command that runs a failed Job again no longer loses Jobs with `manualSelector`, and runs a
+  CronJob's Job from the CronJob as it is now.
+- Resetting the workspace also removes incidents, security results, the change journal and alert state;
+  they used to stay in the database.
+- Over the cluster limit, a cluster that another project already holds can be connected to a second
+  project.
+- Text from a cluster can no longer mention a channel or disguise a link in Slack and Discord alerts,
+  and secrets in event messages are masked before an alert is sent.
+
 ## 0.4.2 — 2026-12-26
 
 A small fix release. Nothing has to be done before the upgrade, and there is no database migration.

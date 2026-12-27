@@ -13,9 +13,9 @@ from kubeiq.products.map.builder import build_map
 from kubeiq.products.map.models import ClusterMap
 
 
-async def cluster_map(api: ApiClient, scope: Scope) -> ClusterMap:
+async def cluster_map(api: ApiClient, scope: Scope, with_logs: bool = True) -> ClusterMap:
     bundle, (extras, configmaps, gaps) = await asyncio.gather(
-        collect_evidence(api, scope),
+        collect_evidence(api, scope, with_logs=with_logs),
         asyncio.to_thread(collector.collect, api, scope),
     )
     incidents = correlate(run_detectors(bundle))

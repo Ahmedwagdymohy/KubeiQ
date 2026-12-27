@@ -1,8 +1,9 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { isRef, managerHref, REF_IN_TEXT } from "@/components/doctor/resource-links";
+import { ProductLink } from "@/components/shared/product-link";
 import { CodeBlock, RichText, Terminal } from "@/components/ui";
+import { useProducts } from "@/hooks/use-products";
 
 type Block =
   | { kind: "p" | "ul" | "ol"; lines: string[] }
@@ -79,21 +80,21 @@ function Anchor({ href, links, children }: { href: string; links: Links; childre
       {children}
     </a>
   ) : (
-    <Link href={target.href} onClick={links.onNavigate} className={LINK}>
+    <ProductLink href={target.href} plain="" onClick={links.onNavigate} className={LINK}>
       {children}
-    </Link>
+    </ProductLink>
   );
 }
 
 /** A resource ref ("Deployment/shop/checkout") that opens the object in Cluster Manager. */
 function Ref({ text, links, code = false }: { text: string; links: Links; code?: boolean }) {
-  const href = links.cluster ? managerHref(links.cluster, text) : null;
+  const href = useProducts().to(links.cluster ? managerHref(links.cluster, text) : null);
   const label = code ? <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[0.85em]">{text}</code> : <span className="font-mono text-[0.9em]">{text}</span>;
   if (!href) return code ? <RichText text={`\`${text}\``} /> : <>{text}</>;
   return (
-    <Link href={href} onClick={links.onNavigate} title="Open in Cluster Manager" className="text-accent underline-offset-2 hover:underline">
+    <ProductLink href={href} onClick={links.onNavigate} title="Open in Cluster Manager" className="text-accent underline-offset-2 hover:underline">
       {label}
-    </Link>
+    </ProductLink>
   );
 }
 

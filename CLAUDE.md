@@ -42,6 +42,26 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0013 | Sign in with Google is free core (OIDC + PKCE on the server, invite only: admins allow emails with a role); generic OIDC/LDAP/SAML stay `ee/` |
 | 0014 | One command connects a cluster: a one-time code, KubeiQ serves `connect.sh`, tests the cluster before saving, links local Docker networks (minikube) |
 | 0015 | Usage history: a sample per cluster per minute in our own database, 10-minute averages after a day, 7 days; disk only from the kubelet, never guessed |
+| 0016 | Cluster Security runs Trivy and Kubescape as pinned, checksum-verified subprocesses through a local read-only proxy (no writes, no Secrets, no exec); results merged and ranked; AI explains and drafts fixes |
+| 0018 | Personal API tokens (read-only, act as their user, enforced in `auth/deps.py`) and a stateless MCP server at `/api/v1/mcp` on the official SDK |
+| 0019 | What Changed: the cluster's own memory plus a journal of keyed fingerprints on Watch's schedule; "broke after" only when time, relation and earlier health support it |
+| 0020 | License keys: Ed25519-signed, checked offline against public keys in the code only (no setting can change them); `ee/` registers through `core/extensions.py`; after expiry and 14 days of grace only adding more is refused |
+| 0021 | Relations between objects are platform code (`relations/`), used by Cluster Map and by the impact check before a change |
+| 0022 | Two-factor sign-in is core: TOTP + backup codes for password users, attempts counted in the DB, never for the master key or API tokens; admins can require it (setup-only sessions) |
+| 0023 | Apply Fix: typed changes from the rules only (never a command or a model's), dry-run review bound to uid + resourceVersion, ADR 0009 gate, rules re-check the result, undo for 24 h |
+| 0024 | Alert Intake: other tools' alerts start one bounded, focused investigation; a secret per source (not an API token), untrusted text, rules only by default, posting is opt-in |
+| 0025 | Team Memory: signature from the rules, "fixed by" only with evidence, filtered by the reader's access in one place (memory/service.py), notes are untrusted text, rule candidates for admins |
+| 0026 | Several AI connections; one place picks the model by kind of task (`settings/ai.py`), optional fallback that is always named; daily budget in tokens or money, reserved before each call; private AI endpoints allowed, metadata and redirects refused |
+| 0027 | EKS and AKS through the machine's identity, like GKE: nothing stored, own SigV4 signer (no boto3), read access by EKS access entry or Azure roles; AKS needs Entra ID |
+| 0029 | Public report links: off by default, a cleaned copy (not a view), hashed token in the URL fragment, always expires, stands on its creator's access; one public route |
+| 0030 | Registry tag lookup: off by default, an evidence step before the rules, anonymous and public HTTPS only, connects to the checked address; a suggestion a person confirms |
+| 0031 | Company sign-in (`ee/`): OIDC, SAML, LDAP; matched on the provider's lasting id, never email; group access stored apart from hand-set; tables in core |
+| 0032 | Network coverage read from cluster state (`network/`, "not known" is an answer); uploads checked by Trivy confined by the kernel, no Checkov or Git source; registry logins only to their own host |
+| 0033 | Activity export, retention and live stream (`ee/`): one masked shape for everything that leaves; retention pauses when the license ends and waits for the stream; at-least-once by event number, never in the request |
+| 0034 | Helm releases from metadata only (Secret labels, object annotations), never the payload, also in ConfigMaps; the read-only role stays without Secrets; KubeiQ shows Helm commands and runs none; port-forward is a kubectl command, not a proxy |
+| 0035 | Scheduled scans with the database as scheduler; "new" only against the same scanner version; an admin installs kube-bench and KubeiQ reads it; Falco through Alert Intake, never answered by a Doctor scan |
+| 0036 | Access is decided by named permissions (`auth/access.py`); Viewer, Editor and Admin are fixed sets; custom roles are made in `ee/` and resolved in core; unknown names give nothing; when the license ends people keep their role |
+| 0037 | `KUBEIQ_PRODUCTS` (env only) picks the products to run; `products/registry.py` says what each brings; off means its routes, MCP tools and loops do not exist; platform code asks `core/products.py`; the app learns it from `/auth/me` |
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -51,35 +71,69 @@ Do not reverse an ADR silently — write a new ADR that supersedes it.
 backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kubeiq
   src/kubeiq/
     api/            HTTP routes (versioned under /api/v1)
-    core/           config, logging, shared utilities
-    clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE (cloud identity), token;
-                    meta.py = per-cluster settings (display name, labels, default namespace, thresholds)
+    core/           config, logging, shared utilities; extensions.py = the extension point ee/ registers into;
+                    products.py = which products are on (is_on)
+                    (plan, routes, sign-in, background tasks);
+                    addresses.py = resolve and classify addresses the server calls
+    clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE, EKS and AKS (cloud identity;
+                    shared base cloud.py, commands in cloud_commands.py), token;
+                    meta.py = per-cluster settings (display name, labels, default namespace, thresholds);
+                    kube.py = raw Kubernetes requests with path validation, shared by products
     connect/        one-command connect: one-time codes, served copy of deploy/connect.sh + rbac (make sync-connect)
     usage/          cluster summary for the status bar and dashboard (node readiness, metrics-server usage),
                     history.py = usage samples for trend lines (ADR 0015)
     collectors/     read-only evidence collectors (pods, events, logs, deployments, network)
     detectors/      deterministic rule engine (CrashLoopBackOff, ImagePull, OOM, ...)
     agent/          LLM agent: tools, prompts, structured output; chat.converse = the shared tool-calling chat loop,
-                    scoped.py = assistant tools limited to the user's namespaces, log_analysis.py
-    investigations/ orchestration, async jobs, progress events
+                    scoped.py = assistant tools limited to the user's namespaces, log_analysis.py;
+                    routing.py (get the client for a Task), llm.py (the only model call), budget.py, prices.py, usage.py
+    fixes/          Apply Fix: plan (typed change to JSON patch), review, apply, undo, check with the detectors
+    memory/         Team Memory: signature (pinned by tests), what ended an incident, recall filtered by access, rule candidates
+    relations/      what depends on what between objects (ported from Headlamp), shared by the map and
+                    Cluster Manager
+    changes/        What Changed: cluster memory + change journal, correlation with incidents, undo commands
+    intake/         Alert Intake: sources and their secrets, sender formats, matching alerts to workloads, engine;
+                    triage.py = what a model makes of a runtime alert
+    investigations/ orchestration, async jobs, progress events, reports to share (report.py facts,
+                    report_text.py Slack and Markdown; cluster text is always escaped there)
     watch/          Watch: scheduled scans, incident history (watch_incidents); alerts are built from it
     security/       redaction of secrets/PII before anything reaches an LLM
-    notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine
-    settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env
-    auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit
+    notifications/  channels (Slack, Teams, Discord, Telegram, webhook, email), rules, the alert engine;
+                    outbox.py = messages that are said once
+    network/        what limits each workload's traffic (NetworkPolicy, Calico, Istio); used by Cluster Security and
+                    Cluster Map. core/manifest_checks.py = asking for a security check of YAML without importing Security
+    sharing/        public links to a report: the cleaned copy, links, limits (api/v1/shares.py)
+    registries/     tags of a public registry and the nearest one; core/public_https.py = every GET to a host
+                    that a cluster or another server named
+    settings/       Settings page backend: AI model + kubeconfig uploads, Fernet-encrypted, override env;
+                    ai.py = AI connections and choices
+    auth/           master key, users, sessions, projects/access checks (deps.py), plan limits, audit;
+                    plan.py = limits and feature flags (plan.has_feature, plan.reached); two_factor.py;
+                    changes.py = the gate every cluster change passes (switch, access, production name, audit)
     db/             persistence models, sessions, Alembic migrations (applied at startup)
-    products/map/   Cluster Map: extra collectors, relations (ported from Headlamp), health, /api/v1/map
-    products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions
-    products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights
+    mcp/            MCP server: protocol (server.py) and read-only tools (tools.py) for other AI clients
+    products/registry.py  every product: routes, MCP tools, background work; only this and main.py import products
+    products/doctor/ Cluster Doctor's routes and MCP tools (its engine is investigations/, detectors/, agent/, fixes/)
+    products/map/   Cluster Map: what the map reads, health, /api/v1/map
+    products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions,
+                    impact/ (what a change affects), namespace overview, helm/ (releases, from metadata),
+                    forward.py (port-forward commands)
+    products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights (platform pages, always on)
+    products/security/ Cluster Security (ADR 0016, 0032, 0035): scanner installs (tools.py), the read-only scan proxy,
+                    manifest check (uploads.py, confine.py, manifests.py), registry logins (registry_access.py),
+                    Trivy/Kubescape parsers, merge + risk ranking, AI summary and fixes, schedule.py, compare.py and
+                    announce.py (what is new), nodes.py (kube-bench results), runtime.py (Falco), /api/v1/security
   tests/
 frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Router, React Query)
   src/app/page.tsx    Overview: cluster ledger (workload health per cluster), failing workloads, recent investigations
   src/app/doctor/     Cluster Doctor (/doctor?id=<investigation>; ?cluster=&namespace=&focus=<ref> starts a scan)
   src/app/map/        Cluster Map (React Flow + ELK); graph logic in src/lib/map (adapted from Headlamp)
   src/app/manager/    Cluster Manager (?cluster&namespace&kind&name&in are shareable)
+  src/app/security/   Cluster Security (#findings, #vulnerabilities, #compliance are shareable; components/security)
   src/app/timeline/, src/app/distribution/  Insights: the event timeline and pod distribution
   src/app/login/      Sign-in page; AuthGate (components/auth) sends signed-out users here
   src/app/welcome/    First sign-in: create the project, then add clusters (AuthGate sends new admins)
+  src/app/shared/     the page behind a public link: no app shell, no session
   src/app/settings/   Settings: AI model, clusters, cluster changes, users, projects, activity, account
   src/components/     UI building blocks (ui.tsx, icons.tsx), shell/ (sidebar, top bar, status bar,
                       command palette), overview/, doctor/ ...
@@ -87,10 +141,15 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
                       use-preferences (per-user settings saved on the server: pins, sidebar, last cluster)
   src/lib/api.ts      typed API client and SSE helper; lib/scope.ts = cluster in scope (status bar), lib/fleet.ts = workload health,
                       lib/navigation.ts = sidebar groups (also used by the palette and breadcrumb)
+  src/lib/columns.ts  column choices per kind; overview-layout.ts = the user's arrangement of Overview (a new
+                      card goes in CARDS in components/overview/overview.tsx)
 website/            Marketing site (live at kubeiq.pages.dev): landing, product pages, pricing, install. Static export
-ee/                 Commercial features (separate license)
+ee/                 Commercial features (separate license): src/kubeiq_ee (license keys, sso/ company sign-in,
+                    audit/ activity export, retention, live stream, roles.py custom roles), tools/license_tool.py;
+                    its packages are the "ee" dependency group
+                    (vendor signing tool), tests/
 deploy/             install.sh (the one-line installer), uninstall.sh (removes only what it set up), connect.sh (read-only cluster access; edit here, then
-                    `make sync-connect`), Caddyfile, rbac/
+                    `make sync-connect`), kube-bench.yaml (node checks; same), Caddyfile, rbac/
 examples/           Intentionally broken workloads; expected.yaml is the gate (root cause + working fix, no model)
 docs/               Architecture, roadmap, ADRs, agent.md (planned in-cluster agent),
                     requirements/ (planned product work, one file per area)
@@ -121,8 +180,9 @@ pnpm lint && pnpm build                 # static export to website/out
 # Full stack
 docker compose up --build             # proxy, app, API and Postgres; everything on :3000
 make check                            # everything CI runs; run before every commit
+make check-ee                         # commercial code in ee/, with the backend's environment
 make fmt                              # auto-format backend
-make sync-connect                     # after editing deploy/connect.sh or deploy/rbac (KubeiQ serves copies)
+make sync-connect                     # after editing deploy/connect.sh, rbac or kube-bench.yaml (KubeiQ serves copies)
 cd backend && uv run alembic revision --autogenerate -m "..."   # new DB migration
 
 # Local test cluster
@@ -135,14 +195,27 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 
 ## Engineering rules
 
-- **Read-only by default.** Cluster changes exist only in Cluster Manager, behind the admin switch,
-  for admins and project editors, with a UI confirmation and an audit record (ADR 0009). Never read
-  Secret values: fetch Secrets as `PartialObjectMetadata`.
+- **Read-only by default.** Cluster changes exist only in Cluster Manager and in Cluster Doctor's
+  Apply Fix (`detectors/changes.py` lists what a rule may offer), always through `auth/changes.py`:
+  behind the admin switch, for admins and project editors, with a UI confirmation and an audit record
+  (ADR 0009). Never read Secret values: fetch Secrets as `PartialObjectMetadata`. Helm's release
+  records (`sh.helm.release.v1.*`) count as Secrets in ConfigMaps too: ask `clusters.kube.hides_values`
+  before reading a ConfigMap by name.
 - **Every API route checks access.** Routers are mounted behind `current_principal`; per-request
-  scope checks use `auth.deps.check(user, "read"|"edit", cluster_id, namespace)`. New endpoints
+  scope checks use `auth.deps.check(user, <permission>, cluster_id, namespace)`, with a permission from
+  `auth/access.py`; anything cluster-wide is checked with namespace `None`. New endpoints
   that touch a cluster must call it. Tests authenticate with the master key from `tests/conftest.py`.
+  A session that must set up two-factor first reaches only routes marked `@before_two_factor`.
+- **API tokens only read.** A personal token may call GET routes only. A POST that only reads the
+  cluster needs `@reads` (`auth/deps.py`) to be open to them; list it in `tests/test_api_tokens.py`.
+- **Memories go through `memory/service.py`.** It filters them by the reader's access. Rewording a
+  detector's cause must keep its signature (`tests/test_memory_signature.py`).
 - **Redact before LLM.** All logs/evidence pass through `security/` redaction before being sent
   to any model.
+- **One way to a model.** New AI features add a `Task` in `agent/connection.py` and call
+  `agent.routing.get_llm`; never call LiteLLM directly.
+- **Public routes are listed.** A field added to a report stays off public links until it is named in
+  `sharing/models.py`; a route without sign-in must be added to the list in `tests/test_sharing.py`.
 - **Multi-tenant ready.** Every persisted entity carries `org_id`, even in single-tenant mode.
 - **Structured everything.** Pydantic models at every boundary; LLM output is schema-validated.
 - **Bounded evidence.** Collectors cap log lines/bytes; never dump an entire cluster into a prompt.
@@ -158,9 +231,12 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 - **Fix commands must be complete.** Users copy them as-is. Build them with `detectors/commands.py`:
   fill values from evidence, named placeholders only for unknowable values, verify on the workload.
 - Products live in the app sidebar (the shell in `components/shell/app-shell.tsx`, mounted by
-  `providers.tsx`): Cluster Doctor (`/doctor`), Cluster Map (`/map`), Cluster Manager (`/manager`).
-  A new product = a new module: its own route, API router and enable flag, using only shared
-  platform code (never importing another product). Add it to the website too (product page).
+  `providers.tsx`): Cluster Doctor (`/doctor`), Cluster Map (`/map`), Cluster Manager (`/manager`),
+  Cluster Security (`/security`).
+  A new product = a new module using only shared platform code: an id in `core/products.py`, an entry in
+  `products/registry.py` and one in `frontend/src/lib/products.ts`. Link to a product's page with
+  `ProductLink` (or check `useProducts`), never a bare `Link`. `tests/test_products.py` fails when
+  products import each other or the platform imports one. Add it to the website too (product page).
 - Code adapted from Headlamp (Apache-2.0) keeps its copyright header plus a "Modified by the KubeiQ
   Authors" note saying what changed. Reference clone: `~/Desktop/headlamp-reference`.
 - Website vs app: marketing copy, pricing and install instructions belong in `website/`; the app

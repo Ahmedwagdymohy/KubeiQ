@@ -6,21 +6,29 @@ import { useState } from "react";
 
 import { Modal } from "@/components/dialog";
 import { KindIcon } from "@/components/manager/kind-icons";
+import { CardGrid } from "@/components/overview/card-grid";
 import type { ClusterHealth } from "@/components/overview/use-fleet";
 import { LabelChip, LabelList } from "@/components/settings/cluster-labels";
 import { METHOD_LABEL } from "@/components/settings/cluster-dialog";
 import { secondaryButton } from "@/components/settings/fields";
+import { ProductLink } from "@/components/shared/product-link";
 import { Sparkline } from "@/components/sparkline";
 import { ErrorState, SkeletonRows } from "@/components/states";
 import { Dot, Terminal, TimeAgo } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { useMe } from "@/hooks/use-me";
+import { useProducts } from "@/hooks/use-products";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { api, type ClusterSummary, type Gauge, type Thresholds } from "@/lib/api";
 import { brokenObject, investigateHref, managerHref } from "@/lib/fleet";
+import { moveCard, placeCards, savedFrom, type CardSpec, type SavedCard } from "@/lib/overview-layout";
 import { bytes, cores, DEFAULT_THRESHOLDS, percent, USAGE_BAR, usageTone } from "@/lib/usage";
 
 export type CardSize = "glance" | "standard" | "detailed" | "full";
-export type CardSort = "name" | "health" | "cpu" | "memory";
+/** "custom" is the order the user put the cards in. */
+export type CardSort = "name" | "health" | "cpu" | "memory" | "custom";
+/** The user's order of the cluster cards, and the widths they chose at each size. */
+export type ClusterLayout = { clusters?: SavedCard[]; widths?: Partial<Record<CardSize, Record<string, number>>> };
 export const SIZES: [CardSize, string][] = [
   ["glance", "Glance"],
   ["standard", "Standard"],
@@ -52,11 +60,12 @@ function urgency(h: ClusterHealth): number {
   if (h.state === "no-access" || h.state === "error") return -2e6;
   return -(h.counts.failing * 1000 + h.counts.degraded);
 }
-const GRID: Record<CardSize, string> = {
-  glance: "sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4",
-  standard: "md:grid-cols-2 2xl:grid-cols-3",
-  detailed: "lg:grid-cols-2",
-  full: "xl:grid-cols-2",
+/** What a size looks like before the user changes it: columns on small screens, then widths of twelve. */
+const PRESET: Record<CardSize, { grid: string } & Omit<CardSpec, "id">> = {
+  glance: { grid: "sm:grid-cols-2 lg:grid-cols-3", span: 4, wide: 3, min: 3 },
+  standard: { grid: "md:grid-cols-2", span: 6, wide: 4, min: 4 },
+  detailed: { grid: "lg:grid-cols-2", span: 6, min: 4 },
+  full: { grid: "", span: 6, min: 4 },
 };
 
 function useSummary(id: string, enabled: boolean) {
@@ -70,18 +79,25 @@ function useSummary(id: string, enabled: boolean) {
 
 /**
  * The fleet as cards: one per cluster, at the size the user picked, filtered by labels (cards
- * that do not match dim, so the fleet stays in view) and sorted by name, health or usage.
+ * that do not match dim, so the fleet stays in view) and sorted by name, health or usage, or in
+ * the user's own order and widths.
  */
 export function ClusterCards({
   health,
   size,
   sort,
   labels,
+  layout,
+  editing,
+  onLayout,
 }: {
   health: ClusterHealth[];
   size: CardSize;
   sort: CardSort;
   labels: string[];
+  layout: ClusterLayout;
+  editing: boolean;
+  onLayout: (layout: ClusterLayout) => void;
 }) {
   const [open, setOpen] = useState<ClusterHealth | null>(null);
   const summaries = useQuery({
@@ -99,16 +115,40 @@ export function ClusterCards({
     return 0;
   };
   const ordered = [...health].sort((a, b) => key(a) - key(b) || a.cluster.name.localeCompare(b.cluster.name));
+  const { grid, ...preset } = PRESET[size];
+  const specs = ordered.map((h): CardSpec => ({ id: h.cluster.id, ...preset }));
+  const widths = layout.widths?.[size];
+  // Placed again with the widths, which every order keeps.
+  const inOrder = sort === "custom" ? placeCards(specs, layout.clusters) : specs;
+  const placed = placeCards(specs, inOrder.map(({ id }) => ({ id, w: widths?.[id] })));
+  const byCluster = new Map(health.map((h) => [h.cluster.id, h]));
+  const resize = (id: string, w: number | null) => {
+    const next = { ...widths };
+    if (w === null) delete next[id];
+    else next[id] = w;
+    onLayout({ ...layout, widths: { ...layout.widths, [size]: next } });
+  };
   const matches = (h: ClusterHealth) =>
     labels.length === 0 || labels.every((l) => h.cluster.labels?.some((c) => c.name === l));
 
   return (
     <>
-      <div className={`grid grid-cols-1 gap-4 ${GRID[size]}`}>
-        {ordered.map((h) => (
-          <ClusterCard key={h.cluster.id} health={h} size={size} dim={!matches(h)} onOpen={() => setOpen(h)} />
-        ))}
-      </div>
+      <CardGrid
+        className={grid}
+        editing={editing}
+        cards={placed.map((card) => {
+          const h = byCluster.get(card.id)!;
+          return {
+            ...card,
+            label: h.cluster.name,
+            node: <ClusterCard health={h} size={size} dim={!matches(h)} onOpen={() => setOpen(h)} />,
+          };
+        })}
+        onMove={(id, to) =>
+          onLayout({ ...layout, clusters: savedFrom(moveCard(inOrder, id, to), layout.clusters) })
+        }
+        onResize={resize}
+      />
       {open && (
         <Modal title={open.cluster.name} description={`${METHOD_LABEL[open.cluster.method]} · ${open.cluster.status?.version ?? ""}`} onClose={() => setOpen(null)} wide>
           <div className="p-5">
@@ -125,7 +165,7 @@ function ClusterCard({ health, size, dim, onOpen }: { health: ClusterHealth; siz
   const state = verdict(health);
   return (
     <section
-      className={`flex flex-col gap-4 rounded-lg border border-border bg-bg p-4 transition-opacity ${dim ? "opacity-40" : ""}`}
+      className={`flex flex-1 flex-col gap-4 rounded-lg border border-border bg-bg p-4 transition-opacity ${dim ? "opacity-40" : ""}`}
       aria-label={cluster.name}
     >
       <header className="flex items-start gap-3">
@@ -160,6 +200,9 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
   const summary = useSummary(cluster.id, true);
   const s = summary.data;
   const detailed = size === "detailed" || size === "full";
+  const access = useAccess();
+  // The warnings below come from Cluster Manager.
+  const manager = useProducts().has("manager");
   const usage = useQuery({
     queryKey: ["usage", cluster.id, 24],
     queryFn: () => api.usage(cluster.id, 24),
@@ -169,7 +212,7 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
   const events = useQuery({
     queryKey: ["feed", cluster.id, "warnings", 5],
     queryFn: () => api.feed(cluster.id, { warnings: true, limit: 5 }),
-    enabled: size === "full" && s?.health !== "offline" && s?.health !== "no-access",
+    enabled: size === "full" && manager && s?.health !== "offline" && s?.health !== "no-access",
     refetchInterval: 30_000,
   });
   if (!s)
@@ -241,13 +284,15 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
                 return (
                   <li key={`${w.ref}|${w.broken ?? ""}`} className="flex items-center gap-2 border-t border-border/70 py-2 text-sm first:border-t-0">
                     <Dot tone={w.status === "failing" ? "critical" : "warning"} label={w.status === "failing" ? "Failing" : "Degraded"} />
-                    <Link href={managerHref(cluster.id, broken)} className="min-w-0 flex-1 truncate hover:underline">
+                    <ProductLink plain="min-w-0 flex-1 truncate" href={managerHref(cluster.id, broken)} className="min-w-0 flex-1 truncate hover:underline">
                       <span className="font-medium">{broken.name}</span>
                       <span className="ml-2 text-xs text-subtle">{w.problem || w.reason || `${broken.kind} in ${broken.namespace}`}</span>
-                    </Link>
-                    <Link href={investigateHref(cluster.id, w)} className="shrink-0 text-sm font-medium text-accent hover:underline">
-                      Investigate
-                    </Link>
+                    </ProductLink>
+                    {access.can("investigate", cluster.id, w.namespace) && (
+                      <ProductLink href={investigateHref(cluster.id, w)} className="shrink-0 text-sm font-medium text-accent hover:underline">
+                        Investigate
+                      </ProductLink>
+                    )}
                   </li>
                 );
               })}
@@ -256,7 +301,7 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
         </div>
       )}
 
-      {size === "full" && (
+      {size === "full" && manager && (
         <div className="flex flex-col gap-1.5">
           <p className="text-xs font-medium text-subtle">Latest warnings</p>
           {events.isPending && <SkeletonRows rows={2} />}
@@ -285,12 +330,14 @@ function CardBody({ health, size, large = false }: { health: ClusterHealth; size
       )}
       {large && (
         <div className="flex flex-wrap gap-2">
-          <Link href={`/doctor?cluster=${encodeURIComponent(cluster.id)}`} className={secondaryButton}>
-            Investigate
-          </Link>
-          <Link href={`/map?cluster=${encodeURIComponent(cluster.id)}`} className={secondaryButton}>
+          {access.somewhere("investigate", cluster.id) && (
+            <ProductLink href={`/doctor?cluster=${encodeURIComponent(cluster.id)}`} className={secondaryButton}>
+              Investigate
+            </ProductLink>
+          )}
+          <ProductLink href={`/map?cluster=${encodeURIComponent(cluster.id)}`} className={secondaryButton}>
             Open Map
-          </Link>
+          </ProductLink>
           {cluster.labels?.map((l) => <LabelChip key={l.name} label={l} />)}
         </div>
       )}

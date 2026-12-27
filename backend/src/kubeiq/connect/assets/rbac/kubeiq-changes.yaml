@@ -1,5 +1,6 @@
 # Optional: lets KubeiQ make the changes it offers in Cluster Manager (scale, restart, delete,
-# cordon, drain, trigger and suspend jobs, edit YAML, create objects, open a terminal). Apply this only if an admin turns on cluster changes in Settings. Every change also
+# cordon, drain, trigger and suspend jobs, edit YAML, create objects, open a terminal) and the fixes
+# Cluster Doctor applies after a review. Apply this only if an admin turns on cluster changes in Settings. Every change also
 # needs a KubeiQ admin or project editor, and is recorded in the activity log.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

@@ -56,30 +56,30 @@ $ kubectl rollout status deployment/payment -n kubeiq-demo --timeout=120s
 > KubeiQ is in active development. The core is usable today; see the [roadmap](docs/ROADMAP.md)
 > for what is next and the [user guide](docs/user/README.md) for how to run it.
 
-## New in 0.4.0
+## New in 0.5.0
 
-- **Watch.** KubeiQ scans every cluster in a project on a schedule (every 5 minutes by default,
-  rules only) and keeps what it finds as incidents: when each started, when it was resolved and
-  whether it came back. The alert for a failing workload carries the root cause, the fix command
-  and since when, and a resolved message follows. A model is opt-in and bounded by a daily token
-  budget. See [Watch and Alerts](docs/user/watch-and-alerts.md).
-- **Evidence.** Every root cause has a Show Evidence fold with the exact log line, event or
-  field behind it, each linking to the object in Cluster Manager. AI results list what the model
-  looked at.
-- **Detector Pack 2.** Storage, quotas and LimitRanges, missing ServiceAccounts, admission
-  webhooks, Pod Security, RBAC Forbidden in app logs, Job deadlines, CronJobs, autoscalers,
-  Ingress backends, cert-manager certificates, evictions and CoreDNS are now diagnosed without a
-  model. See [what Cluster Doctor finds](docs/user/reference-detectors.md).
-- **A release gate.** [`examples/broken-workloads`](examples/broken-workloads/README.md) holds 18
-  broken workloads. An end-to-end test on a kind cluster checks that each one gets the right
-  root cause and a working fix command with no model.
-- **One health verdict.** The status bar, Overview, Cluster Map and alerts count failing and
-  degraded workloads the same way, from the detectors Cluster Doctor uses.
-- **Hardening.** Uploaded kubeconfigs cannot run programs, masking of secrets before any model
-  call is wider and applied at the single place a model is called, chat and scans stay inside
-  the namespaces a user may read, webhooks cannot reach internal addresses, refused cluster
-  changes are recorded, and alert state survives restarts. See [`SECURITY.md`](SECURITY.md).
+- **Cluster Security.** A fourth product: Trivy and Kubescape results in one ranked list, image
+  vulnerabilities, NSA-CISA, MITRE ATT&CK and CIS compliance, network coverage, scheduled scans and
+  what is new since the last one, and a check for manifests before they reach a cluster. The scanners
+  can only read. See [Cluster Security](docs/user/cluster-security.md).
+- **From the cause to the end of the incident.** What Changed shows the rollout or edit that came
+  just before. Apply Fix makes the fixes the rules know exactly, after your review and with undo.
+  Team Memory opens a returning problem with what fixed it last time. Reports go out as a Slack
+  message, Markdown, a PDF or a public link.
+- **Alert Intake.** Alertmanager, PagerDuty and Opsgenie alerts start an investigation. See
+  [Alert Intake](docs/user/alert-intake.md).
+- **AI tools can ask KubeiQ.** A read-only [MCP server](docs/user/mcp.md) for Claude Code, Cursor and
+  others, and personal API tokens.
+- **Cluster Manager and Map.** Helm releases, Blast Radius before a change, port-forward commands, a
+  Namespace Overview, and a map that stays fast on large clusters.
+- **Your install.** Two-factor sign-in, several AI connections with costs and a daily budget, EKS and
+  AKS through a cloud identity, and a choice of which products run.
 
+Company sign-in, custom roles and activity export are in [`ee/`](ee) for the Pro and Enterprise plans,
+which are not on sale yet. Everything new is in the [changelog](CHANGELOG.md).
+
+Coming from 0.4? Read
+[Upgrading from 0.4](docs/user/backup-and-upgrade.md#upgrading-from-04).
 Coming from 0.3.0? Read
 [Upgrading from 0.3.0](docs/user/backup-and-upgrade.md#upgrading-from-030).
 
@@ -109,7 +109,7 @@ The full walk-through is in [Install](docs/user/install.md).
 |------|---------|
 | Use another port | `export KUBEIQ_PORT=3001` before running the installer |
 | Serve over HTTPS | `export KUBEIQ_DOMAIN=kubeiq.example.com` (DNS pointing at the server, ports 80 and 443 open) |
-| Install a release | `export KUBEIQ_REF=v0.4.2` |
+| Install a release | `export KUBEIQ_REF=v0.5.0` |
 | Update | Run the installer again |
 | Logs | `cd ~/kubeiq && docker compose logs -f` |
 | Stop | `cd ~/kubeiq && docker compose down` |
@@ -160,11 +160,11 @@ KubeiQ reads the clusters in your kubeconfig (`~/.kube`). For anything else, ope
   ```
 
   Add `--changes` to allow the changes Cluster Manager offers; run it with `--remove` to revoke.
-- **GKE, with KubeiQ on a Google Cloud VM.** Add your project IDs under Google Cloud. KubeiQ uses
-  the VM's service account, so no key is stored and every request carries a short-lived token.
-  Grant that service account `roles/container.clusterViewer` on the project, and read-only access
-  in each cluster with `connect.sh --google-identity <service-account-email>`. **Check Access**
-  shows each cluster's state and the exact commands for anything missing.
+- **GKE, EKS and AKS, with KubeiQ running in the same cloud.** Under **Cloud Identity**, enter a
+  Google Cloud project, an AWS region or an Azure subscription. KubeiQ finds the clusters with the
+  identity of its machine, so no key is stored and every request carries a short-lived token.
+  **Check Access** shows each cluster's state and the exact read-only commands for anything missing.
+  AKS clusters need Microsoft Entra ID.
 
 Every method, the read-only role and what is refused in an uploaded kubeconfig are described in
 [Connect Clusters](docs/user/connect-clusters.md).
@@ -214,6 +214,14 @@ live pod logs (including the run before the last crash). Admins can turn on chan
 restart, drain, delete, editing YAML with a diff and a terminal in a container: limited to project
 editors, confirmed in the UI and recorded in the activity log. See
 [Cluster Changes](docs/user/cluster-changes.md).
+
+### Cluster Security
+
+<img src="docs/assets/security-dark.jpg" alt="Cluster Security with a score, findings by severity and the highest risks" width="100%">
+
+Misconfigurations, risky permissions, vulnerable images and compliance in one list, ranked by what is
+reachable and what runs as root. Trivy and Kubescape do the checking, behind a proxy that refuses every
+write and every Secret. See [Cluster Security](docs/user/cluster-security.md).
 
 ### Watch and Alerts
 
@@ -279,8 +287,8 @@ More in [docs/architecture.md](docs/architecture.md) and the
 
 ## Configuration
 
-Most settings live in the app under **Settings**: the AI provider, model, key and daily token
-budget, clusters, Watch and notifications, the cluster changes switch, users, projects and the
+Most settings live in the app under **Settings**: the AI connections, which model does
+what and the daily budget, clusters, Watch and notifications, the cluster changes switch, users, projects and the
 activity log. Saved values override environment variables, and secrets are encrypted at rest.
 
 ### AI Models
@@ -314,6 +322,7 @@ Set in `~/kubeiq/backend/.env` (see [`backend/.env.example`](backend/.env.exampl
 | `KUBEIQ_DATABASE_URL` | Postgres URL. Docker uses its own Postgres; SQLite is used outside Docker when empty |
 | `KUBEIQ_SECRET_KEY` | Encrypts saved AI keys and kubeconfigs. Generated by the installer; keep it stable |
 | `KUBEIQ_LLM_DAILY_TOKENS` | Model tokens KubeiQ may use per day (UTC). `0` means no cap |
+| `KUBEIQ_LLM_DAILY_COST` | The same in US dollars, for models whose price is known. `0` means no cap |
 | `KUBEIQ_APP_URL` | KubeiQ's own address, so alerts link back to it |
 | `KUBEIQ_ALLOW_PRIVATE_WEBHOOKS` | `true` lets notification webhooks reach addresses inside your network |
 
@@ -372,16 +381,18 @@ make check
 
 Highlights from [docs/ROADMAP.md](docs/ROADMAP.md):
 
-- [x] Cluster Doctor, Cluster Map and Cluster Manager
+- [x] Cluster Doctor, Cluster Map, Cluster Manager and Cluster Security
 - [x] Users, projects, master key sign-in and an activity log
 - [x] Opt-in, audited cluster changes
 - [x] A terminal, files and YAML edit with a diff in Cluster Manager
-- [ ] Port-forward and Helm releases in Cluster Manager
+- [x] Port-forward commands and Helm releases in Cluster Manager
+- [x] Apply Fix, What Changed, Team Memory and Alert Intake
+- [x] API tokens and a read-only MCP server
 - [ ] Helm chart and an in-cluster agent for private clusters
 - [x] Sign in with Google
-- [ ] SSO (OIDC, LDAP), custom roles and audit export
+- [ ] Pro and Enterprise plans on sale (SSO, custom roles and audit export are built)
 - [x] Scheduled scans (Watch) and alerts
-- [ ] PDF reports
+- [x] Incident reports: a Slack message, Markdown and PDF
 
 ## Contributing
 

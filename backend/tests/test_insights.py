@@ -61,7 +61,7 @@ def test_kubeiq_entries_come_from_changes(client: TestClient) -> None:
                 session, "admin", "k8s.delete", target="pods/x", cluster_id="c1", namespace="other"
             )
             await repository.record(session, "admin", "auth.login")
-            return await timeline.kubeiq_entries(session, "c1", ["shop"])
+            return await timeline.kubeiq_entries(session, "c1", ["shop"], lambda _: True)
 
     items = asyncio.run(run())
     assert [i.reason for i in items] == ["Scaled"]

@@ -15,6 +15,7 @@ import {
 import { AnswerText } from "@/components/doctor/answer-text";
 import { Dialog } from "@/components/dialog";
 import { ChevronDownIcon, CloseIcon, SparkleIcon } from "@/components/icons";
+import { AnsweredBy } from "@/components/shared/answered-by";
 import { ErrorState, SkeletonRows } from "@/components/states";
 import { Dot, Spinner, TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
@@ -336,7 +337,10 @@ function Thread({
                 when={<TimeAgo value={question.created_at} />}
               >
                 {reply ? (
-                  <AnswerText text={reply.content} cluster={clusterId} onNavigate={onNavigate} />
+                  <div className="flex flex-col gap-2">
+                    <AnswerText text={reply.content} cluster={clusterId} onNavigate={onNavigate} />
+                    <AnsweredBy answer={reply} />
+                  </div>
                 ) : (
                   <span className="text-muted">No answer was saved for this question</span>
                 )}

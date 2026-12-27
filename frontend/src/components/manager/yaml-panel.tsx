@@ -4,9 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { useConfirm } from "@/components/dialog";
+import { Diff } from "@/components/diff";
+import { hiddenText } from "@/components/manager/object-overview";
 import { input, primaryButton, secondaryButton } from "@/components/settings/fields";
+import { EditCheck } from "@/components/shared/edit-check";
 import { useToast } from "@/components/toast";
-import { useCanEdit } from "@/hooks/use-can-edit";
+import { useAccess } from "@/hooks/use-access";
 import { api, type ApplyResult, type KindInfo, type KubeObject } from "@/lib/api";
 
 /** Colours keys, strings, numbers and comments; the text itself is never changed. */
@@ -38,60 +41,6 @@ function valueSpan(value: string) {
   if (/^-?\d+(\.\d+)?$/.test(v) || v === "true" || v === "false" || v === "null")
     return <span className="text-terminal-number">{value}</span>;
   return value;
-}
-
-type DiffLine = { kind: "same" | "add" | "del"; text: string };
-
-/** A line diff (longest common subsequence), with unchanged runs folded. */
-export function diffLines(a: string, b: string): DiffLine[] {
-  const x = a.split("\n");
-  const y = b.split("\n");
-  const n = x.length;
-  const m = y.length;
-  if (n * m > 9_000_000) return [...x.map((t) => ({ kind: "del" as const, text: t })), ...y.map((t) => ({ kind: "add" as const, text: t }))];
-  const table = new Uint32Array((n + 1) * (m + 1));
-  for (let i = n - 1; i >= 0; i--)
-    for (let j = m - 1; j >= 0; j--)
-      table[i * (m + 1) + j] = x[i] === y[j] ? table[(i + 1) * (m + 1) + j + 1] + 1 : Math.max(table[(i + 1) * (m + 1) + j], table[i * (m + 1) + j + 1]);
-  const out: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (x[i] === y[j]) {
-      out.push({ kind: "same", text: x[i] });
-      i++;
-      j++;
-    } else if (table[(i + 1) * (m + 1) + j] >= table[i * (m + 1) + j + 1]) out.push({ kind: "del", text: x[i++] });
-    else out.push({ kind: "add", text: y[j++] });
-  }
-  while (i < n) out.push({ kind: "del", text: x[i++] });
-  while (j < m) out.push({ kind: "add", text: y[j++] });
-  return out;
-}
-
-function Diff({ before, after }: { before: string; after: string }) {
-  const lines = diffLines(before, after);
-  const changed = lines.some((l) => l.kind !== "same");
-  if (!changed) return <p className="text-sm text-muted">Nothing changes</p>;
-  // Keep 3 lines of context around changes.
-  const near = (i: number) => lines.slice(Math.max(0, i - 3), i + 4).some((l) => l.kind !== "same");
-  const hidden = lines.map((l, i) => l.kind === "same" && !near(i));
-  return (
-    <pre className="max-h-[50vh] overflow-auto rounded-lg bg-terminal py-3 font-mono text-xs leading-5 text-terminal-fg">
-      {lines.map((l, i) => {
-        if (hidden[i]) {
-          // One fold mark per run of unchanged lines.
-          return i > 0 && hidden[i - 1] ? null : <div key={i} className="px-4 text-terminal-fg/40">⋯</div>;
-        }
-        return (
-          <div key={i} className={`px-4 ${l.kind === "add" ? "bg-healthy/20" : l.kind === "del" ? "bg-danger/25" : ""}`}>
-            <span className="mr-2 select-none text-terminal-fg/50">{l.kind === "add" ? "+" : l.kind === "del" ? "-" : " "}</span>
-            {l.text}
-          </div>
-        );
-      })}
-    </pre>
-  );
 }
 
 function flatten(value: unknown, prefix = "", out: Record<string, string> = {}): Record<string, string> {
@@ -137,7 +86,10 @@ export function YamlPanel({
   onDraft: (draft: YamlDraft | null) => void;
 }) {
   const toast = useToast();
-  const canEdit = useCanEdit(cluster, objectRef.namespace);
+  const { can } = useAccess();
+  // Editing a node can do what draining it does, so it needs both.
+  const isNode = kind.group === "" && kind.resource === "nodes";
+  const canEdit = can("edit", cluster, objectRef.namespace) && (!isNode || can("drain", cluster, null));
   const confirm = useConfirm();
   const queryClient = useQueryClient();
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters });
@@ -199,6 +151,7 @@ export function YamlPanel({
             <p className="text-sm font-medium">Review the change</p>
             <p className="text-[13px] text-subtle">What the API server would store (a dry run: nothing changed yet)</p>
             <Diff before={detail.yaml} after={review.yaml} />
+            <EditCheck key={review.yaml} cluster={cluster} namespace={objectRef.namespace} yaml={review.yaml} before={detail.yaml} />
           </>
         ) : (
           <textarea
@@ -243,7 +196,7 @@ export function YamlPanel({
 
   return (
     <div className="flex flex-col gap-3 p-6">
-      {detail.values_hidden && <p className="text-sm text-muted">Secret values are never read. Only names and metadata are shown.</p>}
+      {detail.values_hidden && <p className="text-sm text-muted">{hiddenText(kind)}</p>}
       {revertedFields.length > 0 && (
         <div role="status" className="rounded-lg bg-surface px-3 py-2 text-sm">
           <p className="text-warning">Saved, but the cluster changed some fields back</p>
@@ -296,7 +249,12 @@ export function CreateFromYaml({ cluster, namespace, onDone }: { cluster: string
         aria-label="YAML"
         className="h-80 w-full resize-y rounded-lg bg-terminal p-4 font-mono text-xs leading-5 text-terminal-fg"
       />
-      {checked && <p className="text-sm text-accent">Valid. The API server accepts {checked.name}</p>}
+      {checked && (
+        <>
+          <p className="text-sm text-accent">Valid. The API server accepts {checked.name}</p>
+          <EditCheck key={text} cluster={cluster} namespace={namespace} yaml={text} />
+        </>
+      )}
       {(check.error || create.error) && <p className="text-sm text-danger">{((check.error ?? create.error) as Error).message}</p>}
       <div className="flex gap-2">
         <button type="button" className={secondaryButton} disabled={check.isPending} onClick={() => check.mutate()}>

@@ -14,6 +14,9 @@ RuleId = Literal[
     "investigation.critical",
     "event.reason",
     "plan.limit",
+    "alert.diagnosed",
+    "security.new",
+    "runtime.alert",
 ]
 RULES: list[tuple[str, str]] = [
     ("cluster.unreachable", "A cluster becomes unreachable, and when it is back"),
@@ -23,6 +26,9 @@ RULES: list[tuple[str, str]] = [
     ("investigation.critical", "Cluster Doctor finds a critical issue"),
     ("event.reason", "A warning event with one of the chosen reasons"),
     ("plan.limit", "The plan's user, project or cluster limit is reached"),
+    ("alert.diagnosed", "An alert from another tool was diagnosed (Alert Intake)"),
+    ("security.new", "A security scan finds something new and critical, once per scan"),
+    ("runtime.alert", "Falco reports something critical at runtime (Alert Intake)"),
 ]
 # Fields that hold credentials, per channel type: stored encrypted, shown as "configured".
 SECRET_FIELDS: dict[str, set[str]] = {
@@ -69,6 +75,7 @@ DEFAULT_RULES: list[RuleId] = [
     "workload.failing",
     "node.not_ready",
     "investigation.critical",
+    "security.new",
 ]
 
 
@@ -81,6 +88,8 @@ class Rules(BaseModel):
     cooldown_minutes: int = Field(default=60, ge=5, le=10080)
     quiet_start: int | None = Field(default=None, ge=0, le=23)  # hour, UTC
     quiet_end: int | None = Field(default=None, ge=0, le=23)
+    # Off by default: it costs model calls with nobody watching (notifications/sentence.py).
+    ai_summary: bool = False
 
 
 class NotificationsOut(BaseModel):
@@ -105,6 +114,25 @@ class Alert(BaseModel):
     text: str
     link: str | None = None
     resolved: bool = False
+    ai_summary: str | None = None  # one sentence from the model, when an admin turned it on
+    ai_model: str | None = None  # which model wrote it
+    ai_fell_back: bool = False  # in place of the one chosen for this
+
+    @property
+    def body(self) -> str:
+        """The text with the AI sentence, which always says that it is one."""
+        if not self.ai_summary:
+            return self.text
+        who = f"AI ({self.ai_model})" if self.ai_fell_back else "AI"
+        return f"{self.text}\n{who}: {self.ai_summary}"
+
+
+def failing_key(cluster_id: str, workload: str) -> str:
+    """The alert key of a failing workload (``Deployment/shop/web``), the same for Watch and
+    Alert Intake, so one does not repeat what the other already said."""
+    parts = workload.split("/")
+    namespace = parts[1] if len(parts) == 3 else ""
+    return f"workload.failing:{cluster_id}:{namespace}/{parts[0]}/{parts[-1]}"
 
 
 def new_id() -> str:

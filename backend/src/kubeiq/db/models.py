@@ -3,19 +3,24 @@
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
+    Dialect,
     Float,
     ForeignKey,
     Index,
     Integer,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
+    false,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -26,9 +31,23 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+class UtcDateTime(TypeDecorator[datetime]):
+    """Times are stored and read as UTC. SQLite keeps no time zone and hands back bare values,
+    which browsers would take for their own local time."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        return value.astimezone(UTC) if value is not None and value.tzinfo else value
+
+    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
+
+
 class Base(DeclarativeBase):
     type_annotation_map: ClassVar[dict[Any, Any]] = {
-        datetime: DateTime(timezone=True),
+        datetime: UtcDateTime(),
         dict[str, Any]: JSON,
     }
 
@@ -64,6 +83,14 @@ class Investigation(Base):
     report: Mapped[dict[str, Any] | None]
     error: Mapped[str | None] = mapped_column(Text)
     tokens: Mapped[int | None] = mapped_column(Integer)  # model tokens this run used
+    # Who started it when it was not a person: "alert:<alert source id>" (ADR 0024).
+    origin: Mapped[str | None] = mapped_column(String(64))
+    # What they cost in US dollars; None when the price of any of them is not known.
+    cost: Mapped[float | None] = mapped_column(Float)
+
+    @property
+    def from_alert(self) -> bool:
+        return (self.origin or "").startswith("alert:")
 
     events: Mapped[list["InvestigationEvent"]] = relationship(
         back_populates="investigation",
@@ -104,7 +131,45 @@ class IncidentMessage(Base):
     role: Mapped[str] = mapped_column(String(16))  # "user" or "assistant"
     author: Mapped[str | None] = mapped_column(String(254))  # who asked; None for answers
     content: Mapped[str] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(String(255))  # which model answered
+    fell_back: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class Fix(Base):
+    """A fix from a diagnosis (ADR 0023): reviewed, then applied, checked and maybe undone.
+
+    ``data`` holds the exact edits, encrypted because a typed value may be a credential. It is
+    dropped when it is no longer needed. Everything else here is safe to show and to log.
+    """
+
+    __tablename__ = "fixes"
+    __table_args__ = (Index("ix_fixes_incident", "investigation_id", "incident_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    investigation_id: Mapped[str] = mapped_column(
+        ForeignKey("investigations.id", ondelete="CASCADE")
+    )
+    incident_id: Mapped[str] = mapped_column(String(512))
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str] = mapped_column(String(253))
+    target: Mapped[str] = mapped_column(String(512))  # "deployments/web", as in the activity log
+    summary: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[str] = mapped_column(String(36))  # only they may apply their own review
+    username: Mapped[str] = mapped_column(String(254))
+    # review | applying | applied | failed | unknown | undoing | undone
+    status: Mapped[str] = mapped_column(String(16), default="review")
+    data: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    applied_at: Mapped[datetime | None] = mapped_column()
+    detail: Mapped[str | None] = mapped_column(Text)  # why it failed, or what to know about it
+    # checking | fixed | failing | other | unknown
+    verdict: Mapped[str | None] = mapped_column(String(16))
+    verdict_detail: Mapped[str | None] = mapped_column(Text)
+    checked_at: Mapped[datetime | None] = mapped_column()
+    undone_at: Mapped[datetime | None] = mapped_column()
+    undone_by: Mapped[str | None] = mapped_column(String(254))
 
 
 class ConnectCode(Base):
@@ -226,6 +291,8 @@ class AssistantMessage(Base):
     role: Mapped[str] = mapped_column(String(16))  # "user" or "assistant"
     content: Mapped[str] = mapped_column(Text)
     steps: Mapped[list[str]] = mapped_column(JSON, default=list)  # what the answer looked at
+    model: Mapped[str | None] = mapped_column(String(255))  # which model answered
+    fell_back: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(default=_now)
 
 
@@ -253,11 +320,32 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(254))  # may be an email address
     password_hash: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(16), default="user")  # "admin" or "user"
-    # "password", or "google" for accounts created by Google sign-in (ADR 0013)
+    # "password", "google" for accounts created by Google sign-in (ADR 0013), or the kind of
+    # identity provider the account belongs to: "oidc", "saml", "ldap" (ADR 0031)
     auth_provider: Mapped[str] = mapped_column(
         String(16), default="password", server_default="password"
     )
     created_at: Mapped[datetime] = mapped_column(default=_now)
+    # "admin" when the user's groups at the identity provider say so. Kept apart from ``role``,
+    # which an admin sets by hand; the higher of the two counts.
+    group_role: Mapped[str | None] = mapped_column(String(16))
+    # For accounts of an identity provider: how long its last answer counts. After that neither
+    # sessions nor API tokens work until the next sign-in. None: no end.
+    access_until: Mapped[datetime | None]
+
+    @property
+    def effective_role(self) -> Literal["admin", "user"]:
+        return "admin" if "admin" in (self.role, self.group_role) else "user"
+
+    @property
+    def external(self) -> bool:
+        """Whether a company identity provider vouches for this account (ADR 0031)."""
+        return self.auth_provider in ("oidc", "saml", "ldap")
+
+    @property
+    def types_password(self) -> bool:
+        """Whether signing in means typing a password into KubeiQ: ours or the directory's."""
+        return self.password_hash is not None or self.auth_provider == "ldap"
 
 
 class AuthSession(Base):
@@ -270,6 +358,95 @@ class AuthSession(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = mapped_column(default=_now)
     expires_at: Mapped[datetime]
+    # Two-factor is required and this user has none yet: the session can only set it up (ADR 0022)
+    setup_only: Mapped[bool] = mapped_column(default=False, server_default=false())
+
+
+class TwoFactor(Base):
+    """A user's authenticator app (ADR 0022). No row, or no ``confirmed_at``: two-factor is off."""
+
+    __tablename__ = "two_factor"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    secret: Mapped[str] = mapped_column(String(255))  # encrypted (settings/crypto.py)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    confirmed_at: Mapped[datetime | None]  # when the first code matched
+    last_step: Mapped[int] = mapped_column(BigInteger, default=0)  # the newest used code's time
+    failures: Mapped[int] = mapped_column(default=0)  # wrong codes in a row
+    locked_until: Mapped[datetime | None]
+
+
+class BackupCode(Base):
+    """A one-time code for a lost device. Only a hash is stored; using one deletes it."""
+
+    __tablename__ = "backup_codes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+
+
+class SignInChallenge(Base):
+    """A sign-in that passed the first step and waits for a code. Not a session."""
+
+    __tablename__ = "sign_in_challenges"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime]
+
+
+class ApiToken(Base):
+    """A personal API token (ADR 0018). Acts as its user, reads only. Only a hash is stored."""
+
+    __tablename__ = "api_tokens"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_api_tokens_hash"),
+        UniqueConstraint("user_id", "name", name="uq_api_tokens_user_name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(64))
+    token_hash: Mapped[str] = mapped_column(String(64))
+    hint: Mapped[str] = mapped_column(String(8))  # the last characters, to tell tokens apart
+    scope: Mapped[str] = mapped_column(String(16), default="read")  # the only scope there is
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime | None]  # None: never
+    last_used_at: Mapped[datetime | None]
+
+
+class ReportShare(Base):
+    """A public link to an incident report (ADR 0029): a cleaned copy of the report and the hash
+    of the token that opens it. It works only while its creator may read the investigation."""
+
+    __tablename__ = "report_shares"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_report_shares_hash"),
+        Index("ix_report_shares_user", "user_id"),
+        Index("ix_report_shares_expires", "expires_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str | None] = mapped_column(String(255))  # of the investigation
+    investigation_id: Mapped[str] = mapped_column(String(36))
+    incident_id: Mapped[str | None] = mapped_column(String(512))  # None: the whole investigation
+    title: Mapped[str] = mapped_column(String(255))
+    token_hash: Mapped[str] = mapped_column(String(64))
+    report: Mapped[dict[str, Any]]
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime]
+    last_opened_at: Mapped[datetime | None]
 
 
 class Project(Base):
@@ -297,14 +474,85 @@ class ProjectMember(Base):
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, server_default=DEFAULT_ORG)
-    role: Mapped[str] = mapped_column(String(16), default="viewer")  # "viewer" or "editor"
+    # "viewer", "editor", or the id of a custom role
+    role: Mapped[str] = mapped_column(String(16), default="viewer")
+
+
+class CustomRole(Base):
+    """A project role an admin made from permissions (ADR 0036). Its id fits where the names of
+    the built-in roles go, and is never used again: a membership of a role that is gone gives
+    nothing."""
+
+    __tablename__ = "roles"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_roles_org_name"),)
+
+    id: Mapped[str] = mapped_column(
+        String(16), primary_key=True, default=lambda: f"r-{uuid.uuid4().hex[:14]}"
+    )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    name: Mapped[str] = mapped_column(String(40))
+    permissions: Mapped[list[str]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now, onupdate=_now)
+
+
+class GroupMembership(Base):
+    """A project role that comes from the user's groups at the identity provider. Replaced at
+    each sign-in; ``ProjectMember`` holds what an admin set by hand. All of them count, and
+    several groups can give several roles in one project."""
+
+    __tablename__ = "group_memberships"
+
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    role: Mapped[str] = mapped_column(String(16), primary_key=True)  # as in ProjectMember
+
+
+class ExternalIdentity(Base):
+    """Which person at an identity provider a user is: the provider's own stable id for them,
+    never their email or name, which can pass to someone else."""
+
+    __tablename__ = "external_identities"
+    __table_args__ = (
+        UniqueConstraint("org_id", "issuer", "subject", name="uq_external_identities_subject"),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    issuer: Mapped[str] = mapped_column(String(512))  # "oidc:https://login.example.com"
+    subject: Mapped[str] = mapped_column(String(256))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class SignInTicket(Base):
+    """A verified answer of an identity provider that waits for the browser that asked. The row
+    stays until it expires, so the same answer is never taken twice."""
+
+    __tablename__ = "sign_in_tickets"
+
+    request_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    payload: Mapped[str | None] = mapped_column(Text)  # encrypted; None once used
+    expires_at: Mapped[datetime] = mapped_column(index=True)
 
 
 class AuditEvent(Base):
     """Who did what: sign-ins, settings and access changes, and every change to a cluster."""
 
     __tablename__ = "audit_events"
-    __table_args__ = (Index("ix_audit_org_created", "org_id", "created_at"),)
+    # SQLite would use the numbers of deleted rows again, and the audit stream (ee/) remembers
+    # its place by number.
+    __table_args__ = (
+        Index("ix_audit_org_created", "org_id", "created_at"),
+        {"sqlite_autoincrement": True},
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
@@ -334,6 +582,19 @@ class AlertState(Base):
     alert: Mapped[dict[str, Any] | None]
     since: Mapped[datetime] = mapped_column(default=_now)
     last_sent: Mapped[datetime | None]
+
+
+class AlertOutbox(Base):
+    """A message to the notification channels that is said once (a finished scan's new findings),
+    kept until it could go out: quiet hours, a channel that is down (notifications/outbox.py)."""
+
+    __tablename__ = "alert_outbox"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    alert: Mapped[dict[str, Any]]
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    sent_at: Mapped[datetime | None]
 
 
 class WatchIncident(Base):
@@ -366,8 +627,207 @@ class WatchIncident(Base):
     diagnosis: Mapped[dict[str, Any] | None]
 
 
+class RegistryCredential(Base):
+    """A private image registry and how security scans sign in to it (ADR 0032)."""
+
+    __tablename__ = "registry_credentials"
+    __table_args__ = (UniqueConstraint("org_id", "host", name="uq_registry_credentials_org_host"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    host: Mapped[str] = mapped_column(String(255))
+    username: Mapped[str] = mapped_column(String(255))
+    password: Mapped[str] = mapped_column(Text)  # encrypted
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class AlertSource(Base):
+    """A tool that may deliver alerts (ADR 0024): what its alerts may be about and how their
+    labels are read. Only a hash of its secret is stored; it opens nothing but the intake."""
+
+    __tablename__ = "alert_sources"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_alert_sources_org_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    name: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16))  # alertmanager, pagerduty, opsgenie, falco
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    secret_hash: Mapped[str] = mapped_column(String(64))
+    hint: Mapped[str] = mapped_column(String(8))  # the secret's last characters
+    # What PagerDuty signs with; KubeiQ needs the value to check, so it is encrypted, not hashed.
+    signing_secret: Mapped[str | None] = mapped_column(Text)
+    scopes: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # like Project.scopes
+    mapping: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    use_model: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    last_used_at: Mapped[datetime | None]
+    last_refused_at: Mapped[datetime | None]
+    last_refusal: Mapped[str | None] = mapped_column(String(255))
+
+
+class IntakeAlert(Base):
+    """An alert a source delivered, one row per alert however often it is sent again. Texts are
+    cleaned and redacted before they get here (intake/senders.py)."""
+
+    __tablename__ = "intake_alerts"
+    __table_args__ = (
+        UniqueConstraint("source_id", "key", name="uq_intake_alerts_key"),
+        Index("ix_intake_alerts_seen", "org_id", "last_seen"),
+        Index("ix_intake_alerts_state", "state"),
+        Index("ix_intake_alerts_investigation", "investigation_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    source_id: Mapped[str] = mapped_column(ForeignKey("alert_sources.id", ondelete="CASCADE"))
+    key: Mapped[str] = mapped_column(String(64))  # hash of the sender's id for it
+    title: Mapped[str] = mapped_column(String(255))
+    summary: Mapped[str | None] = mapped_column(Text)
+    severity: Mapped[str | None] = mapped_column(String(32))
+    labels: Mapped[dict[str, Any]]
+    status: Mapped[str] = mapped_column(String(16))  # firing or resolved, as the sender says
+    state: Mapped[str] = mapped_column(String(16))  # what KubeiQ did with it (intake/models.py)
+    reason: Mapped[str | None] = mapped_column(Text)
+    event_at: Mapped[datetime]  # the sender's time of the last change; older messages are stale
+    first_seen: Mapped[datetime] = mapped_column(default=_now)  # of this firing
+    last_seen: Mapped[datetime] = mapped_column(default=_now)
+    resolved_at: Mapped[datetime | None]
+    count: Mapped[int] = mapped_column(Integer, default=1)
+    cluster_id: Mapped[str | None] = mapped_column(String(512))
+    namespace: Mapped[str | None] = mapped_column(String(255))
+    target_kind: Mapped[str | None] = mapped_column(String(32))
+    target: Mapped[str | None] = mapped_column(String(255))
+    workload: Mapped[str | None] = mapped_column(String(512))  # the diagnosed one
+    root_cause: Mapped[str | None] = mapped_column(Text)
+    investigation_id: Mapped[str | None] = mapped_column(String(36))
+    incident_id: Mapped[str | None] = mapped_column(String(36))  # Watch's, when it has one
+    investigated_at: Mapped[datetime | None]
+    # The diagnosis sent to the channels: when, under which alert key, and the words, so the same
+    # text coming back is recognised.
+    posted_at: Mapped[datetime | None]
+    posted_key: Mapped[str | None] = mapped_column(String(1024))
+    posted_title: Mapped[str | None] = mapped_column(Text)
+    # A security event from Falco, not a broken workload: never investigated by Cluster Doctor.
+    runtime: Mapped[bool] = mapped_column(Boolean, default=False)
+    events: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)  # what it said: first, latest
+    # What the model made of a runtime alert, when the source allows it (intake/triage.py).
+    triage_state: Mapped[str | None] = mapped_column(String(16))  # running|done|failed
+    triage: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    triaged_at: Mapped[datetime | None]
+
+
+class ChangeState(Base):
+    """What the change journal last saw of an object (ADR 0019): names, redacted text and keyed
+    fingerprints, never a value that may be secret. The row with an empty ``ref`` is the
+    cluster's own: when it was last recorded."""
+
+    __tablename__ = "change_states"
+
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, primary_key=True)
+    cluster_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    ref: Mapped[str] = mapped_column(String(512), primary_key=True)
+    version: Mapped[str] = mapped_column(String(128))  # uid and generation or resourceVersion
+    data: Mapped[dict[str, Any]]
+    first_seen: Mapped[datetime] = mapped_column(default=_now)
+    seen_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class ChangeEntry(Base):
+    """One meaningful change of an object, kept ``KUBEIQ_CHANGE_JOURNAL_DAYS``."""
+
+    __tablename__ = "change_entries"
+    __table_args__ = (Index("ix_change_entries_cluster_at", "cluster_id", "at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str | None] = mapped_column(String(255))  # None: a cluster-wide object
+    ref: Mapped[str] = mapped_column(String(512))
+    at: Mapped[datetime]
+    data: Mapped[dict[str, Any]]
+
+
+class IncidentMemory(Base):
+    """How one incident ended (ADR 0025), found again by its signature. ``namespace`` decides who
+    may see it; the changes inside carry their own. Read it only through ``memory.service``."""
+
+    __tablename__ = "incident_memories"
+    __table_args__ = (
+        UniqueConstraint("incident_id", name="uq_incident_memories_incident"),
+        Index("ix_incident_memories_signature", "cluster_id", "signature"),
+        Index("ix_incident_memories_pattern", "pattern"),
+        Index("ix_incident_memories_resolved", "resolved_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str | None] = mapped_column(String(255))
+    workload: Mapped[str] = mapped_column(String(512))
+    signature: Mapped[str] = mapped_column(String(64))  # this problem on this workload
+    pattern: Mapped[str] = mapped_column(String(64))  # this problem on a workload of this name
+    type: Mapped[str] = mapped_column(String(64))
+    reason: Mapped[str] = mapped_column(Text)  # what the signature was made of
+    incident_id: Mapped[str] = mapped_column(String(36))  # the Watch incident, gone after 30 days
+    started_at: Mapped[datetime]
+    resolved_at: Mapped[datetime]
+    outcome: Mapped[str] = mapped_column(String(16))  # "fixed", "changed", "removed", "unknown"
+    came_back: Mapped[bool] = mapped_column(default=False)  # within the hour
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    note: Mapped[str | None] = mapped_column(Text)  # written by a person: untrusted, redacted
+    note_by: Mapped[str | None] = mapped_column(String(254))
+    note_at: Mapped[datetime | None]
+
+
+class AIConclusion(Base):
+    """What a model concluded about a problem the rules could not explain (ADR 0025). The ones
+    that keep coming back are shown to admins as candidates for new rules."""
+
+    __tablename__ = "ai_conclusions"
+    __table_args__ = (
+        UniqueConstraint("source_id", "signature", name="uq_ai_conclusions_source"),
+        Index("ix_ai_conclusions_signature", "cluster_id", "signature"),
+        Index("ix_ai_conclusions_at", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str | None] = mapped_column(String(255))
+    workload: Mapped[str] = mapped_column(String(512))
+    signature: Mapped[str] = mapped_column(String(64))
+    type: Mapped[str] = mapped_column(String(64))
+    reason: Mapped[str] = mapped_column(Text)
+    source_id: Mapped[str] = mapped_column(String(36))  # the investigation or Watch incident
+    occasion: Mapped[str] = mapped_column(String(36))  # the same time of the problem: counted once
+    at: Mapped[datetime] = mapped_column(default=_now)
+    data: Mapped[dict[str, Any]]  # redacted: conclusion, fix, evidence, confidence
+    dismissed: Mapped[bool] = mapped_column(default=False)
+
+
+class AIConnection(Base):
+    """A saved way to reach an AI model: provider, endpoint, model and key (ADR 0026)."""
+
+    __tablename__ = "ai_connections"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_ai_connections_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    name: Mapped[str] = mapped_column(String(60))
+    provider: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(Text)
+    api_base: Mapped[str | None] = mapped_column(Text)
+    api_version: Mapped[str | None] = mapped_column(Text)
+    api_key: Mapped[str | None] = mapped_column(Text)  # encrypted
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
 class ModelUsage(Base):
-    """Model tokens used per day, for the daily cap and for showing what was spent."""
+    """What the models used per day: the daily caps count here."""
 
     __tablename__ = "model_usage"
 
@@ -376,3 +836,114 @@ class ModelUsage(Base):
     calls: Mapped[int] = mapped_column(Integer, default=0)
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost: Mapped[float] = mapped_column(Float, default=0, server_default="0")  # US dollars
+    # Tokens whose price is not known, so they are missing from ``cost``.
+    unpriced_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class ModelUsageDetail(Base):
+    """The same per connection, model and kind of task, for showing where it went."""
+
+    __tablename__ = "model_usage_details"
+
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    connection_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    task: Mapped[str] = mapped_column(String(32), primary_key=True)
+    model: Mapped[str] = mapped_column(String(255), primary_key=True)
+    connection: Mapped[str] = mapped_column(String(60))  # its name then; it may be gone now
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+    fallbacks: Mapped[int] = mapped_column(Integer, default=0)  # answered in another's place
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost: Mapped[float] = mapped_column(Float, default=0)
+    unpriced_tokens: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ModelHold(Base):
+    """What a model call that is running now may use, set aside from the day's caps so that
+    calls at the same moment cannot pass them together. Gone when the call ends."""
+
+    __tablename__ = "model_holds"
+    __table_args__ = (Index("ix_model_holds_day", "org_id", "day"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    day: Mapped[str] = mapped_column(String(10))
+    tokens: Mapped[int] = mapped_column(Integer)
+    cost: Mapped[float] = mapped_column(Float, default=0)
+    expires_at: Mapped[datetime]  # a call cut off by a restart must not hold the budget all day
+
+
+class SecurityScan(Base):
+    """One Cluster Security scan of a cluster (ADR 0016). ``summary`` holds the score inputs,
+    counts, frameworks and how each scanner ran; the rows are in ``security_items``."""
+
+    __tablename__ = "security_scans"
+    __table_args__ = (
+        Index("ix_security_scans_cluster", "cluster_id", "started_at"),
+        # One scan of a cluster at a time, also when several KubeiQ processes share the database.
+        Index(
+            "uq_security_scans_running",
+            "org_id",
+            "cluster_id",
+            unique=True,
+            sqlite_where=text("status = 'running'"),
+            postgresql_where=text("status = 'running'"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512))
+    status: Mapped[str] = mapped_column(String(16), default="running")  # running|completed|failed
+    step: Mapped[str | None] = mapped_column(String(200))
+    started_by: Mapped[str] = mapped_column(String(254))
+    started_at: Mapped[datetime] = mapped_column(default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column()
+    score: Mapped[int | None] = mapped_column(Integer)
+    summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    ai_summary: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    trigger: Mapped[str] = mapped_column(String(16), default="manual")  # manual|schedule
+    heartbeat_at: Mapped[datetime | None]  # the process running it is alive (products/security)
+    # False once only the score and the counts are left (products/security/service.py: prune).
+    detailed: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class SecuritySchedule(Base):
+    """When Cluster Security scans a cluster by itself. ``next_run_at`` is also the claim: the
+    process that moves it on is the one that starts the scan."""
+
+    __tablename__ = "security_schedules"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(16), default="off")  # off|hours|daily|weekly
+    every: Mapped[int] = mapped_column(Integer, default=24)  # hours, for mode "hours"
+    hour: Mapped[int] = mapped_column(Integer, default=2)  # in ``timezone``
+    weekday: Mapped[int] = mapped_column(Integer, default=0)  # 0 is Monday
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC")
+    next_run_at: Mapped[datetime | None]
+    # Why the last time it was due no scan started, and when that was.
+    note: Mapped[str | None] = mapped_column(Text)
+    note_at: Mapped[datetime | None]
+    updated_by: Mapped[str] = mapped_column(String(254))
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class SecurityItem(Base):
+    """A finding, vulnerability or framework control of a scan, in ranked order. ``namespace``
+    is kept as a column so lists can be limited to the namespaces a user may see."""
+
+    __tablename__ = "security_items"
+    __table_args__ = (Index("ix_security_items_scan", "scan_id", "type", "position"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    scan_id: Mapped[str] = mapped_column(ForeignKey("security_scans.id", ondelete="CASCADE"))
+    type: Mapped[str] = mapped_column(String(16))  # finding|vulnerability|control|coverage|fixed
+    position: Mapped[int] = mapped_column(Integer)
+    namespace: Mapped[str | None] = mapped_column(String(253))
+    severity: Mapped[str] = mapped_column(String(16))
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)

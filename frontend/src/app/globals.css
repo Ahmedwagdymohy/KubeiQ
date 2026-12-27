@@ -2,7 +2,9 @@
 
 /* Design tokens: see docs/design.md ("Sheet" theme). Light is the default; dark follows the
    system or the theme toggle. The frame holds the sidebar and top bar; pages sit on the sheet. */
-:root {
+/* A printed report uses the light tokens in both themes. */
+:root,
+.print-report {
   color-scheme: light;
   --frame: #edf2f4;
   --frame-hover: #e2e9ec;
@@ -242,4 +244,36 @@ textarea:focus-visible {
 /* Appearance › Code font: the system's monospace instead of JetBrains Mono. */
 :root[data-mono="system"] {
   --font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Printing: when the page holds a report (Cluster Doctor), paper gets the report alone.
+   Other pages print as they are. */
+.print-report {
+  display: none;
+  background: var(--bg);
+  color: var(--text);
+}
+@media print {
+  .print-report {
+    display: block;
+    page: report;
+    print-color-adjust: exact;
+  }
+  :root:has(> body > .print-report) {
+    color-scheme: light;
+  }
+  body:has(> .print-report) {
+    display: block;
+    background: none;
+  }
+  body:has(> .print-report) > :not(.print-report) {
+    display: none !important;
+  }
+}
+@page report {
+  margin: 16mm 16mm 18mm;
+  @bottom-right {
+    content: counter(page) " of " counter(pages);
+    font-size: 8pt;
+  }
 }

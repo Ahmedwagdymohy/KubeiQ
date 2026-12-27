@@ -16,6 +16,7 @@ from kubeiq.agent.prompts import (
     build_incident_context,
 )
 from kubeiq.agent.tools import TOOL_SPECS
+from kubeiq.changes.models import Change
 from kubeiq.collectors.models import EvidenceBundle, ProgressEvent
 from kubeiq.collectors.runner import ProgressCallback
 from kubeiq.detectors.models import Incident
@@ -64,6 +65,9 @@ async def investigate(
     tools: Tools,
     max_steps: int,
     on_progress: ProgressCallback | None = None,
+    changes: list[Change] | None = None,
+    alerts: list[dict[str, str]] | None = None,
+    earlier: dict[str, Any] | None = None,
 ) -> tuple[AgentAnswer, list[ToolStep]]:
     async def emit(detail: str) -> None:
         if on_progress:
@@ -73,7 +77,10 @@ async def investigate(
     known_tools = {spec["function"]["name"] for spec in TOOL_SPECS}
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": build_incident_context(incident, bundle)},
+        {
+            "role": "user",
+            "content": build_incident_context(incident, bundle, changes, alerts, earlier),
+        },
     ]
     steps: list[ToolStep] = []
 

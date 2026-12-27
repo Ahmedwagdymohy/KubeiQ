@@ -5,6 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from kubeiq.detectors.changes import Change
+
 
 class Severity(StrEnum):
     CRITICAL = "critical"
@@ -33,6 +35,7 @@ class Finding(BaseModel):
     fix: str | None = None
     commands: list[str] = Field(default_factory=list)
     verify: list[str] = Field(default_factory=list)  # overrides the default workload check
+    change: Change | None = None  # the first fix command as a change KubeiQ can make itself
     evidence: list[str] = Field(default_factory=list)  # refs to events, log lines, objects
     symptom: bool = False  # True when this is a consequence of another problem
     details: dict[str, Any] = Field(default_factory=dict)

@@ -7,6 +7,7 @@ from typing import Any
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.core import products
 from kubeiq.db.models import DEFAULT_ORG, ClusterSetting
 from kubeiq.notifications import channels
 from kubeiq.notifications.models import (
@@ -25,6 +26,12 @@ from kubeiq.settings import repository
 from kubeiq.settings.crypto import decrypt, encrypt
 
 KEY = "notifications"
+# What only happens while a product is on. Its rules stay saved while it is off.
+_NEEDS: dict[str, products.ProductId] = {
+    "investigation.critical": "doctor",
+    "alert.diagnosed": "doctor",
+    "security.new": "security",
+}
 last_errors: dict[str, str] = {}  # channel id -> the last delivery error, for Settings
 
 
@@ -51,8 +58,13 @@ def view(doc: dict[str, Any]) -> NotificationsOut:
     return NotificationsOut(
         channels=out,
         rules=Rules(**doc["rules"]),
-        available=[{"id": rid, "label": label} for rid, label in RULES],
+        available=[{"id": rid, "label": label} for rid, label in RULES if _offered(rid)],
     )
+
+
+def _offered(rule: str) -> bool:
+    needs = _NEEDS.get(rule)
+    return needs is None or products.is_on(needs)
 
 
 def merge_channel(existing: dict[str, Any] | None, body: ChannelIn) -> dict[str, Any]:
@@ -127,18 +139,23 @@ async def deliver(channel: dict[str, Any], alert: Alert) -> str | None:
     return None
 
 
-async def dispatch(session: AsyncSession, alert: Alert, now: datetime | None = None) -> int:
-    """Send an alert to its channels unless it is quiet time. Returns how many got it."""
+async def receivers(session: AsyncSession, alert: Alert, now: datetime) -> list[dict[str, Any]]:
+    """The channels an alert goes to now: none in quiet time."""
     doc = await load(session)
-    if quiet(Rules(**doc["rules"]), now or datetime.now(UTC)):
-        return 0
+    if quiet(Rules(**doc["rules"]), now):
+        return []
     row = (
         await session.get(ClusterSetting, (DEFAULT_ORG, alert.cluster_id))
         if alert.cluster_id
         else None
     )
+    return targets(doc, alert, row)
+
+
+async def dispatch(session: AsyncSession, alert: Alert, now: datetime | None = None) -> int:
+    """Send an alert to its channels unless it is quiet time. Returns how many got it."""
     sent = 0
-    for channel in targets(doc, alert, row):
+    for channel in await receivers(session, alert, now or datetime.now(UTC)):
         if await deliver(channel, alert) is None:
             sent += 1
     return sent

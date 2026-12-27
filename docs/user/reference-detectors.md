@@ -16,7 +16,8 @@ How to read the tables:
 - After a fix command, KubeiQ adds the commands that check the workload recovered, such as
   `kubectl rollout status`.
 
-Every root cause has a **Show Evidence** fold with the log line, event or field it comes from.
+Every root cause has a **Show Evidence** fold with the log line, event or field it comes from, and
+[**What Changed**](watch-and-alerts.md#what-changed) when a change came just before it.
 
 Source: `backend/src/kubeiq/detectors/`. Each release must diagnose and fix the 18 workloads in
 [`examples/broken-workloads`](../../examples/broken-workloads/README.md) with no model; that test
@@ -39,7 +40,7 @@ is the release gate.
 | Crash loop, exit code 126, 127 or 139 with no log pattern | `Container command is not executable`, `Container command not found in the image`, `Process crashed (segmentation fault)` | Guidance |
 | Crash loop with an error no rule knows | The line the app died on, quoted | When it is a configuration error and the container mounts a ConfigMap: `kubectl edit configmap <name>`, then a rollout restart. Otherwise guidance. A model, when configured, looks deeper |
 | OOMKilled | `Memory limit <limit> is too low (container OOMKilled)` | `kubectl set resources <workload> -c <container> --limits=memory=<value>`: double the current limit, at least 256Mi. Without a limit: guidance |
-| Image not found | `Image <image> not found in the registry (wrong tag or name)` | `kubectl set image <workload> <container>=<image>`, with the tag of a running image of the same repository when the cluster has one, else `<existing-tag>` |
+| Image not found | `Image <image> not found in the registry (wrong tag or name)` | `kubectl set image <workload> <container>=<image>`, with the tag of a running image of the same repository when the cluster has one. Else the closest tag the registry has, as a suggestion, when [registry lookup](#registry-lookup) is on. Else `<existing-tag>` |
 | Registry denies the pull | `Registry denied pulling <image> (missing or invalid pull secret)` | `kubectl create secret docker-registry regcred ...` with placeholders for the credentials, and the patch that adds it to the workload |
 | Registry unreachable | `Node cannot reach the image registry` | Guidance: check node egress, proxy, DNS |
 | Invalid image name | `Invalid image name: <image>` | `kubectl set image` as for a missing image |
@@ -107,8 +108,8 @@ These leave no pod to look at. KubeiQ reads the reason from the controller's eve
 
 | Failure | Root cause KubeiQ gives | Fix offered |
 |---------|-------------------------|-------------|
-| Job failed | The error line from the Job's log, quoted | A command that re-creates the Job from its own spec, to run it again once the cause is fixed |
-| Job stopped at its deadline | `Job <name> ran longer than its activeDeadlineSeconds (<n>s) and was stopped` | The same re-run command with `<deadline-seconds>` to fill in |
+| Job failed | The error line from the Job's log, quoted | A command that re-creates the Job from its own spec (needs `jq`), to run it again once the cause is fixed. For a Job of a CronJob, a command that starts it again from the CronJob as it is now, under the same name |
+| Job stopped at its deadline | `Job <name> ran longer than its activeDeadlineSeconds (<n>s) and was stopped` | The same re-run command with `<deadline-seconds>` to fill in. For a Job of a CronJob, a `kubectl patch cronjob` that sets the deadline there, then the re-run |
 | CronJob missed too many runs | `CronJob <name> missed more than 100 runs in a row and stopped scheduling` | `kubectl patch cronjob <name> --type merge -p '{"spec":{"startingDeadlineSeconds":300}}'` |
 | CronJob schedule cannot be read | `CronJob <name> has a schedule Kubernetes cannot read: <schedule>` | `kubectl patch cronjob` with `<schedule>` to fill in |
 | CronJob not starting its Jobs for another reason | The controller's event message, quoted | Guidance |
@@ -159,3 +160,17 @@ role. Expiry is read from the Certificate's status, never from the Secret.
 
 CPU throttling and NetworkPolicy isolation have no rule in this version. A model, when
 configured, can still investigate what the rules leave unexplained.
+
+## Registry Lookup
+
+When a tag does not exist and no workload in the cluster runs another tag of the same repository,
+KubeiQ can ask the registry which tags there are. It is off until an admin turns it on in **Settings ›
+Image Registries**, or with `KUBEIQ_REGISTRY_LOOKUP=true` in the server's environment.
+
+- **What you get:** the closest existing tag in the fix command, and filled in under **Review Fix**. It is
+  a suggestion: KubeiQ cannot know which version you meant. It stays with the same variant (`-alpine`,
+  `-slim`) and the same major version. A different major version is mentioned, not put in the command.
+- **What the registry learns:** the name of the image and the address KubeiQ asks from.
+- **What KubeiQ does not do:** sign in, or read your pull secrets. Private repositories, registries inside
+  your network and registries on another port than 443 have no answer, and the fix stays `<existing-tag>`.
+- KubeiQ needs direct access to the internet for it. It does not go through an HTTP proxy.

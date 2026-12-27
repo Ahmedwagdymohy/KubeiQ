@@ -16,10 +16,12 @@ import { HistoryList } from "@/components/doctor/history-list";
 import { AskKubeiQ } from "@/components/doctor/incident-chat";
 import { IncidentList, initialIncident } from "@/components/doctor/incident-list";
 import { ProgressTimeline } from "@/components/doctor/progress-timeline";
+import { PrintableReport, ShareReport } from "@/components/doctor/report";
 import { RefreshIcon } from "@/components/icons";
 import { secondaryButton } from "@/components/settings/fields";
-import { ErrorState, Skeleton, SkeletonRows } from "@/components/states";
+import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
 import { Dot, TimeAgo } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { useClusterName } from "@/hooks/use-cluster-name";
 import { useInvestigation, type ScanScope } from "@/hooks/use-investigation";
 import {
@@ -28,6 +30,7 @@ import {
   type Investigation,
   type InvestigationStatus,
   type ProgressEvent,
+  type Recall,
   type Report,
 } from "@/lib/api";
 import { resolveCluster, setClusterScope, useClusterPicked, useClusterScope } from "@/lib/scope";
@@ -92,7 +95,19 @@ function useSidebarWidth() {
   return { width, startDrag };
 }
 
+/** Cluster Doctor, for people whose role includes investigating in at least one place. */
 export function Doctor() {
+  if (useAccess().somewhere("investigate")) return <DoctorView />;
+  return (
+    <EmptyState
+      className="flex-1"
+      title="Your Role Does Not Include Investigations"
+      text="An admin can give you a role that does, in Settings under Projects"
+    />
+  );
+}
+
+function DoctorView() {
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters });
   const router = useRouter();
   const params = useSearchParams();
@@ -184,6 +199,7 @@ export function Doctor() {
   const retry = () =>
     void (investigation.id ? investigation.open(investigation.id) : investigation.retry()).then(follow);
 
+  const finished = investigation.investigation?.report ? investigation.investigation : null;
   const waitingForLink = linkedId && !investigation.status && !investigation.error;
   const welcome = (
     <Welcome
@@ -263,15 +279,17 @@ export function Doctor() {
           ) : !investigation.status ? (
             welcome
           ) : (
-            <>
+            <PrintableReport investigationId={finished?.id ?? null}>
               {investigation.scope && (
                 <ScanHeader
                   scope={investigation.scope}
                   ranAt={investigation.running ? null : (investigation.investigation?.created_at ?? null)}
                   running={investigation.running}
                   onRerun={() => investigation.scope && scan(investigation.scope.clusterId, investigation.scope.namespace)}
+                  shareId={finished?.id ?? null}
                 />
               )}
+              {investigation.investigation?.from_alert && <AnsweredAlerts investigationId={investigation.investigation.id} />}
               <Steps
                 key={investigation.id ?? "new"}
                 events={investigation.events}
@@ -281,7 +299,7 @@ export function Doctor() {
                 <Results investigation={investigation.investigation} focus={focus} />
               )}
               <div className="flex-1 bg-bg" />
-            </>
+            </PrintableReport>
           )}
         </div>
       </div>
@@ -295,11 +313,14 @@ function ScanHeader({
   ranAt,
   running,
   onRerun,
+  shareId,
 }: {
   scope: ScanScope;
   ranAt: string | null;
   running: boolean;
   onRerun: () => void;
+  /** The investigation to share, once it has a result. */
+  shareId: string | null;
 }) {
   const nameOf = useClusterName();
   return (
@@ -318,10 +339,35 @@ function ScanHeader({
           {ranAt ? <TimeAgo value={ranAt} /> : running ? "Running now" : "Not finished"}
         </p>
       </div>
-      <button type="button" onClick={onRerun} disabled={running} className={secondaryButton}>
-        <RefreshIcon width={15} height={15} />
-        Re-run
-      </button>
+      <div className="ml-auto flex items-center gap-2">
+        {shareId && <ShareReport key={shareId} investigationId={shareId} />}
+        <button type="button" onClick={onRerun} disabled={running} className={secondaryButton}>
+          <RefreshIcon width={15} height={15} />
+          Re-run
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The alerts an investigation was started for, and those that joined it. */
+function AnsweredAlerts({ investigationId }: { investigationId: string }) {
+  const alerts = useQuery({ queryKey: ["alerts", investigationId], queryFn: () => api.alerts(investigationId) });
+  const shown = alerts.data?.slice(0, 3) ?? [];
+  if (shown.length === 0) return null;
+  const more = (alerts.data?.length ?? 0) - shown.length;
+  return (
+    <div className="flex flex-col gap-1.5 bg-bg px-6 py-4 text-sm sm:px-8 print:hidden">
+      <h3 className="font-medium">Answers {alerts.data?.length === 1 ? "an Alert" : "These Alerts"}</h3>
+      <ul className="flex flex-col gap-1 text-muted">
+        {shown.map((alert) => (
+          <li key={alert.id} className="break-words">
+            <span className="text-fg">{alert.title}</span> from {alert.source} · <TimeAgo value={alert.first_seen} />
+            {alert.status === "resolved" ? " · resolved" : ""}
+          </li>
+        ))}
+        {more > 0 && <li className="text-subtle">and {more} more</li>}
+      </ul>
     </div>
   );
 }
@@ -473,6 +519,7 @@ function Results({ investigation, focus }: { investigation: Investigation; focus
         key={investigation.id}
         investigationId={investigation.id}
         report={report}
+        memory={investigation.memory}
         focus={focus}
       />
     </>
@@ -483,10 +530,12 @@ function Results({ investigation, focus }: { investigation: Investigation; focus
 function Issues({
   investigationId,
   report,
+  memory,
   focus,
 }: {
   investigationId: string;
   report: Report;
+  memory: Record<string, Recall>;
   focus: string | null;
 }) {
   const [asking, setAsking] = useState(() => initialIncident(report.diagnoses, focus));
@@ -494,7 +543,9 @@ function Issues({
   return (
     <>
       <IncidentList
+        investigationId={investigationId}
         diagnoses={report.diagnoses}
+        memory={memory}
         clusterId={report.cluster_id}
         focus={focus}
         onOpen={setAsking}

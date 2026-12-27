@@ -143,3 +143,8 @@ def test_activity_keeps_a_long_email_as_the_username(client: TestClient) -> None
     )
     assert signed_in.status_code == 200
     assert email in [e["username"] for e in client.get("/api/v1/audit").json()]
+
+
+def test_a_name_no_database_can_store_is_refused(client: TestClient) -> None:
+    body = {"username": "admin\0", "password": MASTER_KEY}
+    assert _anonymous(client).post("/api/v1/auth/login", json=body).status_code == 422

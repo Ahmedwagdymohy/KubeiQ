@@ -2,9 +2,13 @@
 
 import inspect
 import logging
+import re
 import sys
 
 from loguru import logger
+
+# Sign-in answers come back in the query string (?code=...&state=...).
+_SIGN_IN_QUERY = re.compile(r"(/api/v1/auth/[^\s?\"]*)\?[^\s\"]*")
 
 
 class InterceptHandler(logging.Handler):
@@ -20,7 +24,9 @@ class InterceptHandler(logging.Handler):
         while frame and (depth == 0 or frame.f_code.co_filename == logging.__file__):
             frame = frame.f_back
             depth += 1
-        logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
+        logger.opt(depth=depth, exception=record.exc_info).log(
+            level, _SIGN_IN_QUERY.sub(r"\1?...", record.getMessage())
+        )
 
 
 def setup_logging(level: str = "INFO", json: bool = False) -> None:
@@ -32,3 +38,6 @@ def setup_logging(level: str = "INFO", json: bool = False) -> None:
         std_logger = logging.getLogger(name)
         std_logger.handlers = [InterceptHandler()]
         std_logger.propagate = False
+    # LiteLLM has its own handler and would print every prompt and answer, with parts of the key.
+    for name in ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy"):
+        logging.getLogger(name).setLevel(logging.WARNING)

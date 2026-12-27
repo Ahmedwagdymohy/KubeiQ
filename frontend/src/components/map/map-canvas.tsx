@@ -105,6 +105,7 @@ function Canvas({ graph, layoutKey, fitKey, centre }: Props) {
           nodesConnectable={false}
           nodesFocusable={false}
           edgesFocusable={false}
+          onlyRenderVisibleElements={flow.nodes.length > 200}
           deleteKeyCode={null}
           selectionKeyCode={null}
           multiSelectionKeyCode={null}

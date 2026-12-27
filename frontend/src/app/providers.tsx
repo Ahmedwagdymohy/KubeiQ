@@ -17,6 +17,8 @@ export function Providers({ children }: { children: ReactNode }) {
         defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 15_000 } },
       }),
   );
+  // A public link: no app around it, no session, nothing that asks who is reading.
+  if (pathname === "/shared") return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   return (
     <QueryClientProvider client={client}>
       <ToastProvider>

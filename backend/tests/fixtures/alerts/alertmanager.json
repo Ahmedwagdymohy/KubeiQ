@@ -1,0 +1,33 @@
+{
+  "version": "4",
+  "groupKey": "{}/{severity=\"critical\"}:{alertname=\"KubePodCrashLooping\", namespace=\"shop\"}",
+  "truncatedAlerts": 0,
+  "status": "firing",
+  "receiver": "kubeiq",
+  "groupLabels": {"alertname": "KubePodCrashLooping", "namespace": "shop"},
+  "commonLabels": {"alertname": "KubePodCrashLooping", "namespace": "shop", "severity": "critical"},
+  "commonAnnotations": {},
+  "externalURL": "http://alertmanager.example.com:9093",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "KubePodCrashLooping",
+        "cluster": "staging",
+        "container": "app",
+        "job": "kube-state-metrics",
+        "namespace": "shop",
+        "pod": "payment-7f9c6d5b4x-bcdf2",
+        "severity": "critical"
+      },
+      "annotations": {
+        "description": "Pod shop/payment-7f9c6d5b4x-bcdf2 (app) is in waiting state (reason: CrashLoopBackOff).",
+        "summary": "Pod is crash looping."
+      },
+      "startsAt": "2026-12-21T09:14:03.123456789Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "generatorURL": "http://prometheus.example.com:9090/graph?g0.expr=x",
+      "fingerprint": "c1b8f8c0a0c1d2e3"
+    }
+  ]
+}

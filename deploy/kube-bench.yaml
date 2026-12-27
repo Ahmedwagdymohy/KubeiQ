@@ -1,0 +1,120 @@
+# Node checks for Cluster Security: kube-bench on every node, once a day. KubeiQ reads what it
+# prints; it never starts it (ADR 0035).
+#
+# KubeiQ shows this filled in for your cluster under Cluster Security > Compliance > Node Checks. To
+# fill it in by hand, replace:
+#   KUBE_BENCH_IMAGE       the image with its digest, docker.io/aquasec/kube-bench:<version>@sha256:<digest>.
+#                          `docker buildx imagetools inspect docker.io/aquasec/kube-bench:<version>` prints it
+#   KUBE_BENCH_ARGS        ["run", "--version", "1.35", "--json"] with your cluster's Kubernetes version. It
+#                          picks the benchmark, and kube-bench cannot ask the cluster from here. When a cloud
+#                          provider runs the control plane (GKE, EKS, AKS), add "--targets", "node"
+#   NODE_COUNT             how many nodes the cluster has
+#   NODE_CHECKS_NAMESPACE  kubeiq-node-checks. For another name set KUBEIQ_NODE_CHECKS_NAMESPACE too
+# and delete the two lines marked GKE unless it is one.
+#
+# What it may see: the node's processes and, read-only, the folders listed under volumes. Among them
+# are the node's keys and, under /var/lib/kubelet, the Secrets mounted into the node's pods. So it gets no
+# network, no token for the Kubernetes API and one capability, and etcd's data is not mounted at all.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: NODE_CHECKS_NAMESPACE
+  labels:
+    # Reading a node's files and processes is only allowed at this level.
+    pod-security.kubernetes.io/enforce: privileged
+---
+# No connections in or out, where the cluster's network plugin applies policies.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: no-network
+  namespace: NODE_CHECKS_NAMESPACE
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kube-bench
+  namespace: NODE_CHECKS_NAMESPACE
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kube-bench
+  namespace: NODE_CHECKS_NAMESPACE
+  labels:
+    app.kubernetes.io/name: kube-bench
+spec:
+  schedule: "17 1 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # One pod for each node: the spread below puts no second one on a node before all have one.
+      completions: NODE_COUNT
+      parallelism: NODE_COUNT
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: kube-bench
+        spec:
+          serviceAccountName: kube-bench
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          hostPID: true  # it reads the options the kubelet was started with
+          nodeSelector:
+            kubernetes.io/os: linux
+          tolerations:
+            - operator: Exists
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: kube-bench
+              matchLabelKeys: [batch.kubernetes.io/controller-uid]
+          containers:
+            - name: kube-bench
+              image: KUBE_BENCH_IMAGE
+              command: [kube-bench]
+              args: KUBE_BENCH_ARGS
+              securityContext:
+                runAsUser: 0  # the files belong to root
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+                  add: [DAC_READ_SEARCH]  # to look at files of other users, not to change them
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests: {cpu: 20m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+                - {name: etc-kubernetes, mountPath: /etc/kubernetes, readOnly: true}
+                - {name: var-lib-kubelet, mountPath: /var/lib/kubelet, readOnly: true}
+                - {name: etc-systemd, mountPath: /etc/systemd, readOnly: true}
+                - {name: lib-systemd, mountPath: /lib/systemd, readOnly: true}
+                - {name: etc-cni, mountPath: /etc/cni/net.d, readOnly: true}
+                - {name: usr-bin, mountPath: /usr/local/mount-from-host/bin, readOnly: true}
+                - {name: home-kubernetes, mountPath: /home/kubernetes, readOnly: true}  # GKE
+          volumes:
+            - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
+            - {name: etc-kubernetes, hostPath: {path: /etc/kubernetes}}
+            - {name: var-lib-kubelet, hostPath: {path: /var/lib/kubelet}}
+            - {name: etc-systemd, hostPath: {path: /etc/systemd}}
+            - {name: lib-systemd, hostPath: {path: /lib/systemd}}
+            - {name: etc-cni, hostPath: {path: /etc/cni/net.d}}
+            - {name: usr-bin, hostPath: {path: /usr/bin}}
+            - {name: home-kubernetes, hostPath: {path: /home/kubernetes}}  # GKE

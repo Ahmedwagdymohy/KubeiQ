@@ -4,6 +4,7 @@ import math
 from difflib import get_close_matches
 
 from kubeiq.collectors.models import AutoscalerSnapshot, Condition, EvidenceBundle
+from kubeiq.detectors.changes import SetResource, SetScaleTarget, Target, workload_target
 from kubeiq.detectors.commands import target
 from kubeiq.detectors.models import Certainty, Finding, Severity
 from kubeiq.detectors.registry import detector
@@ -71,6 +72,11 @@ def _target_missing(bundle: EvidenceBundle, hpa: AutoscalerSnapshot) -> Finding 
             f"kubectl patch hpa {hpa.name} -n {hpa.namespace} --type merge "
             f'-p \'{{"spec":{{"scaleTargetRef":{{"name":"{near[0]}"}}}}}}\'',
         )
+        finding.change = SetScaleTarget(
+            target=Target(kind="HorizontalPodAutoscaler", namespace=hpa.namespace, name=hpa.name),
+            was=name,
+            value=near[0],
+        )
     else:
         finding.fix = f"Deploy {kind} {name}, or point the autoscaler at the right workload"
     return finding
@@ -104,6 +110,14 @@ def _no_metrics(bundle: EvidenceBundle, hpa: AutoscalerSnapshot) -> Finding | No
                 f"kubectl set resources {target(hpa.target)} "
                 f"--requests={resource}={value} -n {hpa.namespace}",
             )
+            workload = workload_target(hpa.target)
+            if workload and resource in ("cpu", "memory"):
+                finding.change = SetResource(
+                    target=workload,
+                    section="requests",
+                    resource="cpu" if resource == "cpu" else "memory",
+                    value=value,
+                )
     elif failed.reason == "FailedGetResourceMetric":
         finding.cause = (
             "The cluster's resource metrics are not available: metrics-server is missing "

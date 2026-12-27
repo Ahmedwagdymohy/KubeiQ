@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import hmac
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -36,12 +37,27 @@ def _load_or_create_key(data_dir: Path) -> bytes:
     return key
 
 
-@lru_cache
-def _fernet() -> Fernet:
+def _key() -> bytes:
     settings = get_settings()
     if settings.secret_key:
-        return Fernet(_key_from_passphrase(settings.secret_key.get_secret_value()))
-    return Fernet(_load_or_create_key(Path(settings.data_dir)))
+        return _key_from_passphrase(settings.secret_key.get_secret_value())
+    return _load_or_create_key(Path(settings.data_dir))
+
+
+@lru_cache
+def _fernet() -> Fernet:
+    return Fernet(_key())
+
+
+@lru_cache
+def _fingerprint_key() -> bytes:
+    return hashlib.sha256(b"kubeiq-fingerprint:" + _key()).digest()
+
+
+def fingerprint(value: str) -> str:
+    """Tells whether a value changed without keeping it. Keyed, so a short or common value
+    cannot be found by hashing guesses."""
+    return hmac.new(_fingerprint_key(), value.encode(), hashlib.sha256).hexdigest()[:20]
 
 
 def encrypt(value: str) -> str:

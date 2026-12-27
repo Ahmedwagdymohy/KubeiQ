@@ -12,7 +12,7 @@ import { ErrorState, Skeleton, SkeletonRows } from "@/components/states";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useToast } from "@/components/toast";
 import { Dot } from "@/components/ui";
-import { api, type Cluster, type Project } from "@/lib/api";
+import { api, atLimit, type Cluster, type Project } from "@/lib/api";
 
 /**
  * First sign-in of an admin: create the project, then add the clusters KubeiQ should work with
@@ -174,10 +174,10 @@ function AddClusters({ project }: { project: Project }) {
   const queryClient = useQueryClient();
   const all = useQuery({ queryKey: ["clusters", "all"], queryFn: api.allClusters });
   const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
-  const gke = useQuery({ queryKey: ["settings", "gke"], queryFn: api.gke });
   const inProject = new Set(project.scopes.map((s) => s.cluster_id));
-  const max = plan.data?.clusters.max ?? 3;
+  const max = plan.data ? plan.data.clusters.max : 3;
   const used = plan.data?.clusters.used ?? inProject.size;
+  const full = atLimit({ used, max });
 
   const save = useMutation({
     mutationFn: (ids: string[]) =>
@@ -208,7 +208,7 @@ function AddClusters({ project }: { project: Project }) {
       (projects.find((p) => p.id === project.id) ?? project).scopes.map((s) => s.cluster_id),
     );
     const added = fresh.map((c) => c.id).filter((id) => id.startsWith(`upload:${name}/`) && !current.has(id));
-    const room = Math.max(0, max - current.size);
+    const room = max === null ? added.length : Math.max(0, max - current.size);
     if (added.length && room) save.mutate([...current, ...added.slice(0, room)]);
   };
 
@@ -223,8 +223,8 @@ function AddClusters({ project }: { project: Project }) {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-medium">Connected Clusters</h2>
           {plan.data && (
-            <span className={`text-sm tabular-nums ${used >= max ? "text-warning" : "text-muted"}`}>
-              {used} of {max} clusters on the {plan.data.plan} plan
+            <span className={`text-sm tabular-nums ${full ? "text-warning" : "text-muted"}`}>
+              {max === null ? `${used} ${used === 1 ? "cluster" : "clusters"}` : `${used} of ${max} clusters on the ${plan.data.plan} plan`}
             </span>
           )}
         </div>
@@ -241,14 +241,14 @@ function AddClusters({ project }: { project: Project }) {
                 key={cluster.id}
                 cluster={cluster}
                 checked={inProject.has(cluster.id)}
-                disabled={save.isPending || (!inProject.has(cluster.id) && used >= max)}
+                disabled={save.isPending || (!inProject.has(cluster.id) && full)}
                 onToggle={() => toggle(cluster.id)}
               />
             ))}
           </ul>
         )}
         {save.error && <p className="text-sm text-danger">{(save.error as Error).message}</p>}
-        {used >= max && (
+        {full && (
           <p className="text-[13px] text-subtle">
             The {plan.data?.plan} plan includes {max} clusters. Remove one to pick another
             {plan.data?.waitlist_url ? (
@@ -269,7 +269,6 @@ function AddClusters({ project }: { project: Project }) {
       <section className="rounded-2xl border border-border bg-surface p-5 sm:p-6">
         <AddCluster
           title="Connect a New Cluster"
-          gkeAvailable={Boolean(gke.data?.identity.email && !gke.data.identity.error)}
           onAdded={addKubeconfig}
         />
       </section>
@@ -319,4 +318,6 @@ const SOURCE: Record<string, string> = {
   kubeconfig: "Server kubeconfig",
   upload: "Added kubeconfig",
   gke: "Google Cloud",
+  eks: "AWS",
+  aks: "Azure",
 };

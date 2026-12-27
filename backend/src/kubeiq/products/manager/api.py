@@ -7,20 +7,23 @@ from typing import Annotated, Any, TypeVar
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from kubeiq.auth import repository as audit
-from kubeiq.auth.deps import CurrentUser, Principal, check
-from kubeiq.clusters import meta
+from kubeiq.auth.access import Permission
+from kubeiq.auth.changes import allow_change
+from kubeiq.auth.deps import CurrentUser, LoginThrottle, Principal, check
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
+from kubeiq.clusters.kube import InvalidPathError, resource_path
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
+from kubeiq.core import manifest_checks
 from kubeiq.db.session import get_session
-from kubeiq.products.manager import actions, edit, resources, shell, watch
+from kubeiq.products.manager import actions, edit, helm, impact, resources, shell, watch
+from kubeiq.products.manager import namespace as namespaces
 from kubeiq.products.manager.discovery import discover
-from kubeiq.products.manager.kube import InvalidPathError, resource_path
 from kubeiq.products.manager.models import (
     Action,
     ActionResult,
@@ -32,9 +35,9 @@ from kubeiq.products.manager.models import (
     SearchHit,
     WorkloadPod,
 )
-from kubeiq.settings.service import changes_enabled
 
 router = APIRouter(prefix="/manager", tags=["manager"])
+_checks = LoginThrottle(limit=30, window=300)
 
 # A log line's timestamp as Kubernetes writes it: RFC 3339, up to nanoseconds.
 SINCE = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)$"
@@ -187,6 +190,57 @@ async def event_feed(
     return await _call(resources.recent_events, api, scope, warnings, limit)
 
 
+@router.get("/namespace", response_model=namespaces.NamespaceOverview)
+async def namespace_overview(
+    registry: Registry,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    namespace: Annotated[str, Query(min_length=1)],
+) -> namespaces.NamespaceOverview:
+    """Usage, quotas and default limits of one namespace. Its health is ``/fleet/health``."""
+    check(user, "read", cluster_id, namespace)
+    api = _client(registry, cluster_id)
+    return await _call(namespaces.overview, api, namespace)
+
+
+@router.get("/helm/releases", response_model=helm.ReleaseList)
+async def helm_releases(
+    registry: Registry,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    namespace: str | None = None,
+) -> helm.ReleaseList:
+    """Helm releases, from metadata only. Without a namespace: in every one the user may read."""
+    _see_cluster(user, cluster_id)
+    if namespace:
+        check(user, "read", cluster_id, namespace)
+        scope: list[str] | None = [namespace]
+    else:
+        allowed = user.access.namespaces(cluster_id)
+        scope = None if allowed is None else sorted(allowed)
+    api = _client(registry, cluster_id)
+    return await _call(helm.releases, api, scope)
+
+
+@router.get("/helm/release", response_model=helm.ReleaseDetail)
+async def helm_release(
+    registry: Registry,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    namespace: Annotated[str, Query(min_length=1)],
+    name: Annotated[str, Query(min_length=1)],
+) -> helm.ReleaseDetail:
+    """One release: its revisions, its objects in the namespaces the user may read, and commands."""
+    check(user, "read", cluster_id, namespace)
+    allowed = user.access.namespaces(cluster_id)
+    scope = None if allowed is None else sorted(allowed)
+    api = _client(registry, cluster_id)
+    found = await _call(helm.release, api, namespace, name, scope)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No Helm release with this name was found here")
+    return found
+
+
 @router.get("/logs", response_model=PodLogs)
 async def logs(
     registry: Registry,
@@ -200,7 +254,7 @@ async def logs(
     since: Annotated[str | None, Query(pattern=SINCE)] = None,
 ) -> PodLogs:
     """`since`: the timestamp of the last line already shown; only newer lines come back."""
-    check(user, "read", cluster_id, namespace)
+    check(user, "logs", cluster_id, namespace)
     api = _client(registry, cluster_id)
     return await _call(resources.pod_logs, api, namespace, pod, container, tail, previous, since)
 
@@ -222,51 +276,36 @@ async def pods_of(
     return await _call(resources.workload_pods, api, group, version, resource, namespace, name)
 
 
-async def allow_change(
-    session: AsyncSession,
-    registry: ClusterRegistry,
-    user: Principal,
-    cluster_id: str,
-    namespace: str | None,
-    confirm: str | None,
-    action: str = "k8s.change",
-    target: str | None = None,
-) -> None:
-    """ADR 0009: changes are on, the user may edit here, and production names are typed.
+# Longer than one slow read, shorter than anyone waits in front of a confirmation.
+IMPACT_SECONDS = 8.0
 
-    A refused attempt is recorded before the refusal is raised: "every attempt" includes the
-    ones that were not allowed.
-    """
+
+@router.get("/impact", response_model=impact.Impact)
+async def change_impact(
+    registry: Registry,
+    user: CurrentUser,
+    query: Annotated[impact.ImpactQuery, Query()],
+) -> impact.Impact:
+    """What depends on an object, for the confirmation of a change to it. It changes nothing, and
+    a check that fails answers `checked: false` instead of an error, so it never blocks anyone."""
+    cluster_wide = query.key in impact.CLUSTER_WIDE
+    if cluster_wide and query.namespace:
+        raise HTTPException(status_code=422, detail="This kind has no namespace")
+    check(user, "read", query.cluster_id, query.namespace or None)
     try:
-        if not await changes_enabled(session):
-            raise HTTPException(
-                status_code=403,
-                detail="Cluster changes are turned off. An admin can turn them on in Settings",
-            )
-        check(user, "edit", cluster_id, namespace)
-        settings = await meta.get(session, cluster_id)
-        if settings.production:
-            try:
-                name = settings.display_name or registry.get_cluster(cluster_id).name
-            except ClusterNotFoundError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            if (confirm or "").strip() != name:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"{name} is a production cluster. Type its name to confirm this change",
-                )
-    except HTTPException as exc:
-        await audit.record(
-            session,
-            user.username,
-            action,
-            target=target,
-            cluster_id=cluster_id,
-            namespace=namespace,
-            detail=f"Refused: {exc.detail}",
-            ok=False,
-        )
-        raise
+        resource_path(query.group, query.version, query.resource, query.namespace, query.name)
+    except InvalidPathError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    api = _client(registry, query.cluster_id)
+
+    def readable(namespace: str | None) -> bool:
+        return user.access.can("read", query.cluster_id, namespace)
+
+    work = asyncio.to_thread(impact.analyse, api, query, readable)
+    try:
+        return await asyncio.wait_for(work, IMPACT_SECONDS)
+    except TimeoutError:
+        return impact.Impact(checked=False, error="The cluster took too long to answer")
 
 
 class ApplyIn(BaseModel):
@@ -294,7 +333,7 @@ async def apply_yaml(
     namespace = (obj.get("metadata") or {}).get("namespace") or body.namespace
     name = (obj.get("metadata") or {}).get("name") or "?"
 
-    async def allow(where: str | None) -> None:
+    async def allow(permission: Permission, where: str | None) -> None:
         await allow_change(
             session,
             registry,
@@ -304,9 +343,10 @@ async def apply_yaml(
             body.confirm,
             "k8s.edit" if body.existing else "k8s.create",
             f"{str(obj.get('kind', 'object')).lower()}/{name}",
+            permission=permission,
         )
 
-    await allow(namespace)
+    await allow("edit", namespace)
     api = _client(registry, body.cluster_id)
     try:
         kinds = [k for c in await discover(body.cluster_id, api) for k in c.kinds]
@@ -316,9 +356,11 @@ async def apply_yaml(
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
     if not kind.namespaced and namespace:
-        # The request names a namespace the object does not live in: it needs the whole cluster.
+        # The YAML names a namespace the object does not live in: it needs the whole cluster.
         namespace = None
-        await allow(None)
+        await allow("edit", None)
+    if (kind.group, kind.resource) == ("", "nodes"):
+        await allow("drain", None)  # a taint or "unschedulable" in YAML does what these do
     target = f"{kind.resource}/{obj['metadata']['name']}"
     action = "k8s.edit" if body.existing else "k8s.create"
     try:
@@ -354,6 +396,33 @@ async def apply_yaml(
     return result
 
 
+class CheckIn(BaseModel):
+    cluster_id: str = Field(min_length=1)
+    namespace: str | None = None
+    yaml: str = Field(min_length=1, max_length=edit.MAX_YAML_BYTES)
+    before: str | None = Field(default=None, max_length=edit.MAX_YAML_BYTES)  # what it replaces
+
+
+@router.post("/check", response_model=manifest_checks.ManifestCheck)
+async def check_yaml(body: CheckIn, user: CurrentUser) -> manifest_checks.ManifestCheck:
+    """Security problems in the YAML of an edit, before it is applied. Advice only: it neither
+    changes nor blocks anything."""
+    try:
+        obj = edit.parse(body.yaml)
+    except edit.EditError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    namespace = (obj.get("metadata") or {}).get("namespace") or body.namespace
+    check(user, "edit", body.cluster_id, str(namespace) if namespace else None)
+    if obj.get("kind") == "Secret":
+        raise HTTPException(status_code=422, detail="Secrets are never sent to a scanner")
+    if not _checks.allow(user.username):
+        raise HTTPException(status_code=429, detail="That was many checks in a row. Wait a minute")
+    try:
+        return await manifest_checks.run(body.yaml, body.before)
+    except manifest_checks.CheckError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @router.get("/files", response_model=shell.Listing)
 async def list_files(
     registry: Registry,
@@ -366,9 +435,17 @@ async def list_files(
     path: str = "/",
     confirm: str | None = None,
 ) -> shell.Listing:
-    """Browse a container's files: the same permission as the terminal."""
+    """Browse a container's files, behind the same gate as a change."""
     await allow_change(
-        session, registry, user, cluster_id, namespace, confirm, "k8s.files", f"pods/{pod}:{path}"
+        session,
+        registry,
+        user,
+        cluster_id,
+        namespace,
+        confirm,
+        "k8s.files",
+        f"pods/{pod}:{path}",
+        permission="files",
     )
     api = _client(registry, cluster_id)
     try:
@@ -391,7 +468,15 @@ async def download_file(
 ) -> Response:
     target = f"pods/{pod}:{path}"
     await allow_change(
-        session, registry, user, cluster_id, namespace, confirm, "k8s.download", target
+        session,
+        registry,
+        user,
+        cluster_id,
+        namespace,
+        confirm,
+        "k8s.download",
+        target,
+        permission="files",
     )
     api = _client(registry, cluster_id)
     try:
@@ -442,6 +527,7 @@ async def run_action(
         body.confirm,
         f"k8s.{body.action}",
         f"{body.resource}/{body.name}",
+        permission=actions.PERMISSIONS[body.action],
     )
     try:
         actions.validate(body)

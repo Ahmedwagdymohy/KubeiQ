@@ -2,10 +2,8 @@
 
 import hashlib
 import hmac
-import ipaddress
 import json
 import smtplib
-import socket
 import ssl
 import urllib.error
 import urllib.request
@@ -13,6 +11,7 @@ from email.message import EmailMessage
 from typing import Any
 from urllib.parse import urlsplit
 
+from kubeiq.core import addresses
 from kubeiq.core.config import get_settings
 from kubeiq.notifications.models import Alert
 
@@ -33,8 +32,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect)
 
 
-def check_address(url: str) -> None:
-    """Refuse addresses a notification has no business reaching.
+def check_address(url: str) -> list[addresses.IPAddress]:
+    """Refuse addresses a notification has no business reaching. Returns the ones it checked.
 
     Link-local (cloud metadata), loopback and unspecified addresses are always refused.
     Private networks are refused unless ``KUBEIQ_ALLOW_PRIVATE_WEBHOOKS`` is on, for teams
@@ -44,21 +43,19 @@ def check_address(url: str) -> None:
     if parts.scheme not in ("https", "http") or not parts.hostname:
         raise SendError("The address must start with https://")
     try:
-        infos = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)
+        found = addresses.resolve(url)
     except OSError as exc:
         raise SendError(f"Could not find {parts.hostname}") from exc
     allow_private = get_settings().allow_private_webhooks
-    for info in infos:
-        address = ipaddress.ip_address(info[4][0])
-        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-            address = address.ipv4_mapped
-        never = address.is_link_local or address.is_loopback or address.is_unspecified
+    for address in found:
+        never = addresses.is_metadata(address) or address.is_loopback or address.is_unspecified
         never = never or address.is_multicast or address.is_reserved
         if never or (address.is_private and not allow_private):
             raise SendError(
                 f"{parts.hostname} is an internal address. Notifications go to public services; "
                 "set KUBEIQ_ALLOW_PRIVATE_WEBHOOKS=true to allow your own network"
             )
+    return found
 
 
 def _post(url: str, payload: dict[str, Any], headers: dict[str, str] | None = None) -> None:
@@ -85,10 +82,16 @@ def _post(url: str, payload: dict[str, Any], headers: dict[str, str] | None = No
 
 
 def _plain(alert: Alert) -> str:
-    lines = [alert.title, alert.text]
+    lines = [alert.title, alert.body]
     if alert.link:
         lines.append(alert.link)
     return "\n".join(line for line in lines if line)
+
+
+def _slack(text: str) -> str:
+    """Slack acts on ``<...>``: ``<!channel>`` pings everyone, ``<url|name>`` hides an address.
+    Alerts repeat log lines and event messages, which anyone may write."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def send(kind: str, config: dict[str, Any], alert: Alert) -> None:
@@ -98,7 +101,7 @@ def send(kind: str, config: dict[str, Any], alert: Alert) -> None:
         blocks: list[dict[str, Any]] = [
             {
                 "type": "section",
-                "text": {"type": "mrkdwn", "text": f"*{alert.title}*\n{alert.text}"},
+                "text": {"type": "mrkdwn", "text": _slack(f"*{alert.title}*\n{alert.body}")},
             }
         ]
         if alert.link:
@@ -114,11 +117,12 @@ def send(kind: str, config: dict[str, Any], alert: Alert) -> None:
                     ],
                 }
             )
-        _post(config["url"], {"text": text, "blocks": blocks})
+        _post(config["url"], {"text": _slack(text), "blocks": blocks})
     elif kind == "teams":
         _post(config["url"], {"text": text.replace("\n", "\n\n")})
     elif kind == "discord":
-        _post(config["url"], {"content": text[:1900]})
+        # No mentions: a log line with @everyone in it must not ping anyone.
+        _post(config["url"], {"content": text[:1900], "allowed_mentions": {"parse": []}})
     elif kind == "telegram":
         url = f"https://api.telegram.org/bot{config['token']}/sendMessage"
         _post(

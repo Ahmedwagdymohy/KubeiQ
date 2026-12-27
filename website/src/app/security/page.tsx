@@ -24,11 +24,11 @@ const REDACTION_URL = `${GITHUB_URL}/blob/main/backend/src/kubeiq/security/redac
 const ROLE: { area: string; resources: string }[] = [
   {
     area: "Workloads",
-    resources: "Pods and their logs, Deployments, ReplicaSets, StatefulSets, DaemonSets, ReplicationControllers, Jobs, CronJobs, HorizontalPodAutoscalers, PodDisruptionBudgets",
+    resources: "Pods and their logs, Deployments, ReplicaSets, StatefulSets, DaemonSets and their earlier versions, ReplicationControllers, Jobs, CronJobs, HorizontalPodAutoscalers, PodDisruptionBudgets",
   },
   {
     area: "Network",
-    resources: "Services, Endpoints, EndpointSlices, Ingresses, IngressClasses, NetworkPolicies, Gateways, HTTPRoutes, GatewayClasses",
+    resources: "Services, Endpoints, EndpointSlices, Ingresses, IngressClasses, NetworkPolicies, Gateways, HTTPRoutes, GRPCRoutes, GatewayClasses, the policies of Calico, Cilium and Istio, admin network policies",
   },
   {
     area: "Config and Storage",
@@ -40,7 +40,7 @@ const ROLE: { area: string; resources: string }[] = [
   },
   {
     area: "Access and Admission",
-    resources: "ServiceAccounts, Roles, RoleBindings, ClusterRoles, ClusterRoleBindings, admission webhook configurations, cert-manager Certificates",
+    resources: "ServiceAccounts, Roles, RoleBindings, ClusterRoles, ClusterRoleBindings, admission webhook configurations, Gatekeeper results, cert-manager Certificates",
   },
   {
     area: "Secrets",
@@ -106,6 +106,14 @@ const HARDENING: { title: string; text: ReactNode }[] = [
   {
     title: "Webhooks Stay Outside",
     text: "Alert webhooks cannot reach loopback or cloud metadata addresses, or private networks unless you allow it, and do not follow redirects",
+  },
+  {
+    title: "Two-Factor Sign-In",
+    text: "Codes from an authenticator app, with backup codes. An admin can require it for everyone who signs in with a password",
+  },
+  {
+    title: "AI Tools Can Only Read",
+    text: "API tokens and the MCP server see what their owner may see, with secrets masked, and can never change a cluster",
   },
   {
     title: "Access Per Project",
@@ -230,7 +238,7 @@ export default function SecurityPage() {
           </p>
           <p data-rise style={rise(2)} className="max-w-[44ch] text-lg leading-relaxed">
             Viewing and searching the log is part of the free core. Exporting it and setting how long it
-            is kept are planned for the Enterprise plan
+            is kept belong to the Enterprise plan, which is not on sale yet
           </p>
         </div>
       </section>

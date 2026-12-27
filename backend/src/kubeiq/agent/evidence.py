@@ -23,6 +23,7 @@ _FACTS: dict[str, str] = {
     "scheduler_message": "What the scheduler says",
     "message": "What Kubernetes says",
     "log_line": "Log line",
+    "registry": "What the registry says",
 }
 
 

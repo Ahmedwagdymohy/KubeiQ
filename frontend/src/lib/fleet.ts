@@ -60,6 +60,9 @@ const MANAGER_KIND: Record<string, string> = {
   Ingress: "networking.k8s.io/v1/ingresses",
   NetworkPolicy: "networking.k8s.io/v1/networkpolicies",
   HorizontalPodAutoscaler: "autoscaling/v2/horizontalpodautoscalers",
+  Gateway: "gateway.networking.k8s.io/v1/gateways",
+  HTTPRoute: "gateway.networking.k8s.io/v1/httproutes",
+  GRPCRoute: "gateway.networking.k8s.io/v1/grpcroutes",
 };
 
 /**

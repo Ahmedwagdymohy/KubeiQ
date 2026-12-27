@@ -7,14 +7,16 @@ import { useState, type FormEvent } from "react";
 import { AnswerText } from "@/components/doctor/answer-text";
 import { SparkleIcon } from "@/components/icons";
 import { StatusPill } from "@/components/manager/columns";
+import { AnsweredBy } from "@/components/shared/answered-by";
+import { ProductLink } from "@/components/shared/product-link";
 import { Terminal } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
-import { api, postStream, type AnalyzedLogs } from "@/lib/api";
+import { api, postStream, type AnalyzedLogs, type AnsweredBy as Answer } from "@/lib/api";
 
 const STATUS = { healthy: "ok", degraded: "warning", failing: "bad" } as const;
 const SEVERITY = { critical: "text-danger", warning: "text-warning", info: "text-muted" } as const;
 
-type Turn = { role: "user" | "assistant"; content: string };
+type Turn = { role: "user" | "assistant"; content: string; by?: Answer };
 
 /**
  * AI analysis of the logs on screen: summary, the lines that matter (click one to jump to it),
@@ -130,13 +132,14 @@ function Result({ data, cluster, onJump }: { data: AnalyzedLogs; cluster: string
           </ul>
         </div>
       )}
-      <Link
+      <AnsweredBy answer={data} />
+      <ProductLink
         href={`/doctor?${new URLSearchParams({ cluster, namespace: data.namespace, focus: `Pod/${data.namespace}/${data.pod}` })}`}
         className="self-start text-sm font-medium text-accent hover:underline"
         title={`Investigate ${owner} with Cluster Doctor`}
       >
         Investigate this workload
-      </Link>
+      </ProductLink>
       <FollowUp data={data} cluster={cluster} />
     </div>
   );
@@ -148,7 +151,7 @@ function FollowUp({ data, cluster }: { data: AnalyzedLogs; cluster: string }) {
   const [step, setStep] = useState<string | null>(null);
   const ask = useMutation({
     mutationFn: (message: string) =>
-      postStream<{ answer: string }>(
+      postStream<{ answer: string } & Answer>(
         "/api/v1/ai/logs/ask",
         {
           cluster_id: cluster,
@@ -157,13 +160,13 @@ function FollowUp({ data, cluster }: { data: AnalyzedLogs; cluster: string }) {
           container: data.container,
           previous: data.previous,
           analysis: data.analysis,
-          history: turns,
+          history: turns.map(({ role, content }) => ({ role, content })),
           message,
         },
         setStep,
       ),
     onSuccess: (r, message) => {
-      setTurns((t) => [...t, { role: "user", content: message }, { role: "assistant", content: r.answer }]);
+      setTurns((t) => [...t, { role: "user", content: message }, { role: "assistant", content: r.answer, by: r }]);
       setStep(null);
     },
     onError: () => setStep(null),
@@ -182,7 +185,10 @@ function FollowUp({ data, cluster }: { data: AnalyzedLogs; cluster: string }) {
             {t.content}
           </p>
         ) : (
-          <AnswerText key={i} text={t.content} />
+          <div key={i} className="flex flex-col gap-2">
+            <AnswerText text={t.content} />
+            {t.by && <AnsweredBy answer={t.by} />}
+          </div>
         ),
       )}
       {ask.isPending && (

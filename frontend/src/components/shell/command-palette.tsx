@@ -20,7 +20,9 @@ import { openAssistant } from "@/components/assistant/assistant-panel";
 import { Dialog } from "@/components/dialog";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { toggleTheme } from "@/components/theme-toggle";
+import { useAccess } from "@/hooks/use-access";
 import { useMe } from "@/hooks/use-me";
+import { useProducts } from "@/hooks/use-products";
 import { api, type SearchHit } from "@/lib/api";
 import { clusterTone, TONE_DOT } from "@/lib/clusters";
 import { RESOURCE_GROUPS, resourceHref } from "@/lib/navigation";
@@ -109,6 +111,10 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
   const router = useRouter();
   const admin = useMe().data?.role === "admin";
   const { current, ordered } = useScopedClusters();
+  const { can, somewhere } = useAccess();
+  const { has, to } = useProducts();
+  const doctor = somewhere("investigate");
+  const ask = somewhere("investigate", current?.id ?? null);
   const [text, setText] = useState("");
   const [index, setIndex] = useState(0);
   const [debounced, setDebounced] = useState("");
@@ -123,14 +129,14 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
   const objects = useQuery({
     queryKey: ["search", current?.id, debounced],
     queryFn: ({ signal }) => api.search(current!.id, debounced, signal),
-    enabled: Boolean(current) && debounced.length >= 2,
+    enabled: Boolean(current) && has("manager") && debounced.length >= 2,
     staleTime: 20_000,
   });
 
   const base = useMemo<Command[]>(() => {
     const pages: Command[] = [
       { id: "page:/", group: "Pages", label: "Overview", icon: <OverviewIcon />, href: "/" },
-      ...[...PRODUCTS, ...INSIGHTS].map((p) => ({
+      ...[...PRODUCTS, ...INSIGHTS].filter((p) => p.href !== "/doctor" || doctor).map((p) => ({
         id: `page:${p.href}`,
         group: "Pages" as const,
         label: p.name,
@@ -169,7 +175,7 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
           icon: <span className={`m-[5px] h-1.5 w-1.5 rounded-full ${TONE_DOT[clusterTone(c)]}`} />,
           run: () => setClusterScope(c.id),
         })),
-      ...(current
+      ...(current && ask
         ? [
             {
               id: "investigate-cluster",
@@ -181,23 +187,27 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
             },
           ]
         : []),
-      { id: "assistant", group: "Actions", label: "Ask the assistant", keywords: "ai chat question explain", icon: <SparkleIcon />, run: () => openAssistant() },
+      ...(ask
+        ? [{ id: "assistant", group: "Actions" as const, label: "Ask the assistant", keywords: "ai chat question explain", icon: <SparkleIcon />, run: () => openAssistant() }]
+        : []),
       { id: "theme", group: "Actions", label: "Toggle light and dark", keywords: "theme dark light mode", icon: <SunIcon />, run: toggleTheme },
       { id: "sidebar", group: "Actions", label: "Collapse or expand the sidebar", keywords: "sidebar rail menu", icon: <SidebarIcon />, run: onToggleSidebar },
     ];
-    return [...pages, ...kinds, ...settings, ...actions];
-  }, [admin, current, ordered, onToggleSidebar]);
+    return [...pages, ...kinds, ...settings, ...actions].filter((c) => !c.href || to(c.href));
+  }, [admin, ask, current, doctor, ordered, onToggleSidebar, to]);
 
   const commands = useMemo<Command[]>(() => {
     if (!q) {
-      const recent: Command[] = readRecent().map((r) => ({
-        id: r.id,
-        group: "Recent",
-        label: r.label,
-        sub: r.sub,
-        href: r.href,
-        icon: r.icon.startsWith("kind:") ? <KindIcon resource={r.icon.slice(5)} /> : <SearchIcon />,
-      }));
+      const recent: Command[] = readRecent()
+        .filter((r) => to(r.href))
+        .map((r) => ({
+          id: r.id,
+          group: "Recent",
+          label: r.label,
+          sub: r.sub,
+          href: r.href,
+          icon: r.icon.startsWith("kind:") ? <KindIcon resource={r.icon.slice(5)} /> : <SearchIcon />,
+        }));
       const seen = new Set(recent.map((r) => r.id));
       return [...recent, ...base.filter((c) => c.group === "Pages" && !seen.has(c.id))];
     }
@@ -215,7 +225,7 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
         icon: <KindIcon resource={h.resource} />,
         href: `/manager?${params.toString()}`,
         investigate:
-          INVESTIGABLE.has(h.kind) && h.namespace
+          has("doctor") && INVESTIGABLE.has(h.kind) && h.namespace && can("investigate", current?.id ?? null, h.namespace)
             ? `/doctor?${new URLSearchParams({ cluster: current?.id ?? "", namespace: h.namespace, focus: `${h.kind}/${h.namespace}/${h.name}` })}`
             : undefined,
       };
@@ -226,7 +236,7 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
       .sort((a, b) => a.s - b.s)
       .map((m) => m.c);
     return [...found, ...matched].sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group));
-  }, [q, base, objects.data, current]);
+  }, [q, base, can, objects.data, current, has, to]);
 
   const active = Math.min(index, Math.max(0, commands.length - 1));
   // A failed search is not "nothing matches": say so, and keep the pages that did match.
@@ -278,7 +288,7 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
             setIndex(0);
           }}
           onKeyDown={onKey}
-          placeholder={current ? `Search pages, settings and objects in ${current.name}` : "Search pages and settings"}
+          placeholder={current && has("manager") ? `Search pages, settings and objects in ${current.name}` : "Search pages and settings"}
           aria-label="Search"
           role="combobox"
           aria-expanded="true"
@@ -349,9 +359,11 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
         <span>
           <kbd className="font-sans">Enter</kbd> to open
         </span>
-        <span>
-          <kbd className="font-sans">Shift Enter</kbd> to investigate
-        </span>
+        {has("doctor") && has("manager") && (
+          <span>
+            <kbd className="font-sans">Shift Enter</kbd> to investigate
+          </span>
+        )}
         <span>
           <kbd className="font-sans">Esc</kbd> to close
         </span>

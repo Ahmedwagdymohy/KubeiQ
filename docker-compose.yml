@@ -22,7 +22,11 @@ services:
 
   backend:
     image: ghcr.io/ahmedwagdymohy/kubeiq-backend:${KUBEIQ_VERSION:-main}
-    build: ./backend
+    build:
+      context: ./backend
+      additional_contexts:
+        # Commercial code, turned on by a license key. Remove this line for a core-only image.
+        ee: ./ee
     labels:
       # connect.sh finds KubeiQ by this label to link it to a local cluster's Docker network.
       io.kubeiq.service: backend

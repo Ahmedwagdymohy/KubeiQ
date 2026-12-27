@@ -7,8 +7,11 @@ import { useEffect, useState, type CSSProperties } from "react";
 
 import { Modal, useConfirm } from "@/components/dialog";
 import { DEFAULT_KIND, kindKey } from "@/components/manager/kinds";
+import { HelmReleasePanel } from "@/components/manager/helm-release-panel";
+import { HelmReleases } from "@/components/manager/helm-releases";
 import { KindSidebar } from "@/components/manager/kind-sidebar";
 import { NamespacePicker } from "@/components/shared/namespace-picker";
+import { NamespaceOverviewPage } from "@/components/manager/namespace-overview";
 import { ObjectPanel, type PanelTab } from "@/components/manager/object-panel";
 import { ResourceTable } from "@/components/manager/resource-table";
 import { CreateFromYaml, type YamlDraft } from "@/components/manager/yaml-panel";
@@ -19,6 +22,7 @@ import { useCanEdit } from "@/hooks/use-can-edit";
 import { useAllNamespaces, useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
 import { api } from "@/lib/api";
+import { HELM_RELEASES, NAMESPACE_OVERVIEW } from "@/lib/navigation";
 import { resolveCluster, setClusterScope, useClusterPicked, useClusterScope } from "@/lib/scope";
 
 type Selected = { namespace: string | null; name: string };
@@ -159,6 +163,9 @@ export function ClusterManager() {
   const namespace = picked ?? clusters.data?.find((c) => c.id === cluster)?.namespace ?? "";
   const scope = allNamespaces ? namespace : namespace || (namespaces.data?.[0] ?? "");
   const kind = kinds.data?.flatMap((c) => c.kinds).find((k) => kindKey(k) === kindId) ?? null;
+  const overview = kindId === NAMESPACE_OVERVIEW;
+  const helm = kindId === HELM_RELEASES;
+  const page = overview || helm;
   const canCreate = useCanEdit(cluster ?? "", scope || null);
 
   const sync = (next: {
@@ -257,8 +264,10 @@ export function ClusterManager() {
     );
 
   const kindSelect = (className: string) => (
-    <select aria-label="Kind" value={kind ? kindId : ""} onChange={(e) => pickKind(e.target.value)} className={`${control} ${className}`}>
-      {!kind && <option value="">Pick a kind</option>}
+    <select aria-label="Kind" value={kind || page ? kindId : ""} onChange={(e) => pickKind(e.target.value)} className={`${control} ${className}`}>
+      {!kind && !page && <option value="">Pick a kind</option>}
+      <option value={NAMESPACE_OVERVIEW}>Namespace Overview</option>
+      <option value={HELM_RELEASES}>Helm Releases</option>
       {kinds.data?.map((category) => (
         <optgroup key={category.name} label={category.name}>
           {category.kinds
@@ -307,7 +316,28 @@ export function ClusterManager() {
           onSelect={pickKind}
         />
         <div className="flex min-w-0 flex-1">
-          <div className={`min-w-0 flex-1 ${selected && kind ? "hidden xl:block" : ""}`}>
+          <div className={`min-w-0 flex-1 ${selected && (kind || helm) ? "hidden xl:block" : ""} ${overview ? "overflow-y-auto" : ""}`}>
+            {overview && (
+              <NamespaceOverviewPage
+                cluster={cluster}
+                namespace={scope}
+                namespaces={namespaces.data ?? []}
+                loading={namespaces.isPending}
+                onNamespace={pickNamespace}
+                onKind={pickKind}
+              />
+            )}
+            {helm && (
+              <HelmReleases
+                key={`${cluster}|${scope}`}
+                cluster={cluster}
+                namespace={scope || null}
+                selected={selected}
+                allNamespaces={allNamespaces}
+                onSelect={select}
+                onNamespace={pickNamespace}
+              />
+            )}
             {kind && (
               <ResourceTable
                 key={`${cluster}|${kindId}|${scope}`}
@@ -319,9 +349,9 @@ export function ClusterManager() {
                 onNamespace={pickNamespace}
               />
             )}
-            {kinds.isPending && <SkeletonRows rows={10} className="p-6" />}
-            {kinds.error && <ErrorState title="The kinds of this cluster did not load" error={kinds.error} onRetry={() => kinds.refetch()} className="h-full" />}
-            {kinds.data && !kind && (
+            {!page && kinds.isPending && <SkeletonRows rows={10} className="p-6" />}
+            {!page && kinds.error && <ErrorState title="The kinds of this cluster did not load" error={kinds.error} onRetry={() => kinds.refetch()} className="h-full" />}
+            {!page && kinds.data && !kind && (
               <EmptyState
                 className="h-full"
                 title="This Cluster Does Not Have That Kind"
@@ -337,7 +367,7 @@ export function ClusterManager() {
               />
             )}
           </div>
-          {kind && selected && (
+          {(kind || helm) && selected && (
             <div
               className="relative w-full min-w-0 border-l border-border xl:w-[var(--panel)] xl:max-w-[calc(100%-18rem)] xl:shrink-0"
               style={{ "--panel": `${panel.width}px` } as CSSProperties}
@@ -355,18 +385,21 @@ export function ClusterManager() {
                 onKeyDown={panel.onKeyDown}
                 className="absolute -left-1 top-0 z-20 hidden h-full w-2 cursor-col-resize touch-none transition-colors hover:bg-accent/40 focus-visible:bg-accent/40 xl:block"
               />
-              <ObjectPanel
-                key={`${cluster}|${kindId}|${selected.namespace}|${selected.name}`}
-                cluster={cluster}
-                kind={kind}
-                namespace={selected.namespace}
-                name={selected.name}
-                tab={tab}
-                onTab={openTab}
-                draft={draft}
-                onDraft={setDraft}
-                onClose={() => select(null)}
-              />
+              {helm && <HelmReleasePanel key={`${cluster}|${selected.namespace}|${selected.name}`} cluster={cluster} namespace={selected.namespace ?? scope} name={selected.name} onClose={() => select(null)} />}
+              {kind && (
+                <ObjectPanel
+                  key={`${cluster}|${kindId}|${selected.namespace}|${selected.name}`}
+                  cluster={cluster}
+                  kind={kind}
+                  namespace={selected.namespace}
+                  name={selected.name}
+                  tab={tab}
+                  onTab={openTab}
+                  draft={draft}
+                  onDraft={setDraft}
+                  onClose={() => select(null)}
+                />
+              )}
             </div>
           )}
         </div>

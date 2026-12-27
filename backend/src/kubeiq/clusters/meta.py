@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.db.models import DEFAULT_ORG, ClusterSetting
@@ -114,7 +115,11 @@ async def seen(session: AsyncSession, cluster_ids: list[str]) -> dict[str, Clust
         rows[cluster_id] = ClusterSetting(cluster_id=cluster_id, labels=[], alerts={})
         session.add(rows[cluster_id])
     if missing:
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError:  # another request saw the same new cluster at the same moment
+            await session.rollback()
+            return await seen(session, cluster_ids)
     return rows
 
 

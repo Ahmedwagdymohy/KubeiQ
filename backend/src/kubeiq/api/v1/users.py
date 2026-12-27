@@ -1,14 +1,15 @@
-"""User management (admins only). The free plan allows up to 3 users."""
+"""User management (admins only). The plan limits how many users can be added."""
 
 from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import google, plan, repository
+from kubeiq.auth import google, plan, repository, roles, tokens, two_factor
+from kubeiq.auth.access import BUILT_IN
 from kubeiq.auth.deps import AdminUser
 from kubeiq.auth.models import (
     AuditOut,
@@ -24,8 +25,15 @@ from kubeiq.auth.models import (
 )
 from kubeiq.auth.passwords import generate_password, hash_password
 from kubeiq.core.config import Settings, get_settings
-from kubeiq.db.models import DEFAULT_ORG, AuditEvent, ProjectMember, User
+from kubeiq.db.models import (
+    AuditEvent,
+    ExternalIdentity,
+    GroupMembership,
+    ProjectMember,
+    User,
+)
 from kubeiq.db.session import get_session
+from kubeiq.sharing import service as sharing
 
 router = APIRouter(tags=["users"])
 
@@ -35,6 +43,16 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 def _builtin(user: User, base: Settings) -> bool:
     return user.username == base.admin_username and user.password_hash is None
+
+
+@router.get("/roles", response_model=roles.RolesOut)
+async def list_roles(admin: AdminUser, session: SessionDep) -> roles.RolesOut:
+    """The roles a project member can have, and what roles are made of."""
+    return roles.RolesOut(
+        roles=await roles.all_roles(session),
+        permissions=roles.CATALOGUE,
+        can_manage=plan.has_feature(roles.FEATURE),
+    )
 
 
 async def _sign_ins(session: AsyncSession) -> dict[str, datetime]:
@@ -50,20 +68,25 @@ async def _sign_ins(session: AsyncSession) -> dict[str, datetime]:
 async def _out(
     session: AsyncSession, user: User, base: Settings, sign_ins: dict[str, datetime] | None = None
 ) -> UserOut:
+    known = await roles.names(session)
     projects = [
-        ProjectAccess(project_id=p.id, project=p.name, role=m.role)
+        ProjectAccess(
+            project_id=p.id, project=p.name, role=m.role, role_name=roles.name_of(m.role, known)
+        )
         for m, p in await repository.memberships(session, user.id)
     ]
     return UserOut(
         id=user.id,
         username=user.username,
-        role=user.role,
+        role=user.effective_role,
+        group_admin=user.group_role == "admin",
         builtin=_builtin(user, base),
-        auth_provider="google" if user.auth_provider == "google" else "password",
+        auth_provider=user.auth_provider,
         created_at=user.created_at,
         projects=projects,
         status="active" if _builtin(user, base) or user.username in (sign_ins or {}) else "invited",
         last_sign_in=(sign_ins or {}).get(user.username),
+        two_factor=await two_factor.enabled_at(session, user.id) is not None,
     )
 
 
@@ -78,12 +101,16 @@ async def _get(session: AsyncSession, user_id: str) -> User:
 async def plan_usage(admin: AdminUser, session: SessionDep) -> PlanOut:
     """What the plan allows and what this install uses."""
     projects = await repository.list_projects(session)
+    now = plan.current()
     return PlanOut(
-        plan=plan.plan_name(),
+        plan=now.plan,
         users=Usage(used=await repository.count_users(session), max=plan.max_users()),
         projects=Usage(used=len(projects), max=plan.max_projects()),
         clusters=Usage(used=len(repository.clusters_of(projects)), max=plan.max_clusters()),
-        waitlist_url=plan.WAITLIST_URL,
+        waitlist_url=plan.WAITLIST_URL if now.hint == plan.UPGRADE_HINT else "",
+        features=sorted(now.features),
+        license=now.license,
+        accepts_keys=plan.accepts_keys(),
     )
 
 
@@ -96,11 +123,11 @@ async def list_users(admin: AdminUser, session: SessionDep, base: SettingsDep) -
 
 
 async def _check_room(session: AsyncSession) -> None:
-    if await repository.count_users(session) >= plan.max_users():
+    if plan.reached(await repository.count_users(session), plan.max_users()):
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
             f"The {plan.plan_name()} plan allows up to {plan.max_users()} users. "
-            f"{plan.UPGRADE_HINT}",
+            f"{plan.upgrade_hint()}",
         )
 
 
@@ -117,6 +144,7 @@ async def invite_user(
         raise HTTPException(status.HTTP_409_CONFLICT, f"{email} is already allowed")
     project = None
     if body.role != "admin":
+        await roles.check_given(session, body.role)
         projects = await repository.list_projects(session)
         if body.project_id:
             project = next((p for p in projects if p.id == body.project_id), None)
@@ -142,7 +170,14 @@ async def invite_user(
             (m.user_id, m.role) for m, _ in await repository.project_members(session, project.id)
         ]
         await repository.set_members(session, project.id, [*members, (user.id, body.role)])
-    await repository.record(session, admin.username, "user.invite", target=email, detail=body.role)
+    known = await roles.names(session)
+    await repository.record(
+        session,
+        admin.username,
+        "user.invite",
+        target=email,
+        detail=body.role if body.role in {"admin", *BUILT_IN} else known.get(body.role),
+    )
     out = await _out(session, user, base)
     return UserCreated(**out.model_dump(), password=password)
 
@@ -164,6 +199,12 @@ async def create_user(
     return UserCreated(**out.model_dump(), password=None if body.password else password)
 
 
+def _what_changed(user: User, body: UserUpdate, was_external: bool) -> str:
+    if not body.reset_password:
+        return f"role {user.role}"
+    return "password instead of the company sign-in" if was_external else "password reset"
+
+
 @router.patch("/users/{user_id}", response_model=UserCreated)
 async def update_user(
     user_id: str, body: UserUpdate, admin: AdminUser, session: SessionDep, base: SettingsDep
@@ -171,24 +212,47 @@ async def update_user(
     user = await _get(session, user_id)
     if _builtin(user, base):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The built-in admin cannot be changed")
-    password = None
+    if body.role == "user" and user.group_role == "admin":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{user.username} is an admin through a company group. Take them out of the group, "
+            "or change the group's role under Sign-In",
+        )
+    password, was_external = None, user.external
     if body.role:
         user.role = body.role
     if body.reset_password:
         password = generate_password()
         user.password_hash = hash_password(password)
+        if was_external:  # the way back in when the identity provider or the license is gone
+            await repository.make_local(session, user)
     await session.commit()
-    if body.reset_password:
+    if body.reset_password:  # often a lost or leaked account: nothing of theirs keeps working
         await repository.delete_user_sessions(session, user.id)
+        await tokens.delete_user_tokens(session, user.id)
+        await sharing.forget_user(session, user.id)
     await repository.record(
         session,
         admin.username,
         "user.update",
         target=user.username,
-        detail="password reset" if body.reset_password else f"role {user.role}",
+        detail=_what_changed(user, body, was_external),
     )
     out = await _out(session, user, base)
     return UserCreated(**out.model_dump(), password=password)
+
+
+@router.delete("/users/{user_id}/two-factor", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_two_factor(user_id: str, admin: AdminUser, session: SessionDep) -> None:
+    """For someone who lost their device and backup codes. Their password stays as it is."""
+    user = await _get(session, user_id)
+    if user.id == admin.user_id:  # or a borrowed admin session could skip the password and code
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Turn off your own under Account")
+    if await two_factor.enabled_at(session, user.id) is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Two-factor sign-in is not on for this user")
+    await two_factor.remove(session, user.id)
+    await repository.delete_user_sessions(session, user.id)
+    await repository.record(session, admin.username, "user.two_factor.reset", target=user.username)
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -202,7 +266,11 @@ async def delete_user(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot remove yourself")
     username = user.username
     await repository.delete_user_sessions(session, user.id)
-    await session.execute(delete(ProjectMember).where(ProjectMember.user_id == user.id))
+    await tokens.delete_user_tokens(session, user.id)
+    await sharing.forget_user(session, user.id)
+    await two_factor.remove(session, user.id)
+    for model in (ProjectMember, GroupMembership, ExternalIdentity):
+        await session.execute(delete(model).where(model.user_id == user.id))
     await session.delete(user)
     await session.commit()
     await repository.record(session, admin.username, "user.delete", target=username)
@@ -225,31 +293,8 @@ async def search_audit(
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=200)] = 25,
 ) -> AuditPage:
-    """The activity log with filters and pages: who, what (an action or its prefix like
-    "k8s."), which kind of target, which cluster, and free text."""
-    conditions = [AuditEvent.org_id == DEFAULT_ORG]
-    if username:
-        conditions.append(AuditEvent.username == username)
-    if action:
-        conditions.append(
-            AuditEvent.action.startswith(action)
-            if action.endswith(".")
-            else AuditEvent.action == action
-        )
-    if target_kind:
-        conditions.append(AuditEvent.target.startswith(f"{target_kind}/"))
-    if cluster_id:
-        conditions.append(AuditEvent.cluster_id == cluster_id)
-    if q:
-        like = f"%{q.lower()}%"
-        conditions.append(
-            or_(
-                func.lower(AuditEvent.target).like(like),
-                func.lower(AuditEvent.detail).like(like),
-                func.lower(AuditEvent.username).like(like),
-                func.lower(AuditEvent.action).like(like),
-            )
-        )
+    """The activity log with filters (``repository.audit_filters``) and pages."""
+    conditions = repository.audit_filters(username, action, target_kind, cluster_id, q)
     total = await session.scalar(select(func.count()).select_from(AuditEvent).where(*conditions))
     rows = await session.execute(
         select(AuditEvent)

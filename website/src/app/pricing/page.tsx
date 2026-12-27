@@ -23,13 +23,14 @@ const no = <Mark tone="no" />;
 
 /** One row per thing a plan includes. Free is what the code does today; the paid columns are planned. */
 const COMPARISON: { name: string; free: ReactNode; pro: ReactNode; enterprise: ReactNode }[] = [
-  { name: "Cluster Doctor, Cluster Map and Cluster Manager", free: yes, pro: yes, enterprise: yes },
+  { name: "Cluster Doctor, Cluster Map, Cluster Manager and Cluster Security", free: yes, pro: yes, enterprise: yes },
   { name: "Timeline and Pod Distribution", free: yes, pro: yes, enterprise: yes },
   { name: "Root cause and fix command with no AI model", free: yes, pro: yes, enterprise: yes },
   { name: "The assistant and AI investigations, with your own model", free: yes, pro: yes, enterprise: yes },
   { name: "Watch: scheduled scans and alerts", free: yes, pro: yes, enterprise: yes },
   { name: "Activity log, with search", free: yes, pro: yes, enterprise: yes },
-  { name: "Sign in with Google", free: yes, pro: yes, enterprise: yes },
+  { name: "API tokens and the MCP server", free: yes, pro: yes, enterprise: yes },
+  { name: "Sign in with Google and two-factor sign-in", free: yes, pro: yes, enterprise: yes },
   { name: "Projects with viewers and editors", free: yes, pro: yes, enterprise: yes },
   { name: "Users", free: "3", pro: "More", enterprise: "More" },
   { name: "Projects", free: "1", pro: "More", enterprise: "More" },
@@ -48,7 +49,7 @@ const FAQ = [
   },
   {
     title: "Is It Open Source?",
-    text: "The core is Apache-2.0: everything you install today. The planned paid features will live in a separate commercial part of the same repository",
+    text: "The core is Apache-2.0: everything you install today. The paid features live in a separate commercial part of the same repository, under their own license",
   },
   {
     title: "Does My Data Leave My Network?",
@@ -77,7 +78,7 @@ const FACTS = [
     title: "Your Servers, Your Model",
     text: "KubeiQ runs where you install it and talks to the AI model you choose, so the bill for tokens stays yours",
     picture: "/screens/fact-model.jpg",
-    alt: "Settings, AI Model: pick OpenAI, Anthropic, OpenRouter, Azure, Bedrock, Gemini, Ollama or a LiteLLM proxy",
+    alt: "Settings, AI Model: add a connection with its provider, model and key",
   },
 ];
 
@@ -93,7 +94,7 @@ export default function PricingPage() {
         figure={
           <Screen
             dark="/screens/plan-seats.jpg"
-            alt="Settings, Users: 1 of 3 users on the Free plan"
+            alt="Settings, Users: 2 of 3 users on the Free plan"
             priority
             sizes="(min-width: 768px) 44vw, 86vw"
           />

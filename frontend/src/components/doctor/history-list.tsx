@@ -132,6 +132,7 @@ export function HistoryList({
                   <span className="truncate text-sm text-muted">
                     {item.namespace ? <span className="font-mono text-xs">{item.namespace}</span> : "All namespaces"}
                     {!scoped && <> on {nameOf(item.cluster_id)}</>}
+                    {item.from_alert && " · from an alert"}
                   </span>
                   {item.status === "completed" && !item.healthy && item.summary && (
                     <span className="line-clamp-2 text-sm text-subtle">{item.summary}</span>

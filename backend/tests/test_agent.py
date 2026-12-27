@@ -1,13 +1,16 @@
+import asyncio
 import json
+import time
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
-from kubeiq.agent import service
+from kubeiq.agent import prices, service
 from kubeiq.agent.agent import AgentFailedError, investigate, parse_answer
+from kubeiq.agent.connection import Connection, Task
 from kubeiq.agent.diagnosis import AgentAnswer, score_confidence
-from kubeiq.agent.llm import LLMError, LLMReply, ToolCall
+from kubeiq.agent.llm import LiteLLMClient, LLMError, LLMReply, ToolCall
 from kubeiq.collectors.models import (
     ContainerSnapshot,
     EvidenceBundle,
@@ -235,7 +238,7 @@ def test_llm_errors_are_redacted() -> None:
         pass
 
     message = _describe(AuthenticationError("invalid api_key=sk-abcdefghijklmnopqrstuvwxyz"))
-    assert message.startswith("LLM authentication failed")
+    assert message.startswith("The AI provider did not accept the key")
     assert "sk-abcdefghij" not in message
 
 
@@ -372,3 +375,25 @@ async def test_one_broken_ai_incident_falls_back_to_rules(
     [diagnosis] = report.diagnoses
     assert diagnosis.source == "rules"
     assert diagnosis.note is not None and diagnosis.note.startswith("AI investigation failed")
+
+
+async def test_the_server_answers_while_the_model_library_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Loading LiteLLM takes seconds: nobody else may wait for it."""
+
+    def slow() -> None:
+        time.sleep(0.5)
+        raise LLMError("loaded")
+
+    monkeypatch.setattr(prices, "litellm", slow)
+    connection = Connection(id="one", name="One", model="openai/any")
+    client = LiteLLMClient(Settings(), connection, Task.CHAT)
+    asking = asyncio.create_task(client.complete([{"role": "user", "content": "hi"}]))
+    beats = 0
+    while not asking.done():
+        await asyncio.sleep(0.02)
+        beats += 1
+    with pytest.raises(LLMError, match="loaded"):
+        await asking
+    assert beats > 5

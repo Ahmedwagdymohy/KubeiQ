@@ -6,7 +6,6 @@ the configured projects, and every request to a cluster carries a short-lived ac
 """
 
 import base64
-import hashlib
 import re
 import tempfile
 import threading
@@ -20,12 +19,14 @@ import requests
 from google.auth.credentials import Credentials
 from google.auth.exceptions import DefaultCredentialsError, GoogleAuthError
 from google.auth.transport.requests import AuthorizedSession, Request
-from kubernetes.client import ApiClient, Configuration
+from kubernetes.client import ApiClient
 from loguru import logger
 from pydantic import BaseModel, Field
 from requests import RequestException
 
 from kubeiq.clusters.base import ClusterInfo, ClusterNotFoundError, ClusterSource, ConnectionMethod
+from kubeiq.clusters.cloud import bearer_client
+from kubeiq.clusters.errors import CloudError
 
 CLOUD_PLATFORM = "https://www.googleapis.com/auth/cloud-platform"
 GKE_API = "https://container.googleapis.com/v1"
@@ -86,7 +87,7 @@ class GkeProjectCheck(BaseModel):
     clusters: list[GkeClusterCheck] = Field(default_factory=list)
 
 
-class GkeError(Exception):
+class GkeError(CloudError):
     """A problem a user can fix (permissions, scopes, a wrong project), with what to do."""
 
 
@@ -324,21 +325,12 @@ class GkeSource(ClusterSource):
         )
 
     def _build_client(self, cluster: _Cluster) -> ApiClient:
-        ca_file = self._ca_dir / f"{hashlib.sha256(cluster.id.encode()).hexdigest()[:16]}.crt"
-        ca_file.write_bytes(cluster.ca)
-        configuration = Configuration()
-        configuration.host = f"https://{cluster.server}"
-        configuration.ssl_ca_cert = str(ca_file)
-        configuration.api_key_prefix["authorization"] = "Bearer"
-        configuration.api_key["authorization"] = ""
-        # Called before every request: refresh the short-lived token when it expires.
-        configuration.refresh_api_key_hook = self._set_token  # type: ignore[assignment]
-        return ApiClient(configuration)
+        return bearer_client(f"https://{cluster.server}", cluster.ca, self._ca_dir, self._token)
 
-    def _set_token(self, configuration: Configuration) -> None:
+    def _token(self) -> str:
         credentials = self._get_credentials()
         self._refresh(credentials)
-        configuration.api_key["authorization"] = credentials.token or ""
+        return credentials.token or ""
 
 
 def _vm_service_account(credentials: Credentials) -> tuple[str | None, list[str] | None]:

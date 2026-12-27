@@ -13,9 +13,11 @@ import { PodLogsView, WorkloadLogs } from "@/components/manager/pod-logs";
 import { PodTerminal } from "@/components/manager/pod-terminal";
 import { YamlPanel, type YamlDraft } from "@/components/manager/yaml-panel";
 import { Tabs } from "@/components/modal";
+import { ProductLink } from "@/components/shared/product-link";
 import { ErrorState, SkeletonRows } from "@/components/states";
-import { useCanEdit } from "@/hooks/use-can-edit";
+import { useAccess } from "@/hooks/use-access";
 import { api, type KindInfo } from "@/lib/api";
+import { NAMESPACE_OVERVIEW } from "@/lib/navigation";
 
 export type PanelTab = "overview" | "yaml" | "events" | "logs" | "terminal" | "files";
 
@@ -52,17 +54,19 @@ export function ObjectPanel({
     queryFn: () => api.object(cluster, ref),
     refetchInterval: 15_000,
   });
+  const { can } = useAccess();
   const isPod = kind.group === "" && kind.resource === "pods";
-  const hasLogs = Boolean(namespace) && (isPod || SELECTS_PODS.has(`${kind.group}/${kind.resource}`));
-  const canEdit = useCanEdit(cluster, namespace);
-  const shell = isPod && canEdit && Boolean(namespace);
+  const hasLogs = Boolean(namespace) && can("logs", cluster, namespace) && (isPod || SELECTS_PODS.has(`${kind.group}/${kind.resource}`));
+  const shell = isPod && Boolean(namespace) && can("exec", cluster, namespace);
+  const files = isPod && Boolean(namespace) && can("files", cluster, namespace);
   const edited = draft !== null && draft.text !== draft.base;
   const tabs: [PanelTab, string][] = [
     ["overview", "Overview"],
     ["yaml", edited ? "YAML (edited)" : "YAML"],
     ["events", "Events"],
     ...(hasLogs ? ([["logs", "Logs"]] as [PanelTab, string][]) : []),
-    ...(shell ? ([["terminal", "Terminal"], ["files", "Files"]] as [PanelTab, string][]) : []),
+    ...(shell ? ([["terminal", "Terminal"]] as [PanelTab, string][]) : []),
+    ...(files ? ([["files", "Files"]] as [PanelTab, string][]) : []),
   ];
   // A shared link may name a tab this object does not have (or not for this user).
   const active = tabs.some(([id]) => id === tab) ? tab : "overview";
@@ -93,21 +97,29 @@ export function ObjectPanel({
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-6 py-3">
-        {INVESTIGABLE.has(kind.kind) && namespace && (
-          <Link
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-6 py-3 empty:hidden">
+        {INVESTIGABLE.has(kind.kind) && namespace && can("investigate", cluster, namespace) && (
+          <ProductLink
             href={`/doctor?${scope}&focus=${encodeURIComponent(ref_)}`}
             className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-strong"
           >
             Investigate
-          </Link>
+          </ProductLink>
         )}
         {ON_MAP.has(kind.kind) && namespace && (
-          <Link
+          <ProductLink
             href={`/map?${scope}&select=${encodeURIComponent(ref_)}`}
             className="rounded-md border border-border px-3 py-1.5 text-sm text-fg transition-colors hover:bg-surface-2"
           >
             Show on Map
+          </ProductLink>
+        )}
+        {kind.kind === "Namespace" && kind.group === "" && (
+          <Link
+            href={`/manager?cluster=${encodeURIComponent(cluster)}&namespace=${encodeURIComponent(name)}&kind=${NAMESPACE_OVERVIEW}`}
+            className="rounded-md border border-border px-3 py-1.5 text-sm text-fg transition-colors hover:bg-surface-2"
+          >
+            Open Overview
           </Link>
         )}
         <ObjectActions
@@ -126,12 +138,12 @@ export function ObjectPanel({
           <ErrorState title={`${name} did not load`} error={detail.error} onRetry={() => detail.refetch()} />
         )}
         {(active === "overview" || active === "yaml") && detail.isPending && <SkeletonRows rows={8} className="p-6" />}
-        {detail.data && active === "overview" && <ObjectOverview detail={detail.data} kind={kind} />}
+        {detail.data && active === "overview" && <ObjectOverview cluster={cluster} detail={detail.data} kind={kind} />}
         {detail.data && active === "yaml" && (
           <YamlPanel cluster={cluster} kind={kind} detail={detail.data} objectRef={{ namespace, name }} draft={draft} onDraft={onDraft} />
         )}
         {active === "terminal" && shell && namespace && <PodTerminal cluster={cluster} namespace={namespace} pod={name} />}
-        {active === "files" && shell && namespace && <PodFiles cluster={cluster} namespace={namespace} pod={name} />}
+        {active === "files" && files && namespace && <PodFiles cluster={cluster} namespace={namespace} pod={name} />}
         {active === "events" && <ObjectEvents cluster={cluster} kind={kind.kind} namespace={namespace} name={name} />}
         {active === "logs" &&
           namespace &&

@@ -15,12 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.auth import membership, plan
 from kubeiq.auth import repository as auth_repository
 from kubeiq.clusters.registry import ClusterRegistry
+from kubeiq.core import products
 from kubeiq.core.config import get_settings
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.db.models import DEFAULT_ORG, AlertState
 from kubeiq.db.session import get_sessionmaker
-from kubeiq.notifications import service
-from kubeiq.notifications.models import Alert, Rules
+from kubeiq.intake import service as intake
+from kubeiq.memory import service as memory
+from kubeiq.notifications import outbox, sentence, service
+from kubeiq.notifications.models import Alert, Rules, failing_key
+from kubeiq.security.redaction import redact
 from kubeiq.watch import service as watch
 
 NO_RESOLVE = {"event.reason", "investigation.critical", "plan.limit"}
@@ -74,8 +78,20 @@ STATE = State()
 
 
 def link(path: str) -> str | None:
+    """Overview instead, when the page belongs to a product that is off."""
     base = get_settings().app_url
-    return f"{base.rstrip('/')}{path}" if base else None
+    return f"{base.rstrip('/')}{products.page(path)}" if base else None
+
+
+async def _seen_before(session: AsyncSession, incident: Any, now: datetime) -> str | None:
+    """Team Memory in one sentence. A channel is read by people KubeiQ does not know, so only
+    what comes from the namespace the alert is about, and never the text of a note."""
+    readers = memory.within(incident.cluster_id, incident.namespace)
+    ask = memory.Ask(
+        incident.id, incident.cluster_id, watch.signature_of(incident), watch.began(incident)
+    )
+    recalled = (await memory.recall(session, readers, [ask], now)).get(incident.id)
+    return recalled.text if recalled else None
 
 
 async def incident_alerts(
@@ -83,13 +99,16 @@ async def incident_alerts(
 ) -> list[Alert]:
     """What Watch has open: each failing workload with its root cause and the fix. An incident
     waits ``failing_minutes`` before it alerts, so a rollout that settles says nothing."""
-    alerts = []
+    alerts: list[Alert] = []
+    ready = []
     for incident in await watch.open_incidents(session):
         name = clusters.get(incident.cluster_id)
         if name is None or incident.severity != "critical":
             continue
         if now - _aware(incident.first_seen) < timedelta(minutes=rules.failing_minutes):
             continue
+        ready.append((name, incident))
+    for name, incident in ready:
         parts = incident.workload.split("/")
         kind, what = parts[0], parts[-1]
         namespace = incident.namespace or ""
@@ -98,10 +117,12 @@ async def incident_alerts(
         if incident.command:
             lines.append(f"Fix: {incident.command}")
         times = watch.times_text(incident.recurrence)
+        if before := await _seen_before(session, incident, now):
+            lines.append(before)
         lines.append(f"Failing {watch.since_text(incident, now)}" + (f". {times}" if times else ""))
         alerts.append(
             Alert(
-                key=f"workload.failing:{incident.cluster_id}:{namespace}/{kind}/{what}",
+                key=failing_key(incident.cluster_id, incident.workload),
                 rule="workload.failing",
                 cluster_id=incident.cluster_id,
                 cluster=name,
@@ -160,7 +181,7 @@ def observe(
                     cluster_id=cluster_id,
                     cluster=cluster,
                     title=f"{e.reason} on {obj.kind} {obj.namespace or ''}/{obj.name} in {cluster}",
-                    text=(e.message or "").strip()[:500],
+                    text=redact((e.message or "").strip())[:500],
                     link=link("/timeline"),
                 )
             )
@@ -229,13 +250,16 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
             logger.debug("Alert check failed for {}: {}", cluster.id, exc)
     async with get_sessionmaker()() as session:
         current += await incident_alerts(session, watched, rules, now)
+        # A diagnosis Alert Intake posted counts as the first message about that workload.
+        cooldown = timedelta(minutes=rules.cooldown_minutes)
+        said = await intake.posted_since(session, now - cooldown)
     limits = [
         ("users", users, plan.max_users()),
         ("projects", len(projects), plan.max_projects()),
         ("clusters", len(auth_repository.clusters_of(projects)), plan.max_clusters()),
     ]
     for what, used, most in limits:
-        if used >= most:
+        if plan.reached(used, most):
             current.append(
                 Alert(
                     key=f"plan.limit:{what}",
@@ -243,19 +267,30 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
                     cluster_id=None,
                     cluster=None,
                     title=f"The {plan.plan_name()} plan's {what} limit is reached",
-                    text=f"{used} of {most} {what}. {plan.UPGRADE_HINT}",
+                    text=f"{used} of {most} {what}. {plan.upgrade_hint()}",
                     link=link("/settings#license"),
                 )
             )
 
-    cooldown = timedelta(minutes=rules.cooldown_minutes)
+    def last_sent(alert: Alert) -> datetime | None:
+        before = STATE.firing[alert.key][1] if alert.key in STATE.firing else None
+        return before or said.get(alert.key)
+
+    def due(alert: Alert) -> bool:
+        last = last_sent(alert)
+        return last is None or (now - last >= cooldown and alert.rule not in ONCE)
+
+    if rules.ai_summary:
+        for alert in current:
+            _keep_sentence(alert, STATE.firing.get(alert.key))
+        await _explain([a for a in current if due(a)], now)
     sent: list[Alert] = []
     async with get_sessionmaker()() as session:
         live = {a.key for a in current}
+        said |= await intake.posted_since(session, now - cooldown)  # posted during the wait
         for alert in current:
-            previous = STATE.firing.get(alert.key)
-            last = previous[1] if previous else None
-            if last is None or (now - last >= cooldown and alert.rule not in ONCE):
+            last = last_sent(alert)
+            if due(alert):
                 count = await service.dispatch(session, alert, now)
                 STATE.firing[alert.key] = (alert, now if count else last)
                 if count:
@@ -277,12 +312,31 @@ async def evaluate(registry: ClusterRegistry, now: datetime | None = None) -> li
                     "resolved": True,
                     "title": f"Resolved: {alert.title}",
                     "text": "It is back to normal.",
+                    "ai_summary": None,
+                    "ai_model": None,
+                    "ai_fell_back": False,
                 }
             )
             if await service.dispatch(session, resolved, now):
                 sent.append(resolved)
         await STATE.save(session, now)
     return sent
+
+
+def _keep_sentence(alert: Alert, previous: tuple[Alert, datetime | None] | None) -> None:
+    """A reminder of the same problem says the same thing: no second model call."""
+    if previous and previous[0].title == alert.title:
+        # The first line is the cause; the others change by themselves ("Failing since ...").
+        if previous[0].text.split("\n")[0] == alert.text.split("\n")[0]:
+            alert.ai_summary = previous[0].ai_summary
+            alert.ai_model, alert.ai_fell_back = previous[0].ai_model, previous[0].ai_fell_back
+
+
+async def _explain(alerts: list[Alert], now: datetime) -> None:
+    """Add AI sentences to the alerts that go somewhere now."""
+    async with get_sessionmaker()() as session:
+        going = [a for a in alerts if await service.receivers(session, a, now)]
+    await sentence.add_sentences(going)
 
 
 async def investigation_finished(cluster_id: str, investigation_id: str, report: Any) -> None:
@@ -298,11 +352,15 @@ async def investigation_finished(cluster_id: str, investigation_id: str, report:
         cluster=cluster_id.split(":", 1)[-1],
         title=f"Cluster Doctor: {first.title}",
         text=f"{first.root_cause}"
-        + (f"\nFix: {first.commands[0]}" if first.commands else "")
+        + (f"\nFix: {first.short_fix}" if first.short_fix else "")
         + (f"\n{len(critical) - 1} more critical issues" if len(critical) > 1 else ""),
         link=link(f"/doctor?id={investigation_id}"),
     )
     try:
+        async with get_sessionmaker()() as session:
+            rules = Rules(**(await service.load(session))["rules"])
+        if rules.ai_summary:
+            await _explain([alert], datetime.now(UTC))
         async with get_sessionmaker()() as session:
             await service.dispatch(session, alert)
     except Exception:
@@ -311,6 +369,12 @@ async def investigation_finished(cluster_id: str, investigation_id: str, report:
 
 async def run_forever(registry: ClusterRegistry, interval: float) -> None:
     while True:
+        try:
+            # First: it needs no cluster, and looking at one that is down takes a while.
+            async with get_sessionmaker()() as session:
+                await outbox.deliver(session)
+        except Exception:
+            logger.exception("Could not send waiting messages")
         try:
             await evaluate(registry)
         except Exception:

@@ -16,8 +16,9 @@ from kubeiq.health.models import UnhealthyWorkload, WorkloadHealth
 
 WORKLOAD_KINDS = {"Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Pod"}
 CACHE_SECONDS = 20  # several screens ask at once; one look serves them all
-_cache: dict[tuple[str, str | None], tuple[float, WorkloadHealth]] = {}
-_locks: dict[tuple[str, str | None], asyncio.Lock] = {}
+_Key = tuple[str, str | None, bool]  # cluster, namespace, whether reasons may quote logs
+_cache: dict[_Key, tuple[float, WorkloadHealth]] = {}
+_locks: dict[_Key, asyncio.Lock] = {}
 
 
 def workload_refs(bundle: EvidenceBundle) -> set[str]:
@@ -92,13 +93,15 @@ def merge(cluster_id: str, parts: list[WorkloadHealth]) -> WorkloadHealth:
     )
 
 
-async def workload_health(api: ApiClient, scope: Scope, fresh: bool = False) -> WorkloadHealth:
-    key = (scope.cluster_id, scope.namespace)
+async def workload_health(
+    api: ApiClient, scope: Scope, fresh: bool = False, with_logs: bool = True
+) -> WorkloadHealth:
+    key = (scope.cluster_id, scope.namespace, with_logs)
     async with _locks.setdefault(key, asyncio.Lock()):
         cached = _cache.get(key)
         if cached and not fresh and time.monotonic() - cached[0] < CACHE_SECONDS:
             return cached[1]
-        bundle = await collect_evidence(api, scope)
+        bundle = await collect_evidence(api, scope, with_logs=with_logs)
         health = summarize(bundle, correlate(run_detectors(bundle)))
         _cache[key] = (time.monotonic(), health)
         return health

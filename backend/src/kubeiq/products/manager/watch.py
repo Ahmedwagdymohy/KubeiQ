@@ -14,7 +14,7 @@ from typing import Any
 from kubernetes.client import ApiClient
 from loguru import logger
 
-from kubeiq.products.manager.kube import METADATA_LIST, lines, open_stream, request, resource_path
+from kubeiq.clusters.kube import METADATA_LIST, lines, open_stream, request, resource_path
 
 BATCH_SECONDS = 0.25
 WATCH_SECONDS = 300

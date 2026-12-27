@@ -6,9 +6,9 @@ from fastapi.testclient import TestClient
 
 from kubeiq.agent import chat
 from kubeiq.agent.llm import LLMError, LLMReply, ToolCall
-from kubeiq.api.v1 import investigations as investigations_api
 from kubeiq.core.config import Settings
 from kubeiq.investigations import runner
+from kubeiq.products.doctor import investigations as investigations_api
 from tests.test_agent import FakeLLM, FakeTools
 from tests.test_investigations import REPORT, client, fake_diagnose, wait_finished
 
@@ -33,7 +33,11 @@ def with_llm(monkeypatch: pytest.MonkeyPatch, llm: FakeLLM) -> FakeTools:
 
     tools = FakeTools()
     monkeypatch.setattr(investigations_api, "effective_settings", settings_with_model)
-    monkeypatch.setattr(investigations_api, "get_llm", lambda settings: llm)
+
+    async def get_llm(session: Any, base: Settings, task: Any) -> FakeLLM:
+        return llm
+
+    monkeypatch.setattr(investigations_api, "get_llm", get_llm)
     monkeypatch.setattr(investigations_api, "AgentTools", lambda api: tools)
     return tools
 

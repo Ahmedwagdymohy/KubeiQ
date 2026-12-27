@@ -10,7 +10,8 @@ from kubeiq.auth import repository as audit
 from kubeiq.auth.deps import AdminUser, CurrentUser
 from kubeiq.core.config import get_settings
 from kubeiq.db.session import get_session
-from kubeiq.settings.service import effective_settings
+from kubeiq.memory import service as memory
+from kubeiq.settings.ai import effective_settings
 from kubeiq.watch import engine, service
 from kubeiq.watch.models import IncidentOut, WatchSettings, WatchStatus
 
@@ -57,17 +58,35 @@ async def list_incidents(
     read: their clusters, and inside a cluster their namespaces."""
     since = datetime.now(UTC) - timedelta(hours=hours)
     rows = await service.list_incidents(session, status, cluster_id, None, 500)
-    clusters = user.access.clusters()
+    clusters = user.access.clusters("investigate")
     visible = []
     for row in rows:
         if clusters is not None and row.cluster_id not in clusters:
             continue
-        if not user.access.can("read", row.cluster_id, row.namespace):
+        if not user.access.can("investigate", row.cluster_id, row.namespace):
             continue
         resolved_at = row.resolved_at
         if row.status == "resolved" and resolved_at is not None:
             when = resolved_at if resolved_at.tzinfo else resolved_at.replace(tzinfo=UTC)
             if when < since:
                 continue
-        visible.append(IncidentOut.model_validate(row))
-    return visible[:limit]
+        incident = IncidentOut.model_validate(row)
+        # A node, or another namespace, may be outside what this reader is allowed to see.
+        incident.changes = [
+            c
+            for c in service.changes_of(row) or []
+            if user.access.can("read", row.cluster_id, c.namespace)
+        ]
+        visible.append((row, incident))
+    shown = visible[:limit]
+    asks = [
+        memory.Ask(row.id, row.cluster_id, service.signature_of(row), service.began(row))
+        for row, _ in shown
+    ]
+    earlier = await memory.recall(session, user.access, asks)
+    ended = await memory.endings(
+        session, user.access, [row.id for row, _ in shown if row.status == "resolved"]
+    )
+    for row, incident in shown:
+        incident.memory, incident.resolution = earlier.get(row.id), ended.get(row.id)
+    return [incident for _, incident in shown]

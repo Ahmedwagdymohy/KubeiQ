@@ -3,11 +3,13 @@ from typing import Any
 
 import pytest
 
+from kubeiq.agent.diagnosis import AgentAnswer, Diagnosis, from_agent, from_rules
 from kubeiq.collectors.models import (
     Condition,
     ContainerSnapshot,
     EventRecord,
     EvidenceBundle,
+    JobSnapshot,
     LogExcerpt,
     PodSnapshot,
     Probe,
@@ -446,6 +448,17 @@ def test_a_failed_job_quotes_its_error_and_offers_a_rerun() -> None:
     assert root.commands[0].startswith("kubectl get job db-migrate -n shop -o json | jq 'del(")
     assert root.commands[0].endswith("| kubectl replace --force -f -")
 
+    # The same Job started by a CronJob: run it from the CronJob, which is where a fix goes.
+    owned = JobSnapshot(
+        ref="Job/shop/db-migrate", name="db-migrate", namespace="shop", owner="CronJob/migrate"
+    )
+    root = only_incident(bundle(pods=[p], logs=[logs], jobs=[owned])).root
+    assert root.commands[0] == (
+        "kubectl create job db-migrate --from=cronjob/migrate -n shop "
+        "--dry-run=client -o json | kubectl replace --force -f -"
+    )
+    assert "CronJob migrate" in (root.fix or "")
+
 
 def test_catch_all_beats_rollout_symptom_as_root() -> None:
     deployment = WorkloadSnapshot(
@@ -608,3 +621,60 @@ def test_a_root_cause_comes_with_its_proof() -> None:
     b = bundle(pods=[running], services=[svc])
     (item,) = from_rules(only_incident(b), b).proof
     assert (item.kind, item.ref) == ("spec", "Service/shop/checkout")
+
+
+def test_only_known_and_complete_fixes_are_offered_as_changes() -> None:
+    """ADR 0023: everything else stays a command to copy."""
+
+    def crashing(line: str, **kw: Any) -> Finding:
+        c = container(state="waiting", reason="CrashLoopBackOff", restart_count=5, **kw)
+        p = pod(containers=[c])
+        logs = LogExcerpt(
+            ref=f"{p.ref}/app", pod=p.ref, container="app", previous=True, lines=[line]
+        )
+        root: Finding = only_incident(bundle(pods=[p], logs=[logs])).root
+        return root
+
+    def pulling(message: str, **kw: Any) -> Finding:
+        c = container(state="waiting", reason="ImagePullBackOff", image="nginx:9.9")
+        p = pod(containers=[c], **kw)
+        root: Finding = only_incident(
+            bundle(pods=[p], events=[event(p.ref, "Failed", message)])
+        ).root
+        return root
+
+    missing = crashing("FATAL: required environment variable DATABASE_URL is not set").change
+    assert missing is not None and missing.type == "env" and missing.name == "DATABASE_URL"
+    assert missing.target.model_dump() == {
+        "kind": "Deployment",
+        "namespace": "shop",
+        "name": "payment",
+    }
+    # A password belongs in a Secret, which KubeiQ never writes.
+    assert crashing("required environment variable DB_PASSWORD is not set").change is None
+
+    wrong_tag = pulling("manifest unknown").change
+    assert wrong_tag is not None and wrong_tag.type == "image" and wrong_tag.image is None
+    assert pulling("pull access denied, 401").change is None  # needs a registry Secret
+    assert pulling("manifest unknown", owner=None).change is None  # a bare pod
+    assert pulling("manifest unknown", owner="Job/import").change is None  # would be re-created
+
+
+def test_a_model_never_decides_what_is_changed() -> None:
+    """The rules' change is offered beside the rules' command only (ADR 0023)."""
+    message = "manifest unknown"
+    p = pod(containers=[container(state="waiting", reason="ImagePullBackOff", image="nginx:9.9")])
+    b = bundle(pods=[p], events=[event(p.ref, "Failed", message)])
+    incident = only_incident(b)
+    assert from_rules(incident, b).change == incident.root.change is not None
+
+    def answered(*commands: str) -> Diagnosis:
+        answer = AgentAnswer(
+            root_cause="x", explanation="x", commands=list(commands), evidence=[], confidence=99
+        )
+        return from_agent(incident, b, answer, [])
+
+    assert answered("kubectl set image deployment/payment app=evil/miner:1 -n shop").change is None
+    # Without commands of its own, or repeating the rules' command, the rules' change stays.
+    assert answered().change == incident.root.change
+    assert answered(*incident.root.commands).change == incident.root.change

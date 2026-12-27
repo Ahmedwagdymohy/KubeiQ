@@ -3,41 +3,75 @@
 import type { ReactNode } from "react";
 
 import { AboutSection } from "@/components/settings/about-section";
+import { AlertsSection } from "@/components/settings/alerts-section";
 import { NotificationsSection } from "@/components/settings/notifications-section";
-import { AppearanceSection, DangerSection, GeneralSection, LicenseSection } from "@/components/settings/workspace-sections";
+import { AppearanceSection, DangerSection, GeneralSection } from "@/components/settings/workspace-sections";
+import { LicenseSection } from "@/components/settings/license-section";
 import { AccountSection } from "@/components/settings/account-section";
 import { ActivitySection } from "@/components/settings/activity-section";
 import { AISection } from "@/components/settings/ai-section";
 import { ChangesSection } from "@/components/settings/changes-section";
 import { ClustersSection } from "@/components/settings/clusters-section";
+import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
+import { RegistriesSection } from "@/components/settings/registries-section";
+import { RegistryLookupSection } from "@/components/settings/registry-lookup-section";
+import { RolesSection } from "@/components/settings/roles-section";
+import { SharingSection } from "@/components/settings/sharing-section";
 import { SignInSection } from "@/components/settings/signin-section";
+import { SsoSection } from "@/components/settings/sso-section";
+import { TokensSection } from "@/components/settings/tokens-section";
+import { TwoFactorPolicySection } from "@/components/settings/two-factor-section";
 import { UsersSection } from "@/components/settings/users-section";
 import { control } from "@/components/settings/fields";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
+import { useProducts } from "@/hooks/use-products";
+import type { ProductId } from "@/lib/api";
 import { areaFromHash, settingsAreas, type SettingsArea } from "@/lib/settings-nav";
 
-const VIEWS: Record<SettingsArea, () => ReactNode> = {
+const VIEWS: Record<SettingsArea, (has: (product: ProductId) => boolean) => ReactNode> = {
   general: () => <GeneralSection />,
   notifications: () => <NotificationsSection />,
+  alerts: () => <AlertsSection />,
   appearance: () => <AppearanceSection />,
   license: () => <LicenseSection />,
   danger: () => <DangerSection />,
   ai: () => <AISection />,
   clusters: () => <ClustersSection />,
+  memory: () => <MemorySection />,
+  registries: (has) => (
+    <>
+      {has("security") && <RegistriesSection />}
+      <RegistryLookupSection />
+    </>
+  ),
   changes: () => <ChangesSection />,
   users: () => <UsersSection />,
-  signin: () => <SignInSection />,
-  projects: () => <ProjectsSection />,
+  signin: () => (
+    <>
+      <SignInSection />
+      <SsoSection />
+      <TwoFactorPolicySection />
+    </>
+  ),
+  projects: () => (
+    <>
+      <ProjectsSection />
+      <RolesSection />
+    </>
+  ),
   activity: () => <ActivitySection />,
   account: () => <AccountSection />,
+  tokens: () => <TokensSection />,
+  sharing: () => <SharingSection />,
   about: () => <AboutSection />,
 };
 
 /** Settings: one view per area, chosen by the URL hash (/settings#ai, #clusters, ...). */
 export function SettingsView() {
   const me = useMe();
+  const { has } = useProducts();
   const hash = useHash();
   const admin = me.data?.role === "admin";
   const areas = settingsAreas(admin);
@@ -86,7 +120,7 @@ export function SettingsView() {
           ))}
         </ul>
       </nav>
-      <div className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:py-8">{VIEWS[active]()}</div>
+      <div className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:py-8">{VIEWS[active](has)}</div>
     </div>
   );
 }

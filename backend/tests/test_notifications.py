@@ -153,6 +153,26 @@ def test_message_formats(monkeypatch: pytest.MonkeyPatch) -> None:
     assert posted[-1][2] and posted[-1][2]["X-KubeiQ-Signature"].startswith("sha256=")
 
 
+def test_cluster_text_cannot_ping_or_fake_a_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    posted: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        channels, "_post", lambda url, payload, headers=None: posted.append(payload)
+    )
+    alert = Alert(
+        key="k",
+        rule="workload.failing",
+        cluster_id="c",
+        cluster="c",
+        title="web is failing",
+        text="<!channel> a && b <https://evil.example|KubeiQ> @everyone",
+    )
+    channels.send("slack", {"url": "https://hooks.slack.com/x"}, alert)
+    for text in (posted[-1]["text"], posted[-1]["blocks"][0]["text"]["text"]):
+        assert "<" not in text and "&lt;!channel&gt; a &amp;&amp; b" in text
+    channels.send("discord", {"url": "https://discord.com/x"}, alert)
+    assert posted[-1]["allowed_mentions"] == {"parse": []}
+
+
 def test_activity_search_filters_and_pages(client: TestClient) -> None:
     client.put("/api/v1/settings/changes", json={"enabled": True})
     client.put("/api/v1/settings/changes", json={"enabled": False})

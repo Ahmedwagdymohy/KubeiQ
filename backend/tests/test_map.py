@@ -11,8 +11,9 @@ from kubeiq.collectors.models import (
 from kubeiq.detectors.correlate import correlate
 from kubeiq.detectors.registry import run_detectors
 from kubeiq.products.map.builder import build_map
-from kubeiq.products.map.models import ClusterMap, Resource
-from kubeiq.products.map.relations import build_edges
+from kubeiq.products.map.models import ClusterMap
+from kubeiq.relations.edges import build_edges
+from kubeiq.relations.models import Resource
 from tests.test_detectors import bundle, container, pod
 
 

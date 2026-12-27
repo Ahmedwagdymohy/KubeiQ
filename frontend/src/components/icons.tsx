@@ -28,6 +28,13 @@ export const CopyIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** The part of a card to drag it by. */
+export const GripIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" strokeWidth="2.6" />
+  </Icon>
+);
+
 export const CheckIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="m5 12 5 5L20 7" />
@@ -170,6 +177,13 @@ export const PlusIcon = (props: IconProps) => (
   </Icon>
 );
 
+export const ShieldIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.3 7.5 9.5 4.4-1.2 7.5-4.9 7.5-9.5V6L12 3Z" />
+    <path d="m9 12 2 2 4-4" />
+  </Icon>
+);
+
 export const TimelineIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M3.5 12h3.5l2.5-6.5 5 13 2.5-6.5h3.5" />
@@ -181,5 +195,46 @@ export const DistributionIcon = (props: IconProps) => (
     <rect x="4" y="11" width="4" height="9" rx="1" />
     <rect x="10" y="5" width="4" height="15" rx="1" />
     <rect x="16" y="8" width="4" height="12" rx="1" />
+  </Icon>
+);
+
+export const ShareIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 15V3.5M8 7l4-3.5L16 7" />
+    <path d="M7 11H5.5v9.5h13V11H17" />
+  </Icon>
+);
+
+export const LinkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1" />
+    <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+  </Icon>
+);
+
+export const DownloadIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 20h14" />
+  </Icon>
+);
+
+export const PrintIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M7 8V3.5h10V8M7 17H4V8h16v9h-3" />
+    <path d="M7 14h10v6.5H7z" />
+  </Icon>
+);
+
+export const LockIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="5" y="11" width="14" height="9" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+  </Icon>
+);
+
+export const UnlockIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="5" y="11" width="14" height="9" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 7.7-1.5" />
   </Icon>
 );
