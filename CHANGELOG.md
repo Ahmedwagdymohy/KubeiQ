@@ -4,6 +4,20 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-27
+
+Cluster Security, and everything between finding a cause and closing the incident. Nothing has to be
+done before the upgrade; existing data is kept. Read
+[Upgrading from 0.4](docs/user/backup-and-upgrade.md#upgrading-from-04).
+
+**Not tried on the real service yet:** EKS and AKS sign-in on a real account, alerts from Alertmanager,
+PagerDuty and Opsgenie, Falco, company sign-in with a real provider, and network coverage on clusters
+with Calico, Cilium, Istio or Gatekeeper. They pass tests against stand-ins. Please open an issue if
+one misbehaves.
+
+**Not on sale yet:** features marked with a Pro or Enterprise license. No license key is accepted, and
+the published images do not contain them.
+
 ### Added
 
 - **Cluster Security.** A new product that scans a cluster with Trivy and Kubescape and turns the
