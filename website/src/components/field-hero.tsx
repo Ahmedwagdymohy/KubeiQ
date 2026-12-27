@@ -6,7 +6,7 @@ import { Action, rise } from "@/components/ui";
 /**
  * The poster hero used on every page: a cyan field over the top of the screen, a band of the page
  * ground under it, and one picture stuck across the seam. The big helm wheel from the logo turns
- * behind the picture as the page scrolls.
+ * behind the picture as the page scrolls. The sentence and the button stay left of the picture.
  */
 export function FieldHero({
   lines,
@@ -62,7 +62,13 @@ export function FieldHero({
       </div>
 
       <div
-        className={`frame relative flex min-h-[22svh] flex-col justify-center gap-6 bg-bg py-10 md:min-h-[18svh] md:py-8 ${stack ? "" : "lg:flex-row lg:items-center lg:justify-start lg:gap-10"} ${
+        className={`frame relative flex min-h-[22svh] flex-col justify-center gap-6 bg-bg py-10 md:min-h-[18svh] md:py-8 ${
+          stack
+            ? ""
+            : arch
+              ? "lg:flex-row lg:items-center lg:justify-start lg:gap-10"
+              : "xl:flex-row xl:items-center xl:justify-start xl:gap-10"
+        } ${
           arch ? "pt-16 md:pt-8" : "pt-[calc(40px_+_4vw)] md:pt-8"
         }`}
       >
@@ -79,14 +85,14 @@ export function FieldHero({
           data-rise
           style={rise(2)}
           className={`relative max-w-[40ch] text-[19px] font-medium leading-snug md:text-xl ${
-            arch ? "md:max-w-[44%] lg:max-w-[34ch] xl:max-w-[40ch]" : "md:max-w-[44%] lg:max-w-[30ch] xl:max-w-[40ch]"
+            arch ? "md:max-w-[44%] lg:max-w-[34ch] xl:max-w-[40ch]" : "md:max-w-[44%] xl:max-w-[29ch] 2xl:max-w-[38ch]"
           }`}
         >
           {sentence}
         </p>
         {action && (
           <div data-rise style={rise(3)} className="relative">
-            <Action href={action.href} className="w-full lg:w-auto">
+            <Action href={action.href} className="w-full md:w-auto">
               {action.label}
             </Action>
           </div>

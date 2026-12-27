@@ -1,6 +1,6 @@
 {
-  "generated": "2026-12-21",
-  "kubernetes": "v1.37.0",
+  "generated": "2026-12-26",
+  "kubernetes": "v1.35.0",
   "settle_seconds": 51,
   "scenarios": [
     {
@@ -44,7 +44,7 @@
       "failure": "FailedScheduling",
       "workload": "Deployment/kubeiq-demo/analytics",
       "root_cause": "Pod requests 64 cpu; no node has that free",
-      "command": "kubectl set resources deployment/analytics -c engine --requests=cpu=5 -n kubeiq-demo",
+      "command": "kubectl set resources deployment/analytics -c engine --requests=cpu=2 -n kubeiq-demo",
       "found": true,
       "fixed": true
     },
@@ -89,7 +89,7 @@
       "failure": "JobFailed",
       "workload": "Job/kubeiq-demo/db-migrate",
       "root_cause": "migration 0042 aborted: lock timeout acquiring table 'invoices' (held by pid 4711)",
-      "command": "kubectl get job db-migrate -n kubeiq-demo -o json | jq 'del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, .metadata.ownerReferences, .spec.selector, .spec.template.metadata.labels[\"controller-uid\"], .spec.template.metadata.labels[\"batch.kubernetes.io/controller-uid\"])' | kubectl replace --force -f -",
+      "command": "kubectl get job db-migrate -n kubeiq-demo -o json | jq 'del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, (.metadata, .spec.template.metadata | .labels[\"controller-uid\", \"batch.kubernetes.io/controller-uid\"])) | if .spec.manualSelector then . else del(.spec.selector) end' | kubectl replace --force -f -",
       "found": true,
       "fixed": "runs"
     },
@@ -161,7 +161,7 @@
       "failure": "JobDeadlineExceeded",
       "workload": "Job/kubeiq-demo/nightly-export",
       "root_cause": "Job nightly-export ran longer than its activeDeadlineSeconds (20s) and was stopped",
-      "command": "kubectl get job nightly-export -n kubeiq-demo -o json | jq 'del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, .metadata.ownerReferences, .spec.selector, .spec.template.metadata.labels[\"controller-uid\"], .spec.template.metadata.labels[\"batch.kubernetes.io/controller-uid\"]) | .spec.activeDeadlineSeconds = <deadline-seconds>' | kubectl replace --force -f -",
+      "command": "kubectl get job nightly-export -n kubeiq-demo -o json | jq 'del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, (.metadata, .spec.template.metadata | .labels[\"controller-uid\", \"batch.kubernetes.io/controller-uid\"])) | if .spec.manualSelector then . else del(.spec.selector) end | .spec.activeDeadlineSeconds = <deadline-seconds>' | kubectl replace --force -f -",
       "found": true,
       "fixed": true
     }
