@@ -29,12 +29,20 @@ const FEATURES = [
     text: "Open a shell in a container, browse its files and download one. Every session and download is recorded",
   },
   {
+    title: "Helm Releases",
+    text: "Status, revisions and the health of every object in a release, with the commands to get out of a failed or stuck one. Values are never read",
+  },
+  {
+    title: "Namespace Overview",
+    text: "Workload health, usage against limits, quotas and recent warnings of one namespace on one page",
+  },
+  {
     title: "Safe by Default",
     text: "Read-only until an admin turns changes on. Secret values are never read, only names and metadata",
   },
   {
     title: "Changes You Can Trust",
-    text: "Scale, restart, delete, cordon and drain, run or suspend a CronJob, each with a confirmation and limited to admins and project editors. A production cluster asks for its name first",
+    text: "Scale, restart, delete, cordon and drain, run or suspend a CronJob, each with a confirmation and limited to admins and project editors. Before you confirm, Blast Radius shows the Services, pods and volume claims it affects. A production cluster asks for its name first",
   },
 ];
 
