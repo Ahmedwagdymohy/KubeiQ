@@ -82,8 +82,7 @@ kubectl delete --ignore-not-found -f https://kubeiq.example.com/api/v1/agent/uni
 ```
 
 To install again (a new cluster, after a revoke, or an expired code), use **New Install Command**
-in the cluster's Connection tab and apply it; the running agent picks up the new code from its
-Secret without a restart.
+in the cluster's Connection tab and apply it: it restarts the agent with the new code.
 
 The image is `ghcr.io/ahmedwagdymohy/kubeiq-agent:<KubeiQ version>`, published with the other
 images (`.github/workflows/images.yml`). `KUBEIQ_AGENT_IMAGE` makes the manifest use another one
@@ -116,7 +115,6 @@ behind a private CA), `HTTPS_PROXY` / `NO_PROXY` (outbound proxy), `KUBEIQ_AGENT
 - One agent per cluster (`replicas: 1`): a second connection replaces the first.
 - Helm chart (`url`, `code` or an existing token Secret, `changes`, `resources`, `nodeSelector`,
   `tolerations`, `proxy`, `caBundle`) is still to do.
-- End-to-end test on kind with the API server unreachable from KubeiQ is still to do.
 
 ## Troubleshooting
 

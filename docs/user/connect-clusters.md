@@ -12,7 +12,7 @@ Open **Settings › Clusters** and choose **Add Cluster**. The dialog offers the
 | **Kubeconfig** | When the machine with kubectl cannot reach KubeiQ over the network |
 | **Token** | An API server address, a ServiceAccount token and its CA, entered by hand |
 | **Cloud Identity** | GKE, EKS and AKS clusters, when KubeiQ runs in the same cloud. No key is stored |
-| **Agent** | Planned, not available yet |
+| **Agent** | Private clusters KubeiQ cannot reach: an agent in the cluster connects out to KubeiQ. No credentials are stored |
 
 Only admins can add clusters.
 
@@ -294,6 +294,57 @@ A new role can take a few minutes to work in Azure. In AKS, KubeiQ can also use 
 On a machine without a cloud identity, the panel says so. Use the connect command instead: it works
 for every cluster.
 
+## Private Clusters Through the Agent
+
+Use this when KubeiQ cannot reach the cluster's API server: a private GKE, EKS or AKS control plane,
+a cluster behind a firewall or NAT, or one on a laptop. A small program, the KubeiQ Agent, runs in
+the cluster and opens one connection **out** to KubeiQ. The cluster opens no port, and KubeiQ stores
+no credentials for it.
+
+**What it needs:** the cluster must reach KubeiQ's address, best over HTTPS. A proxy in front of
+KubeiQ must allow WebSockets; the one KubeiQ installs does.
+
+1. In **Add a Cluster**, choose **Agent**.
+2. **Name the Cluster**, then select **Get Install Command**.
+3. **Install the Agent**: check **KubeiQ address for the agent**. It must work from inside the cluster,
+   so not `localhost`. Copy the command and run it where kubectl reaches the cluster, for example on
+   the jump host:
+
+   ```bash
+   kubectl apply -f "https://<your-kubeiq>/api/v1/agent/install.yaml?code=<code>"
+   ```
+
+   The code works once, for an hour. Your kubectl user must be allowed to create ClusterRoles.
+4. The panel moves to **Connected** by itself.
+
+When the machine with kubectl cannot reach KubeiQ, open the address from the command on one that can,
+save the file, and apply that file instead.
+
+Everything works through the agent: Cluster Doctor, Cluster Map, Cluster Manager with logs and the
+terminal, and Cluster Security.
+
+**Access.** The agent uses its own ServiceAccount with the [read-only role](#the-read-only-role), so no
+Secrets. Tick **Also allow the changes Cluster Manager offers** to add the changes role, see
+[Cluster Changes](cluster-changes.md).
+
+**Manage it** in **Settings › Clusters › Edit › Connection**: whether it is connected, when it was last
+seen, and its version. **Revoke Agent** cuts it off at once. **New Install Command** installs it again,
+on a new cluster, after a revoke, or to update the agent. An older agent keeps working after you update
+KubeiQ; if it ever does not, the cluster shows **Needs an update**.
+
+**Private certificate or outbound proxy.** The agent trusts public certificates. For KubeiQ behind your
+own CA, mount the CA's PEM file in the agent's Deployment and set `KUBEIQ_CA_BUNDLE` to its path. For an
+outbound proxy, set `HTTPS_PROXY` and `NO_PROXY` there.
+
+**Uninstall.** Remove the cluster in KubeiQ, then remove the agent from the cluster. The two ClusterRoles
+stay, because the connect command uses them too:
+
+```bash
+kubectl delete --ignore-not-found -f https://<your-kubeiq>/api/v1/agent/uninstall.yaml
+```
+
+How it works inside: [KubeiQ Agent](../agent.md).
+
 ## The Read-Only Role
 
 [`deploy/rbac/kubeiq-readonly.yaml`](../../deploy/rbac/kubeiq-readonly.yaml) grants `get`, `list`
@@ -344,7 +395,7 @@ cluster frees its place. **Settings › License** shows the usage and the link t
 |---------|---------------|
 | `This connect code is not valid or has expired` | Codes last 15 minutes and work once. Copy a new command from **Settings › Clusters** |
 | `Cannot reach KubeiQ at ...` | The machine running the command cannot reach KubeiQ. Use the kubeconfig method, or pass `--kubeiq <url>` with an address that works from there |
-| `KubeiQ cannot reach <server>` | KubeiQ's server cannot reach the API server address in your kubeconfig. Pass `--server` with an address it can reach, or run KubeiQ where it has network access (VPN, private endpoint) |
+| `KubeiQ cannot reach <server>` | KubeiQ's server cannot reach the API server address in your kubeconfig. Pass `--server` with an address it can reach, run KubeiQ where it has network access (VPN, private endpoint), or use the **Agent** |
 | `... only works on this machine` | The API server is at `127.0.0.1`. Fine when KubeiQ runs on the same machine; otherwise pass `--server` |
 | `KubeiQ reached <server>, but the cluster refused its access` | The role was not applied. Run the command again with a kubectl user that may create ClusterRoles |
 | `No AWS identity found` or `No Azure identity found` | KubeiQ does not run in that cloud, or the machine has no role or identity. The panel shows the commands when it can |
@@ -352,6 +403,7 @@ cluster frees its place. **Settings › License** shows the usage and the link t
 | `The cluster does not let KubeiQ's IAM role read it` | The access entry or its view policy is missing. Choose **Fix**, then **Check Access** |
 | `The cluster does not let KubeiQ's managed identity read it` | A role is missing in that cluster. Choose **Fix**, then **Check Access** |
 | `It does not use Microsoft Entra ID` | Turn on Entra ID for the AKS cluster, or use the connect command |
+| The agent stays at **Waiting for the agent** | Look at its log: `kubectl logs -n kubeiq-agent deploy/kubeiq-agent`. Usually the cluster cannot reach KubeiQ's address, or the code was used or has expired. [More causes](../agent.md#troubleshooting) |
 | `The token was not issued` | The cluster's token controller did not fill the Secret within 30 seconds. Check the control plane |
 
 For a cluster that worked and then stopped, see [Troubleshooting](troubleshooting.md).
