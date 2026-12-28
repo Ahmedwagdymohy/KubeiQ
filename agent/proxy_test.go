@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -150,5 +152,57 @@ func TestNewCredentialsEndTheWait(t *testing.T) {
 	a.waitForNewCredentials(t.Context(), seen, time.Minute)
 	if waited := time.Since(started); waited > 10*time.Second {
 		t.Fatalf("a new code was noticed only after %s", waited)
+	}
+}
+
+// Applying a new install command must win over a saved token that still works, and a code that was
+// used or has expired must not keep the agent from its token.
+func TestANewCodeComesBeforeTheSavedToken(t *testing.T) {
+	seen := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		credential := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		seen <- path.Base(r.URL.Path) + " " + credential
+		if credential == "kqi_new" {
+			_, _ = w.Write([]byte(`{"token":"kqa_new"}`))
+			return
+		}
+		if strings.HasPrefix(credential, "kqi_") {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway) // the tunnel itself does not matter here
+	}))
+	defer srv.Close()
+	for code, want := range map[string][]string{
+		"kqi_new": {"register kqi_new", "connect kqa_new"},
+		"kqi_old": {"register kqi_old", "connect kqa_saved"},
+	} {
+		dir := t.TempDir()
+		for name, value := range map[string]string{"code": code, "token": "kqa_saved"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		u, _ := url.Parse(srv.URL)
+		api := testCluster(t, http.NotFound)
+		a := &agent{cfg: config{url: u, credentials: dir}, k8s: api, poll: time.Millisecond}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { a.run(ctx); close(done) }()
+		for _, w := range want {
+			select {
+			case got := <-seen:
+				if got != w {
+					t.Errorf("code %s: got %q, want %q", code, got, w)
+				}
+			case <-time.After(5 * time.Second):
+				t.Errorf("code %s: timed out waiting for %q", code, w)
+			}
+		}
+		cancel()
+		<-done
+		for len(seen) > 0 {
+			<-seen
+		}
 	}
 }

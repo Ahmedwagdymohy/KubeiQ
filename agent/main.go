@@ -149,14 +149,14 @@ func (a *agent) readCredentials() credentials {
 
 func (a *agent) run(ctx context.Context) {
 	wait := backoff{min: time.Second, max: time.Minute}
-	usedCodes := map[string]bool{} // codes KubeiQ refused: used already or expired
+	usedCodes := map[string]bool{} // codes that were used here, or that KubeiQ refused
 	rejected := ""                 // the token KubeiQ refused last (revoked)
 	for ctx.Err() == nil {
 		creds := a.readCredentials()
 		if a.token == "" || a.token == rejected {
 			switch {
-			case creds.token != "" && creds.token != rejected:
-				a.token = creds.token
+			// A new code comes first: someone just applied an install command, and the saved token
+			// may still work for the cluster this one was before.
 			case creds.code != "" && !usedCodes[creds.code]:
 				token, err := a.register(ctx, creds.code)
 				if err != nil {
@@ -170,11 +170,14 @@ func (a *agent) run(ctx context.Context) {
 					continue
 				}
 				a.token = token
+				usedCodes[creds.code] = true
 				rejected = ""
 				if err := a.saveToken(ctx, token); err != nil {
 					slog.Warn("could not save the agent token in its Secret: after a restart the agent needs a new install code", "error", err)
 				}
 				slog.Info("registered with KubeiQ")
+			case creds.token != "" && creds.token != rejected:
+				a.token = creds.token
 			case a.token != "":
 				// Revoked, and no new code: try again now and then, in case it comes back.
 				slog.Error("KubeiQ refused the agent token (revoked?). Apply a new install command from KubeiQ", "retry_in", retryRejected)

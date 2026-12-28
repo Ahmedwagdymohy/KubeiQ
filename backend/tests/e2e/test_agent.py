@@ -348,6 +348,21 @@ def test_the_agent_returns_after_its_pod_restarts(kubeiq: KubeiQ) -> None:
     assert DEMO in str(kubeiq.get(f"/clusters/{CLUSTER}/namespaces"))
 
 
+def test_a_new_command_wins_over_a_token_that_still_works(kubeiq: KubeiQ) -> None:
+    """The same Kubernetes cluster, added again under another name."""
+    created = kubeiq.http.post("/agent/clusters", json={"name": "again"}).json()
+    kubeiq.install(created["code"])
+
+    def states() -> dict[str, str]:
+        return {a["name"]: a["state"] for a in kubeiq.get("/agent/clusters")}
+
+    moved = {"again": "connected", "e2e": "offline"}
+    wait_for("the agent under its new name", lambda: states() == moved, 45)
+    kubeiq.install(kubeiq.http.post("/agent/clusters/e2e/code").json()["code"])
+    wait_for("the agent under its old name", lambda: states()["e2e"] == "connected", 45)
+    assert kubeiq.http.delete("/agent/clusters/again").status_code == 204
+
+
 def test_revoke_cuts_the_agent_off_and_a_new_command_brings_it_back(kubeiq: KubeiQ) -> None:
     assert kubeiq.http.post("/agent/clusters/e2e/revoke").json()["state"] == "revoked"
     refused = kubeiq.http.get(f"/clusters/{CLUSTER}/namespaces")
