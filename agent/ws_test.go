@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
+	"encoding/pem"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -145,4 +148,46 @@ func mustURL(t *testing.T, raw string) *url.URL {
 		t.Fatal(err)
 	}
 	return u
+}
+
+// Over https the certificate is always checked: a private CA works only when it is in the bundle.
+func TestTLSNeedsATrustedCertificate(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+			"Connection: Upgrade\r\nSec-WebSocket-Accept: " + acceptKey(r.Header.Get("Sec-WebSocket-Key")) + "\r\n\r\n")
+		serverFrame(rw, binaryMessage, []byte("frame"))
+		_ = rw.Flush()
+		time.Sleep(50 * time.Millisecond)
+	}))
+	defer srv.Close()
+	addr := "wss" + strings.TrimPrefix(srv.URL, "https") + "/api/v1/agent/connect"
+	dial := func(bundle string) (*wsClient, error) {
+		cfg, err := kubeiqTLS(bundle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dialWebSocket(context.Background(), addr, dialOptions{tlsConfig: cfg, timeout: 5 * time.Second})
+	}
+	if _, err := dial(""); err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("an unknown CA must be refused: %v", err)
+	}
+	bundle := filepath.Join(t.TempDir(), "ca.pem")
+	block := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	if err := os.WriteFile(bundle, block, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := dial(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, data, err := c.ReadMessage(); err != nil || string(data) != "frame" {
+		t.Fatalf("read: %q %v", data, err)
+	}
 }
