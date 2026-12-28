@@ -55,14 +55,6 @@ function InstallCommand({ code }: { code: AgentCode }) {
   const manifest = `${origin}/api/v1/agent/install.yaml?${params.toString()}`;
   return (
     <div className="flex flex-col gap-3">
-      <Terminal commands={[`kubectl apply -f "${manifest}"`]} />
-      <p className="text-[13px] text-subtle">
-        Run it once where kubectl reaches the cluster. It installs the agent in the kubeiq-agent
-        namespace with read-only access (no Secrets). The agent connects out to KubeiQ; nothing in
-        the cluster is opened. The code works once, until{" "}
-        {new Date(code.expires_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-      </p>
-      {code.note && <p className="text-[13px] text-warning">{code.note}</p>}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="KubeiQ address for the agent" hint="Where the cluster reaches KubeiQ over HTTPS">
           <input
@@ -91,6 +83,14 @@ function InstallCommand({ code }: { code: AgentCode }) {
           https:// for anything but a test
         </p>
       )}
+      <Terminal commands={[`kubectl apply -f "${manifest}"`]} />
+      <p className="text-[13px] text-subtle">
+        Run it once where kubectl reaches the cluster. It installs the agent in the kubeiq-agent
+        namespace with read-only access (no Secrets). The agent connects out to KubeiQ; nothing in
+        the cluster is opened. The code works once, until{" "}
+        {new Date(code.expires_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+      </p>
+      {code.note && <p className="text-[13px] text-warning">{code.note}</p>}
     </div>
   );
 }

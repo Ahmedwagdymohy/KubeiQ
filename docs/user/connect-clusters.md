@@ -325,7 +325,8 @@ terminal, and Cluster Security.
 
 **Access.** The agent uses its own ServiceAccount with the [read-only role](#the-read-only-role), so no
 Secrets. Tick **Also allow the changes Cluster Manager offers** to add the changes role, see
-[Cluster Changes](cluster-changes.md).
+[Cluster Changes](cluster-changes.md). To take the changes role away again, uninstall the agent and
+install it without that option.
 
 **Manage it** in **Settings › Clusters › Edit › Connection**: whether it is connected, when it was last
 seen, and its version. **Revoke Agent** cuts it off at once. **New Install Command** installs it again,
