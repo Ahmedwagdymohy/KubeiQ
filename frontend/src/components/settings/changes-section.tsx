@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { QueryState, Section, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
 import { Terminal } from "@/components/ui";
+import { useProducts } from "@/hooks/use-products";
 import { api } from "@/lib/api";
 
 const RBAC =
@@ -24,12 +25,18 @@ export function ChangesSection() {
     },
   });
   const enabled = setting.data?.enabled ?? false;
+  const { has } = useProducts();
+  const what = has("manager")
+    ? "scale, restart, cordon and delete resources from Cluster Manager"
+    : has("doctor")
+      ? "apply the fixes Cluster Doctor finds"
+      : "change a cluster. No product that does so is turned on now";
 
   return (
     <Section
       id="changes"
       title="Cluster Changes"
-      description="KubeiQ is read-only by default. Turn this on to let admins and project editors scale, restart, cordon and delete resources from Cluster Manager. Every change is confirmed and recorded in Activity"
+      description={`KubeiQ is read-only by default. Turn this on to let admins and project editors ${what}. Every change is confirmed and recorded in Activity`}
     >
       <QueryState query={setting} rows={2} title="This setting did not load" />
       <div className={`flex flex-col gap-4 ${setting.data ? "" : "hidden"}`}>

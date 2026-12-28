@@ -1,37 +1,44 @@
 import type { ComponentType } from "react";
 
 import { DistributionIcon, ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon, TimelineIcon } from "@/components/icons";
+import type { ProductId } from "@/lib/api";
 
 export const GITHUB_URL = "https://github.com/Ahmedwagdymohy/KubeiQ";
 
-export type Product = {
+export type Page = {
   href: string;
   name: string;
   description: string;
   icon: ComponentType<{ width?: number; height?: number }>;
 };
 
-/** Product modules in this install (ADR 0006). Shown in the Products menu and on Home. */
+export type Product = Page & { id: ProductId };
+
+/** Every product module (ADR 0006). Which of them this install runs: `useProducts`. */
 export const PRODUCTS: Product[] = [
   {
+    id: "doctor",
     href: "/doctor",
     name: "Cluster Doctor",
     description: "Find out why workloads fail and how to fix them",
     icon: StethoscopeIcon,
   },
   {
+    id: "map",
     href: "/map",
     name: "Cluster Map",
     description: "See every resource, how it connects and what is unhealthy",
     icon: MapIcon,
   },
   {
+    id: "manager",
     href: "/manager",
     name: "Cluster Manager",
     description: "Browse every resource, read YAML, events and logs",
     icon: ManagerIcon,
   },
   {
+    id: "security",
     href: "/security",
     name: "Cluster Security",
     description: "Misconfigurations, vulnerable images and compliance, with fixes",
@@ -39,8 +46,14 @@ export const PRODUCTS: Product[] = [
   },
 ];
 
+/** The product a page of the app belongs to, or null for the platform's own pages. */
+export function productOf(href: string): ProductId | null {
+  const [, first] = href.split(/[/?#]/);
+  return PRODUCTS.find((p) => p.id === first)?.id ?? null;
+}
+
 /** Views across a cluster's resources, in the sidebar's Insights group. */
-export const INSIGHTS: Product[] = [
+export const INSIGHTS: Page[] = [
   {
     href: "/timeline",
     name: "Timeline",

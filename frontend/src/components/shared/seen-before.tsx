@@ -1,11 +1,11 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
 import { useId, useState } from "react";
 
 import { managerHref } from "@/components/doctor/resource-links";
 import { primaryButton, secondaryButton, textAction } from "@/components/settings/fields";
+import { ProductLink } from "@/components/shared/product-link";
 import { useToast } from "@/components/toast";
 import { TimeAgo } from "@/components/ui";
 import { useClusterName } from "@/hooks/use-cluster-name";
@@ -20,13 +20,9 @@ function Step({ step, clusterId }: { step: MemoryStep; clusterId: string }) {
   return (
     <li className="flex flex-wrap items-baseline gap-x-2 text-sm">
       <span className="min-w-0 break-words text-muted">{step.title}</span>
-      {href ? (
-        <Link href={href} className="font-mono text-xs text-accent hover:underline">
-          {name}
-        </Link>
-      ) : (
-        <span className="font-mono text-xs text-subtle">{name}</span>
-      )}
+      <ProductLink href={href} plain="font-mono text-xs text-subtle" className="font-mono text-xs text-accent hover:underline">
+        {name}
+      </ProductLink>
       <span className="text-[13px] text-subtle">
         <TimeAgo value={step.at} />
         {who && ` · ${who}`}

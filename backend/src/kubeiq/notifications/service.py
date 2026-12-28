@@ -7,6 +7,7 @@ from typing import Any
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.core import products
 from kubeiq.db.models import DEFAULT_ORG, ClusterSetting
 from kubeiq.notifications import channels
 from kubeiq.notifications.models import (
@@ -25,6 +26,12 @@ from kubeiq.settings import repository
 from kubeiq.settings.crypto import decrypt, encrypt
 
 KEY = "notifications"
+# What only happens while a product is on. Its rules stay saved while it is off.
+_NEEDS: dict[str, products.ProductId] = {
+    "investigation.critical": "doctor",
+    "alert.diagnosed": "doctor",
+    "security.new": "security",
+}
 last_errors: dict[str, str] = {}  # channel id -> the last delivery error, for Settings
 
 
@@ -51,8 +58,13 @@ def view(doc: dict[str, Any]) -> NotificationsOut:
     return NotificationsOut(
         channels=out,
         rules=Rules(**doc["rules"]),
-        available=[{"id": rid, "label": label} for rid, label in RULES],
+        available=[{"id": rid, "label": label} for rid, label in RULES if _offered(rid)],
     )
+
+
+def _offered(rule: str) -> bool:
+    needs = _NEEDS.get(rule)
+    return needs is None or products.is_on(needs)
 
 
 def merge_channel(existing: dict[str, Any] | None, body: ChannelIn) -> dict[str, Any]:

@@ -4,9 +4,11 @@ import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 
+import { PublicLinkDialog } from "@/components/doctor/public-link";
 import { ReportSheet } from "@/components/doctor/report-sheet";
-import { ChevronDownIcon, CopyIcon, DownloadIcon, PrintIcon, ShareIcon } from "@/components/icons";
+import { ChevronDownIcon, CopyIcon, DownloadIcon, LinkIcon, PrintIcon, ShareIcon } from "@/components/icons";
 import { secondaryButton } from "@/components/settings/fields";
+import { useShares } from "@/components/shared/share-links";
 import { useToast } from "@/components/toast";
 import { api, type IncidentReport } from "@/lib/api";
 
@@ -70,7 +72,9 @@ export function ShareReport({ investigationId, incidentId = null }: { investigat
   const report = useReport(investigationId, incidentId);
   const print = useContext(PrintContext);
   const toast = useToast();
+  const shares = useShares();
   const [open, setOpen] = useState(false);
+  const [linking, setLinking] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -174,6 +178,11 @@ export function ShareReport({ investigationId, incidentId = null }: { investigat
               <Item icon={PrintIcon} onSelect={() => print(data)} onDone={hide}>
                 Print or Save as PDF
               </Item>
+              {shares.data?.enabled && (
+                <Item icon={LinkIcon} onSelect={() => setLinking(true)} onDone={hide}>
+                  Create Public Link
+                </Item>
+              )}
             </>
           ) : (
             <p role="status" className={`px-2.5 py-2 ${report.error && !report.isFetching ? "text-danger" : "text-muted"}`}>
@@ -182,6 +191,7 @@ export function ShareReport({ investigationId, incidentId = null }: { investigat
           )}
         </div>
       )}
+      {linking && <PublicLinkDialog investigationId={investigationId} incidentId={incidentId} onClose={() => setLinking(false)} />}
     </div>
   );
 }

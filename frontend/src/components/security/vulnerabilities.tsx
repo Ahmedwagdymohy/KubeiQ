@@ -1,10 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
-import { SEVERITIES, SeverityCounts, SeverityPill, targetLabel } from "@/components/security/shared";
+import { NewTag, SEVERITIES, SeverityCounts, SeverityPill, targetLabel } from "@/components/security/shared";
+import { useMe } from "@/hooks/use-me";
 import { api, type SecuritySeverity, type SecurityVulnerability } from "@/lib/api";
 
 type Image = {
@@ -15,10 +17,49 @@ type Image = {
   workloads: string[];
 };
 
+/** Images the scan left out: without this they would look like images without vulnerabilities. */
+function NotScanned({ cluster }: { cluster: string }) {
+  const overview = useQuery({ queryKey: ["security-overview", cluster], queryFn: () => api.securityOverview(cluster) });
+  const me = useMe();
+  const failed = overview.data?.images_failed ?? [];
+  if (failed.length === 0) return null;
+  const locked = failed.filter((i) => i.reason === "access").length;
+  return (
+    <details className="rounded-lg bg-surface px-4 py-3 text-sm">
+      <summary className="cursor-pointer text-warning">
+        {failed.length} {failed.length === 1 ? "image was" : "images were"} not scanned
+      </summary>
+      <div className="flex flex-col gap-3 pt-3">
+        {locked > 0 && (
+          <p className="text-muted">
+            {locked === 1 ? "One is" : `${locked} are`} in a registry that needs a sign-in.{" "}
+            {me.data?.role === "admin" ? (
+              <Link href="/settings#registries" className="text-accent hover:underline">
+                Add its credentials
+              </Link>
+            ) : (
+              "Ask an admin to add its credentials in Settings"
+            )}
+          </p>
+        )}
+        <ul className="flex flex-col gap-1">
+          {failed.map((i) => (
+            <li key={i.image} className="flex flex-wrap gap-x-3">
+              <span className="break-all font-mono text-xs leading-5">{i.image}</span>
+              <span className="text-[13px] text-subtle">{i.reason === "access" ? "Needs credentials" : "Could not be read from its registry"}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </details>
+  );
+}
+
 /** Known CVEs per image (Trivy), worst images first; an image opens into its CVEs. */
-export function VulnerabilitiesView({ cluster }: { cluster: string }) {
+export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: string; onlyNew?: boolean }) {
   const data = useQuery({ queryKey: ["security-vulnerabilities", cluster], queryFn: () => api.securityVulnerabilities(cluster) });
-  const [min, setMin] = useState<SecuritySeverity>("high");
+  const [min, setMin] = useState<SecuritySeverity>(onlyNew ? "low" : "high");
+  const [fresh, setFresh] = useState(onlyNew);
   const [fixable, setFixable] = useState(false);
   const [text, setText] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -28,6 +69,7 @@ export function VulnerabilitiesView({ cluster }: { cluster: string }) {
     for (const v of data.data ?? []) {
       if (SEVERITIES.indexOf(v.severity) > SEVERITIES.indexOf(min)) continue;
       if (fixable && !v.fixed) continue;
+      if (fresh && !v.new) continue;
       if (q && !`${v.image} ${v.id} ${v.package} ${v.title}`.toLowerCase().includes(q)) continue;
       const row = by.get(v.image) ?? { image: v.image, vulns: [], counts: { critical: 0, high: 0, medium: 0, low: 0 }, fixable: 0, workloads: [] };
       row.vulns.push(v);
@@ -40,7 +82,7 @@ export function VulnerabilitiesView({ cluster }: { cluster: string }) {
       by.set(v.image, row);
     }
     return [...by.values()].sort((a, b) => b.counts.critical - a.counts.critical || b.counts.high - a.counts.high || b.vulns.length - a.vulns.length);
-  }, [data.data, min, fixable, q]);
+  }, [data.data, min, fixable, fresh, q]);
   const toggle = (image: string) => {
     const next = new Set(open);
     if (next.has(image)) next.delete(image);
@@ -51,10 +93,16 @@ export function VulnerabilitiesView({ cluster }: { cluster: string }) {
   if (data.isPending) return <p className="text-sm text-muted">Reading vulnerabilities</p>;
   if (data.error) return <p className="text-sm text-danger">{data.error.message}</p>;
   if ((data.data ?? []).length === 0)
-    return <p className="text-sm text-muted">No known vulnerabilities in the scanned images, or Trivy could not read them.</p>;
+    return (
+      <div className="flex flex-col gap-4">
+        <NotScanned cluster={cluster} />
+        <p className="text-sm text-muted">No known vulnerabilities in the scanned images.</p>
+      </div>
+    );
 
   return (
     <div className="flex flex-col gap-4">
+      <NotScanned cluster={cluster} />
       <div className="flex flex-wrap items-center gap-2">
         <select
           aria-label="Lowest severity"
@@ -70,6 +118,10 @@ export function VulnerabilitiesView({ cluster }: { cluster: string }) {
         <label className="flex items-center gap-2 text-sm text-muted">
           <input type="checkbox" checked={fixable} onChange={(e) => setFixable(e.target.checked)} className="accent-accent" />
           Only with a fix
+        </label>
+        <label className="flex items-center gap-2 text-sm text-muted">
+          <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} className="accent-accent" />
+          Only new
         </label>
         <input
           type="search"
@@ -105,8 +157,11 @@ export function VulnerabilitiesView({ cluster }: { cluster: string }) {
                       ) : (
                         <span className="font-mono text-xs">{v.id}</span>
                       )}
-                      <span className="col-start-2 truncate text-muted sm:col-start-auto" title={v.title}>
-                        {v.title || v.package}
+                      <span className="col-start-2 flex min-w-0 items-center gap-2 text-muted sm:col-start-auto">
+                        <span className="truncate" title={v.title}>
+                          {v.title || v.package}
+                        </span>
+                        {v.new && <NewTag />}
                       </span>
                       <span className="col-start-2 font-mono text-xs text-subtle sm:col-start-auto">
                         {v.package} {v.installed}

@@ -48,11 +48,6 @@ _KINDS: dict[str, tuple[type, str | None, str]] = {
         "list_namespaced_horizontal_pod_autoscaler",
         "list_horizontal_pod_autoscaler_for_all_namespaces",
     ),
-    "configmaps": (
-        CoreV1Api,
-        "list_namespaced_config_map",
-        "list_config_map_for_all_namespaces",
-    ),
     "services": (CoreV1Api, "list_namespaced_service", "list_service_for_all_namespaces"),
     "networkpolicies": (
         NetworkingV1Api,

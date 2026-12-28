@@ -8,6 +8,7 @@ import { Choice, dangerAction, Field, input, primaryButton, QueryState, Section 
 import { SecretOnce } from "@/components/settings/secret-once";
 import { useToast } from "@/components/toast";
 import { CodeBlock, Terminal, TimeAgo } from "@/components/ui";
+import { useProducts } from "@/hooks/use-products";
 import { api, apiOrigin, type ApiToken } from "@/lib/api";
 
 const KEY = ["me", "tokens"];
@@ -21,6 +22,7 @@ const EXPIRY: [number | null, string][] = [
 /** Settings › API Tokens: a user's own read-only keys, and how to connect an AI tool with one. */
 export function TokensSection() {
   const tokens = useQuery({ queryKey: KEY, queryFn: api.apiTokens });
+  const { has } = useProducts();
   const [created, setCreated] = useState<ApiToken | null>(null);
   return (
     <>
@@ -51,7 +53,7 @@ export function TokensSection() {
       <Section
         id="mcp"
         title="Connect an AI Tool"
-        description="KubeiQ is an MCP server. Your AI tool can investigate, read incidents, logs and objects through it, within your access and with secrets masked"
+        description={`KubeiQ is an MCP server. Your AI tool can ${has("doctor") ? "investigate, " : ""}read incidents${has("manager") ? ", logs and objects" : " and logs"} through it, within your access and with secrets masked`}
       >
         <ConnectTool token={created?.token} />
       </Section>

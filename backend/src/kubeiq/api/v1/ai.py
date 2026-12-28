@@ -56,11 +56,11 @@ async def _llm(session: AsyncSession, task: Task) -> tuple[AnsweredBy, int]:
 
 
 def _see(user: Principal, cluster_id: str) -> set[str] | None:
-    """The namespaces the user may read in the cluster (None: all); 403 when none."""
-    clusters = user.access.clusters()
+    """The namespaces the user may investigate in the cluster (None: all); 403 when none."""
+    clusters = user.access.clusters("investigate")
     if not user.is_admin and clusters is not None and cluster_id not in clusters:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Your projects do not include this cluster")
-    return user.access.namespaces(cluster_id)
+    return user.access.namespaces(cluster_id, "investigate")
 
 
 def _tools(registry: ClusterRegistry, cluster_id: str, namespaces: set[str] | None) -> ScopedTools:
@@ -127,7 +127,7 @@ class AnalyzeIn(BaseModel):
 async def analyze_logs(
     body: AnalyzeIn, session: Session, registry: Registry, user: CurrentUser
 ) -> AnalyzedLogs:
-    check(user, "read", body.cluster_id, body.namespace)
+    check(user, "investigate", body.cluster_id, body.namespace)
     llm, _ = await _llm(session, Task.LOGS)
     try:
         api = registry.api_client(body.cluster_id)
@@ -162,7 +162,7 @@ async def ask_about_logs(
     body: LogQuestionIn, session: Session, registry: Registry, user: CurrentUser
 ) -> EventSourceResponse:
     """A follow-up question on a log analysis, with the same read-only tools as the assistant."""
-    check(user, "read", body.cluster_id, body.namespace)
+    check(user, "investigate", body.cluster_id, body.namespace)
     llm, max_steps = await _llm(session, Task.CHAT)
     namespaces = _see(user, body.cluster_id)
     tools = _tools(registry, body.cluster_id, namespaces)

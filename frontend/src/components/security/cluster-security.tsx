@@ -8,20 +8,33 @@ import { ShieldIcon } from "@/components/icons";
 import { ComplianceView } from "@/components/security/compliance";
 import { FindingPanel } from "@/components/security/finding-panel";
 import { FindingsView } from "@/components/security/findings";
+import { ManifestsView } from "@/components/security/manifests";
+import { NetworkView } from "@/components/security/network";
+import { RuntimeView } from "@/components/security/runtime";
+import { ScheduleLine } from "@/components/security/schedule";
 import { OverviewView } from "@/components/security/overview";
 import { VulnerabilitiesView } from "@/components/security/vulnerabilities";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { Spinner } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
 
-type Tab = "overview" | "findings" | "vulnerabilities" | "compliance";
+type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network" | "runtime" | "manifests";
 const TABS: [Tab, string][] = [
   ["overview", "Overview"],
   ["findings", "Findings"],
   ["vulnerabilities", "Vulnerabilities"],
   ["compliance", "Compliance"],
+  ["network", "Network"],
+  ["runtime", "Runtime"],
+  ["manifests", "Manifests"],
 ];
+
+// Links to what is new open a list that shows only that.
+const NEW: Record<string, Tab> = { new: "findings", "new-vulnerabilities": "vulnerabilities" };
+// These need no scan: files come from the user, runtime alerts from Falco.
+const ALWAYS: Tab[] = ["overview", "runtime", "manifests"];
 
 /**
  * Cluster Security: Trivy and Kubescape scan the cluster in scope through a read-only window
@@ -29,10 +42,10 @@ const TABS: [Tab, string][] = [
  */
 export function ClusterSecurity() {
   const { current } = useScopedClusters();
+  const { can, somewhere } = useAccess();
   const cluster = current?.id ?? null;
   const queryClient = useQueryClient();
   const hash = useHash().slice(1);
-  const tab = TABS.find(([key]) => key === hash)?.[0] ?? "overview"; // in the address, so it can be shared
   const [open, setOpen] = useState<SecurityFinding | null>(null);
   const ai = useQuery({ queryKey: ["ai-status"], queryFn: api.aiStatus, staleTime: 60_000 });
   const status = useQuery({
@@ -43,6 +56,14 @@ export function ClusterSecurity() {
   });
   const latest = status.data?.latest ?? null;
   const done = status.data?.last_completed ?? null;
+  const tabs = TABS.filter(([key]) => (done || ALWAYS.includes(key)) && (key !== "runtime" || somewhere("investigate", cluster)));
+  const onlyNew = hash in NEW;
+  const tab = tabs.find(([key]) => key === (NEW[hash] ?? hash))?.[0] ?? "overview"; // in the address, so it can be shared
+  const nav = useRef<HTMLElement>(null);
+  // On a narrow screen the row of tabs scrolls: the current one has to be in it.
+  useEffect(() => {
+    nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [tab, done]);
   const running = latest?.status === "running";
   const start = useMutation({
     mutationFn: () => api.startSecurityScan(cluster!),
@@ -54,7 +75,7 @@ export function ClusterSecurity() {
   useEffect(() => {
     if (!done || finished.current === done.id) return;
     if (finished.current !== null) {
-      for (const key of ["security-overview", "security-findings", "security-vulnerabilities", "security-controls"]) {
+      for (const key of ["security-overview", "security-findings", "security-vulnerabilities", "security-controls", "security-network", "security-policies", "security-nodes", "security-runtime"]) {
         void queryClient.invalidateQueries({ queryKey: [key, cluster] });
       }
     }
@@ -71,7 +92,7 @@ export function ClusterSecurity() {
           <h1 className="text-2xl font-semibold tracking-tight">Cluster Security</h1>
           {done && (
             <span className="text-sm text-muted">
-              Scanned {timeAgo(done.finished_at ?? done.started_at)} by {done.started_by}
+              Scanned {timeAgo(done.finished_at ?? done.started_at)} {done.trigger === "schedule" ? "on schedule" : `by ${done.started_by}`}
             </span>
           )}
         </div>
@@ -87,6 +108,8 @@ export function ClusterSecurity() {
         )}
       </div>
 
+      {status.data && cluster && <ScheduleLine key={`schedule-${cluster}`} cluster={cluster} name={current?.name ?? cluster} status={status.data} />}
+
       {running && latest && (
         <p className="flex items-center gap-2 rounded-lg bg-surface px-4 py-3 text-sm text-muted">
           <Spinner /> {latest.step ?? "Scanning"}
@@ -96,7 +119,26 @@ export function ClusterSecurity() {
       {latest?.status === "failed" && <p className="rounded-lg bg-danger-soft px-4 py-3 text-sm text-danger">The last scan failed: {latest.error}</p>}
       {status.error && <p className="text-sm text-danger">{status.error.message}</p>}
 
-      {status.data && !done && !running && (
+      <nav ref={nav} className="flex gap-1 overflow-x-auto border-b border-border" aria-label="Security views">
+        {tabs.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => goToHash(key)}
+            aria-current={tab === key ? "page" : undefined}
+            className={`shrink-0 border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+              tab === key ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "manifests" && <ManifestsView />}
+      {tab === "runtime" && cluster && <RuntimeView key={cluster} cluster={cluster} />}
+
+      {tab === "overview" && status.data && !done && !running && (
         <section className="flex max-w-2xl flex-col gap-3 rounded-lg border border-border p-6">
           <ShieldIcon width={28} height={28} className="text-accent" />
           <h2 className="text-lg font-semibold">Find security problems in {current?.name}</h2>
@@ -111,30 +153,16 @@ export function ClusterSecurity() {
               160 MB, checked against pinned checksums) and Trivy&apos;s vulnerability database. Scanning images also downloads their layers.
             </p>
           )}
-          {!canScan && <p className="text-sm text-subtle">Ask someone with access to the whole cluster to run the first scan.</p>}
+          {!canScan && <p className="text-sm text-subtle">Ask an admin, or someone who may investigate the whole cluster, to run the first scan.</p>}
         </section>
       )}
 
       {done && cluster && (
         <>
-          <nav className="flex gap-1 border-b border-border" aria-label="Security views">
-            {TABS.map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => goToHash(key)}
-                aria-current={tab === key ? "page" : undefined}
-                className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
-                  tab === key ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </nav>
-          {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled)} onOpen={setOpen} onTab={goToHash} />}
-          {tab === "findings" && <FindingsView cluster={cluster} onOpen={setOpen} />}
-          {tab === "vulnerabilities" && <VulnerabilitiesView cluster={cluster} />}
+          {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled) && can("investigate", cluster, null)} onOpen={setOpen} onTab={goToHash} />}
+          {tab === "findings" && <FindingsView key={hash} cluster={cluster} onlyNew={onlyNew} onOpen={setOpen} />}
+          {tab === "vulnerabilities" && <VulnerabilitiesView key={hash} cluster={cluster} onlyNew={onlyNew} />}
+          {tab === "network" && <NetworkView cluster={cluster} />}
           {tab === "compliance" && <ComplianceView cluster={cluster} />}
         </>
       )}

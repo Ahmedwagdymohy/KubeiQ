@@ -39,7 +39,8 @@ test("sign in, welcome, scan, open an issue, open the object", async ({ page }) 
 
   // Overview says what is failing, and the status bar agrees with it.
   await expect(page.getByRole("heading", { name: "Needs Attention" })).toBeVisible();
-  await expect(page.getByText(/\d+ failing/).first()).toBeVisible();
+  // Between two restarts the crashing pod runs for a moment: then it is degraded, not failing.
+  await expect(page.getByText(/\d+ (failing|degraded)/).first()).toBeVisible();
   await shot(page, "04-overview");
 
   // Cluster Doctor: scan the demo namespace with no model.

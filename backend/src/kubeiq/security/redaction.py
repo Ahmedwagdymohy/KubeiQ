@@ -42,7 +42,7 @@ _KNOWN_TOKENS = (
     r"|sk-[A-Za-z0-9_-]{20,}"  # OpenAI and Anthropic style keys
     r"|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{8,}"  # Stripe
     r"|AIza[0-9A-Za-z_-]{30,}|ya29\.[0-9A-Za-z_-]{20,}"  # Google API key, OAuth token
-    r"|(?:kiqpat|kiqalr)_[A-Za-z0-9]{20,}"  # our own API tokens and alert source secrets
+    r"|(?:kiqpat|kiqalr|kiqshr)_[A-Za-z0-9_-]{20,}"  # our own tokens, alert secrets, links
     r"|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"  # SendGrid
     r"|npm_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|dop_v1_[a-f0-9]{40,}|shp(?:at|ss)_[a-f0-9]{30,}"
 )
@@ -119,6 +119,38 @@ def redact(text: str) -> str:
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     return _CANDIDATE_40.sub(_mask_random, _CANDIDATE.sub(_mask_random, text))
+
+
+# What a command line adds to the patterns above: a secret as the word after its option.
+_COMMAND_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    # --password x, --api-token 'x', -pass x, sshpass -p x, redis-cli -a x
+    (
+        re.compile(
+            rf"""(?ix)(?P<pre>(?<![^\s"'=(])--?(?:{_SENSITIVE_KEY})\s+)(?!-|\[REDACTED\])"""
+            r"""(?:"[^"]*"|'[^']*'|[^\s"')]+)"""
+        ),
+        rf"\g<pre>{MASK}",
+    ),
+    (
+        re.compile(r"(?i)(?P<pre>\bsshpass\s+-p\s*|\bredis-cli\b[^|;&\n]*?\s-a\s*)[^\s]+"),
+        rf"\g<pre>{MASK}",
+    ),
+    # curl -u name:secret
+    (
+        re.compile(r"""(?P<pre>(?:^|\s)(?:-u|--user|--proxy-user)[\s=]*["']?[^\s:"']+:)[^\s"']+"""),
+        rf"\g<pre>{MASK}",
+    ),
+    # mysql -psecret. A number is a port.
+    (re.compile(r"(?P<pre>\s-p)(?![\d:./]+(?:\s|$)|\[REDACTED\])[^\s=-][^\s]*"), rf"\g<pre>{MASK}"),
+]
+
+
+def redact_command(text: str) -> str:
+    """``redact`` for text with a command line in it, such as what Falco reports."""
+    text = redact(text)
+    for pattern, replacement in _COMMAND_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
 
 
 def is_sensitive_name(name: str) -> bool:

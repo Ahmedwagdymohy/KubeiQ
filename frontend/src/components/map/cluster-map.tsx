@@ -18,7 +18,7 @@ import { EmptyState, ErrorState, Skeleton } from "@/components/states";
 import { Dot, Spinner } from "@/components/ui";
 import { healthLabel } from "@/hooks/use-cluster-health";
 import { useAllNamespaces, useMe } from "@/hooks/use-me";
-import { api, type ClusterMap } from "@/lib/api";
+import { api, type ClusterMap, type NetworkCoverage } from "@/lib/api";
 import { resolveCluster, setClusterScope, useClusterPicked, useClusterScope } from "@/lib/scope";
 import {
   canExpand,
@@ -33,6 +33,7 @@ import {
   type GroupBy,
 } from "@/lib/map/graph";
 import { mapUrl, type MapView } from "@/lib/map/links";
+import { coverageById, TRAFFIC } from "@/lib/network";
 import { exactTime } from "@/lib/time";
 
 const REFRESH_MS = 10_000;
@@ -117,6 +118,31 @@ function UpdatedAgo({ at, fetching, failed }: { at: number; fetching: boolean; f
   );
 }
 
+/** The Network layer in one line: how much is open, and what makes that less than certain. */
+function NetworkNote({ coverage, loading, error }: { coverage?: NetworkCoverage; loading: boolean; error: Error | null }) {
+  const row = "flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-5 py-2 text-sm text-muted";
+  if (error && !coverage) return <p role="alert" className={`${row} text-danger`}>The network layer did not load: {error.message}</p>;
+  if (loading || !coverage) return <p role="status" className={row}>Reading network policies</p>;
+  const open = coverage.workloads.filter((w) => TRAFFIC[w.ingress.state].tone === "warning").length;
+  const notes = [coverage.enforcement_note, ...coverage.missing].filter(Boolean);
+  return (
+    <div role="status" className={row}>
+      <span className={open ? "text-warning" : "text-fg"}>
+        {coverage.workloads.length === 0
+          ? "No workloads here"
+          : open
+            ? `${open} of ${plural(coverage.workloads.length, "workload", "workloads")} open to all incoming traffic`
+            : "No workload is known to be open to all incoming traffic"}
+      </span>
+      {notes.map((note) => (
+        <span key={note} className="text-subtle">
+          {note}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function MapSkeleton() {
   return (
     <div role="status" aria-label="Loading the map" className="grid grid-cols-2 gap-6 p-8 sm:grid-cols-3 lg:grid-cols-4">
@@ -141,6 +167,7 @@ function viewOf(params: URLSearchParams): MapView {
     q: params.get("q") ?? "",
     problems: params.get("problems") === "1",
     expand: params.get("expand") === "1",
+    network: params.get("layer") === "network",
   };
 }
 
@@ -155,6 +182,7 @@ export function ClusterMapView() {
   const [selectedId, setSelectedId] = useState<string | null>(linked.select);
   const [problemsOnly, setProblemsOnly] = useState(linked.problems);
   const [expandAll, setExpandAll] = useState(linked.expand);
+  const [showNetwork, setShowNetwork] = useState(Boolean(linked.network));
   const [query, setQuery] = useState(linked.q);
   const [chosenGroup, setChosenGroup] = useState<GroupBy | null>(linked.group);
   // A link that names an object (Cluster Manager's "Show on Map") selects and centres it.
@@ -181,6 +209,7 @@ export function ClusterMapView() {
       setProblemsOnly(linked.problems);
       setExpandAll(linked.expand);
       setChosenGroup(linked.group);
+      setShowNetwork(Boolean(linked.network));
       setSelectedId(linked.select);
       if (linked.select) setCentre((c) => ({ id: linked.select!, n: (c?.n ?? 0) + 1 }));
     }
@@ -211,8 +240,20 @@ export function ClusterMapView() {
     placeholderData: keepPreviousData,
   });
 
+  // A layer over the same map, read only while it is on.
+  const network = useQuery({
+    queryKey: ["map-network", cluster, scope],
+    queryFn: () => api.mapNetwork(cluster!, scope || null),
+    enabled: Boolean(cluster) && canLoad && showNetwork,
+    refetchInterval: LARGE_REFRESH_MS,
+  });
+  const coverage = useMemo(
+    () => (showNetwork && network.data ? coverageById(network.data.workloads) : null),
+    [showNetwork, network.data],
+  );
+
   // The address carries the whole view: cluster, namespace, selection, search and the filters.
-  const url = mapUrl({ cluster, namespace: scope, select: selectedId, q: query, problems: problemsOnly, expand: expandAll, group: chosenGroup });
+  const url = mapUrl({ cluster, namespace: scope, select: selectedId, q: query, problems: problemsOnly, expand: expandAll, group: chosenGroup, network: showNetwork });
   useEffect(() => {
     if (!cluster || url === linkedUrl) return;
     const timer = setTimeout(() => {
@@ -318,6 +359,9 @@ export function ClusterMapView() {
         >
           Expand All
         </Toggle>
+        <Toggle on={showNetwork} onClick={() => setShowNetwork((v) => !v)} title="Show what limits each workload's traffic">
+          Network
+        </Toggle>
         <label className="flex items-center gap-2 text-sm text-muted">
           Group by
           <select value={groupBy} onChange={(e) => pickGroup(e.target.value as GroupBy)} className={`${control} h-8 py-0`}>
@@ -333,6 +377,7 @@ export function ClusterMapView() {
           <UpdatedAgo at={map.dataUpdatedAt} fetching={map.isFetching} failed={map.isRefetchError} />
         </div>
       </div>
+      {showNetwork && <NetworkNote coverage={network.data} loading={network.isPending} error={network.error} />}
       {omitted.omitted > 0 && (
         <p role="status" className="border-b border-border px-5 py-2 text-sm text-muted">
           Showing {(omitted.of - omitted.omitted).toLocaleString()} of {omitted.of.toLocaleString()}, the ones with problems first. Search or open a group to see the rest
@@ -416,19 +461,19 @@ export function ClusterMapView() {
             />
           )}
           {graph && (graph.nodes?.length ?? 0) > 0 && (
-            <MapContext.Provider value={{ selectedId, select: setSelectedId }}>
+            <MapContext.Provider value={{ selectedId, select: setSelectedId, coverage }}>
               <MapCanvas graph={graph} layoutKey={layoutKey} fitKey={fitKey} centre={centre} />
             </MapContext.Provider>
           )}
         </div>
         {selected && map.data && wide && (
           <div className="w-[400px] shrink-0">
-            <DetailsPanel node={selected} map={map.data} onSelect={focusOn} onClose={close} />
+            <DetailsPanel node={selected} map={map.data} onSelect={focusOn} onClose={close} coverage={coverage?.get(selected.id)} />
           </div>
         )}
         {selected && map.data && !wide && (
           <Sheet title={selected.name} onClose={close}>
-            <DetailsPanel node={selected} map={map.data} onSelect={focusOn} onClose={close} bare />
+            <DetailsPanel node={selected} map={map.data} onSelect={focusOn} onClose={close} coverage={coverage?.get(selected.id)} bare />
           </Sheet>
         )}
       </div>

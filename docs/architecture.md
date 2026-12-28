@@ -119,7 +119,8 @@ Passwords, tokens, API keys and connection strings are masked **before** evidenc
 Every message is masked once more in `LiteLLMClient.complete`, the single place a model is called, whatever built it.
 
 ### 3. Detectors — recognize known failures
-Each detector is a small rule: *look at the evidence bundle, return findings*. No network calls, so each one is easy to test with sample data.
+Each detector is a small rule: *look at the evidence bundle, return findings*. No network calls, so each one is easy to test with sample data. What a rule needs from outside is an
+evidence step before it: the tags a public registry has (`registries/`, off by default, ADR 0030).
 
 | Detector | Notices | Narrows the cause by |
 |----------|---------|----------------------|

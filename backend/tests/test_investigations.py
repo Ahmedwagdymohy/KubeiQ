@@ -242,8 +242,8 @@ async def test_stream_keeps_out_of_order_live_events(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Parallel agents may publish seq 4 before seq 2; neither may be dropped."""
-    from kubeiq.api.v1.investigations import _events
     from kubeiq.db.migrate import upgrade_database
+    from kubeiq.products.doctor.investigations import _events
 
     monkeypatch.setenv("KUBEIQ_DATABASE_URL", database_url(tmp_path / "order.db"))
     _clear_caches()

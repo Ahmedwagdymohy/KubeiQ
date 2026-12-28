@@ -10,12 +10,16 @@ import { SecretOnce } from "@/components/settings/secret-once";
 import { useToast } from "@/components/toast";
 import { TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
+import { useRoles } from "@/hooks/use-roles";
 import { api, atLimit, type InviteRole, type Role, type User } from "@/lib/api";
+import { isCompanyAccount, SSO_NAMES } from "@/lib/sso";
 
 export function UsersSection() {
   const queryClient = useQueryClient();
   const users = useQuery({ queryKey: ["users"], queryFn: api.users });
   const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
+  const methods = useQuery({ queryKey: ["auth", "providers"], queryFn: api.signInMethods });
+  const company = !!methods.data?.sso.length;
   const [secret, setSecret] = useState<{ username: string; password: string } | null>(null);
   const toast = useToast();
 
@@ -35,7 +39,7 @@ export function UsersSection() {
     <Section
       id="users"
       title="Users"
-      description="People allowed to sign in. Allow someone by email and give them a role; nobody else can sign in"
+      description={company ? "People allowed to sign in. Those in your company groups join at their first sign-in; allow anyone else by email" : "People allowed to sign in. Allow someone by email and give them a role; nobody else can sign in"}
       aside={
         data && (
           <PlanUsage used={data.users.length} max={data.max_users} plan={data.plan} noun={["user", "users"]} />
@@ -64,6 +68,7 @@ export function UsersSection() {
         ) : (
           data && (
             <AllowUser
+              company={company}
               onAdded={(user) => {
                 if (!user.password) toast(`${user.username} can now sign in with Google`);
                 showPassword(user);
@@ -101,12 +106,15 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
   });
   const invited = user.status === "invited";
   const isMe = me.data?.username === user.username;
+  const company = isCompanyAccount(user.auth_provider);
   const access = user.builtin
     ? "Signs in with the master key"
     : user.role === "admin"
-      ? "Full access"
+      ? user.group_admin
+        ? "Full access through a company group"
+        : "Full access"
       : user.projects.length
-        ? user.projects.map((p) => `${p.project} (${p.role})`).join(", ")
+        ? user.projects.map((p) => `${p.project} (${p.role_name})`).join(", ")
         : "No projects yet";
 
   return (
@@ -117,6 +125,7 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
           <span className="ml-2 text-xs font-normal text-muted">
             {user.role === "admin" ? "Admin" : "User"}
             {user.auth_provider === "google" && " · Google"}
+            {isCompanyAccount(user.auth_provider) && ` · ${SSO_NAMES[user.auth_provider]}`}
             {user.two_factor && " · Two-factor on"}
           </span>
           {invited && (
@@ -139,14 +148,16 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
       </div>
       {!user.builtin && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-          <button
-            type="button"
-            className={textAction}
-            disabled={update.isPending}
-            onClick={() => update.mutate({ role: user.role === "admin" ? "user" : "admin" })}
-          >
-            {user.role === "admin" ? "Make User" : "Make Admin"}
-          </button>
+          {!user.group_admin && (
+            <button
+              type="button"
+              className={textAction}
+              disabled={update.isPending}
+              onClick={() => update.mutate({ role: user.role === "admin" ? "user" : "admin" })}
+            >
+              {user.role === "admin" ? "Make User" : "Make Admin"}
+            </button>
+          )}
           {invited && user.auth_provider === "google" ? (
             <button
               type="button"
@@ -168,7 +179,11 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
               disabled={update.isPending}
               onClick={async () => {
                 if (
-                  await confirm({
+                  await confirm(company ? {
+                    title: `Give ${user.username} a KubeiQ password?`,
+                    text: "They sign in with it instead of the company account and keep the access they have now. Their company groups no longer change it, also when they leave. The password is shown once, for you to share.",
+                    action: "Create Password",
+                  } : {
                     title: invited ? `Create a new password for ${user.username}?` : `Reset the password for ${user.username}?`,
                     text: invited ? "The old one stops working. The new one is shown once, for you to share." : `They are signed out and their API tokens stop working. The new password is shown once, for you to share.${user.two_factor ? " Two-factor sign-in stays on." : ""}`,
                     action: invited ? "Create Password" : "Reset Password",
@@ -177,7 +192,7 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
                   update.mutate({ reset_password: true });
               }}
             >
-              {invited ? "New Password" : "Reset Password"}
+              {invited ? "New Password" : company ? "Give a Password" : "Reset Password"}
             </button>
           )}
           {user.two_factor && !isMe && (
@@ -229,19 +244,21 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
   );
 }
 
-const ROLES: { id: InviteRole; label: string; text: (project: string) => string }[] = [
-  { id: "viewer", label: "Viewer", text: (p) => `Sees the clusters of ${p} and investigates` },
-  { id: "editor", label: "Editor", text: (p) => `Like a viewer, and makes changes in ${p} when cluster changes are on` },
-  { id: "admin", label: "Admin", text: () => "Full access, including Settings and users" },
-];
+/** What each built-in role gives, below the picker. A custom one says so in Projects. */
+const ROLE_TEXT: Record<string, (project: string) => string> = {
+  viewer: (p) => `Sees the clusters of ${p} and investigates`,
+  editor: (p) => `Like a viewer, and makes changes in ${p} when cluster changes are on`,
+  admin: () => "Full access, including Settings and users",
+};
 
 /** Allow someone to sign in: their email and a role. Nobody else can sign in (ADR 0013). */
-function AllowUser({ onAdded }: { onAdded: (user: User) => void }) {
+function AllowUser({ company, onAdded }: { company: boolean; onAdded: (user: User) => void }) {
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const methods = useQuery({ queryKey: ["auth", "providers"], queryFn: api.signInMethods });
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<InviteRole>("viewer");
   const [projectId, setProjectId] = useState("");
+  const roles = useRoles();
   const list = projects.data ?? [];
   const project = list.find((p) => p.id === projectId) ?? list[0];
   const google = Boolean(methods.data?.google);
@@ -262,7 +279,6 @@ function AllowUser({ onAdded }: { onAdded: (user: User) => void }) {
     event.preventDefault();
     allow.mutate();
   };
-  const chosen = ROLES.find((r) => r.id === role) ?? ROLES[0];
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4 rounded-lg border border-border bg-bg p-4">
@@ -282,11 +298,12 @@ function AllowUser({ onAdded }: { onAdded: (user: User) => void }) {
         </Field>
         <Field label="Role">
           <select className={input} value={role} onChange={(e) => setRole(e.target.value as InviteRole)}>
-            {ROLES.map((r) => (
+            {roles.options().map((r) => (
               <option key={r.id} value={r.id}>
-                {r.label}
+                {r.name}
               </option>
             ))}
+            <option value="admin">Admin</option>
           </select>
         </Field>
         <button type="submit" className={`${primaryButton} h-10`} disabled={allow.isPending || !email.trim()}>
@@ -304,11 +321,12 @@ function AllowUser({ onAdded }: { onAdded: (user: User) => void }) {
           </select>
         </Field>
       )}
-      <p className="text-[13px] text-muted">{chosen.text(project?.name ?? "the project")}</p>
+      <p className="text-[13px] text-muted">{(ROLE_TEXT[role] ?? ((p: string) => `Your own role ${roles.nameOf(role)}, in ${p}`))(project?.name ?? "the project")}</p>
       {allow.error && <p className="text-sm text-danger">{allow.error.message}</p>}
       <p className="text-[13px] text-subtle">
+        {company && "People in your company groups do not need this. "}
         {google
-          ? "They sign in with Google using this email. Nobody else can sign in."
+          ? `They sign in with Google using this email.${company ? "" : " Nobody else can sign in."}`
           : "Sign in with Google is off, so KubeiQ creates a password to share with them once. Turn on Google under Sign-In to skip passwords."}
       </p>
     </form>

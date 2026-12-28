@@ -1,7 +1,7 @@
 # Incident Reports
 
 A finished investigation in **Cluster Doctor** can leave the app as a short Slack message, a
-Markdown post-mortem or a PDF. Reports are in the free core and need no AI model.
+Markdown post-mortem, a PDF or a public link. Reports are in the free core and need no AI model.
 
 ## Share an Investigation or One Issue
 
@@ -14,9 +14,42 @@ Markdown post-mortem or a PDF. Reports are in the free core and need no AI model
 | **Copy as Markdown** | The post-mortem described below, for a wiki, an issue or a pull request |
 | **Download Markdown** | The same text as a `.md` file |
 | **Print or Save as PDF** | The same report on paper. Choose **Save as PDF** in the browser's print window. Printing the page with the browser's own command gives the whole investigation |
+| **Create Public Link** | A web page with a cleaned copy, for people without an account. See [below](#public-links). Only when an admin allows it |
 
 Slack may show the asterisks and backticks of a pasted message as typed. Use Slack's **Apply
 formatting** on it, or turn on **Format messages with markup** in Slack's preferences.
+
+## Public Links
+
+A public link opens one report without signing in. Links are off until an admin turns on **Public
+links** in **Settings › Shared Links**.
+
+1. Open **Share** and choose **Create Public Link**.
+2. Choose when it expires: 1, 7 or 30 days.
+3. **Create Link**, and copy it. It is shown once.
+4. **Open the Link** and read the page before you send it.
+
+Everybody who can read an investigation can share it. People who open the link see a copy made at that
+moment. It does not change when the cluster does or when your team adds a note.
+
+| Left out | Stays in |
+|----------|----------|
+| Commands and checks | The fix in words |
+| Team Memory: notes, names, how it ended before | Root causes, explanations, evidence, the timeline |
+| IP addresses, email addresses, user names in permission errors | Log lines and event messages |
+| The address of the cluster and of KubeiQ, the cloud account in a cluster's name | Names of the cluster, namespaces, workloads and images |
+| Issues in namespaces you cannot see | |
+
+A link stops working when:
+
+- it expires, or you or an admin choose **Revoke** in **Settings › Shared Links** or in the same dialog
+- the person who made it can no longer read the investigation, is removed, or has their password reset
+- the cluster is removed from KubeiQ
+- an admin turns public links off. This ends all of them for good, also when links are allowed again
+
+Whoever opens such a link reads **This Link Does Not Work**, without a reason. **Activity** records who
+made and revoked links. People need to reach your KubeiQ to open one: a KubeiQ on `localhost` or inside
+a private network opens only from there.
 
 ## What a Report Contains
 
@@ -48,5 +81,7 @@ The link back to KubeiQ appears only when KubeiQ knows its own address: set `KUB
 | Symptom | Cause and fix |
 |---------|---------------|
 | **Copying needs HTTPS or localhost** | Browsers block copying on plain HTTP. Use **Download Markdown**, or [set up HTTPS](install.md) |
+| No **Create Public Link** in the menu | Public links are off. An admin can allow them in **Settings › Shared Links** |
+| **Too many requests** on a public link | More than 60 openings in a minute from one address. Try again in a minute |
 | No **Share** button | The investigation is still running, or it failed and has no result |
 | The PDF has the page address and date in its margins | Turn off **Headers and footers** in the print window |

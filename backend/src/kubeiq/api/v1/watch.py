@@ -58,12 +58,12 @@ async def list_incidents(
     read: their clusters, and inside a cluster their namespaces."""
     since = datetime.now(UTC) - timedelta(hours=hours)
     rows = await service.list_incidents(session, status, cluster_id, None, 500)
-    clusters = user.access.clusters()
+    clusters = user.access.clusters("investigate")
     visible = []
     for row in rows:
         if clusters is not None and row.cluster_id not in clusters:
             continue
-        if not user.access.can("read", row.cluster_id, row.namespace):
+        if not user.access.can("investigate", row.cluster_id, row.namespace):
             continue
         resolved_at = row.resolved_at
         if row.status == "resolved" and resolved_at is not None:

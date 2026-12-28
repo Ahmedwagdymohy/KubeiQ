@@ -1,15 +1,17 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import Link from "next/link";
 import { useEffect } from "react";
 
 import { openAssistant } from "@/components/assistant/assistant-panel";
 import { CloseIcon, SparkleIcon } from "@/components/icons";
 import { KindIcon } from "@/components/manager/kind-icons";
-import { kindResource, objectHref, SeverityPill, targetLabel } from "@/components/security/shared";
+import { kindResource, objectHref, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
 import { AnsweredBy } from "@/components/shared/answered-by";
+import { ProductLink } from "@/components/shared/product-link";
 import { CodeBlock, RichText, Terminal } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
+import { useProducts } from "@/hooks/use-products";
 import { api, type SecurityFinding } from "@/lib/api";
 
 /**
@@ -28,6 +30,8 @@ export function FindingPanel({
   aiEnabled: boolean;
   onClose: () => void;
 }) {
+  const mayAsk = useAccess().can("investigate", cluster, finding.target.namespace) && aiEnabled;
+  const manager = useProducts().has("manager");
   const fix = useMutation({ mutationFn: () => api.securityFix(cluster, finding.key) });
   const href = objectHref(cluster, finding.target);
   const frameworks = [...new Set(finding.checks.flatMap((c) => c.frameworks))];
@@ -37,10 +41,15 @@ export function FindingPanel({
     return () => document.removeEventListener("keydown", escape);
   }, [onClose]);
 
+  // A node's finding is changed on the node, and its words come from a pod's log: the model gets
+  // the check's number only.
+  const onNode = finding.target.kind === "Node";
   const explain = () =>
     openAssistant(
-      `Explain this security finding on ${finding.target.kind} ${targetLabel(finding.target)}: "${finding.title}" (${finding.checks
-        .map((c) => `${c.tool} ${c.id}`)
+      onNode
+        ? `Explain check ${finding.checks[0]?.id} of the CIS Kubernetes Benchmark (kube-bench). Is it a real risk, and how do I fix it safely on a node?`
+        : `Explain this security finding on ${finding.target.kind} ${targetLabel(finding.target)}: "${finding.title}" (${finding.checks
+        .map((c) => `${toolLabel(c.tool)} ${c.id}`)
         .join(", ")}). Is it a real risk in this cluster, and how do I fix it safely?`,
     );
 
@@ -70,7 +79,7 @@ export function FindingPanel({
 
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4 text-sm">
         <div className="flex flex-wrap gap-2">
-          {aiEnabled && (
+          {mayAsk && !onNode && (
             <button
               type="button"
               onClick={() => fix.mutate()}
@@ -81,15 +90,15 @@ export function FindingPanel({
               {fix.isPending ? "Writing a fix" : fix.data ? "Write again" : "Fix with AI"}
             </button>
           )}
-          {aiEnabled && (
+          {mayAsk && (
             <button type="button" onClick={explain} className="h-8 rounded-lg border border-control px-3 font-medium hover:bg-surface">
               Explain
             </button>
           )}
           {href && (
-            <Link href={href} className="flex h-8 items-center rounded-lg border border-control px-3 font-medium hover:bg-surface">
+            <ProductLink href={href} className="flex h-8 items-center rounded-lg border border-control px-3 font-medium hover:bg-surface">
               Open in Cluster Manager
-            </Link>
+            </ProductLink>
           )}
         </div>
 
@@ -120,8 +129,8 @@ export function FindingPanel({
             )}
             <AnsweredBy answer={fix.data} />
             <p className="text-xs text-subtle">
-              Review it before running. KubeiQ does not apply it: changes go through Cluster Manager, where cluster changes need the admin
-              switch and a confirmation.
+              Review it before running. KubeiQ does not apply it
+              {manager && ": changes go through Cluster Manager, where cluster changes need the admin switch and a confirmation"}.
             </p>
           </section>
         )}
@@ -149,7 +158,7 @@ export function FindingPanel({
         {finding.remediation && (
           <section className="flex flex-col gap-1.5">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">How to fix it</h3>
-            <p className="leading-relaxed text-muted">{finding.remediation}</p>
+            <p className="whitespace-pre-line leading-relaxed text-muted">{finding.remediation}</p>
           </section>
         )}
 
@@ -173,7 +182,7 @@ export function FindingPanel({
           <ul className="flex flex-col gap-1">
             {finding.checks.map((c) => (
               <li key={`${c.tool}:${c.id}`} className="flex items-baseline gap-2">
-                <span className="w-20 shrink-0 capitalize text-subtle">{c.tool}</span>
+                <span className="w-24 shrink-0 text-subtle">{toolLabel(c.tool)}</span>
                 <span className="font-mono text-xs">{c.id}</span>
                 <span className="min-w-0 truncate text-muted">{c.name}</span>
               </li>

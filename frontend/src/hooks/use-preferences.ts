@@ -7,6 +7,26 @@ import { api, type Preferences } from "@/lib/api";
 
 const KEY = ["preferences"];
 
+/** Preferences being saved, each with the value to send next if it changed again meanwhile. */
+const saving = new Map<string, { next?: { value: unknown } }>();
+
+/** One request at a time per preference, so quick changes in a row end with the last one saved. */
+async function save(key: string, value: unknown) {
+  const running = saving.get(key);
+  if (running) {
+    running.next = { value };
+    return;
+  }
+  const state: { next?: { value: unknown } } = { next: { value } };
+  saving.set(key, state);
+  while (state.next) {
+    const { value: latest } = state.next;
+    state.next = undefined;
+    await api.savePreference(key, latest).catch(() => undefined);
+  }
+  saving.delete(key);
+}
+
 /** All of the signed-in user's preferences, saved on the server (pinned items, sidebar, ...). */
 export function usePreferences() {
   return useQuery({ queryKey: KEY, queryFn: api.preferences, staleTime: Infinity, retry: false });
@@ -23,7 +43,7 @@ export function usePreference<T>(key: string, fallback: T): [T, (value: T) => vo
   const set = useCallback(
     (next: T) => {
       queryClient.setQueryData<Preferences>(KEY, (old) => ({ ...old, [key]: next }));
-      api.savePreference(key, next).catch(() => undefined);
+      void save(key, next);
     },
     [key, queryClient],
   );

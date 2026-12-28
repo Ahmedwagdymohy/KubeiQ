@@ -26,9 +26,10 @@ check-agent: ## The Go agent (skipped without Go; CI always runs it)
 		cd agent && test -z "$$(gofmt -l .)" && go vet ./... && go test ./...; \
 	else echo "Go is not installed: skipping the agent checks (CI runs them)"; fi
 
-sync-connect: ## Copy deploy/connect.sh and deploy/rbac into the backend, which serves them
+sync-connect: ## Copy what the backend serves from deploy/: connect.sh, rbac and kube-bench.yaml
 	cp deploy/connect.sh backend/src/kubeiq/connect/assets/connect.sh
 	cp deploy/rbac/*.yaml backend/src/kubeiq/connect/assets/rbac/
+	cp deploy/kube-bench.yaml backend/src/kubeiq/products/security/assets/kube-bench.yaml
 
 fmt: ## Auto-format backend code
 	cd backend && uv run ruff format . $(if $(EE),../ee) && uv run ruff check --fix . $(if $(EE),../ee)

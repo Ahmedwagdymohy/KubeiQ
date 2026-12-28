@@ -3,7 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { SparkleIcon } from "@/components/icons";
-import { SeverityCounts, SeverityPill, targetLabel } from "@/components/security/shared";
+import { Changes } from "@/components/security/changes";
+import { SeverityCounts, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
 import { AnsweredBy } from "@/components/shared/answered-by";
 import { RichText } from "@/components/ui";
 import { api, type SecurityFinding, type SecurityOverview } from "@/lib/api";
@@ -29,9 +30,9 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-/** Score history as a small line on a fixed 0-100 scale, one point per scan. */
+/** Score history as a small line on a fixed 0-100 scale. The newest 10 scans, then the last one of each day for 90 days. */
 function Trend({ history }: { history: SecurityOverview["history"] }) {
-  const points = history.filter((p): p is { at: string; score: number } => p.score !== null);
+  const points = history.flatMap((p) => (p.score === null ? [] : [{ at: p.at, score: p.score }]));
   if (points.length < 2) return <span className="text-xs text-subtle">The trend appears after the next scan</span>;
   const width = 200;
   const height = 36;
@@ -45,7 +46,8 @@ function Trend({ history }: { history: SecurityOverview["history"] }) {
         <path d={line} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
       </svg>
       <span className="text-xs text-muted">
-        {change === 0 ? "No change" : `${change > 0 ? "+" : ""}${change}`} over {points.length} scans
+        {change === 0 ? "No change" : `${change > 0 ? "+" : ""}${change}`} since{" "}
+        {new Date(points[0].at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
       </span>
     </span>
   );
@@ -60,7 +62,7 @@ export function OverviewView({
   cluster: string;
   aiEnabled: boolean;
   onOpen: (f: SecurityFinding) => void;
-  onTab: (tab: "findings" | "vulnerabilities" | "compliance") => void;
+  onTab: (hash: string) => void;
 }) {
   const queryClient = useQueryClient();
   const data = useQuery({ queryKey: ["security-overview", cluster], queryFn: () => api.securityOverview(cluster) });
@@ -73,6 +75,7 @@ export function OverviewView({
   const o = data.data;
   const score = o.scan.score;
   const v = score !== null ? verdict(score) : null;
+  const notes = [...new Set(o.tools.flatMap((t) => t.notes ?? []))];
   const blocked = Object.entries(o.refused);
   const ai = o.ai_summary ?? summary.data ?? null;
 
@@ -108,7 +111,9 @@ export function OverviewView({
         </Card>
         <Card title="Frameworks">
           {o.frameworks.length === 0 ? (
-            <span className="text-sm text-muted">Framework scores need access to the whole cluster</span>
+            <span className="text-sm text-muted">
+              {o.cluster_wide ? "No framework was checked in this scan" : "Framework scores need access to the whole cluster"}
+            </span>
           ) : (
             <button type="button" onClick={() => onTab("compliance")} className="flex flex-col gap-2 text-left">
               {o.frameworks.map((f) => (
@@ -126,6 +131,8 @@ export function OverviewView({
           )}
         </Card>
       </div>
+
+      {o.changes && <Changes changes={o.changes} onOpen={onOpen} onTab={onTab} />}
 
       {o.cluster_wide && (aiEnabled || ai) && (
         <section className="flex flex-col gap-3 rounded-lg border border-border p-5">
@@ -213,9 +220,27 @@ export function OverviewView({
         </ul>
       </section>
 
+      {notes.length > 0 && (
+        <ul className="flex flex-col gap-1 rounded-lg bg-surface px-4 py-3 text-sm text-muted">
+          {notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      )}
+
       <p className="text-xs leading-relaxed text-subtle">
         {o.tools
-          .map((t) => `${t.tool === "trivy" ? "Trivy" : "Kubescape"} ${t.version} ${t.ok ? `ran in ${Math.round(t.seconds)}s` : `failed: ${t.error}`}`)
+          .map((t) =>
+            t.tool === "kubeiq" || t.tool === "gatekeeper"
+              ? t.ok
+                ? `${t.tool === "kubeiq" ? "Network policies" : "Gatekeeper's results"} read`
+                : t.error
+              : t.tool === "kube-bench"
+                ? t.ok
+                  ? "kube-bench's results read"
+                  : `No result from kube-bench: ${t.error}`
+                : `${toolLabel(t.tool)} ${t.version} ${t.ok ? `ran in ${Math.round(t.seconds)}s` : `failed: ${t.error}`}`,
+          )
           .join(". ")}
         .{" "}
         {blocked.length > 0 &&

@@ -4,9 +4,11 @@ Viewing results follows the user's namespaces: cluster-scoped findings (cluster 
 control plane) and framework scores need access to the whole cluster, like starting a scan.
 """
 
-from typing import Annotated, Any
+import asyncio
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,16 +16,38 @@ from kubeiq.agent.connection import Task
 from kubeiq.agent.llm import AnsweredBy, LLMError
 from kubeiq.agent.routing import get_llm
 from kubeiq.auth import repository
-from kubeiq.auth.deps import CurrentUser, Principal, check
+from kubeiq.auth.deps import AdminUser, CurrentUser, LoginThrottle, Principal, check
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
+from kubeiq.core.bodies import read_limited
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import SecurityScan
 from kubeiq.db.session import get_session
+from kubeiq.intake import service as intake
 from kubeiq.investigations.models import UtcDatetime
-from kubeiq.products.security import ai, service, tools
-from kubeiq.products.security.models import Finding, Vulnerability
+from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
+from kubeiq.products.security import (
+    ai,
+    manifests,
+    nodes,
+    runtime,
+    schedule,
+    service,
+    tools,
+    uploads,
+)
+from kubeiq.products.security.models import (
+    SEVERITIES,
+    Comparison,
+    FailedImage,
+    Finding,
+    FixedItem,
+    NodeChecks,
+    PolicyRule,
+    Target,
+    Vulnerability,
+)
 
 router = APIRouter(prefix="/security", tags=["security"])
 
@@ -42,6 +66,7 @@ class ScanOut(BaseModel):
     finished_at: UtcDatetime | None
     score: int | None
     error: str | None
+    trigger: Literal["manual", "schedule"] = "manual"
 
 
 class ToolOut(BaseModel):
@@ -55,12 +80,31 @@ class StatusOut(BaseModel):
     latest: ScanOut | None
     last_completed: ScanOut | None
     tools: list[ToolOut]
-    can_scan: bool  # needs access to the whole cluster
+    can_scan: bool  # needs to investigate the whole cluster
+    schedule: schedule.ScheduleOut
+    last_scheduled: ScanOut | None
 
 
 class Point(BaseModel):
     at: UtcDatetime
     score: int | None
+    # With access to the whole cluster only.
+    critical: int | None = None
+    high: int | None = None
+
+
+class ChangesOut(BaseModel):
+    """What changed since the scan before, in the namespaces the user may read."""
+
+    state: Literal["first", "compared", "none"]
+    since: UtcDatetime | None
+    notes: list[str]
+    findings: int  # new ones
+    vulnerabilities: int
+    critical: int  # of both
+    top: list[Finding]
+    fixed: list[FixedItem]
+    fixed_total: int
 
 
 class OverviewOut(BaseModel):
@@ -70,12 +114,18 @@ class OverviewOut(BaseModel):
     vulnerabilities: dict[str, int]
     fixable: int
     images: int
+    images_failed: list[FailedImage]  # with access to the whole cluster only
     frameworks: list[dict[str, Any]]
     tools: list[dict[str, Any]]
     refused: dict[str, int]
     top: list[Finding]
     history: list[Point]
     ai_summary: ai.PostureSummary | None
+    changes: ChangesOut | None  # None: scanned before KubeiQ compared scans
+
+
+class ScheduleSave(schedule.ScheduleIn):
+    cluster_id: str = Field(min_length=1, max_length=512)
 
 
 class ScanIn(BaseModel):
@@ -85,6 +135,10 @@ class ScanIn(BaseModel):
 class FixIn(BaseModel):
     cluster_id: str = Field(min_length=1)
     key: str = Field(min_length=1, max_length=2000)
+
+
+class ManifestIn(BaseModel):
+    yaml: str = Field(min_length=1, max_length=uploads.MAX_FILE)
 
 
 def _scope(user: Principal, cluster_id: str) -> set[str] | None:
@@ -112,7 +166,7 @@ async def _completed(session: AsyncSession, cluster_id: str) -> SecurityScan:
 
 @router.get("/status", response_model=StatusOut)
 async def get_status(session: Session, user: CurrentUser, cluster_id: ClusterId) -> StatusOut:
-    namespaces = _scope(user, cluster_id)
+    _scope(user, cluster_id)
     tool_rows = []
     for name in tools.TOOLS:
         try:
@@ -131,16 +185,38 @@ async def get_status(session: Session, user: CurrentUser, cluster_id: ClusterId)
         latest=_out(await service.latest(session, cluster_id)),
         last_completed=_out(await service.latest_completed(session, cluster_id)),
         tools=tool_rows,
-        can_scan=namespaces is None,
+        can_scan=user.access.can("investigate", cluster_id, None),
+        schedule=await schedule.load(session, cluster_id),
+        last_scheduled=_out(await service.latest_scheduled(session, cluster_id)),
     )
+
+
+@router.put("/schedule", response_model=schedule.ScheduleOut)
+async def save_schedule(
+    body: ScheduleSave, session: Session, registry: Registry, user: AdminUser
+) -> schedule.ScheduleOut:
+    """Scans the cluster by itself from now on, so it is for admins."""
+    known = {c.id for c in registry.list_clusters()} & await repository.project_clusters(session)
+    if body.cluster_id not in known:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Choose a cluster that is in a project")
+    plan = schedule.ScheduleIn.model_validate(body.model_dump(exclude={"cluster_id"}))
+    result = await schedule.save(session, body.cluster_id, plan, user.username)
+    await repository.record(
+        session,
+        user.username,
+        "security.schedule",
+        cluster_id=body.cluster_id,
+        detail=plan.said(),
+    )
+    return result
 
 
 @router.post("/scans", response_model=ScanOut, status_code=status.HTTP_202_ACCEPTED)
 async def start_scan(
     body: ScanIn, session: Session, registry: Registry, user: CurrentUser
 ) -> ScanOut:
-    """Scanning reads the whole cluster, so it needs access to all of it."""
-    check(user, "read", body.cluster_id, None)
+    """Scanning reads the whole cluster, so it needs to be allowed in all of it."""
+    check(user, "investigate", body.cluster_id, None)
     try:
         registry.get_cluster(body.cluster_id)
     except ClusterNotFoundError as exc:
@@ -175,6 +251,9 @@ async def get_overview(session: Session, user: CurrentUser, cluster_id: ClusterI
             for v in await service.items(session, scan.id, "vulnerability", namespaces)
         ]
         vulnerabilities = {s: sum(1 for v in vulns if v.severity == s) for s in findings}
+    ran = summary.get("tools") or []
+    if not cluster_wide:
+        ran = [t for t in ran if t.get("tool") != "kube-bench"]  # it is about the nodes
     return OverviewOut(
         scan=_one(scan),
         cluster_wide=cluster_wide,
@@ -182,17 +261,64 @@ async def get_overview(session: Session, user: CurrentUser, cluster_id: ClusterI
         vulnerabilities=vulnerabilities,
         fixable=int(summary.get("fixable") or 0) if cluster_wide else 0,
         images=int(summary.get("images") or 0),
+        images_failed=summary.get("images_failed") or [] if cluster_wide else [],
         frameworks=summary.get("frameworks") or [] if cluster_wide else [],
-        tools=summary.get("tools") or [],
+        tools=ran,
         refused=summary.get("refused") or {},
         top=[Finding.model_validate(r) for r in rows[:8]],
         history=[
-            Point(at=s.started_at, score=s.score)
-            for s in reversed(await service.history(session, cluster_id))
+            _point(s, cluster_wide) for s in reversed(await service.history(session, cluster_id))
         ],
         ai_summary=ai.PostureSummary.model_validate(scan.ai_summary)
         if cluster_wide and scan.ai_summary
         else None,
+        changes=await _changes(session, scan, rows, namespaces),
+    )
+
+
+def _point(scan: SecurityScan, cluster_wide: bool) -> Point:
+    found = (scan.summary or {}).get("findings") or {}
+    if not cluster_wide:
+        return Point(at=scan.started_at, score=scan.score)
+    return Point(
+        at=scan.started_at,
+        score=scan.score,
+        critical=found.get("critical"),
+        high=found.get("high"),
+    )
+
+
+async def _changes(
+    session: AsyncSession,
+    scan: SecurityScan,
+    findings: list[dict[str, Any]],
+    namespaces: set[str] | None,
+) -> ChangesOut | None:
+    raw = (scan.summary or {}).get("comparison")
+    if not raw:
+        return None
+    comparison = Comparison.model_validate(raw)
+    new = [Finding.model_validate(f) for f in findings if f.get("new")]
+    # One image's vulnerability is stored for each namespace that runs it.
+    vulnerable = {
+        (v["image"], v["id"], v["package"]): v["severity"]
+        for v in await service.items(session, scan.id, "vulnerability", namespaces)
+        if v.get("new")
+    }
+    fixed = await service.items(session, scan.id, "fixed", namespaces)
+    fixed.sort(key=lambda f: SEVERITIES.index(f["severity"]))
+    return ChangesOut(
+        state=comparison.state,
+        since=comparison.since,
+        # What is said about the nodes is for who may see them.
+        notes=[n for n in comparison.notes if namespaces is None or "kube-bench" not in n],
+        findings=len(new),
+        vulnerabilities=len(vulnerable),
+        critical=sum(1 for f in new if f.severity == "critical")
+        + sum(1 for severity in vulnerable.values() if severity == "critical"),
+        top=new[:5],
+        fixed=[FixedItem.model_validate(f) for f in fixed[:50]],
+        fixed_total=len(fixed),
     )
 
 
@@ -217,6 +343,7 @@ async def get_vulnerabilities(
         key = (v.image, v.id, v.package)
         if key in merged:
             merged[key].workloads.extend(v.workloads)
+            merged[key].new |= v.new
         else:
             merged[key] = v
     return list(merged.values())[:MAX_ROWS]
@@ -232,6 +359,136 @@ async def get_controls(
     return await service.items(session, scan.id, "control", None)
 
 
+class NetworkOut(BaseModel):
+    """Coverage as of the last scan. ``summary`` is None for scans made before it existed."""
+
+    summary: NetworkCoverage | None
+    workloads: list[WorkloadCoverage]
+
+
+@router.get("/network", response_model=NetworkOut)
+async def get_network(session: Session, user: CurrentUser, cluster_id: ClusterId) -> NetworkOut:
+    namespaces = _scope(user, cluster_id)
+    scan = await _completed(session, cluster_id)
+    raw = (scan.summary or {}).get("network")
+    summary = NetworkCoverage.model_validate(raw) if raw else None
+    if summary is not None and namespaces is not None:
+        summary.policies = 0  # counted over the whole cluster
+    rows = await service.items(session, scan.id, "coverage", namespaces)
+    return NetworkOut(
+        summary=summary, workloads=[WorkloadCoverage.model_validate(r) for r in rows[:MAX_ROWS]]
+    )
+
+
+@router.get("/policies", response_model=list[PolicyRule])
+async def get_policies(
+    session: Session, user: CurrentUser, cluster_id: ClusterId
+) -> list[PolicyRule]:
+    """Gatekeeper's constraints and their counts span the cluster, like framework controls. The
+    violations themselves are findings and follow the reader's namespaces."""
+    check(user, "read", cluster_id, None)
+    scan = await _completed(session, cluster_id)
+    return [PolicyRule.model_validate(r) for r in (scan.summary or {}).get("rules") or []]
+
+
+class NodesOut(BaseModel):
+    """``scan``: what the last scan read (None before the first). ``now``: what is installed at
+    this moment, or why that cannot be seen."""
+
+    scan: NodeChecks | None
+    now: nodes.NodeStatus | None
+    problem: str | None = None
+    namespace: str
+
+
+@router.get("/nodes", response_model=NodesOut)
+async def get_nodes(
+    session: Session, registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> NodesOut:
+    """Nodes belong to no namespace: access to the whole cluster is needed."""
+    check(user, "read", cluster_id, None)
+    scan = await service.latest_completed(session, cluster_id)
+    raw = (scan.summary or {}).get("nodes") if scan else None
+    out = NodesOut(
+        scan=NodeChecks.model_validate(raw) if raw else None,
+        now=None,
+        namespace=get_settings().node_checks_namespace,
+    )
+    try:
+        api = registry.api_client(cluster_id)
+        out.now = await asyncio.to_thread(nodes.status, api)
+    except ClusterNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except Exception as exc:
+        out.problem = describe_error(exc)
+    return out
+
+
+class InstallOut(BaseModel):
+    command: str
+    complete: bool  # an image was given, so it can be pasted as it is
+
+
+@router.get("/nodes/install", response_model=InstallOut)
+async def get_install(
+    registry: Registry,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    image: Annotated[str | None, Query(max_length=350)] = None,
+) -> InstallOut:
+    """The command that installs kube-bench, for this cluster. KubeiQ never runs it."""
+    check(user, "read", cluster_id, None)
+    if image and not nodes.valid_image(image):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Give the image with its digest: name@sha256: and 64 hexadecimal characters",
+        )
+    try:
+        api = registry.api_client(cluster_id)
+        command = await asyncio.to_thread(nodes.install_command, api, image or None)
+    except ClusterNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, describe_error(exc)) from exc
+    return InstallOut(command=command, complete=bool(image))
+
+
+@router.get("/runtime", response_model=runtime.RuntimeOut)
+async def get_runtime(
+    session: Session,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    hours: Annotated[int, Query(ge=1, le=336)] = 168,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> runtime.RuntimeOut:
+    """What Falco reported about the namespaces the user may investigate, like every alert: they
+    quote command lines (ADR 0036). Alerts about a node need the whole cluster."""
+    namespaces = _scope(user, cluster_id)
+    where = user.access.namespaces(cluster_id, "investigate")
+    if where is not None and not where:
+        check(user, "investigate", cluster_id, None)  # nowhere here: refused
+    since = datetime.now(UTC) - timedelta(hours=hours)
+    rows = await intake.recent(
+        session, clusters={cluster_id}, since=since, runtime=True, limit=2000
+    )
+    scan = await service.latest_completed(session, cluster_id)
+    covered = await service.items(session, scan.id, "coverage", namespaces) if scan else []
+    workloads = [Target(kind=w["kind"], name=w["name"], namespace=w["namespace"]) for w in covered]
+    sources = await intake.list_sources(session)
+    return runtime.RuntimeOut(
+        connected=bool(rows)
+        or any(
+            s.kind == "falco" and any(c.cluster_id == cluster_id for c in intake.scopes_of(s))
+            for s in sources
+        ),
+        alerts=[
+            runtime.view(alert, source, workloads)
+            for alert, source in rows
+            if user.access.can("investigate", cluster_id, alert.namespace)
+        ][:limit],
+    )
+
+
 async def _llm(session: AsyncSession, task: Task) -> AnsweredBy:
     llm = await get_llm(session, get_settings(), task)
     if llm is None:
@@ -242,7 +499,7 @@ async def _llm(session: AsyncSession, task: Task) -> AnsweredBy:
 @router.post("/summary", response_model=ai.PostureSummary)
 async def summarize(body: ScanIn, session: Session, user: CurrentUser) -> ai.PostureSummary:
     """A plain summary of the latest scan, written once and kept with it."""
-    check(user, "read", body.cluster_id, None)
+    check(user, "investigate", body.cluster_id, None)
     scan = await _completed(session, body.cluster_id)
     if scan.ai_summary:
         return ai.PostureSummary.model_validate(scan.ai_summary)
@@ -281,7 +538,7 @@ async def fix_finding(
     found = next((Finding.model_validate(r) for r in rows if r.get("key") == body.key), None)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "That finding is not in the latest scan")
-    check(user, "read", body.cluster_id, found.target.namespace)
+    check(user, "investigate", body.cluster_id, found.target.namespace)
     llm = await _llm(session, Task.SECURITY_FIX)
     try:
         api = registry.api_client(body.cluster_id)
@@ -298,3 +555,51 @@ async def fix_finding(
         ) from exc
     except Exception as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, describe_error(exc)) from exc
+
+
+# --- Manifests, before they are in a cluster ----------------------------------------------------
+
+_manifest_calls = LoginThrottle(limit=30, window=300)
+UPLOAD_SECONDS = 60
+
+
+async def _check_manifest(name: str, data: bytes) -> manifests.ManifestReport:
+    try:
+        return await manifests.scan(name, data)
+    except uploads.UploadError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    except manifests.BusyError as exc:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc
+    except (tools.ToolError, OSError) as exc:
+        detail = str(exc) if isinstance(exc, tools.ToolError) else "The check could not run"
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail) from exc
+
+
+def _count_manifest(user: Principal) -> None:
+    if not _manifest_calls.allow(user.username):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "That was many checks in a row. Wait a few minutes"
+        )
+
+
+@router.post("/manifests/check", response_model=manifests.ManifestReport)
+async def check_manifest(body: ManifestIn, user: CurrentUser) -> manifests.ManifestReport:
+    """Check pasted YAML. It touches no cluster, so every signed-in user may; nothing is stored."""
+    _count_manifest(user)
+    return await _check_manifest("pasted.yaml", body.yaml.encode())
+
+
+@router.post("/manifests/upload", response_model=manifests.ManifestReport)
+async def upload_manifest(
+    request: Request, user: CurrentUser, name: Annotated[str, Query(min_length=1, max_length=255)]
+) -> manifests.ManifestReport:
+    """Check an uploaded file or archive. The body is the file itself."""
+    _count_manifest(user)
+    try:
+        data = await read_limited(request, uploads.MAX_UPLOAD, UPLOAD_SECONDS)
+    except TimeoutError as exc:
+        raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, "The upload took too long") from exc
+    if data is None:
+        most = uploads.MAX_UPLOAD // 1024 // 1024
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"The most is {most} MB")
+    return await _check_manifest(name, data)

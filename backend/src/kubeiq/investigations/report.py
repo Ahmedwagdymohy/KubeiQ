@@ -63,6 +63,7 @@ class IssueReport(BaseModel):
     evidence: list[EvidenceItem]
     fix_steps: list[str]
     commands: list[str]
+    caution: str | None = None  # a value in the commands is a suggestion, and this says so
     fixes: bool  # the commands change something; otherwise they are where to look next
     verify: list[str]
     prevention: str | None
@@ -210,6 +211,7 @@ def _issue(
         ],
         fix_steps=[tidy(s) for s in d.fix_steps],
         commands=[tidy(c) for c in d.commands],
+        caution=tidy(d.fix_steps[0]) if d.suggested and d.fix_steps else None,
         fixes=any(is_fix(c) for c in d.commands),
         verify=[tidy(c) for c in d.verify],
         prevention=tidy(d.prevention) if d.prevention else None,

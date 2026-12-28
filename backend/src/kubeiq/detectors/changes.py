@@ -43,6 +43,8 @@ class SetImage(InContainer):
     type: Literal["image"] = "image"
     was: str
     image: str | None = None  # None: ask for a tag; the repository never changes
+    # A tag a public registry has, filled in where the tag is asked for: a person confirms it.
+    suggested: str | None = None
 
 
 class SetEnv(InContainer):
@@ -123,11 +125,20 @@ def missing_env(workload: str, c: ContainerSnapshot, name: str) -> SetEnv | None
     return SetEnv(target=target, container=c.name, init=c.init, name=name)
 
 
-def image(workload: str, c: ContainerSnapshot, new: str | None) -> SetImage | None:
+def image(
+    workload: str, c: ContainerSnapshot, new: str | None, suggested: str | None = None
+) -> SetImage | None:
     target = workload_target(workload)
     if target is None:
         return None
-    return SetImage(target=target, container=c.name, init=c.init, was=c.image, image=new)
+    return SetImage(
+        target=target,
+        container=c.name,
+        init=c.init,
+        was=c.image,
+        image=new,
+        suggested=suggested if new is None else None,
+    )
 
 
 def resource(

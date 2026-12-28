@@ -10,6 +10,7 @@ Rules every suggested command follows:
 
 import re
 from collections import Counter
+from shlex import quote
 
 from kubeiq.collectors.models import EvidenceBundle, NodeSnapshot
 
@@ -45,6 +46,11 @@ def target(workload: str) -> str:
 def placeholder(name: str) -> str:
     """``DATABASE_URL`` -> ``<database-url>``."""
     return f"<{re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')}>"
+
+
+def port_forward(target: str, local: int, remote: int | str, namespace: str) -> str:
+    """``target`` as kubectl names it: ``service/web``. ``remote``: a port or a placeholder."""
+    return f"kubectl port-forward {quote(target)} {local}:{remote} -n {quote(namespace)}"
 
 
 def is_fix(command: str) -> bool:

@@ -127,6 +127,16 @@ main information the word is shown.
   accent line on a 0-100 scale, crosshair and value on hover, "Since 03:56" while history is young,
   breaks where nothing was recorded); failing workloads with Investigate; latest warnings. Offline or
   unreadable cards show the reason and Fix in Settings, never empty numbers.
+- **Arranging Overview** (`overview/card-grid.tsx`, `lib/overview-layout.ts`): "Edit Layout" beside
+  Refresh, from 1280px up. Each card gets a dashed frame with a bar (grip, name) to drag it by and a
+  handle at its right edge; what is inside is inert. While a card is dragged it dims in place, its name
+  follows the pointer and a 3px accent line shows where it will land. Arrow keys do the same on the bar
+  and the handle. Reset Layout and Done take the place of the page's actions. A layout is an order and
+  widths of twelve columns, never positions, so cards cannot overlap; heights follow the content, so
+  no problem hides in an inner scrollbar. Clusters is always full width. Cluster cards move and resize
+  the same way: their order adds "My order" to the sort, their widths are kept per size. Below 1280px
+  the order stays and the widths do not apply; phones have one column. A new card is added to `CARDS`
+  in `overview.tsx` and shows up in saved layouts after the card above it.
 - **Settings groups**: the area list has small group labels (Workspace, People, Intelligence,
   Operations, System); Danger Zone is last, in red. Its actions are red-bordered cards with the
   phrase to type in mono and a filled red button that stays disabled until the phrase matches.
@@ -134,6 +144,10 @@ main information the word is shown.
   "Ended, still on"; red "Ended"), the notice in an amber box, a meter per limit ("Unlimited" instead
   of a bar when there is none), then the key's facts with Replace Key and Remove, or a mono text area
   to paste one. A notice that needs action also shows at the top of Overview, for admins.
+- **Activity** (Settings): filters, Refresh and (with the license) Export in one row, the log, its pages,
+  then under a rule "Keep for" and Live Stream: one bordered row per receiver like a notification
+  channel, with the last delivery and what waits under the name, an error in red above it and a pause in
+  amber. Without the license all of that is one subtle line under the log.
 - **Notifications** (Settings): Channels as bordered rows (name, type, then Send test, Pause, Edit,
   Remove as text actions; a failed last delivery in red under the row) and an Add Channel form with
   type chips and the type's fields (secrets show "Configured"); "When to alert" as checkboxes with
@@ -156,6 +170,16 @@ main information the word is shown.
   use, Revoke), the new token shown once, the create form with expiry choices; below it, Connect an
   AI Tool: a choice of tool and its command or config with this KubeiQ's address and the new token
   filled in.
+- **Custom Roles** (Settings › Projects, below the projects): roles as bordered cards (name, the permissions
+  in one muted line without those that come along, Edit, Delete); the form has the name and a checkbox with
+  one line of text per permission, in groups. A permission that comes with a chosen one is ticked and
+  locked. Without the license one quiet line links to License; after it ended, an amber notice and Delete.
+- **What a role does not allow is hidden**, not greyed out (`useAccess`): buttons, tabs, links into Cluster
+  Doctor, and Cluster Doctor in the sidebar when it is allowed nowhere.
+- **Company Sign-In** (Settings › Sign-In): a choice of kind (a dot marks the ones that are on), the switch,
+  what to enter at the provider as copyable blocks, the kind's fields, Groups as bordered rows (group in mono,
+  role, project, Remove), More Options, then Save and Test Connection with the answer under them. Without the
+  license one line says so and links to License; after it ended, an amber notice and Turn Off per provider.
 - **Activity** (Settings): filter selects and search above a list of entries, each with a coloured
   action pill (red deletes and failures, amber cluster changes, grey sign-ins, cyan settings), the
   target in mono, time, who and where; a details panel on wide screens; "Showing 1 to 25 of 259" with
@@ -198,7 +222,8 @@ main information the word is shown.
 - **Apply Fix** (Cluster Doctor): under the command, an outlined "Review Fix" (only for fixes KubeiQ
   can make and people who may change the namespace). The dialog asks for a missing value first, then
   shows one sentence, amber boxes for Helm, Argo CD or Flux, the diff, the production name field and
-  the primary "Apply Fix". Afterwards a bordered block takes the button's place: a dot and a plain
+  the primary "Apply Fix". A suggested value is filled in, with where it comes from and that it is a
+  suggestion under the field. Afterwards a bordered block takes the button's place: a dot and a plain
   result ("Fixed: the problem is gone"), who and when, Check Again and Undo.
 - **Seen Before** (`components/shared/seen-before.tsx`): the same fold, first in an expanded issue and
   under each row of Needs Attention, always closed. Its summary line is one plain sentence, no label.
@@ -212,6 +237,14 @@ main information the word is shown.
   alone, always light: logo and time, title, facts, Summary, Timeline, then one section per root cause.
   Commands sit in light bordered blocks (no dark terminal, no `$`) and wrap; blocks and headings are
   not split across pages; page numbers at the bottom right.
+- **Public link** (`public-link.tsx`, `app/shared/`): "Create Public Link" is the last entry of the Share
+  menu, there only when an admin allows it. The dialog says what is left out in muted text and what
+  stays in as normal text, then the expiry choices and one primary button; afterwards the link in the
+  "shown once" box. **The shared page** has no app shell: one sheet on the frame ground in the reader's
+  theme (edge to edge on a phone), logo and "Shared report, read-only", the same body as the report on
+  paper, and a muted footer with when the copy was made and until when it opens. A link that does not
+  work gives one small card without a reason. Links as rows (`components/shared/share-links.tsx`): what,
+  who, expiry, last opened, Revoke.
 - **Ask KubeiQ** (Cluster Doctor results): a round cyan button with a flat sparkle at the bottom
   right opens a 460px chat card above it (full screen on a phone). The card has a header, an issue
   picker (severity dot, name; follows the issue opened last) and one thread per issue: question,
@@ -232,8 +265,24 @@ main information the word is shown.
   reason, **Investigate with Cluster Doctor**, facts, connected resources, labels.
   **Group by** (App, Namespace, Node, App label) changes what a card is; above 1,000 objects a whole
   cluster opens by namespace. A level draws at most 300 cards, the ones with problems first, and a
-  small note says "Showing 300 of 548". The path at the top left leads back up ("All Resources /
+  small note says "Showing 300 of 548". A folded card has a strip with a dot per pod, the ones with problems
+  first, in the shapes of `Dot` (red diamond broken, amber square needs attention, cyan circle healthy),
+  nine at most and then "+12"; the strip's label says it in words ("6 pods: 1 broken, 5 healthy"). The path at the top left leads back up ("All Resources /
   shop / web").
+  **Network** (a toggle, off by default) is a layer: the second line of each card says what limits the
+  workload's traffic, with a lock beside it (closed and cyan: "Limited", "Closed"; open and amber:
+  "Open to all"; no lock and grey: "Node network", "Not known"). A strip under the toolbar has the count
+  and why it may be less than certain; the details panel gets Incoming, Outgoing and Mutual TLS.
+- **Cluster Security**: tabs Overview, Findings, Vulnerabilities, Compliance, Network, Runtime, Manifests; the row
+  of tabs scrolls on a phone. Network coverage uses the same words and locks as the map
+  (`lib/network.ts`, `shared/coverage.tsx`). Manifests: a dark textarea that also takes a dropped file,
+  Check YAML and Upload a File, then problems per file with the object and the line, and "Not Checked"
+  with the reason for each file that was skipped. Images that were not scanned are a closed amber line above
+  the vulnerabilities, never silence. One quiet line under the title has the scan schedule, how the last
+  scheduled scan went and when the next is. "Since the Last Scan" on Overview lists new (an outlined cyan
+  "New" tag) and fixed side by side, then what was not compared in small text. Node Checks sit under
+  Compliance with one sentence on where they stand. Runtime alerts open in place: what the model says
+  first, then Falco's own words in mono as text, never as a command block to copy.
 
 - **Cluster Manager**: toolbar (cluster, namespace), kind sidebar grouped by category with a
   filter and an icon per kind (`manager/kind-icons.tsx`, drawn in our stroke style; the active
@@ -243,14 +292,18 @@ main information the word is shown.
   `$` terminal.
 - **Resource tables**: the header row has the kind, "N" (or "N of M" while filtering), a Live dot
   when the watch is connected, then Columns (show, hide, reorder, compact rows, Reset) and the name
-  filter. Headers sort (click again for descending, a third time to clear). Status is a pill with soft
+  filter. Headers sort (click again for descending, a third time to clear). A header's right edge resizes
+  its column (a 1px line on hover, always on touch screens): drag, or focus it and use the arrow keys
+  (Shift for bigger steps); double-click or Enter gives the column its own width back. Widths are saved
+  with the other column choices of the kind. Columns without one share the room that is left. Status is a pill with soft
   background (healthy, warning, danger; grey for Completed); containers are 10px squares; restarts
   amber above 0 and bold red above 10; usage is a 48px bar plus the value, or the value alone when no
   limit is set. Failing rows show Investigate on hover. Namespace cells filter on click.
 - **Object panel tabs**: Overview, YAML, Events, Logs, and for pods (when changes are allowed)
   Terminal and Files. YAML is highlighted in the terminal palette (`--terminal-key`, `-string`,
   `-number`) with Edit, Copy, Download; Edit is a dark textarea, then "Review changes" shows the dry
-  run as a diff (green added, red removed, unchanged runs folded to ⋯), then Apply. Logs have a
+  run as a diff (green added, red removed, unchanged runs folded to ⋯), then Apply. Check Security under
+  the diff lists the problems the edit adds; those that were there are folded, and Apply stays enabled. Logs have a
   controls row (container, lines, before last restart, Live / Resume · N new) and a tools row
   (search with "1 of 4" and arrows, Wrap, Timestamps, Copy, Download); error lines use
   `--terminal-error`, warnings `--terminal-warn`. The terminal opens on request (sessions are
@@ -276,6 +329,13 @@ main information the word is shown.
   Investigate per row, CPU and memory against limits, quota bars, default limits, recent warnings,
   links to the kinds. Missing metrics are said, never drawn as zero. With All namespaces it is a
   list to pick from, problems first.
+- **Helm Releases** (second entry of the kind list): a table with the failed and stuck ones first, status
+  as a pill in plain words ("Stuck" for a change that was cut off), "-" for what is not known. A grey
+  box above it says why status and revisions are missing where KubeiQ may not list Secrets. The panel:
+  a red box with what went wrong and the commands out of it, facts, objects with their health and links,
+  revisions with "Go Back to This" (a command, never a button that acts), then the other commands.
+- **Port-Forward** (Overview tab of Services, pods and what runs pods): the terminal block with a command
+  per port and the local addresses under it, or one sentence on why there is none.
 - **Dialogs** for changes: title as a question ("Restart checkout?"), one sentence on the effect,
   a quiet box with what the change affects (`manager/change-impact.tsx`: a dot, one line, the objects
   in mono; it informs and never disables the button), Cancel and the action. Deleting requires typing the name; the delete button uses `bg-danger`.

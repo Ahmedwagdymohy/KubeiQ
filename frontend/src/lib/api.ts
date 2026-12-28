@@ -203,7 +203,13 @@ export type Fix = {
 export type FixOffer = {
   available: boolean;
   /** A value only a person knows, asked for before the review. */
-  ask: { label: string; hint: string; secret: boolean } | null;
+  ask: {
+    label: string;
+    hint: string;
+    secret: boolean;
+    /** A suggestion to begin with. The person still has to send it. */
+    value?: string | null;
+  } | null;
   /** On a production cluster: the name to type before a change. */
   confirm_name: string | null;
   fixes: Fix[];
@@ -309,6 +315,22 @@ export type IncidentReport = {
   slack: string;
   markdown: string;
 };
+
+/** A public link to a report. `token` comes once, when the link is made. */
+export type Share = {
+  id: string;
+  title: string;
+  investigation_id: string;
+  incident_id: string | null;
+  created_by: string;
+  created_at: string;
+  expires_at: string;
+  last_opened_at: string | null;
+  /** false: whoever made it may no longer read the investigation, so it does not open */
+  works: boolean;
+  token?: string;
+};
+export type Shares = { enabled: boolean; items: Share[] };
 
 export type ChatMessage = {
   id: number;
@@ -482,7 +504,7 @@ export type WatchIncident = {
   resolution: Episode | null; // how this one ended, once resolved
 };
 
-export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie";
+export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie" | "falco";
 /** An alert another tool delivered, and what KubeiQ made of it. */
 export type IntakeAlert = {
   id: string;
@@ -492,7 +514,7 @@ export type IntakeAlert = {
   summary: string | null;
   severity: string | null; // the sender's word for it
   status: "firing" | "resolved";
-  state: "received" | "waiting" | "investigating" | "diagnosed" | "clear" | "unmatched" | "skipped" | "ignored" | "failed";
+  state: "received" | "waiting" | "investigating" | "diagnosed" | "clear" | "unmatched" | "skipped" | "ignored" | "failed" | "recorded";
   reason: string | null; // why there is no diagnosis
   cluster_id: string | null;
   namespace: string | null;
@@ -505,6 +527,7 @@ export type IntakeAlert = {
   resolved_at: string | null;
   investigation_id: string | null;
   incident_id: string | null; // the Watch incident on the same workload
+  runtime: boolean; // from Falco: shown in Cluster Security, never investigated
 };
 export type SourceAlert = IntakeAlert & { labels: Record<string, string> };
 export type AlertRule = { label: string; value: string; cluster_id: string | null; namespace: string | null; workload: string | null };
@@ -696,28 +719,96 @@ export type Plan = {
 /** Whether the plan has no room for one more. */
 export const atLimit = ({ used, max }: Usage) => max !== null && used >= max;
 
+/** Settings › Activity with a license: export, retention and the live stream. */
+export type StreamState = {
+  on: boolean;
+  /** paused: switched on, but the license does not include it. */
+  state: "off" | "paused" | "waiting" | "delivering" | "failing";
+  last_delivered: string | null;
+  behind: number;
+  behind_since: string | null;
+  error: string | null;
+  failing_since: string | null;
+};
+export type ActivitySettings = {
+  can_export: boolean;
+  retention: { licensed: boolean; days: number | null };
+  stream: { licensed: boolean; host: string | null; secret_set: boolean; webhook: StreamState; log: StreamState };
+};
+export type ActivityStreamInput = { webhook: boolean; log: boolean; url?: string; secret?: string };
+export type ActivityFilters = { action?: string; username?: string; cluster_id?: string; q?: string };
+
 export type WorkloadPod = { name: string; status: string; ready: string; restarts: number };
 
 export type Role = "admin" | "user";
-export type InviteRole = "admin" | "editor" | "viewer";
-export type ProjectRole = "viewer" | "editor";
-export type ProjectAccess = { project_id: string; project: string; role: ProjectRole };
+/** What a role is made of (ADR 0036). */
+export type Permission =
+  | "read"
+  | "logs"
+  | "investigate"
+  | "notes"
+  | "fix"
+  | "edit"
+  | "scale"
+  | "restart"
+  | "jobs"
+  | "delete"
+  | "cordon"
+  | "drain"
+  | "files"
+  | "exec";
+/** "viewer", "editor" or the id of a custom role. */
+export type ProjectRole = string;
+export type InviteRole = "admin" | ProjectRole;
+export type ProjectAccess = { project_id: string; project: string; role: ProjectRole; role_name: string };
+export type ProjectRoleInfo = { id: ProjectRole; name: string; built_in: boolean; permissions: Permission[] };
+export type PermissionInfo = { id: Permission; label: string; text: string; group: string; includes: Permission[] };
+export type Roles = {
+  roles: ProjectRoleInfo[];
+  permissions: PermissionInfo[];
+  /** the plan includes making custom roles and giving them to more people */
+  can_manage: boolean;
+};
+export type RoleInput = { name: string; permissions: Permission[] };
+
+/** The product modules (ADR 0006). An install may run only some of them. */
+export type ProductId = "doctor" | "map" | "manager" | "security";
 
 export type Me = {
   username: string;
   role: Role;
   builtin: boolean;
   projects: ProjectAccess[];
-  access: { cluster_id: string; namespaces: string[] | null; role: ProjectRole }[];
+  access: { cluster_id: string; namespaces: string[] | null; role: ProjectRole; permissions: Permission[] }[];
   changes_enabled: boolean;
   setup_needed: boolean;
-  auth_provider: "password" | "google";
+  auth_provider: AuthProvider;
   /** an admin requires two-factor sign-in, and nothing else works until it is set up */
   two_factor_setup: boolean;
+  /** what this KubeiQ runs (ADR 0037) */
+  products: ProductId[];
 };
 
+/** Where an account signs in. The last three are the company's identity provider (ADR 0031). */
+export type AuthProvider = "password" | "google" | SsoKind;
+export type SsoKind = "oidc" | "saml" | "ldap";
+/** One more way in on the login page. `form` asks for a name and password here. */
+export type SsoOption = { id: SsoKind; label: string; path: string; form: boolean };
+export type SsoRule = { group: string; role: "admin" | ProjectRole; project_id: string | null };
+/** One provider: these fields, and those of its kind as text or numbers. */
+export type SsoProvider = {
+  enabled: boolean;
+  rules: SsoRule[];
+  secret_set?: boolean;
+  [field: string]: unknown;
+};
+export type SsoSettings = { licensed: boolean; providers: Record<SsoKind, SsoProvider> };
+export type SsoTest = { ok: boolean; message: string; member_of: string[] };
+/** Proof that it is the account's owner; for LDAP also who they are in the directory. */
+export type SsoConnect = { password?: string; code?: string; directory_username?: string; directory_password?: string };
+
 export type TwoFactor = {
-  /** false for accounts without a password: Google, the master key */
+  /** false where KubeiQ sees no password: Google, OpenID Connect, SAML, the master key */
   available: boolean;
   enabled: boolean;
   enabled_at: string | null;
@@ -733,7 +824,9 @@ export type User = {
   username: string;
   role: Role;
   builtin: boolean;
-  auth_provider: "password" | "google";
+  /** admin through a company group, so not to be changed here */
+  group_admin: boolean;
+  auth_provider: AuthProvider;
   created_at: string;
   projects: ProjectAccess[];
   password?: string | null; // only right after it was generated
@@ -766,10 +859,12 @@ export type Project = {
   description: string | null;
   scopes: ProjectScope[];
   members: ProjectMember[];
+  /** through their company groups; changed at the identity provider */
+  group_members: ProjectMember[];
   created_at: string;
 };
 
-export type ProjectInput = Omit<Project, "id" | "created_at">;
+export type ProjectInput = Omit<Project, "id" | "created_at" | "group_members">;
 
 export type AuditEvent = {
   id: number;
@@ -843,6 +938,43 @@ export type KubeObject = {
   };
   yaml: string;
   values_hidden: boolean;
+  /** `kubectl port-forward` commands. Null for kinds without ports. */
+  port_forward: PortForward | null;
+};
+export type PortForward = {
+  ports: { port: number | null; name: string | null; local: number; command: string }[];
+  note: string | null;
+};
+
+/** How far Helm's own records could be read. */
+export type HelmRecords = "read" | "partly" | "refused" | "failed";
+export type HelmRelease = {
+  name: string;
+  namespace: string;
+  /** "objects": known only from what it installed, so its status and revisions are unknown. */
+  source: "record" | "objects";
+  storage: "secrets" | "configmaps" | null;
+  status: string | null;
+  revision: number | null;
+  revisions: number | null;
+  changed: string | null;
+  charts: { label: string; name: string; version: string | null }[];
+  advice: { tone: "critical" | "info"; title: string; text: string; commands: string[] } | null;
+};
+export type HelmReleaseList = { releases: HelmRelease[]; records: HelmRecords; unchecked: string[]; cut: string[] };
+export type HelmRevision = { revision: number; status: string; created: string | null; changed: string | null; rollback: string | null };
+export type HelmObject = { group: string; version: string; resource: string; kind: string; namespace: string | null; name: string };
+export type HelmReleaseDetail = HelmRelease & {
+  records: HelmRecords;
+  history: HelmRevision[];
+  more_revisions: number;
+  objects: HelmObject[];
+  more_objects: number;
+  commands: { label: string; command: string }[];
+  /** Objects were looked for only in the namespaces this user may see. */
+  limited: boolean;
+  unchecked: string[];
+  cut: string[];
 };
 export type KubeEvent = {
   type: string;
@@ -1031,14 +1163,41 @@ export class ApiError extends Error {
   }
 }
 
+export type TrafficState = "denied" | "limited" | "open" | "none" | "partial" | "exempt" | "unknown";
+export type TrafficDirection = { state: TrafficState; policies: string[]; note: string | null };
+export type WorkloadCoverage = {
+  kind: string;
+  name: string;
+  namespace: string;
+  ingress: TrafficDirection;
+  egress: TrafficDirection;
+  /** Null: the cluster has no Istio. */
+  mtls: { state: "strict" | "permissive" | "disabled" | "partial" | "outside" | "unknown"; source: string | null; note: string | null } | null;
+};
+export type NetworkSummary = {
+  enforcement: "enforced" | "not_enforced" | "unknown";
+  plugin: string | null;
+  enforcement_note: string | null;
+  policies: number;
+  calico: boolean;
+  istio: boolean;
+  missing: string[];
+};
+export type NetworkCoverage = NetworkSummary & { workloads: WorkloadCoverage[] };
+export type SecurityNetwork = { summary: NetworkSummary | null; workloads: WorkloadCoverage[] };
+export type PolicyRule = { kind: string; name: string; action: string; violations: number; listed: number; audited_at: string | null };
 export type SecuritySeverity = "critical" | "high" | "medium" | "low";
 export type SecurityTarget = { kind: string; name: string; namespace: string | null };
-export type SecurityCheck = { tool: "trivy" | "kubescape"; id: string; name: string; frameworks: string[] };
+/** ``access``: the registry asked for credentials, or refused those it got. */
+export type FailedImage = { image: string; reason: "access" | "other" };
+export type ImageRegistry = { host: string; username: string; password_set: boolean; created_by: string; updated_at: string };
+export type SecurityTool = "trivy" | "kubescape" | "kubelinter" | "gatekeeper" | "kubeiq" | "kube-bench";
+export type SecurityCheck = { tool: SecurityTool; id: string; name: string; frameworks: string[] };
 export type SecurityFinding = {
   key: string;
   title: string;
   severity: SecuritySeverity;
-  category: "workload" | "access" | "network" | "cluster" | "image";
+  category: "workload" | "access" | "network" | "policy" | "cluster" | "image" | "infrastructure" | "node";
   target: SecurityTarget;
   checks: SecurityCheck[];
   description: string;
@@ -1046,7 +1205,22 @@ export type SecurityFinding = {
   fixes: { path: string; value: string }[];
   risk: number;
   reasons: string[];
+  /** A manifest check: where it is written. */
+  file?: string | null;
+  line?: number | null;
+  /** Not there in the scan before. */
+  new?: boolean;
 };
+export type ManifestReport = {
+  findings: SecurityFinding[];
+  checked: number;
+  not_checked: { file: string; reason: string }[];
+  notes: string[];
+  tools: SecurityToolRun[];
+};
+export type ManifestProblem = { title: string; severity: SecuritySeverity; detail: string; line: number | null };
+/** ``added``: not in the YAML it replaces. */
+export type ManifestCheck = { added: ManifestProblem[]; present: ManifestProblem[]; compared: boolean };
 export type SecurityVulnerability = {
   image: string;
   id: string;
@@ -1057,6 +1231,7 @@ export type SecurityVulnerability = {
   title: string;
   url: string | null;
   workloads: SecurityTarget[];
+  new?: boolean;
 };
 export type SecurityControl = {
   framework: string;
@@ -1069,7 +1244,8 @@ export type SecurityControl = {
   note: string | null;
 };
 export type SecurityFramework = { name: string; score: number; passed: number; failed: number; skipped: number };
-export type SecurityToolRun = { tool: string; version: string; ok: boolean; seconds: number; error: string | null };
+/** ``notes``: absent in scans made before they existed. */
+export type SecurityToolRun = { tool: SecurityTool; version: string; ok: boolean; seconds: number; error: string | null; notes?: string[] };
 export type SecurityScan = {
   id: string;
   status: "running" | "completed" | "failed";
@@ -1079,12 +1255,85 @@ export type SecurityScan = {
   finished_at: string | null;
   score: number | null;
   error: string | null;
+  trigger: "manual" | "schedule";
 };
+export type ScanPlan = {
+  mode: "off" | "hours" | "daily" | "weekly";
+  every: number; // hours
+  hour: number;
+  weekday: number; // 0 is Monday
+  timezone: string;
+};
+/** ``note``: why there was no scan the last time it was due. */
+export type ScanSchedule = ScanPlan & { next_run_at: string | null; note: string | null; note_at: string | null };
 export type SecurityStatus = {
   latest: SecurityScan | null;
   last_completed: SecurityScan | null;
   tools: { name: string; version: string; installed: boolean; custom: boolean }[];
   can_scan: boolean;
+  schedule: ScanSchedule;
+  last_scheduled: SecurityScan | null;
+};
+export type FixedItem = { kind: "finding" | "vulnerabilities"; title: string; severity: SecuritySeverity; target: SecurityTarget };
+export type SecurityChanges = {
+  state: "first" | "compared" | "none";
+  since: string | null;
+  notes: string[]; // what could not be compared, and why
+  findings: number;
+  vulnerabilities: number;
+  critical: number;
+  top: SecurityFinding[];
+  fixed: FixedItem[];
+  fixed_total: number;
+};
+export type NodeCheck = {
+  name: string;
+  state: "ok" | "old" | "unreadable" | "waiting" | "missing";
+  finished_at: string | null;
+  benchmark: string | null;
+  passed: number;
+  failed: number;
+  manual: number;
+  note: string | null;
+};
+export type NodeChecks = {
+  /** As of the last scan. */
+  scan: {
+    state: "not_installed" | "waiting" | "ok" | "old" | "unreadable" | "unknown";
+    note: string | null;
+    managed: boolean;
+    checked_at: string | null;
+    nodes: NodeCheck[];
+  } | null;
+  /** At this moment, or null with the problem. */
+  now: {
+    installed: boolean;
+    suspended: boolean;
+    schedule: string | null;
+    last_finished_at: string | null;
+    nodes: number;
+    reported: number;
+    waiting: string | null;
+  } | null;
+  problem: string | null;
+  namespace: string;
+};
+export type RuntimeAlert = {
+  id: string;
+  source: string;
+  title: string;
+  level: SecuritySeverity;
+  priority: string; // Falco's word
+  namespace: string | null;
+  pod: string | null;
+  workload: SecurityTarget | null;
+  facts: Record<string, string>;
+  events: { at: string; text: string }[];
+  count: number;
+  first_seen: string;
+  last_seen: string;
+  triage: ({ urgency: "now" | "soon" | "unclear" | null; meaning: string; check: string[]; error: string | null } & AnsweredBy) | null;
+  asking: boolean;
 };
 export type PostureSummary = {
   headline: string;
@@ -1099,12 +1348,14 @@ export type SecurityOverview = {
   vulnerabilities: Record<SecuritySeverity, number>;
   fixable: number;
   images: number;
+  images_failed: FailedImage[];
   frameworks: SecurityFramework[];
   tools: SecurityToolRun[];
   refused: Record<string, number>;
   top: SecurityFinding[];
-  history: { at: string; score: number | null }[];
+  history: { at: string; score: number | null; critical: number | null; high: number | null }[];
   ai_summary: PostureSummary | null;
+  changes: SecurityChanges | null;
 };
 export type FindingFix = {
   summary: string;
@@ -1166,7 +1417,16 @@ export const api = {
   /** The second step. The first one left a short-lived cookie that says who is signing in. */
   loginCode: (code: string) => request<Me>("/api/v1/auth/login/code", json("POST", { code })),
   logout: () => request<void>("/api/v1/auth/logout", json("POST")),
-  signInMethods: () => request<{ google: boolean }>("/api/v1/auth/providers"),
+  signInMethods: () => request<{ google: boolean; sso: SsoOption[] }>("/api/v1/auth/providers"),
+  directoryLogin: (username: string, password: string) =>
+    request<Me | { two_factor_required: true }>("/api/v1/auth/sso/ldap/login", json("POST", { username, password })),
+  connectSso: (kind: SsoKind, proof: SsoConnect) =>
+    request<{ url: string | null }>(`/api/v1/me/sso/${kind}/connect`, json("POST", proof)),
+  ssoSettings: () => request<SsoSettings>("/api/v1/settings/sso"),
+  saveSso: (kind: SsoKind, body: Record<string, unknown>) =>
+    request<SsoSettings>(`/api/v1/settings/sso/${kind}`, json("PUT", body)),
+  testSso: (kind: SsoKind, settings: Record<string, unknown>, username?: string) =>
+    request<SsoTest>(`/api/v1/settings/sso/${kind}/test`, json("POST", { settings, username: username || null })),
   googleSettings: () => request<GoogleSettings>("/api/v1/settings/google"),
   saveGoogleSettings: (body: GoogleSettingsInput) =>
     request<GoogleSettings>("/api/v1/settings/google", json("PUT", body)),
@@ -1197,6 +1457,10 @@ export const api = {
   updateUser: (id: string, body: { role?: Role; reset_password?: boolean }) =>
     request<User>(`/api/v1/users/${id}`, json("PATCH", body)),
   deleteUser: (id: string) => request<void>(`/api/v1/users/${id}`, json("DELETE")),
+  roles: () => request<Roles>("/api/v1/roles"),
+  createRole: (body: RoleInput) => request<ProjectRoleInfo>("/api/v1/roles", json("POST", body)),
+  updateRole: (id: string, body: RoleInput) => request<ProjectRoleInfo>(`/api/v1/roles/${id}`, json("PUT", body)),
+  deleteRole: (id: string) => request<void>(`/api/v1/roles/${id}`, json("DELETE")),
   projects: () => request<Project[]>("/api/v1/projects"),
   createProject: (body: ProjectInput) => request<Project>("/api/v1/projects", json("POST", body)),
   updateProject: (id: string, body: ProjectInput) =>
@@ -1247,11 +1511,29 @@ export const api = {
     request<TimelineItem[]>(`/api/v1/insights/timeline?${query({ cluster_id: clusterId, namespace })}`),
   securityStatus: (clusterId: string) => request<SecurityStatus>(`/api/v1/security/status?${query({ cluster_id: clusterId })}`),
   startSecurityScan: (clusterId: string) => request<SecurityScan>("/api/v1/security/scans", json("POST", { cluster_id: clusterId })),
+  saveSecuritySchedule: (clusterId: string, body: ScanPlan) =>
+    request<ScanSchedule>("/api/v1/security/schedule", json("PUT", { cluster_id: clusterId, ...body })),
+  securityNodes: (clusterId: string) => request<NodeChecks>(`/api/v1/security/nodes?${query({ cluster_id: clusterId })}`),
+  nodeChecksInstall: (clusterId: string, image?: string) =>
+    request<{ command: string; complete: boolean }>(`/api/v1/security/nodes/install?${query({ cluster_id: clusterId, image })}`),
+  securityRuntime: (clusterId: string) =>
+    request<{ connected: boolean; alerts: RuntimeAlert[] }>(`/api/v1/security/runtime?${query({ cluster_id: clusterId })}`),
   securityOverview: (clusterId: string) => request<SecurityOverview>(`/api/v1/security/overview?${query({ cluster_id: clusterId })}`),
   securityFindings: (clusterId: string) => request<SecurityFinding[]>(`/api/v1/security/findings?${query({ cluster_id: clusterId })}`),
   securityVulnerabilities: (clusterId: string) =>
     request<SecurityVulnerability[]>(`/api/v1/security/vulnerabilities?${query({ cluster_id: clusterId })}`),
   securityControls: (clusterId: string) => request<SecurityControl[]>(`/api/v1/security/controls?${query({ cluster_id: clusterId })}`),
+  checkManifest: (yaml: string) => request<ManifestReport>("/api/v1/security/manifests/check", json("POST", { yaml })),
+  uploadManifest: (file: File) =>
+    request<ManifestReport>(`/api/v1/security/manifests/upload?${query({ name: file.name })}`, {
+      method: "POST",
+      body: file,
+      headers: { "content-type": "application/octet-stream" },
+    }),
+  checkEdit: (body: { cluster_id: string; namespace: string | null; yaml: string; before?: string }) =>
+    request<ManifestCheck>("/api/v1/manager/check", json("POST", body)),
+  securityNetwork: (clusterId: string) => request<SecurityNetwork>(`/api/v1/security/network?${query({ cluster_id: clusterId })}`),
+  securityPolicies: (clusterId: string) => request<PolicyRule[]>(`/api/v1/security/policies?${query({ cluster_id: clusterId })}`),
   securitySummary: (clusterId: string) => request<PostureSummary>("/api/v1/security/summary", json("POST", { cluster_id: clusterId })),
   securityFix: (clusterId: string, key: string) => request<FindingFix>("/api/v1/security/fix", json("POST", { cluster_id: clusterId, key })),
   distribution: (clusterId: string, namespace: string | null) =>
@@ -1265,6 +1547,10 @@ export const api = {
   deleteChannel: (id: string) => request<Notifications>(`/api/v1/settings/notifications/channels/${id}`, json("DELETE")),
   saveAlertRules: (body: AlertRules) => request<Notifications>("/api/v1/settings/notifications/rules", json("PUT", body)),
   testChannel: (id: string) => request<TestResult>("/api/v1/settings/notifications/test", json("POST", { channel_id: id })),
+  registries: () => request<ImageRegistry[]>("/api/v1/settings/registries"),
+  saveRegistry: (body: { host: string; username: string; password?: string }) =>
+    request<ImageRegistry>("/api/v1/settings/registries", json("PUT", body)),
+  removeRegistry: (host: string) => request<void>(`/api/v1/settings/registries/${encodeURIComponent(host)}`, json("DELETE")),
   alertSources: () => request<AlertSource[]>("/api/v1/settings/alert-sources"),
   createAlertSource: (body: AlertSourceInput) => request<AlertSource>("/api/v1/settings/alert-sources", json("POST", body)),
   saveAlertSource: (id: string, body: AlertSourceInput) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}`, json("PUT", body)),
@@ -1278,6 +1564,11 @@ export const api = {
     request<ClusterAlerts>("/api/v1/settings/clusters/alerts", json("PUT", { cluster_id: clusterId, ...body })),
   searchAudit: (params: Record<string, string | number | undefined>) =>
     request<{ items: AuditEvent[]; total: number }>(`/api/v1/audit/search?${query(params)}`),
+  activitySettings: () => request<ActivitySettings>("/api/v1/settings/activity"),
+  saveActivityRetention: (days: number | null) => request<ActivitySettings>("/api/v1/settings/activity/retention", json("PUT", { days })),
+  saveActivityStream: (body: ActivityStreamInput) => request<ActivitySettings>("/api/v1/settings/activity/stream", json("PUT", body)),
+  removeActivityReceiver: () => request<ActivitySettings>("/api/v1/settings/activity/stream/webhook", json("DELETE")),
+  testActivityStream: () => request<{ ok: boolean; error: string | null }>("/api/v1/settings/activity/stream/test", json("POST")),
   preferences: () => request<Preferences>("/api/v1/me/preferences"),
   savePreference: (key: string, value: unknown) =>
     request<void>(`/api/v1/me/preferences/${key}`, json("PUT", value)),
@@ -1420,6 +1711,18 @@ export const api = {
     request<Impact>(`/api/v1/manager/impact?${query({ cluster_id: clusterId, action, ...ref, replicas })}`, { signal }),
   namespaceOverview: (clusterId: string, namespace: string) =>
     request<NamespaceOverview>(`/api/v1/manager/namespace?${query({ cluster_id: clusterId, namespace })}`),
+  helmReleases: (clusterId: string, namespace: string | null) =>
+    request<HelmReleaseList>(`/api/v1/manager/helm/releases?${query({ cluster_id: clusterId, namespace: namespace || undefined })}`),
+  helmRelease: (clusterId: string, namespace: string, name: string) =>
+    request<HelmReleaseDetail>(`/api/v1/manager/helm/release?${query({ cluster_id: clusterId, namespace, name })}`),
+  shares: () => request<Shares>("/api/v1/shares"),
+  createShare: (investigationId: string, incidentId: string | null, days: number) =>
+    request<Share>(`/api/v1/investigations/${investigationId}/shares`, json("POST", { incident_id: incidentId, days })),
+  revokeShare: (id: string) => request<void>(`/api/v1/shares/${id}`, json("DELETE")),
+  saveSharingSetting: (enabled: boolean) => request<{ enabled: boolean }>("/api/v1/settings/sharing", json("PUT", { enabled })),
+  registrySetting: () => request<{ enabled: boolean }>("/api/v1/settings/registry-lookup"),
+  saveRegistrySetting: (enabled: boolean) =>
+    request<{ enabled: boolean }>("/api/v1/settings/registry-lookup", json("PUT", { enabled })),
   changesSetting: () => request<{ enabled: boolean }>("/api/v1/settings/changes"),
   saveChangesSetting: (enabled: boolean) =>
     request<{ enabled: boolean }>("/api/v1/settings/changes", json("PUT", { enabled })),
@@ -1430,6 +1733,8 @@ export const api = {
       `/api/v1/map?cluster_id=${encodeURIComponent(clusterId)}` +
         (namespace ? `&namespace=${encodeURIComponent(namespace)}` : ""),
     ),
+  mapNetwork: (clusterId: string, namespace: string | null) =>
+    request<NetworkCoverage>(`/api/v1/map/network?${query({ cluster_id: clusterId, namespace })}`),
 };
 
 /** Server-sent "change" events while objects of a kind change (lists refetch on each batch). */
@@ -1445,6 +1750,11 @@ export function watchUrl(clusterId: string, kind: KindInfo, namespace: string | 
 
 export function fileDownloadUrl(clusterId: string, namespace: string, pod: string, container: string, path: string, confirm?: string) {
   return `${API_BASE_URL}/api/v1/manager/files/download?${query({ cluster_id: clusterId, namespace, pod, container, path, confirm })}`;
+}
+
+/** A link, not a request: the browser writes the file as it arrives, however long the log is. */
+export function activityExportUrl(format: "csv" | "jsonl", range: { since?: string; until?: string }, filters: ActivityFilters) {
+  return `${API_BASE_URL}/api/v1/audit/export?${query({ format, ...range, ...filters })}`;
 }
 
 /** The terminal's WebSocket address (same host as the API, ws or wss). */

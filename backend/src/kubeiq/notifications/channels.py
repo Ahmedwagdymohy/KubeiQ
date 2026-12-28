@@ -32,8 +32,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect)
 
 
-def check_address(url: str) -> None:
-    """Refuse addresses a notification has no business reaching.
+def check_address(url: str) -> list[addresses.IPAddress]:
+    """Refuse addresses a notification has no business reaching. Returns the ones it checked.
 
     Link-local (cloud metadata), loopback and unspecified addresses are always refused.
     Private networks are refused unless ``KUBEIQ_ALLOW_PRIVATE_WEBHOOKS`` is on, for teams
@@ -55,6 +55,7 @@ def check_address(url: str) -> None:
                 f"{parts.hostname} is an internal address. Notifications go to public services; "
                 "set KUBEIQ_ALLOW_PRIVATE_WEBHOOKS=true to allow your own network"
             )
+    return found
 
 
 def _post(url: str, payload: dict[str, Any], headers: dict[str, str] | None = None) -> None:

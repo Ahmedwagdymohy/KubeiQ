@@ -1,6 +1,7 @@
 """The extension point for commercial code, and the core without any (ADR 0020)."""
 
 import ast
+import asyncio
 import os
 import shutil
 import subprocess
@@ -138,6 +139,27 @@ def test_an_extension_raises_limits_and_adds_signed_in_routes(client: TestClient
         reset = pro.post("/api/v1/settings/danger/reset", json={"confirm": "reset workspace"})
         assert reset.status_code == 204
         assert source.loaded == 2  # the saved license went with the settings
+
+
+def test_an_extension_runs_beside_the_app_and_may_finish_when_it_stops(client: TestClient) -> None:
+    seen = []
+
+    async def beside() -> None:
+        seen.append("started")
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.05)  # finishing what it was in the middle of
+            seen.append("finished")
+            raise
+
+    async def broken() -> None:
+        raise RuntimeError("an extension's problem, not the app's")
+
+    with TestClient(create_app(extensions=Extensions(tasks=[beside, broken])), headers=AUTH) as app:
+        assert app.get("/api/v1/plan").status_code == 200
+        assert seen == ["started"]
+    assert seen == ["started", "finished"]
 
 
 def test_a_smaller_plan_takes_nothing_away(client: TestClient) -> None:

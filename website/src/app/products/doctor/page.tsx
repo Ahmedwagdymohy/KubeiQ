@@ -17,7 +17,7 @@ export const metadata = pageMeta({
 const inline = "font-semibold underline decoration-2 underline-offset-4";
 const h2 = "text-[clamp(34px,4vw,60px)] font-extrabold leading-[0.98] tracking-[-0.035em]";
 
-/** The failures added in this release, by area. All are recognized with no AI model. */
+/** Failures recognized with no AI model, by area. */
 const RECOGNIZED = [
   {
     title: "Storage",
@@ -49,10 +49,34 @@ const RECOGNIZED = [
   },
 ];
 
+/** From the cause to the end of the incident. */
+const AFTER = [
+  {
+    title: "What Changed",
+    text: "The rollout, ConfigMap edit, scaling or node change that came just before the failure, who made it when it went through KubeiQ, and the command to undo it",
+  },
+  {
+    title: "Apply Fix",
+    text: "For fixes the rules know exactly: see the change as the cluster would store it, apply it, watch whether the problem is gone, and undo it within 24 hours. Off until an admin turns cluster changes on",
+  },
+  {
+    title: "Team Memory",
+    text: "When a problem comes back, the diagnosis opens with how often it happened and what fixed it last time",
+  },
+  {
+    title: "Alert Intake",
+    text: "Alertmanager, PagerDuty and Opsgenie can send their alerts here. Each one starts an investigation of the workload it names",
+  },
+  {
+    title: "Incident Reports",
+    text: "Share what happened as a Slack message, a Markdown post-mortem, a PDF or a public link that expires. Links are off until an admin allows them",
+  },
+];
+
 const SAFE = [
   {
     title: "Read-Only",
-    text: "Cluster Doctor looks and explains. You run the commands yourself, and it never reads the values of Secrets",
+    text: "Cluster Doctor looks and explains. It changes something only when you review and apply a fix, after an admin has allowed changes. It never reads the values of Secrets",
   },
   {
     title: "Masked Before a Model",
@@ -126,7 +150,7 @@ export default function DoctorPage() {
 
       <FeatureRows
         title="More Failures Known on Sight"
-        intro="This release adds the failures below to crash loops, image pulls, OOM kills, pending pods, probes and missing config. Each one gets a root cause and a fix command without a model"
+        intro="Beyond crash loops, image pulls, OOM kills, pending pods, probes and missing config. Each one gets a root cause and a fix command without a model"
         rows={RECOGNIZED}
       />
 
@@ -208,11 +232,17 @@ export default function DoctorPage() {
       </section>
 
       <FeatureRows
+        title="After the Cause"
+        intro="Finding the reason is half of an incident. This is the other half"
+        rows={AFTER}
+      />
+
+      <FeatureRows
         title="Safe to Point at Production"
         intro={
           <>
-            Changes happen only when you run the commands yourself, or in Cluster Manager once an admin
-            allows them. The{" "}
+            Changes happen only when you run the commands yourself, or confirm them in KubeiQ once an
+            admin allows it. The{" "}
             <Link href="/security" className={inline}>
               security page
             </Link>{" "}

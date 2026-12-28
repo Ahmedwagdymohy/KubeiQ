@@ -42,7 +42,36 @@ TRIVY_FIELDS: dict[str, tuple[str, ...]] = {
     "KSV-0030": ("securityContext.seccompProfile",),
     "KSV-0104": ("securityContext.seccompProfile",),
     "KSV-0036": ("automountServiceAccountToken",),
+    "KSV-0013": ("image.tag",),
 }
+# The same for KubeLinter's checks.
+KUBELINTER_FIELDS: dict[str, tuple[str, ...]] = {
+    "privilege-escalation-container": ("securityContext.allowPrivilegeEscalation",),
+    "drop-net-raw-capability": ("securityContext.capabilities",),
+    "host-ipc": ("hostIPC",),
+    "host-network": ("hostNetwork",),
+    "host-pid": ("hostPID",),
+    "run-as-non-root": ("securityContext.runAsNonRoot",),
+    "no-read-only-root-fs": ("securityContext.readOnlyRootFilesystem",),
+    "privileged-container": ("securityContext.privileged",),
+    "unset-cpu-requirements": ("resources.requests.cpu",),
+    "unset-memory-requirements": ("resources.limits.memory",),
+    "sensitive-host-mounts": ("volumes.hostPath",),
+    "docker-sock": ("volumes.hostPath",),
+    "latest-tag": ("image.tag",),
+}
+# Checks about network policies name no field: they are about an object that is not there.
+NETWORK_CHECKS: dict[tuple[str, str], str] = {
+    ("kubescape", "C-0030"): "networkPolicy",
+    ("kubescape", "C-0260"): "networkPolicy",
+    ("kubescape", "C-0054"): "networkPolicy",
+    ("kubescape", "C-0206"): "networkPolicy",
+    ("kubeiq", "NET-INGRESS"): "networkPolicy",
+    ("kubeiq", "NET-EGRESS"): "networkPolicy",
+    ("kubeiq", "NET-NAMESPACE"): "networkPolicy",
+}
+# KubeiQ read the policies themselves, so its words are the more exact ones.
+_VOICE = {"kubeiq": 0, "trivy": 1}
 # Checks that are the same rule in both scanners but name no single field.
 SAME_CHECK = {("trivy", "KSV-0118"): ("kubescape", "C-0211")}
 UMBRELLA = 3  # a finding about more fields than this never joins others
@@ -80,6 +109,10 @@ def _fields(finding: Finding) -> set[str]:
     for check in finding.checks:
         if check.tool == "trivy":
             keys.update(TRIVY_FIELDS.get(check.id, ()))
+        if check.tool == "kubelinter":
+            keys.update(KUBELINTER_FIELDS.get(check.id, ()))
+        if network := NETWORK_CHECKS.get((check.tool, check.id)):
+            keys.add(network)
     return keys
 
 
@@ -88,7 +121,9 @@ def clean_title(title: str) -> str:
 
 
 def _join(group: list[Finding]) -> Finding:
-    group.sort(key=lambda f: (SEVERITIES.index(f.severity), f.checks[0].tool != "trivy"))
+    group.sort(key=lambda f: (SEVERITIES.index(f.severity), _VOICE.get(f.checks[0].tool, 2)))
+    severity = group[0].severity
+    group.sort(key=lambda f: f.checks[0].tool != "kubeiq")
     lead = group[0]
     checks, seen = [], set()
     fixes: list[FixPath] = []
@@ -106,6 +141,7 @@ def _join(group: list[Finding]) -> Finding:
         update={
             "key": f"{lead.target.ref}:{'+'.join(sorted(f'{c.tool}:{c.id}' for c in checks))}",
             "title": clean_title(lead.title),
+            "severity": severity,
             "checks": checks,
             "fixes": fixes,
             "description": description,
@@ -196,10 +232,18 @@ def system_owned(target: Target) -> bool:
     )
 
 
+def _in_its_namespace(finding: Finding) -> Finding:
+    """A namespace belongs to itself: who may see it sees what is wrong with it, and every
+    scanner's report about it lands on one object."""
+    if finding.target.kind == "Namespace" and finding.target.namespace is None:
+        finding.target = finding.target.model_copy(update={"namespace": finding.target.name})
+    return finding
+
+
 def combine(results: list[ScanResult], exposed: set[str]) -> ScanResult:
     """Without Kubescape, the first result with weights sets the fallback score."""
     weighted = next((r for r in results if r.passed_weight + r.failed_weight), ScanResult())
-    findings = merge_findings(f for r in results for f in r.findings)
+    findings = merge_findings(_in_its_namespace(f) for r in results for f in r.findings)
     vulnerabilities = [v for r in results for v in r.vulnerabilities]
     vulnerabilities.sort(
         key=lambda v: (SEVERITIES.index(v.severity), v.fixed is None, v.image, v.id)
@@ -209,6 +253,8 @@ def combine(results: list[ScanResult], exposed: set[str]) -> ScanResult:
         vulnerabilities=vulnerabilities,
         controls=[c for r in results for c in r.controls],
         frameworks=[f for r in results for f in r.frameworks],
+        coverage=[w for r in results for w in r.coverage],
+        rules=[rule for r in results for rule in r.rules],
         images=sum(r.images for r in results),
         images_failed=[i for r in results for i in r.images_failed],
         compliance=next((r.compliance for r in results if r.compliance is not None), None),

@@ -30,3 +30,12 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0025](0025-team-memory.md) | Team Memory: what ended an incident, told the next time to whoever may know | Accepted |
 | [0026](0026-ai-providers-and-routing.md) | Several AI connections, the model picked by kind of task, budgets in tokens or money | Accepted |
 | [0027](0027-eks-and-aks-through-the-machines-identity.md) | EKS and AKS through the machine's identity | Accepted |
+| [0029](0029-public-report-links.md) | Public links to a cleaned copy of an incident report | Accepted |
+| [0030](0030-registry-tag-lookup.md) | Registry tag lookup: a suggestion from a public registry | Accepted |
+| [0031](0031-company-sign-in.md) | Company sign-in with OpenID Connect, SAML and LDAP | Accepted |
+| [0032](0032-security-phase-2.md) | Cluster Security phase 2: network coverage, manifest checks, private registries | Accepted |
+| [0033](0033-activity-outside-kubeiq.md) | Activity outside KubeiQ: export, retention and live stream | Accepted |
+| [0034](0034-helm-releases-and-port-forward.md) | Helm releases from metadata, and port-forward as a command | Accepted |
+| [0035](0035-security-phase-3.md) | Cluster Security phase 3: scheduled scans, node checks, runtime alerts | Accepted |
+| [0036](0036-permissions-and-custom-roles.md) | Permissions as verbs, and custom roles | Accepted |
+| [0037](0037-product-flags.md) | Turning products on and off | Accepted |

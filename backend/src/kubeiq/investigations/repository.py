@@ -146,13 +146,15 @@ async def requeue_interrupted(session: AsyncSession) -> list[Investigation]:
     return rows
 
 
-async def fail_interrupted(session: AsyncSession) -> int:
-    """Older investigations left running by a previous process; mark them failed."""
+async def fail_interrupted(session: AsyncSession, resume: bool = True) -> int:
+    """Investigations left running by a previous process: mark them failed, except the recent ones
+    ``requeue_interrupted`` starts again. With ``resume`` off nothing is started again."""
+    before = datetime.now(UTC) - (RESUME_WITHIN if resume else timedelta())
     result = await session.execute(
         update(Investigation)
         .where(
             Investigation.status.in_([InvestigationStatus.QUEUED, InvestigationStatus.RUNNING]),
-            Investigation.created_at < datetime.now(UTC) - RESUME_WITHIN,
+            Investigation.created_at < before,
         )
         .values(
             status=InvestigationStatus.FAILED,

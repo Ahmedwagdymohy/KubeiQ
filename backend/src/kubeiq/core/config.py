@@ -7,6 +7,8 @@ from typing import Annotated, Literal
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from kubeiq.core.products import IDS, ProductId, parse
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="KUBEIQ_", env_file=".env", extra="ignore")
@@ -17,6 +19,9 @@ class Settings(BaseSettings):
     # Only needed when the app and the API are on different origins (local development).
     # A JSON list or a comma-separated string: http://localhost:3000,http://localhost:3002
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+
+    # The products this KubeiQ runs, comma-separated (ADR 0037). Empty: all of them.
+    products: Annotated[list[ProductId], NoDecode] = list(IDS)
 
     # SQLite by default (zero setup). Postgres: postgresql+asyncpg://user:pass@host/kubeiq
     database_url: str = "sqlite+aiosqlite:///./kubeiq.db"
@@ -54,11 +59,21 @@ class Settings(BaseSettings):
     # default; loopback and cloud metadata addresses are refused either way.
     allow_private_webhooks: bool = False
 
+    # Ask public registries for existing tags when an image's tag does not exist (ADR 0030). The
+    # switch in Settings overrides this once an admin has used it.
+    registry_lookup: bool = False
+
     # Cluster Security scanners (ADR 0016). Unset: KubeiQ installs pinned, verified versions into
     # <data_dir>/scanners on first use. Set to use binaries you provide (air-gapped installs).
     trivy_path: str | None = None
     kubescape_path: str | None = None
+    # KubeLinter, for the manifest check beside Trivy. Only used when it is set here.
+    kube_linter_path: str | None = None
     security_scan_minutes: int = 20  # a scan that takes longer is stopped
+    # Starts the scans admins scheduled. False stops it whatever Settings say, like ``watch``.
+    security_schedule: bool = True
+    # Where an admin installed kube-bench (deploy/kube-bench.yaml).
+    node_checks_namespace: str = "kubeiq-node-checks"
 
     # The KubeiQ Agent image the served install manifest uses (ADR 0017). Empty: the published
     # image from the same build as this backend, ghcr.io/ahmedwagdymohy/kubeiq-agent:<image_tag>.
@@ -87,6 +102,11 @@ class Settings(BaseSettings):
     # The same in US dollars. Only calls with a known price can be counted in money, so a call
     # without one runs under this cap only when the token cap above bounds it (ADR 0026).
     llm_daily_cost: float = 0
+
+    @field_validator("products", mode="before")
+    @classmethod
+    def _parse_products(cls, value: object) -> object:
+        return parse(value) if isinstance(value, str) else value or list(IDS)
 
     @field_validator("cors_origins", mode="before")
     @classmethod

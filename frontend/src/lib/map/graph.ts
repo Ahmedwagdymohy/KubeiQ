@@ -20,7 +20,8 @@
  * Grouping by node draws pods on the node each one runs on (Headlamp puts a whole component on
  * the node of its first pod), and groups by app label are kept apart per namespace. Instead of
  * dropping the least important nodes (Headlamp's graphSimplification.ts), a large map folds into
- * groups and draws a limited number of cards per level, the ones with problems first.
+ * groups and draws a limited number of cards per level, the ones with problems first. A folded
+ * card knows the pods behind it.
  */
 
 import type { MapEdge, MapNode, MapStatus } from "@/lib/api";
@@ -484,12 +485,49 @@ export function countsOf(node: GraphNode): CardCounts {
   return { objects: seen.size, problems: [...seen.values()].filter(Boolean).length };
 }
 
-/** Changes when what is drawn changes: a card, its status or its counts. */
+/** Dots a card has room for; the pods beyond them are a number. */
+export const MAX_POD_DOTS = 9;
+
+export type PodStrip = { counts: Record<MapStatus, number>; total: number; dots: MapStatus[]; more: number };
+
+/** The pods behind a card as a row of dots, the ones with problems first; null without pods. */
+export function podsOf(node: GraphNode): PodStrip | null {
+  const counts: PodStrip["counts"] = { error: 0, warning: 0, healthy: 0 };
+  const seen = new Set<string>();
+  forEachNode(node, ({ resource }) => {
+    if (resource?.kind !== "Pod" || seen.has(resource.id)) return;
+    seen.add(resource.id);
+    counts[resource.status]++;
+  });
+  const total = seen.size;
+  if (total === 0) return null;
+  const dots: MapStatus[] = [];
+  for (const status of ["error", "warning", "healthy"] as const) {
+    const room = Math.min(counts[status], MAX_POD_DOTS - dots.length);
+    for (let i = 0; i < room; i++) dots.push(status);
+  }
+  return { counts, total, dots, more: total - dots.length };
+}
+
+/** The strip in words, in the map's own terms: "6 pods: 1 broken, 5 healthy". */
+export function podsLabel({ counts, total }: PodStrip): string {
+  const parts = [
+    counts.error && `${counts.error} broken`,
+    counts.warning && `${counts.warning} ${counts.warning === 1 ? "needs" : "need"} attention`,
+    counts.healthy && `${counts.healthy} healthy`,
+  ].filter(Boolean);
+  return `${total} ${total === 1 ? "pod" : "pods"}: ${parts.join(", ")}`;
+}
+
+/** Changes when what is drawn changes: a card, its status, its counts or its pods. */
 export function drawingKey(graph: GraphNode): string {
   const parts: string[] = [];
   const visit = (n: GraphNode) => {
     const { objects, problems } = n.collapsed ? countsOf(n) : { objects: 1, problems: 0 };
-    parts.push(`${n.id}:${statusOf(n)}:${objects}:${problems}:${n.nodes && !n.collapsed ? (n.edges?.length ?? 0) : ""}`);
+    const pods = n.collapsed ? podsOf(n)?.counts : undefined;
+    parts.push(
+      `${n.id}:${statusOf(n)}:${objects}:${problems}:${n.nodes && !n.collapsed ? (n.edges?.length ?? 0) : ""}:${pods ? `${pods.error}.${pods.warning}.${pods.healthy}` : ""}`,
+    );
     if (!n.collapsed) n.nodes?.forEach(visit);
   };
   visit(graph);

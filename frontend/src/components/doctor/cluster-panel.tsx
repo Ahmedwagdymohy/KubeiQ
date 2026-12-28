@@ -55,7 +55,7 @@ export function ScanPanel({ clusters, cluster, namespace, running, onNamespace, 
     queryFn: () => api.namespaces(id!),
     enabled: Boolean(id),
   });
-  const allNamespaces = useAllNamespaces(id);
+  const allNamespaces = useAllNamespaces(id, "investigate");
   // Users limited to some namespaces start with their first one instead of "All namespaces".
   const effective = allNamespaces ? namespace : namespace || (namespaces.data?.[0] ?? "");
   // A scan on screen may be of a namespace that is gone since; keep it selectable.

@@ -2,7 +2,7 @@
 
 Send KubeiQ the alerts you already have. When Alertmanager, PagerDuty or Opsgenie reports a problem,
 KubeiQ investigates the workload the alert is about and links the diagnosis: the root cause and the
-commands to fix it. It is in the free core and set up by an admin under **Settings › Alert Intake**.
+commands to fix it. It also takes [Falco's](#falco) security alerts. It is in the free core and set up by an admin under **Settings › Alert Intake**.
 
 ## Add a Source
 
@@ -57,6 +57,38 @@ example `cluster=prod namespace=shop deployment=payment`, or add a [rule](#rules
 KubeiQ reads the cluster, namespace and workload from the details first, then from tags, the message and the
 description written as `namespace=shop` or `namespace: shop`.
 
+### Falco
+
+KubeiQ takes Falco's alerts from falcosidekick, which you run next to Falco. Add this to falcosidekick's
+`config.yaml` (with the Helm chart, under `falcosidekick.config`):
+
+```yaml
+customfields:
+  cluster: "<the cluster's name in KubeiQ>"
+webhook:
+  address: https://kubeiq.example.com/api/v1/alerts/<source-id>
+  minimumpriority: warning
+  customHeaders:
+    Authorization: "Bearer <secret>"
+```
+
+A source that covers one cluster does not need the `cluster` field. Falco alerts that reach KubeiQ through an
+Alertmanager source are recognized too.
+
+These are security events, not broken workloads, so KubeiQ treats them differently:
+
+- They show in [Cluster Security](cluster-security.md#runtime-alerts), under **Runtime**. Cluster Doctor does
+  not scan for them: "no problem found" would be the wrong answer to an intruder.
+- They are never marked as resolved. Falco does not say when something is over.
+- The same rule about the same workload is one alert with a count.
+- Emergency, Alert and Critical show as critical, Error as high, Warning as medium, Notice as low.
+  Informational and Debug are dropped.
+- Alerts about a node have no namespace. A source gets them only when it covers all namespaces.
+- To send critical ones to your channels, tick **Falco reports something critical at runtime** under
+  [When to Alert](watch-and-alerts.md#when-to-alert). The message leaves the command line out.
+- With **Let the AI model say what each alert may mean**, the model gets each alert once, at most 20 an hour,
+  with known secrets masked.
+
 ## How an Alert Is Matched
 
 KubeiQ takes the first of these labels an alert carries. Change them with **Edit** on the source.
@@ -98,7 +130,7 @@ Alerts that matched nothing are visible to admins only.
 | The same alert sent again | Counted, not investigated again. An alert that was resolved and comes back is |
 | Several alerts about one namespace | One investigation |
 | Investigations a source may start | 20 per hour, 2 at a time |
-| Deliveries | 60 per minute per source, 512 KiB and 100 alerts each |
+| Deliveries | 60 per minute per source (600 for Falco, which sends each event by itself), 512 KiB and 100 alerts each |
 | Alerts kept | 14 days, 500 per source |
 
 **The AI model is off for alerts** unless you turn on **Let the AI model look at what the rules cannot
@@ -128,4 +160,5 @@ These, and refused deliveries (at most one line an hour per source and reason), 
 | "No label names the namespace" | The alert is about a node or the cluster itself, or uses another label. Add the label under **Edit** |
 | "Cluster unreachable: ..." | KubeiQ could not look. It tries again when the alert is sent again |
 | "No problem found on ..." | The scan saw nothing wrong there: the alert may be about something KubeiQ cannot see, such as error rates, or it is over |
+| "Cluster Doctor is not turned on ..." | This KubeiQ runs [without Cluster Doctor](install.md#choose-products), so nothing looks for the cause. Once it is on, the alert is looked at when it is sent again |
 | "This source started 20 investigations in the last hour" | The hourly limit. The alert is looked at when it is sent again |

@@ -93,6 +93,9 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
 /** Cluster Manager's namespace overview: a page of its own, where the others show a kind. */
 export const NAMESPACE_OVERVIEW = "overview";
 
+/** Cluster Manager's Helm releases: also a page of its own, because a release is not one object. */
+export const HELM_RELEASES = "helm";
+
 export const resourceHref = (kind: string) => `/manager?kind=${kind}`;
 
 /** The group and item a Cluster Manager kind key belongs to. Versions may differ by cluster. */

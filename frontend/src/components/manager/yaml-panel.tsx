@@ -5,9 +5,11 @@ import { useState } from "react";
 
 import { useConfirm } from "@/components/dialog";
 import { Diff } from "@/components/diff";
+import { hiddenText } from "@/components/manager/object-overview";
 import { input, primaryButton, secondaryButton } from "@/components/settings/fields";
+import { EditCheck } from "@/components/shared/edit-check";
 import { useToast } from "@/components/toast";
-import { useCanEdit } from "@/hooks/use-can-edit";
+import { useAccess } from "@/hooks/use-access";
 import { api, type ApplyResult, type KindInfo, type KubeObject } from "@/lib/api";
 
 /** Colours keys, strings, numbers and comments; the text itself is never changed. */
@@ -84,7 +86,10 @@ export function YamlPanel({
   onDraft: (draft: YamlDraft | null) => void;
 }) {
   const toast = useToast();
-  const canEdit = useCanEdit(cluster, objectRef.namespace);
+  const { can } = useAccess();
+  // Editing a node can do what draining it does, so it needs both.
+  const isNode = kind.group === "" && kind.resource === "nodes";
+  const canEdit = can("edit", cluster, objectRef.namespace) && (!isNode || can("drain", cluster, null));
   const confirm = useConfirm();
   const queryClient = useQueryClient();
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters });
@@ -146,6 +151,7 @@ export function YamlPanel({
             <p className="text-sm font-medium">Review the change</p>
             <p className="text-[13px] text-subtle">What the API server would store (a dry run: nothing changed yet)</p>
             <Diff before={detail.yaml} after={review.yaml} />
+            <EditCheck key={review.yaml} cluster={cluster} namespace={objectRef.namespace} yaml={review.yaml} before={detail.yaml} />
           </>
         ) : (
           <textarea
@@ -190,7 +196,7 @@ export function YamlPanel({
 
   return (
     <div className="flex flex-col gap-3 p-6">
-      {detail.values_hidden && <p className="text-sm text-muted">Secret values are never read. Only names and metadata are shown.</p>}
+      {detail.values_hidden && <p className="text-sm text-muted">{hiddenText(kind)}</p>}
       {revertedFields.length > 0 && (
         <div role="status" className="rounded-lg bg-surface px-3 py-2 text-sm">
           <p className="text-warning">Saved, but the cluster changed some fields back</p>
@@ -243,7 +249,12 @@ export function CreateFromYaml({ cluster, namespace, onDone }: { cluster: string
         aria-label="YAML"
         className="h-80 w-full resize-y rounded-lg bg-terminal p-4 font-mono text-xs leading-5 text-terminal-fg"
       />
-      {checked && <p className="text-sm text-accent">Valid. The API server accepts {checked.name}</p>}
+      {checked && (
+        <>
+          <p className="text-sm text-accent">Valid. The API server accepts {checked.name}</p>
+          <EditCheck key={text} cluster={cluster} namespace={namespace} yaml={text} />
+        </>
+      )}
       {(check.error || create.error) && <p className="text-sm text-danger">{((check.error ?? create.error) as Error).message}</p>}
       <div className="flex gap-2">
         <button type="button" className={secondaryButton} disabled={check.isPending} onClick={() => check.mutate()}>

@@ -70,6 +70,9 @@ Then ask, for example: "Use kubeiq to find out why payment keeps restarting."
 | `get_pod_logs` | Recent log lines: errors and the tail |
 | `search_objects`, `get_object` | Objects by name, and one object in full |
 
+`investigate` and `get_investigation` come with Cluster Doctor, `search_objects` and `get_object` with
+Cluster Manager. Your tool does not see them when [that product is not turned on](install.md#choose-products).
+
 If KubeiQ has an AI model, `investigate` uses it like a scan in the app does, within the same
 daily token budget.
 

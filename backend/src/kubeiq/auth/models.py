@@ -1,17 +1,26 @@
 """Auth, user and project API models."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
 from kubeiq.auth.plan import LicenseInfo
+from kubeiq.core.products import ProductId, enabled
 
 USERNAME = r"^[a-z0-9]([a-z0-9._@+-]*[a-z0-9])?$"  # an email address works too
 
 
+# "oidc", "saml" and "ldap" accounts belong to the company's identity provider (ADR 0031).
+AuthProvider = Literal["password", "google", "oidc", "saml", "ldap"]
+
+
+# Postgres cannot store a NUL, and failed names are recorded.
+NO_CONTROL_CHARACTERS = r"^[^\x00-\x1f\x7f]*$"
+
+
 class LoginIn(BaseModel):
-    username: str = Field(min_length=1, max_length=254)
+    username: str = Field(min_length=1, max_length=254, pattern=NO_CONTROL_CHARACTERS)
     password: str = Field(min_length=1, max_length=256)
 
 
@@ -34,7 +43,7 @@ class PasswordAndCodeIn(PasswordIn, CodeIn):
 
 
 class TwoFactorOut(BaseModel):
-    available: bool  # false for accounts without a password (Google, the master key)
+    available: bool  # false for accounts that type no password (Google, SSO, the master key)
     enabled: bool
     enabled_at: datetime | None = None
     backup_codes_left: int = 0
@@ -56,16 +65,22 @@ class TwoFactorPolicy(BaseModel):
     required: bool
 
 
+# "viewer", "editor" or the id of a custom role (ADR 0036); auth/roles.py knows which exist.
+RoleId = Annotated[str, Field(min_length=1, max_length=16, pattern=r"^[a-z0-9-]+$")]
+
+
 class ProjectAccess(BaseModel):
     project_id: str
     project: str
-    role: Literal["viewer", "editor"]
+    role: str
+    role_name: str
 
 
 class ScopeAccess(BaseModel):
     cluster_id: str
     namespaces: list[str] | None  # None = all namespaces
-    role: Literal["viewer", "editor"]
+    role: str
+    permissions: list[str]  # what the role gives there (auth/access.py)
 
 
 class Me(BaseModel):
@@ -76,7 +91,8 @@ class Me(BaseModel):
     access: list[ScopeAccess] = Field(default_factory=list)  # empty for admins (they see all)
     changes_enabled: bool = False  # whether cluster changes are turned on for this install
     setup_needed: bool = False  # an admin, and no project yet: show the welcome setup
-    auth_provider: Literal["password", "google"] = "password"
+    auth_provider: AuthProvider = "password"
+    products: list[ProductId] = Field(default_factory=enabled)  # turned on in this install
     two_factor_setup: bool = False  # must set up two-factor before anything else works
 
 
@@ -118,7 +134,7 @@ class InviteIn(BaseModel):
     """Allow someone to sign in, by email, with a role (ADR 0013)."""
 
     email: str = Field(max_length=254, pattern=EMAIL)
-    role: Literal["admin", "editor", "viewer"] = "viewer"
+    role: Literal["admin"] | RoleId = "viewer"
     project_id: str | None = None  # editors and viewers; defaults to the only project
 
 
@@ -131,8 +147,9 @@ class UserOut(BaseModel):
     id: str
     username: str
     role: Literal["admin", "user"]
+    group_admin: bool = False  # admin through a group at the identity provider
     builtin: bool  # the master-key admin
-    auth_provider: Literal["password", "google"] = "password"
+    auth_provider: AuthProvider = "password"
     created_at: datetime
     projects: list[ProjectAccess] = Field(default_factory=list)
     # Invited until the first sign-in; the last successful sign-in from the activity log.
@@ -174,7 +191,7 @@ class Scope(BaseModel):
 
 class Member(BaseModel):
     user_id: str
-    role: Literal["viewer", "editor"] = "viewer"
+    role: RoleId = "viewer"
 
 
 class ProjectIn(BaseModel):
@@ -194,6 +211,8 @@ class ProjectOut(BaseModel):
     description: str | None
     scopes: list[Scope]
     members: list[MemberOut]
+    # Through their groups at the identity provider; changed there, not here (ADR 0031).
+    group_members: list[MemberOut] = Field(default_factory=list)
     created_at: datetime
 
 

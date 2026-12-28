@@ -34,7 +34,7 @@ EXPLAINED: set[RuleId] = {
     "investigation.critical",
     "event.reason",
 }
-_UNWANTED = re.compile(
+UNWANTED = re.compile(
     r"://|\bwww\.|\]\(|[<>`]|@(everyone|here|channel|all)\b|\b(kubectl|curl|wget|sudo|bash)\b",
     re.I,
 )
@@ -68,7 +68,7 @@ def parse(text: str | None) -> str | None:
     # One line of printable text: no line breaks, no invisible or direction-changing characters.
     said = "".join(c for c in " ".join(said.split()) if c.isprintable())
     said = redact(said)
-    if _UNWANTED.search(said):
+    if UNWANTED.search(said):
         return None
     return said if len(said) <= MAX_CHARS else said[: MAX_CHARS - 1].rstrip() + "…"
 

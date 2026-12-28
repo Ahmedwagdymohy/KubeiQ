@@ -25,6 +25,14 @@ const FEATURES = [
     text: "Fix with AI reads the live object and writes the patch and the complete kubectl command. Nothing is applied for you",
   },
   {
+    title: "What Is New Since Last Time",
+    text: "Scan every few hours, daily or weekly. Each scan shows what appeared and what was fixed, and sends one message about new critical findings",
+  },
+  {
+    title: "Before It Reaches the Cluster",
+    text: "Paste or upload Kubernetes YAML, a Helm chart or Terraform and get the same checks. Files are checked without a network and then deleted",
+  },
+  {
     title: "Scanners That Only Read",
     text: "KubeiQ puts a read-only window between the scanners and your cluster. Every write, every Secret and every exec is refused, and each scan shows what was refused",
   },

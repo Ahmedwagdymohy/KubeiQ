@@ -6,8 +6,10 @@ import type { ReactNode } from "react";
 
 import { age } from "@/components/manager/kinds";
 import { secondaryButton } from "@/components/settings/fields";
+import { ProductLink } from "@/components/shared/product-link";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { Dot, TimeAgo } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { healthLabel, useClusterHealth } from "@/hooks/use-cluster-health";
 import { api, type LimitRule, type Measure, type QuotaItem, type WorkloadHealth } from "@/lib/api";
 import { byNamespace, byUrgency, investigateHref, managerHref } from "@/lib/fleet";
@@ -98,6 +100,7 @@ function limitText(rule: LimitRule): string {
 }
 
 function Health({ cluster, health }: { cluster: string; health: WorkloadHealth }) {
+  const { can } = useAccess();
   const bad = byUrgency(health.unhealthy);
   return (
     <>
@@ -132,9 +135,11 @@ function Health({ cluster, health }: { cluster: string; health: WorkloadHealth }
                   {w.kind} · {w.reason}
                 </span>
               </div>
-              <Link href={investigateHref(cluster, w)} className="shrink-0 text-accent hover:underline">
-                Investigate
-              </Link>
+              {can("investigate", cluster, w.namespace) && (
+                <ProductLink href={investigateHref(cluster, w)} className="shrink-0 text-accent hover:underline">
+                  Investigate
+                </ProductLink>
+              )}
             </li>
           ))}
           {bad.length > MAX_WORKLOADS && <li className="px-4 py-2.5 text-sm text-subtle">and {bad.length - MAX_WORKLOADS} more</li>}
@@ -174,6 +179,7 @@ function Warnings({ cluster, namespace }: { cluster: string; namespace: string }
 
 function OneNamespace({ cluster, namespace, onKind }: { cluster: string; namespace: string; onKind: (key: string) => void }) {
   const health = useClusterHealth(cluster, namespace);
+  const { can } = useAccess();
   const overview = useQuery({
     queryKey: ["manager", "namespace", cluster, namespace],
     queryFn: () => api.namespaceOverview(cluster, namespace),
@@ -195,12 +201,14 @@ function OneNamespace({ cluster, namespace, onKind }: { cluster: string; namespa
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href={`/doctor?${scope}`} className={secondaryButton}>
-            Investigate
-          </Link>
-          <Link href={`/map?${scope}`} className={secondaryButton}>
+          {can("investigate", cluster, namespace) && (
+            <ProductLink href={`/doctor?${scope}`} className={secondaryButton}>
+              Investigate
+            </ProductLink>
+          )}
+          <ProductLink href={`/map?${scope}`} className={secondaryButton}>
             Open Map
-          </Link>
+          </ProductLink>
         </div>
       </header>
 

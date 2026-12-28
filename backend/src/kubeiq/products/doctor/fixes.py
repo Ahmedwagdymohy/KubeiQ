@@ -8,7 +8,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.api.v1.investigations import find_diagnosis, readable
 from kubeiq.auth.changes import production_name
 from kubeiq.auth.deps import CurrentUser, Principal, SignedInUser
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
@@ -18,6 +17,7 @@ from kubeiq.fixes import plan, service
 from kubeiq.fixes.models import ConfirmIn, FixOut, Offer, Review, ReviewIn
 from kubeiq.fixes.verify import checker
 from kubeiq.investigations import repository
+from kubeiq.investigations.reading import find_diagnosis, readable
 
 router = APIRouter(tags=["fixes"])
 
@@ -31,7 +31,7 @@ async def _fix(
     """``action``: what the caller wants to do to it, so that a refusal is on record. Someone
     who may not see the fix still gets the answer a made-up id gets."""
     fix = await service.get(session, fix_id)
-    if fix is None or not user.access.can("read", fix.cluster_id, fix.namespace):
+    if fix is None or not user.access.can("investigate", fix.cluster_id, fix.namespace):
         if fix is not None and action:
             await service.hidden(session, user, action, fix.cluster_id, fix.namespace, fix.target)
         raise HTTPException(status_code=404, detail="Fix not found")
@@ -57,7 +57,9 @@ async def offer(
         if change
         else None,
         fixes=[
-            service.to_out(f) for f in fixes if user.access.can("read", f.cluster_id, f.namespace)
+            service.to_out(f)
+            for f in fixes
+            if user.access.can("investigate", f.cluster_id, f.namespace)
         ],
     )
 

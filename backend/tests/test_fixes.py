@@ -676,12 +676,16 @@ def test_rollout_from_the_workloads_status() -> None:
 
 
 async def _watched(
-    monkeypatch: pytest.MonkeyPatch, cluster: FakeCluster, looks: list[Look], **data: Any
+    monkeypatch: pytest.MonkeyPatch,
+    cluster: FakeCluster,
+    looks: list[Look],
+    watch_for: float = 60,  # never reached, however slow the machine is
+    **data: Any,
 ) -> Any:
     monkeypatch.setattr(verify, "POLL", 0.01)
     monkeypatch.setattr(verify, "QUIET_FOR", 0.03)
     monkeypatch.setattr(verify, "STUBBORN_FOR", 0.03)
-    monkeypatch.setattr(verify, "WATCH_FOR", 0.5)
+    monkeypatch.setattr(verify, "WATCH_FOR", watch_for)
     rounds = iter(looks)
 
     async def collect(*_: Any) -> EvidenceBundle:
@@ -704,7 +708,7 @@ async def test_verdicts(monkeypatch: pytest.MonkeyPatch, cluster: FakeCluster) -
     # Healthy for a moment, then it crashes again: not fixed.
     flaps = await _watched(monkeypatch, cluster, [quiet, quiet, same])
     assert (flaps.verdict, flaps.detail) == ("failing", "still bad")
-    assert (await _watched(monkeypatch, cluster, [waiting])).verdict == "unknown"
+    assert (await _watched(monkeypatch, cluster, [waiting], 0.3)).verdict == "unknown"
     other = await _watched(monkeypatch, cluster, [Look("other", "worse", True)])
     assert other.verdict == "other"
 

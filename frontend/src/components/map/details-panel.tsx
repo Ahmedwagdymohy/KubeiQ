@@ -1,11 +1,14 @@
 "use client";
 
-import Link from "next/link";
 
 import { CloseIcon } from "@/components/icons";
 import { KubeIcon, kindLabel } from "@/components/map/kube-icon";
+import { ProductLink } from "@/components/shared/product-link";
 import { Dot } from "@/components/ui";
-import type { ClusterMap, MapNode } from "@/lib/api";
+import { CoverageFacts } from "@/components/shared/coverage";
+import { useAccess } from "@/hooks/use-access";
+import { useProducts } from "@/hooks/use-products";
+import type { ClusterMap, MapNode, WorkloadCoverage } from "@/lib/api";
 import { logsLink, managerLink } from "@/lib/map/links";
 
 const secondary = "rounded-lg border border-control px-3 py-2 text-center text-sm font-medium text-fg transition-colors hover:bg-surface";
@@ -24,12 +27,15 @@ export function DetailsPanel({
   map,
   onSelect,
   onClose,
+  coverage = null,
   bare = false,
 }: {
   node: MapNode;
   map: ClusterMap;
   onSelect: (id: string) => void;
   onClose: () => void;
+  /** What protects its traffic, while the Network layer is on. */
+  coverage?: WorkloadCoverage | null;
   /** Inside a sheet, which has its own title and close button. */
   bare?: boolean;
 }) {
@@ -40,14 +46,18 @@ export function DetailsPanel({
     .filter((n): n is MapNode => Boolean(n));
   const listed = related.slice(0, MAX_RELATED);
   const status = STATUS[node.status];
+  const { can } = useAccess();
+  const { has } = useProducts();
   const investigate =
+    has("doctor") &&
     node.investigate &&
+    can("investigate", map.cluster_id, node.namespace) &&
     `/doctor?cluster=${encodeURIComponent(map.cluster_id)}` +
       `&namespace=${encodeURIComponent(node.namespace ?? "")}` +
       `&focus=${encodeURIComponent(node.investigate)}`;
 
-  const manager = managerLink(map.cluster_id, node);
-  const logs = logsLink(map.cluster_id, node);
+  const manager = has("manager") && managerLink(map.cluster_id, node);
+  const logs = has("manager") && can("logs", map.cluster_id, node.namespace) && logsLink(map.cluster_id, node);
 
   return (
     <aside className={`flex w-full flex-col bg-bg ${bare ? "" : "h-full overflow-y-auto border-l border-border"}`}>
@@ -88,12 +98,12 @@ export function DetailsPanel({
           </span>
           {node.reason && <p className="font-medium text-fg">{node.reason}</p>}
           {investigate && (
-            <Link
+            <ProductLink
               href={investigate}
               className="mt-1 rounded-lg bg-accent px-4 py-2.5 text-center text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-strong"
             >
               Investigate with Cluster Doctor
-            </Link>
+            </ProductLink>
           )}
           {investigate && (
             <p className="text-xs text-subtle">Get the root cause and the exact commands to fix it</p>
@@ -101,18 +111,25 @@ export function DetailsPanel({
           {(manager || logs) && (
             <div className="flex flex-wrap gap-2">
               {manager && (
-                <Link href={manager} className={`${secondary} flex-1`}>
+                <ProductLink href={manager} className={`${secondary} flex-1`}>
                   Open in Cluster Manager
-                </Link>
+                </ProductLink>
               )}
               {logs && (
-                <Link href={logs} className={secondary}>
+                <ProductLink href={logs} className={secondary}>
                   Logs
-                </Link>
+                </ProductLink>
               )}
             </div>
           )}
         </div>
+
+        {coverage && (
+          <div className="flex flex-col gap-3">
+            <p className="text-sm font-medium text-muted">Network</p>
+            <CoverageFacts workload={coverage} />
+          </div>
+        )}
 
         {Object.keys(node.facts).length > 0 && (
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">

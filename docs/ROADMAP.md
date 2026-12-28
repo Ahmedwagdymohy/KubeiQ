@@ -62,7 +62,7 @@ Update this file in the same commit that completes a task.
 - [x] `website/`: landing page (moved from the app), Cluster Doctor product page, pricing, install page
 - [x] One-line installer `deploy/install.sh` (`curl -fsSL .../install.sh | sh`), verified end to end
 - [x] App Home at `/`: product tiles and recent investigations
-- [ ] Product modules in the backend (`products/doctor/`) with enable flags (`KUBEIQ_PRODUCTS`)
+- [x] Product modules in the backend (`products/doctor/`) with enable flags (`KUBEIQ_PRODUCTS`, ADR 0037)
 - [x] Deploy the website (static export): Cloudflare Pages at kubeiq.pages.dev (`.github/workflows/website.yml`)
 
 ## Phase 4.6 — Cluster Map (ADR 0007)
@@ -84,7 +84,7 @@ Update this file in the same commit that completes a task.
 - [x] Phase B, opt-in changes: admin switch, scale, restart, delete, cordon/uncordon, editors only, confirmations, activity log
 - [x] Website product page and pricing (free up to 3 users)
 - [x] Phase C: exec into containers, edit YAML with a diff, files, drain, trigger and suspend jobs (behind the switch, audited)
-- [ ] Port-forward; Helm releases (Helm keeps releases in Secrets, which KubeiQ never reads: needs a design)
+- [x] Helm releases (read-only, metadata only) and port-forward commands (ADR 0034)
 - [x] Node view with usage (metrics-server)
 - [x] Namespace overview page
 - [x] Watch-based live updates instead of polling
@@ -108,9 +108,9 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Settings regrouped; General, Appearance, License, About, danger zone; user status (03)
 - [x] Two-factor sign-in: TOTP and backup codes, admin reset and an optional rule for everyone with a password (03, ADR 0022)
 - [x] Several AI providers with a default (03)
-- [x] Multi-cluster dashboard cards with real usage history (04). Drag-and-resize layouts are still open
-- [x] Resource tables with status and usage columns, live watches, YAML edit with diff, log viewer, terminal (05). Bottom drawers stay a side panel; column resize is open
-- [x] Pod Distribution and Timeline; health-first map (06). Pod dots per app in the map overview are open
+- [x] Multi-cluster dashboard cards with real usage history (04), moved and resized by the user
+- [x] Resource tables with status and usage columns, live watches, YAML edit with diff, log viewer, terminal (05). Columns can be resized; bottom drawers stay a side panel
+- [x] Pod Distribution and Timeline; health-first map with pod dots on closed cards (06)
 - [x] AI log analysis and a cluster assistant (07)
 - [x] A filterable audit log, notifications to Slack, Teams, Discord, Telegram, email and webhooks, viewer limits tested (08)
 - [x] Several AI providers, model routing with optional fallback, usage and cost, daily budget in tokens or money (ADR 0026)
@@ -121,16 +121,18 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Apply Fix: reviewed, checked and reversible fixes from Cluster Doctor (ADR 0023)
 - [x] What Changed: changes before each incident, with who made them and the undo command (ADR 0019)
 - [x] Personal API tokens and a read-only MCP server (ADR 0018)
-- [ ] Permissions as verbs and custom roles (`ee/`); a live audit stream
+- [x] Permissions as verbs and custom roles (`ee/`, ADR 0036)
 - [x] Cluster Security phase 1: Trivy and Kubescape through a read-only proxy, merged and ranked findings, image CVEs, NSA/MITRE/CIS compliance, AI summary and fixes (09, ADR 0016)
-- [ ] Cluster Security phase 2: manifest and IaC scans (KubeLinter, Checkov), network policy and mTLS coverage, Gatekeeper, private registries (09)
-- [ ] Cluster Security phase 3: kube-bench and node CIS checks, Falco runtime alerts, scheduled scans (09)
+- [x] Cluster Security phase 2: network coverage, Gatekeeper violations, manifest check, private registries (ADR 0032)
+- [ ] Pin and install KubeLinter automatically (checksums, parser checked against a real report)
+- [ ] Try network coverage on real clusters with Calico, Cilium, Istio and Gatekeeper
+- [x] Cluster Security phase 3: scheduled scans, what is new since the last scan, node checks from kube-bench, runtime alerts from Falco (09, ADR 0035)
 
 ## Later — Cluster Doctor features
 - [x] "Explain" chat on each incident: ask follow-up questions with the incident's evidence as context
 - [x] Incident reports: Slack message, Markdown post-mortem and PDF from the browser
-- [ ] Public share page for an incident report
-- [ ] Registry tag lookup: when no running image of the same repository exists, suggest the nearest existing tag from the registry (optional, off in air-gapped installs)
+- [x] Public share page for an incident report (ADR 0029)
+- [x] Registry tag lookup for images that cannot be pulled: optional, public registries only (ADR 0030)
 - [x] One-command Job re-run, also for CronJobs and manual selectors (tested on Kubernetes 1.37)
 
 ## Later — LLM configuration
@@ -147,8 +149,9 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] Lift the free limits with a license (`auth/plan.py`)
 - [ ] Create the production signing key and add its public key (`ee/README.md`)
 - [ ] Final text of `ee/LICENSE`, then ship `ee/` in the published backend image
-- [ ] Custom roles and fine-grained access beyond viewer/editor
+- [x] Custom roles and fine-grained access beyond viewer/editor (ADR 0036)
 - [x] Sign in with Google (core, ADR 0013), invite only: admins allow an email with a role (Admin, Editor, Viewer)
-- [ ] OIDC / LDAP SSO, group → role mapping
-- [ ] Audit log export and retention
+- [x] SSO: OpenID Connect, SAML, LDAP / Active Directory, group to role and project mapping (ADR 0031)
+- [ ] Try SSO with real providers: Entra ID, Okta, Keycloak, Active Directory, OpenLDAP
+- [x] Audit log export, retention and live stream (ADR 0033)
 - [ ] Managed multi-tenant hosting

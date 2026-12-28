@@ -8,7 +8,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 
 from kubeiq.investigations.models import UtcDatetime
 
-SenderKind = Literal["alertmanager", "pagerduty", "opsgenie"]
+SenderKind = Literal["alertmanager", "pagerduty", "opsgenie", "falco"]
 AlertStatus = Literal["firing", "resolved"]
 # What KubeiQ did with an alert:
 #   received       stored, not looked at yet
@@ -20,6 +20,7 @@ AlertStatus = Literal["firing", "resolved"]
 #   skipped        over the source's hourly limit, or resolved before KubeiQ looked
 #   ignored        KubeiQ sent it itself
 #   failed         the cluster could not be read
+#   recorded       a runtime alert: kept as a security event, no scan of the workload answers it
 AlertState = Literal[
     "received",
     "waiting",
@@ -30,6 +31,7 @@ AlertState = Literal[
     "skipped",
     "ignored",
     "failed",
+    "recorded",
 ]
 
 _LABEL = re.compile(r"^[A-Za-z_][A-Za-z0-9_./ -]{0,62}$")
@@ -198,6 +200,7 @@ class AlertOut(BaseModel):
     resolved_at: UtcDatetime | None
     investigation_id: str | None
     incident_id: str | None = None  # the Watch incident on the same workload
+    runtime: bool = False  # from Falco: Cluster Security shows it, under Runtime
 
 
 class SourceAlertOut(AlertOut):
@@ -217,13 +220,14 @@ class Incoming(BaseModel):
     severity: str | None = None
     labels: dict[str, str] = Field(default_factory=dict)
     at: datetime  # when this happened at the sender
+    runtime: bool = False  # a security event, not a broken workload
 
 
 class Target(BaseModel):
     """What an alert is about, after mapping."""
 
     cluster_id: str
-    namespace: str
+    namespace: str | None  # None: a runtime alert about a node, not a pod
     kind: str | None = None  # "Deployment", when the label says so
     name: str | None = None
 

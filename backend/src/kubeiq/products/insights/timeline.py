@@ -1,6 +1,7 @@
 """One feed of what happened: Kubernetes events plus KubeiQ's own entries (investigations,
 changes made in Cluster Manager, clusters connected), newest first."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -9,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.core import products
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.db.models import DEFAULT_ORG, AuditEvent, Investigation
 
@@ -98,7 +100,11 @@ _ACTIONS = {
 
 
 async def kubeiq_entries(
-    session: AsyncSession, cluster_id: str, namespaces: list[str] | None, limit: int = 100
+    session: AsyncSession,
+    cluster_id: str,
+    namespaces: list[str] | None,
+    may_investigate: Callable[[str | None], bool],
+    limit: int = 100,
 ) -> list[TimelineItem]:
     out: list[TimelineItem] = []
     audits = await session.execute(
@@ -139,6 +145,8 @@ async def kubeiq_entries(
     for inv in runs.scalars():
         if namespaces is not None and inv.namespace not in namespaces:
             continue
+        if not may_investigate(inv.namespace):
+            continue
         where = f"namespace {inv.namespace}" if inv.namespace else "the cluster"
         finished = inv.finished_at is not None
         problems = inv.incident_count
@@ -159,7 +167,7 @@ async def kubeiq_entries(
                 first_seen=_utc(inv.created_at),
                 last_seen=_utc(inv.finished_at) or _utc(inv.created_at),
                 component="Cluster Doctor",
-                link=f"/doctor?id={inv.id}",
+                link=f"/doctor?id={inv.id}" if products.is_on("doctor") else None,
             )
         )
     return out

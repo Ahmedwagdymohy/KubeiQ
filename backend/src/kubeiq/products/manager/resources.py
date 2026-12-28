@@ -12,10 +12,11 @@ from kubeiq.clusters.kube import (
     METADATA_LIST,
     METADATA_ONLY,
     TABLE,
+    hides_values,
     request,
     resource_path,
 )
-from kubeiq.products.manager import enrich
+from kubeiq.products.manager import enrich, forward
 from kubeiq.products.manager.models import (
     Column,
     KubeEvent,
@@ -32,6 +33,9 @@ EVENT_LIMIT = 50
 MAX_LOG_LINES = 2000
 MAX_LOG_BYTES = 1_000_000
 _LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
+
+
+_HIDDEN_KINDS = {"secrets": "Secret", "configmaps": "ConfigMap"}
 
 
 def is_secret(group: str, resource: str) -> bool:
@@ -86,7 +90,7 @@ def clean(obj: dict[str, Any], secret: bool) -> dict[str, Any]:
     if secret:
         # Applied manifests can embed the Secret's data in this annotation.
         (meta.get("annotations") or {}).pop(_LAST_APPLIED, None)
-        for key in ("data", "stringData"):
+        for key in ("data", "stringData", "binaryData"):
             obj.pop(key, None)
     return obj
 
@@ -94,15 +98,20 @@ def clean(obj: dict[str, Any], secret: bool) -> dict[str, Any]:
 def get_object(
     api: ApiClient, group: str, version: str, resource: str, namespace: str | None, name: str
 ) -> ObjectDetail:
-    secret = is_secret(group, resource)
+    secret = hides_values(group, resource, name)
     path = resource_path(group, version, resource, namespace, name)
     obj = clean(
         request(api, "GET", path, accept=METADATA_ONLY if secret else "application/json"), secret
     )
     if secret:
-        obj["kind"], obj["apiVersion"] = "Secret", "v1"
+        obj["kind"], obj["apiVersion"] = _HIDDEN_KINDS[resource], "v1"
     text = yaml.safe_dump(obj, sort_keys=False, allow_unicode=True, width=120)
-    return ObjectDetail(object=obj, yaml=text, values_hidden=secret)
+    return ObjectDetail(
+        object=obj,
+        yaml=text,
+        values_hidden=secret,
+        port_forward=forward.port_forward(group, resource, namespace, name, obj),
+    )
 
 
 def events_for(api: ApiClient, kind: str, namespace: str | None, name: str) -> list[KubeEvent]:

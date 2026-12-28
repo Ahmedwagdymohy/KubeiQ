@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
 
 import { managerHref } from "@/components/doctor/resource-links";
+import { ProductLink } from "@/components/shared/product-link";
 import { Terminal, TimeAgo } from "@/components/ui";
 import type { Change, ChangeDetail } from "@/lib/api";
 import { exactTime } from "@/lib/time";
@@ -111,13 +111,9 @@ export function WhatChanged({
                     {KIND_LABEL[change.kind]}
                   </span>
                   <span className="min-w-0 break-words text-fg">{change.title}</span>
-                  {href ? (
-                    <Link href={href} className="font-mono text-xs text-accent hover:underline">
-                      {name}
-                    </Link>
-                  ) : (
-                    <span className="font-mono text-xs text-subtle">{name}</span>
-                  )}
+                  <ProductLink href={href} plain="font-mono text-xs text-subtle" className="font-mono text-xs text-accent hover:underline">
+                    {name}
+                  </ProductLink>
                 </div>
                 <p className="text-[13px] text-subtle">
                   <When change={change} />

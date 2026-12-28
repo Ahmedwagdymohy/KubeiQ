@@ -73,16 +73,21 @@ def to_snapshot(pod: Any, now: datetime) -> PodSnapshot:
     return snapshot
 
 
-def _outlived_last_run(c: ContainerSnapshot, now: datetime) -> bool:
-    """A container that crashed recently but has now stayed up far longer than the run that
-    crashed has recovered (a fix landed). Between two crashes of a loop it has not."""
-    if c.state != "running" or not c.ready or not c.started_at:
+def outlasted_crash(c: ContainerSnapshot, now: datetime) -> bool:
+    """The run in progress is already far longer than the run that crashed."""
+    if c.state != "running" or not c.started_at:
         return False
     if not (c.last_started_at and c.last_finished_at):
         return False
     crashed_after = c.last_finished_at - c.last_started_at
     needed = max(STEADY_AFTER, min(crashed_after * 10, RECENT_RESTART))
     return now - c.started_at >= needed
+
+
+def _recovered(c: ContainerSnapshot, now: datetime) -> bool:
+    """A container that crashed recently but has now stayed up far longer than the run that
+    crashed has recovered (a fix landed). Between two crashes of a loop it has not."""
+    return c.ready and outlasted_crash(c, now)
 
 
 def is_unhealthy(pod: PodSnapshot, now: datetime) -> bool:
@@ -103,7 +108,7 @@ def is_unhealthy(pod: PodSnapshot, now: datetime) -> bool:
         if c.state == "terminated" and not c.init and (c.exit_code or 0) != 0:
             return True
         if c.last_finished_at and now - c.last_finished_at < RECENT_RESTART:
-            if not _outlived_last_run(c, now):
+            if not _recovered(c, now):
                 return True
         if pod.phase == "Running" and not c.init and not c.ready and age > STUCK_AFTER:
             return True

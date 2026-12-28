@@ -146,6 +146,8 @@ def test_no_write_route_is_open_to_tokens(client: TestClient) -> None:
         "/api/v1/auth/login",
         "/api/v1/auth/login/code",
         "/api/v1/auth/logout",
+        "/api/v1/auth/sso/saml/acs",  # an identity provider's answer (ee/), checked on its own
+        "/api/v1/auth/sso/ldap/login",
         "/api/v1/connect",
     )
     checked = 0
@@ -158,6 +160,9 @@ def test_no_write_route_is_open_to_tokens(client: TestClient) -> None:
                 continue
             if path == "/api/v1/agent/register":  # takes an agent's install code, no token
                 assert admin.post(path, json={}).status_code == 401
+                continue
+            if path == "/api/v1/shared-report":  # takes a link's token, whoever asks
+                assert admin.post(path, json={"token": "x"}).status_code == 404
                 continue
             if path in public and "code_id" not in path:
                 if path != "/api/v1/connect":

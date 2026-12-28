@@ -27,6 +27,14 @@ const FEATURES = [
     text: "Click a broken resource and Cluster Doctor opens on it with the root cause and the commands to fix it",
   },
   {
+    title: "Group It Your Way",
+    text: "By app, namespace, node or label. On a cluster with thousands of objects the map opens by namespace and draws the problems first",
+  },
+  {
+    title: "See What the Network Allows",
+    text: "The Network layer shows which workloads your network policies and Istio cover, and says so when it cannot tell",
+  },
+  {
     title: "Refreshed Every 10 Seconds",
     text: "The map reads the cluster again every 10 seconds and tells you how old the picture is: Updated 10s ago. If a refresh fails, it says so instead of showing an old map as current",
   },

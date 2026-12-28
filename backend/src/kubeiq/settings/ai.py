@@ -30,6 +30,7 @@ from kubeiq.settings.models import (
     TestResult,
 )
 from kubeiq.settings.providers import BY_ID, litellm_model
+from kubeiq.settings.service import registry_lookup
 
 ENVIRONMENT = "environment"
 MAX_CONNECTIONS = 20
@@ -145,12 +146,14 @@ def limits(base: Settings, choices: Choices) -> Settings:
 
 
 async def effective_settings(session: AsyncSession, base: Settings) -> Settings:
-    """The limits in use, and ``llm_model``: the investigations' model, or None when AI is off."""
+    """What an investigation runs with: the limits in use, ``llm_model`` (the investigations'
+    model, or None when AI is off) and whether registries may be asked."""
     choices = await load(session, base)
     available = await connections(session, base)
     chosen, _ = choices.pick(Task.INVESTIGATION, set(available))
     model = available[chosen].model if chosen else None
-    return limits(base, choices).model_copy(update={"llm_model": model})
+    lookup = await registry_lookup(session, base)
+    return limits(base, choices).model_copy(update={"llm_model": model, "registry_lookup": lookup})
 
 
 # ---------- What Settings shows ----------

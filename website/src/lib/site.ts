@@ -2,8 +2,8 @@ import type { ComponentType } from "react";
 
 import { ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon } from "@/components/icons";
 
-/** Where the site is served. Change it here when the real domain is ready. */
-export const SITE_URL = "https://kubeiq.pages.dev";
+/** Where the site is served. kubeiq.pages.dev shows the same site. */
+export const SITE_URL = "https://kubeiq.wagdy.tech";
 export const SITE_NAME = "KubeiQ";
 export const SITE_DESCRIPTION =
   "Open source, self-hosted AI for Kubernetes. KubeiQ finds why workloads fail and gives you the commands to fix them, read-only by default, with or without an AI model.";
@@ -22,7 +22,7 @@ export const READONLY_ROLE_URL = `${GITHUB_URL}/blob/main/deploy/rbac/kubeiq-rea
 export const WAITLIST_URL = `${GITHUB_URL}/issues/new?template=waitlist.yml`;
 
 /** The release this site describes, as a git tag: used to show how to pin a version. */
-export const RELEASE_TAG = "v0.4.0";
+export const RELEASE_TAG = "v0.5.0";
 
 /** The one install command. Every "Get Started" leads to /install, which shows this. */
 export const INSTALL_COMMAND =

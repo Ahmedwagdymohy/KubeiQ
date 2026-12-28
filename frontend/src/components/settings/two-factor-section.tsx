@@ -13,13 +13,13 @@ import { api, type TwoFactor } from "@/lib/api";
 const KEY = ["me", "two-factor"];
 const POLICY = ["settings", "two-factor"];
 
-/** Settings › Account: the user's own second step (ADR 0022). Only for accounts with a password. */
+/** Settings › Account: the user's own second step (ADR 0022). Only for accounts that type a password here. */
 export function TwoFactorSection() {
   const queryClient = useQueryClient();
   const state = useQuery({ queryKey: KEY, queryFn: api.twoFactor });
   const [settingUp, setSettingUp] = useState(false);
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEY });
-  if (state.data && !state.data.available) return null; // no password: Google has its own second step
+  if (state.data && !state.data.available) return null; // the provider has its own second step
 
   return (
     <Section
@@ -160,6 +160,8 @@ export function TwoFactorPolicySection() {
   const confirm = useConfirm();
   const toast = useToast();
   const policy = useQuery({ queryKey: POLICY, queryFn: api.twoFactorPolicy });
+  const methods = useQuery({ queryKey: ["auth", "providers"], queryFn: api.signInMethods });
+  const directory = methods.data?.sso.some((option) => option.form);
   const save = useMutation({
     mutationFn: api.saveTwoFactorPolicy,
     onSuccess: (value) => {
@@ -191,8 +193,9 @@ export function TwoFactorPolicySection() {
         <div className="flex flex-col gap-3">
           <Switch checked={policy.data.required} onChange={change} label="Require two-factor for everyone with a password" />
           <p className="text-[13px] text-muted">
-            People who sign in with Google use the second step of their Google account. The master key
-            never asks for a code, so you can always get back in.
+            People who sign in with Google{methods.data?.sso.some((option) => !option.form) && " or your identity provider"} use
+            the second step of that account.{directory && " People who sign in with the company directory are asked here."} The
+            master key never asks for a code, so you can always get back in.
           </p>
           {save.error && <p role="alert" className="text-sm text-danger">{save.error.message}</p>}
         </div>

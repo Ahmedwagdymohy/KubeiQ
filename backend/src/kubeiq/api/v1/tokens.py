@@ -7,20 +7,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import repository, tokens
-from kubeiq.auth.deps import Principal, SignedInUser
+from kubeiq.auth.deps import SignedInUser
 from kubeiq.auth.models import TokenCreated, TokenIn, TokenOut
-from kubeiq.db.models import ApiToken, User
+from kubeiq.db.models import ApiToken
 from kubeiq.db.session import get_session
 
 router = APIRouter(prefix="/me/tokens", tags=["me"])
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
-
-
-async def _owner(session: AsyncSession, user: Principal) -> User:
-    # Calls with the master key act as the built-in admin, who has a row to hang tokens on.
-    row = await session.get(User, user.user_id)
-    return row or await repository.ensure_admin(session, user.username)
 
 
 def _out(row: ApiToken) -> TokenOut:
@@ -37,13 +31,13 @@ def _out(row: ApiToken) -> TokenOut:
 
 @router.get("", response_model=list[TokenOut])
 async def list_tokens(user: SignedInUser, session: SessionDep) -> list[TokenOut]:
-    owner = await _owner(session, user)
+    owner = await repository.user_row(session, user.user_id, user.username)
     return [_out(row) for row in await tokens.list_tokens(session, owner.id)]
 
 
 @router.post("", response_model=TokenCreated, status_code=status.HTTP_201_CREATED)
 async def create_token(body: TokenIn, user: SignedInUser, session: SessionDep) -> TokenCreated:
-    owner = await _owner(session, user)
+    owner = await repository.user_row(session, user.user_id, user.username)
     existing = await tokens.list_tokens(session, owner.id)
     name = body.name.strip()
     taken = HTTPException(status.HTTP_409_CONFLICT, f"You already have a token named {name}")
@@ -72,7 +66,7 @@ async def create_token(body: TokenIn, user: SignedInUser, session: SessionDep) -
 
 @router.delete("/{token_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_token(token_id: str, user: SignedInUser, session: SessionDep) -> None:
-    owner = await _owner(session, user)
+    owner = await repository.user_row(session, user.user_id, user.username)
     row = await session.get(ApiToken, token_id)
     if row is None or row.user_id != owner.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Token not found")

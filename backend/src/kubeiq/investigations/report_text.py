@@ -94,7 +94,9 @@ def _slack_issue(issue: "IssueReport", report: "IncidentReport") -> list[str]:
         lines.append(f"*Note from {slack_text(issue.note_by or 'the team')}:* {note}")
     if issue.commands:
         label = "Fix" if issue.fixes else "Look next"
-        lines += [f"*{label}:*", slack_code("\n".join(issue.commands[:SLACK_COMMANDS]))]
+        words = f" {slack_text(issue.caution)}" if issue.caution else ""
+        lines.append(f"*{label}:*{words}")
+        lines.append(slack_code("\n".join(issue.commands[:SLACK_COMMANDS])))
         if len(issue.commands) > SLACK_COMMANDS:
             lines.append(f"{len(issue.commands) - SLACK_COMMANDS} more commands in the report")
     elif issue.fix_steps:

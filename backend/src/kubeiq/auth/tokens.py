@@ -80,7 +80,7 @@ async def authenticate(session: AsyncSession, value: str) -> tuple[TokenRef, Use
         return None
     token, user = found
     now = datetime.now(UTC)
-    if expired(token, now):
+    if expired(token, now) or repository.access_ended(user):
         return None
     if token.last_used_at is None or now - aware(token.last_used_at) > _TOUCH_EVERY:
         await session.execute(

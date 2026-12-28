@@ -1,7 +1,6 @@
 """Alert intake (ADR 0024): the public endpoint alerts are delivered to, the sources behind it
 (admins), and the alerts themselves (everyone, within their access)."""
 
-import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -11,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import repository as audit
 from kubeiq.auth.deps import AdminUser, CurrentUser, require_admin
+from kubeiq.core.bodies import read_limited
 from kubeiq.db.models import AlertSource
 from kubeiq.db.session import get_session
 from kubeiq.intake import senders, service
@@ -44,26 +44,12 @@ IntakeDep = Annotated[Intake, Depends(get_intake)]
 _ACCEPTED = {"status": "accepted"}  # the same whatever comes of it: nothing about the cluster
 
 
-async def _read(request: Request) -> bytes | None:
-    """The body, or None as soon as it is too large. Never holds more than the limit."""
-    length = request.headers.get("content-length", "")
-    if length.isdigit() and int(length) > MAX_BODY:
-        return None
-    body = bytearray()
-    async with asyncio.timeout(BODY_SECONDS):
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > MAX_BODY:
-                return None
-    return bytes(body)
-
-
 @public.post("/alerts/{source_id}", status_code=status.HTTP_202_ACCEPTED)
 async def deliver(
     source_id: str, request: Request, session: Session, intake: IntakeDep
 ) -> dict[str, str]:
-    """Alertmanager, PagerDuty and Opsgenie post here with the source's own secret. It opens
-    nothing else, and nothing else opens this."""
+    """Alertmanager, PagerDuty, Opsgenie and falcosidekick post here with the source's own secret.
+    It opens nothing else, and nothing else opens this."""
     scheme, _, value = request.headers.get("authorization", "").partition(" ")
     value = value.strip()
     if scheme.lower() != "bearer" or not value.startswith(service.PREFIX) or len(value) > 100:
@@ -74,7 +60,8 @@ async def deliver(
             await service.refused(session, known, "secret", "The secret is wrong or was replaced")
         raise _unknown()
 
-    if not service.deliveries.allow(source.id):
+    allowance = service.events if source.kind == "falco" else service.deliveries
+    if not allowance.allow(source.id):
         await service.refused(session, source, "rate", "Too many deliveries in a minute")
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
@@ -90,7 +77,7 @@ async def deliver(
     # The sender decides how fast the body comes; do not hold a connection meanwhile.
     await session.close()
     try:
-        raw = await _read(request)
+        raw = await read_limited(request, MAX_BODY, BODY_SECONDS)
     except TimeoutError as exc:
         raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, "The body took too long") from exc
     if raw is None:
@@ -175,7 +162,7 @@ async def list_alerts(
 ) -> list[AlertOut]:
     """Alerts about what the caller may read, newest first. One that matched nothing has no
     cluster to check, so only admins see it, on the source's page."""
-    clusters = user.access.clusters()
+    clusters = user.access.clusters("investigate")
     if cluster_id:
         clusters = {cluster_id} if clusters is None or cluster_id in clusters else set()
     rows = await service.recent(
@@ -188,7 +175,7 @@ async def list_alerts(
     visible = [
         service.alert_view(alert, source)
         for alert, source in rows
-        if alert.cluster_id and user.access.can("read", alert.cluster_id, alert.namespace)
+        if alert.cluster_id and user.access.can("investigate", alert.cluster_id, alert.namespace)
     ][:limit]
     await _with_incidents(session, visible)
     return visible

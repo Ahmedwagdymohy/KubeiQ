@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { Sheet } from "@/components/dialog";
 import { CloseIcon, RefreshIcon } from "@/components/icons";
+import { ActivityExport, ActivityRecords } from "@/components/settings/activity-records";
 import { control, QueryState, secondaryButton, Section } from "@/components/settings/fields";
 import { useMediaQuery } from "@/components/shared/use-media-query";
 import { EmptyState } from "@/components/states";
@@ -16,6 +17,9 @@ import { exactTime } from "@/lib/time";
 const ACTIONS: Record<string, string> = {
   "auth.login": "Signed in",
   "auth.password": "Changed their password",
+  "auth.sso.access": "Access changed with their company groups",
+  "auth.sso.ended": "Lost access: in no listed company group",
+  "auth.sso.connect": "Connected their company account",
   "auth.two_factor.asked": "Gave the right password, asked for a code",
   "auth.two_factor.on": "Turned on two-factor sign-in",
   "auth.two_factor.off": "Turned off two-factor sign-in",
@@ -52,21 +56,37 @@ const ACTIONS: Record<string, string> = {
   "settings.cluster.hide": "Hid a cluster",
   "settings.cluster.show": "Unhid a cluster",
   "settings.activity.clear": "Cleared the activity log",
+  "settings.activity.export": "Exported the activity log",
+  "settings.activity.retention": "Changed how long activity is kept",
+  "settings.activity.stream": "Changed the live activity stream",
   "settings.clusters.remove-all": "Removed all clusters",
   "settings.reset": "Reset the workspace",
   "settings.google": "Changed Google sign-in",
+  "role.create": "Added role",
+  "role.update": "Changed role",
+  "role.delete": "Deleted role",
+  "settings.sso": "Changed company sign-in",
   "settings.license.add": "Added a license key",
   "settings.license.remove": "Removed the license key",
   "settings.two_factor": "Changed the two-factor rule",
   "settings.gke": "Changed Google Cloud projects",
   "settings.eks": "Changed AWS regions",
   "settings.aks": "Changed Azure subscriptions",
+  "settings.registry.add": "Added image registry",
+  "settings.registry.edit": "Changed image registry",
+  "settings.registry.remove": "Removed image registry",
   "alerts.source.create": "Added alert source",
   "alerts.source.update": "Changed alert source",
   "alerts.source.secret": "Replaced the secret of alert source",
   "alerts.source.delete": "Removed alert source",
   "alerts.refused": "Alert delivery",
   "settings.memory": "Changed how long Team Memory is kept",
+  "settings.sharing": "Changed public links",
+  "security.scan": "Scanned",
+  "security.schedule": "Changed the scan schedule of",
+  "settings.registry_lookup": "Changed registry lookup",
+  "report.share.create": "Made a public link to",
+  "report.share.revoke": "Revoked a public link to",
   "memory.note": "Edited a note on",
   "memory.dismiss": "Dismissed a rule candidate",
   "k8s.scale": "Scaled",
@@ -97,6 +117,7 @@ const GROUPS: [string, string][] = [
   ["k8s.exec", "Terminals"],
   ["settings.", "Settings"],
   ["alerts.", "Alert intake"],
+  ["report.", "Public links"],
   ["user.", "Users"],
   ["project.", "Projects"],
 ];
@@ -110,7 +131,7 @@ function tone(e: AuditEvent): string {
   return "text-accent bg-accent/10";
 }
 
-const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP", alerts: "Alert intake", memory: "Team Memory" };
+const AREAS: Record<string, string> = { k8s: "Cluster", auth: "Sign-in", settings: "Settings", user: "User", project: "Project", mcp: "MCP", alerts: "Alert intake", memory: "Team Memory", report: "Report" };
 
 /** An action nobody named yet, in words: "k8s.port-forward" reads "Cluster: port forward". */
 function humanise(action: string): string {
@@ -123,6 +144,8 @@ function humanise(action: string): string {
 function describe(event: AuditEvent) {
   if (event.action === "auth.login" && !event.ok) return "Failed sign-in";
   if (event.action === "settings.changes" && event.detail) return `Turned cluster changes ${event.detail}`;
+  if (event.action === "settings.sharing" && event.detail) return `Turned public links ${event.detail}`;
+  if (event.action === "settings.registry_lookup" && event.detail) return `Turned registry lookup ${event.detail}`;
   return ACTIONS[event.action] ?? humanise(event.action);
 }
 
@@ -150,9 +173,10 @@ export function ActivitySection() {
     }, 300);
     return () => clearTimeout(timer);
   }, [text]);
+  const filters = { action: action || undefined, username: username || undefined, cluster_id: cluster || undefined, q: q || undefined };
   const search = useQuery({
     queryKey: ["audit", action, username, cluster, q, page],
-    queryFn: () => api.searchAudit({ action: action || undefined, username: username || undefined, cluster_id: cluster || undefined, q: q || undefined, offset: page * PAGE, limit: PAGE }),
+    queryFn: () => api.searchAudit({ ...filters, offset: page * PAGE, limit: PAGE }),
     placeholderData: keepPreviousData,
   });
   const total = search.data?.total ?? 0;
@@ -206,12 +230,15 @@ export function ActivitySection() {
             onChange={(e) => setText(e.target.value)}
             placeholder="Search target or detail"
             aria-label="Search activity"
-            className={`${control} w-56`}
+            className={`${control} min-w-40 max-w-56 flex-1`}
           />
-          <button type="button" className={`${secondaryButton} ml-auto h-8 px-3`} onClick={() => search.refetch()} disabled={search.isFetching}>
-            <RefreshIcon width={14} height={14} className={search.isFetching ? "animate-spin" : ""} />
-            Refresh
-          </button>
+          <span className="ml-auto flex gap-2">
+            <button type="button" className={`${secondaryButton} h-8 px-3`} onClick={() => search.refetch()} disabled={search.isFetching}>
+              <RefreshIcon width={14} height={14} className={search.isFetching ? "animate-spin" : ""} />
+              Refresh
+            </button>
+            <ActivityExport filters={filters} />
+          </span>
         </div>
         <div className="flex items-start gap-4">
           <div className="min-w-0 flex-1 rounded-lg border border-border bg-bg">
@@ -292,6 +319,7 @@ export function ActivitySection() {
             </button>
           </span>
         </div>
+        <ActivityRecords />
       </div>
     </Section>
   );

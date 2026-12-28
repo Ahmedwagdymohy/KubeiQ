@@ -19,12 +19,14 @@ from kubeiq.changes.service import ChangeFinder
 from kubeiq.collectors.models import EvidenceBundle, ProgressEvent, Scope
 from kubeiq.collectors.runner import ProgressCallback, collect_evidence
 from kubeiq.core.config import Settings
+from kubeiq.detectors.containers import unknown_tags
 from kubeiq.detectors.correlate import correlate
 from kubeiq.detectors.models import Incident
 from kubeiq.detectors.registry import run_detectors
 from kubeiq.intake.match import about
 from kubeiq.intake.models import Brief
 from kubeiq.memory.service import seen_before
+from kubeiq.registries.lookup import look_up
 
 _Emit = Callable[[str, Literal["started", "completed", "failed"], str | None], Awaitable[None]]
 
@@ -61,6 +63,19 @@ async def diagnose(
             await on_progress(ProgressEvent(step=step, status=status, detail=detail))
 
     bundle = await collect_evidence(api, scope, on_progress)
+
+    if settings.registry_lookup and (images := unknown_tags(bundle)):
+        await emit("registry", "started")
+        looked = await look_up(images)
+        bundle.nearby_tags = looked.tags
+        close = sum(n.tag is not None for n in looked.tags)
+        await emit(
+            "registry",
+            "failed" if looked.failures and not looked.tags else "completed",
+            looked.failures[0]
+            if looked.failures
+            else f"{close or 'No'} close tag{'' if close == 1 else 's'} found",
+        )
 
     await emit("detect", "started")
     incidents = correlate(run_detectors(bundle))

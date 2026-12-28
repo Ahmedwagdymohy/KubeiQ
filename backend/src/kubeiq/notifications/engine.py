@@ -15,13 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.auth import membership, plan
 from kubeiq.auth import repository as auth_repository
 from kubeiq.clusters.registry import ClusterRegistry
+from kubeiq.core import products
 from kubeiq.core.config import get_settings
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.db.models import DEFAULT_ORG, AlertState
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.intake import service as intake
 from kubeiq.memory import service as memory
-from kubeiq.notifications import sentence, service
+from kubeiq.notifications import outbox, sentence, service
 from kubeiq.notifications.models import Alert, Rules, failing_key
 from kubeiq.security.redaction import redact
 from kubeiq.watch import service as watch
@@ -77,8 +78,9 @@ STATE = State()
 
 
 def link(path: str) -> str | None:
+    """Overview instead, when the page belongs to a product that is off."""
     base = get_settings().app_url
-    return f"{base.rstrip('/')}{path}" if base else None
+    return f"{base.rstrip('/')}{products.page(path)}" if base else None
 
 
 async def _seen_before(session: AsyncSession, incident: Any, now: datetime) -> str | None:
@@ -350,7 +352,7 @@ async def investigation_finished(cluster_id: str, investigation_id: str, report:
         cluster=cluster_id.split(":", 1)[-1],
         title=f"Cluster Doctor: {first.title}",
         text=f"{first.root_cause}"
-        + (f"\nFix: {first.commands[0]}" if first.commands else "")
+        + (f"\nFix: {first.short_fix}" if first.short_fix else "")
         + (f"\n{len(critical) - 1} more critical issues" if len(critical) > 1 else ""),
         link=link(f"/doctor?id={investigation_id}"),
     )
@@ -367,6 +369,12 @@ async def investigation_finished(cluster_id: str, investigation_id: str, report:
 
 async def run_forever(registry: ClusterRegistry, interval: float) -> None:
     while True:
+        try:
+            # First: it needs no cluster, and looking at one that is down takes a while.
+            async with get_sessionmaker()() as session:
+                await outbox.deliver(session)
+        except Exception:
+            logger.exception("Could not send waiting messages")
         try:
             await evaluate(registry)
         except Exception:

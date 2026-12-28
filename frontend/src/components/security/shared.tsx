@@ -1,24 +1,10 @@
 "use client";
 
-import type { SecuritySeverity, SecurityTarget } from "@/lib/api";
+import type { SecuritySeverity, SecurityTarget, SecurityTool } from "@/lib/api";
+
+export { SeverityPill } from "@/components/shared/severity";
 
 export const SEVERITIES: SecuritySeverity[] = ["critical", "high", "medium", "low"];
-
-const PILL: Record<SecuritySeverity, string> = {
-  critical: "bg-danger-soft text-danger",
-  high: "text-danger ring-1 ring-inset ring-danger/40",
-  medium: "bg-warning-soft text-warning",
-  low: "bg-surface-2 text-muted",
-};
-
-/** Severity as a word in a pill: never colour alone. */
-export function SeverityPill({ severity }: { severity: SecuritySeverity }) {
-  return (
-    <span className={`inline-flex h-5 w-fit shrink-0 items-center rounded px-1.5 text-xs font-semibold capitalize ${PILL[severity]}`}>
-      {severity}
-    </span>
-  );
-}
 
 /** ``down`` to the lowest severity counted: a filtered-out one is left out, not shown as 0. */
 export function SeverityCounts({ counts, down = "low" }: { counts: Record<SecuritySeverity, number>; down?: SecuritySeverity }) {
@@ -33,6 +19,17 @@ export function SeverityCounts({ counts, down = "low" }: { counts: Record<Securi
   );
 }
 
+const TOOLS: Record<SecurityTool, string> = {
+  trivy: "Trivy",
+  kubescape: "Kubescape",
+  kubelinter: "KubeLinter",
+  gatekeeper: "Gatekeeper",
+  kubeiq: "KubeiQ",
+  "kube-bench": "kube-bench",
+};
+
+export const toolLabel = (tool: SecurityTool) => TOOLS[tool] ?? tool;
+
 const KINDS: Record<string, string> = {
   Pod: "core/v1/pods",
   Deployment: "apps/v1/deployments",
@@ -44,6 +41,7 @@ const KINDS: Record<string, string> = {
   ConfigMap: "core/v1/configmaps",
   ServiceAccount: "core/v1/serviceaccounts",
   Namespace: "core/v1/namespaces",
+  Node: "core/v1/nodes",
   Role: "rbac.authorization.k8s.io/v1/roles",
   RoleBinding: "rbac.authorization.k8s.io/v1/rolebindings",
   ClusterRole: "rbac.authorization.k8s.io/v1/clusterroles",
@@ -61,7 +59,7 @@ export function objectHref(cluster: string, target: SecurityTarget): string | nu
   const kind = KINDS[target.kind];
   if (!kind) return null;
   const q = new URLSearchParams({ cluster, kind, name: target.name });
-  if (target.namespace) {
+  if (target.namespace && target.kind !== "Namespace") {
     q.set("in", target.namespace);
     q.set("namespace", target.namespace);
   }
@@ -69,7 +67,12 @@ export function objectHref(cluster: string, target: SecurityTarget): string | nu
 }
 
 export function targetLabel(target: SecurityTarget): string {
-  return `${target.namespace ? `${target.namespace}/` : ""}${target.name}`;
+  return target.namespace && target.kind !== "Namespace" ? `${target.namespace}/${target.name}` : target.name;
+}
+
+/** Not there in the scan before. */
+export function NewTag() {
+  return <span className="inline-flex h-5 w-fit shrink-0 items-center rounded px-1.5 text-xs font-semibold text-accent ring-1 ring-inset ring-accent/40">New</span>;
 }
 
 export const SYSTEM_REASON = "Part of Kubernetes or the cluster's own add-ons";

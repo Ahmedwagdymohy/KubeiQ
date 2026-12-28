@@ -6,7 +6,8 @@ export const FREE_FEATURES = [
   "Watch: scheduled scans and alerts",
   "The assistant, with any AI model or none",
   "The activity log, with search",
-  "Sign in with Google",
+  "API tokens and an MCP server",
+  "Sign in with Google and two-factor sign-in",
   "3 users, 1 project and 3 clusters",
 ];
 

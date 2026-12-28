@@ -1,6 +1,7 @@
 """Workload health per cluster: what the status bar, Overview and alerts all read."""
 
 import asyncio
+from collections.abc import Awaitable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -40,13 +41,15 @@ async def cluster_health(
         api = registry.api_client(cluster_id)
     except ClusterNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    def look(ns: str | None) -> Awaitable[WorkloadHealth]:
+        scope = Scope(cluster_id=cluster_id, namespace=ns)
+        if user.access.can("logs", cluster_id, ns):
+            return service.workload_health(api, scope, fresh)
+        return service.workload_health(api, scope, fresh, with_logs=False)  # reasons quote logs
+
     try:
-        parts = await asyncio.gather(
-            *(
-                service.workload_health(api, Scope(cluster_id=cluster_id, namespace=ns), fresh)
-                for ns in scopes
-            )
-        )
+        parts = await asyncio.gather(*(look(ns) for ns in scopes))
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
     return parts[0] if len(parts) == 1 else service.merge(cluster_id, list(parts))
