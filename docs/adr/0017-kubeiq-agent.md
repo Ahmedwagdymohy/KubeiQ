@@ -53,7 +53,8 @@ cannot be connected (see `docs/agent.md`). ADR 0003 planned an in-cluster agent 
    does not use it up. The agent trades it once at `POST /api/v1/agent/register` for an agent
    token (`kqa_`, 32 random bytes, stored as a SHA-256 hash) and saves the token in its own Secret
    (a Role allows `patch` on that one Secret only). The Secret is mounted, and read on every
-   attempt, so applying a new install command takes effect without a restart.
+   attempt, and the pod carries a short hash of the code, so applying a new install command
+   restarts the agent and takes effect at once.
 7. **Revoke.** Revoking clears the token hash and closes the live tunnel with code 4401; the
    cluster stays listed as revoked until it is removed or installed again with a new code.
    Adding, new codes, registration, connections (not reconnects within five minutes) and revokes

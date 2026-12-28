@@ -83,6 +83,16 @@ def test_the_manifest_has_the_code_address_and_read_only_role(client: TestClient
     assert 'value: "https://kubeiq.internal:8443"' in custom.text
     assert "name: kubeiq-agent-changes" in custom.text and "name: kubeiq-changes" in custom.text
 
+    # A new code changes the pod, so applying it restarts an agent that already runs.
+    def pod(manifest: str) -> str:
+        return next(line for line in manifest.splitlines() if "kubeiq.io/install:" in line)
+
+    again = client.post("/api/v1/agent/clusters/edge/code").json()["code"]
+    renewed = anonymous.get("/api/v1/agent/install.yaml", params={"code": again}).text
+    assert pod(custom.text) == pod(text) != pod(renewed)
+    assert again not in pod(renewed)
+    code = again
+
     # The code is checked but not used up; addresses cannot inject YAML.
     injected = anonymous.get(
         "/api/v1/agent/install.yaml", params={"code": code, "url": 'https://x"\n  evil: 1'}

@@ -183,6 +183,7 @@ def manifest(url: str, code: str, changes: bool = False) -> str:
     values: dict[str, Any] = {
         "__KUBEIQ_URL__": url.rstrip("/"),
         "__CODE__": code,
+        "__INSTALL__": _hash(code)[:12],
         "__IMAGE__": image(),
         "__PULL_POLICY__": pull_policy(image()),
         "__VERSION__": __version__,

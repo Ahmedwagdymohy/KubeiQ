@@ -80,6 +80,10 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: kubeiq-agent
+      annotations:
+        # Changes with every install command, so applying a new one restarts the agent and it
+        # connects within seconds instead of when the kubelet refreshes the mounted Secret.
+        kubeiq.io/install: "__INSTALL__"
     spec:
       serviceAccountName: kubeiq-agent
       securityContext:
@@ -113,8 +117,6 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
-          # The Secret is read on every connection attempt, so a new install code applies
-          # without a restart.
           volumeMounts:
             - name: credentials
               mountPath: /etc/kubeiq-agent
