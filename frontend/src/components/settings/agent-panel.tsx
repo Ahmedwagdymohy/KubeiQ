@@ -85,6 +85,12 @@ function InstallCommand({ code }: { code: AgentCode }) {
           A cluster cannot reach KubeiQ at localhost. Enter an address it can reach
         </p>
       )}
+      {!isLocal(url) && validUrl(url) && url.startsWith("http://") && (
+        <p className="rounded-lg bg-warning-soft px-3 py-2 text-[13px] text-fg">
+          This address is not encrypted: others on the network could read what the agent sends. Use
+          https:// for anything but a test
+        </p>
+      )}
     </div>
   );
 }

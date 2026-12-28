@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { AgentPanel } from "@/components/settings/agent-panel";
 import { CLOUD_METHOD, CloudPanel, useClouds } from "@/components/settings/cloud-connect";
 import { ConnectPanel } from "@/components/settings/connect-panel";
 
@@ -37,7 +38,7 @@ function Choice({
   );
 }
 
-/** The two ways to connect a cluster. `onAdded` gets the name of an added kubeconfig. */
+/** The ways to connect a first cluster. `onAdded` gets the name of an added kubeconfig. */
 export function AddCluster({
   onAdded,
   title = "Add a Cluster",
@@ -46,11 +47,11 @@ export function AddCluster({
   title?: string;
 }) {
   const { available } = useClouds();
-  const [method, setMethod] = useState<"kubeconfig" | "cloud" | null>(null);
+  const [method, setMethod] = useState<"kubeconfig" | "cloud" | "agent" | null>(null);
   return (
     <div className="flex flex-col gap-3">
       <h2 className="text-sm font-medium">{title}</h2>
-      <div role="radiogroup" aria-label="How to connect" className="grid gap-3 sm:grid-cols-2">
+      <div role="radiogroup" aria-label="How to connect" className="grid gap-3 sm:grid-cols-3">
         <Choice
           selected={method === "kubeconfig"}
           onSelect={() => setMethod("kubeconfig")}
@@ -64,9 +65,16 @@ export function AddCluster({
           text={CLOUD_METHOD.text}
           badge={available ? "Available here" : undefined}
         />
+        <Choice
+          selected={method === "agent"}
+          onSelect={() => setMethod("agent")}
+          title="Agent"
+          text="For private clusters KubeiQ cannot reach: an agent in the cluster connects out to KubeiQ"
+        />
       </div>
       {method === "kubeconfig" && <ConnectPanel onConnected={onAdded} onClose={() => setMethod(null)} />}
       {method === "cloud" && <CloudPanel />}
+      {method === "agent" && <AgentPanel onDone={() => onAdded()} />}
     </div>
   );
 }

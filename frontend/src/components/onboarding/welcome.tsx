@@ -320,4 +320,6 @@ const SOURCE: Record<string, string> = {
   gke: "Google Cloud",
   eks: "AWS",
   aks: "Azure",
+  token: "Token",
+  agent: "Agent",
 };
