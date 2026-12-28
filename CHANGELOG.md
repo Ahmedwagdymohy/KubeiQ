@@ -9,6 +9,10 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 Connect clusters KubeiQ cannot reach. Nothing has to be done before the upgrade; existing data is kept.
 Read [Upgrading from 0.5](docs/user/backup-and-upgrade.md#upgrading-from-05).
 
+**Not tried in the cloud yet:** the agent passes its end-to-end test on a local cluster that KubeiQ has
+no access to. It has not run in a private GKE, EKS or AKS cluster, or behind a company proxy. Please open
+an issue if it misbehaves there.
+
 ### Added
 
 - **KubeiQ Agent for private clusters.** Settings, Clusters, Add, Agent gives one `kubectl apply`
