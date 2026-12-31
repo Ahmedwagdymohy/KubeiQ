@@ -54,7 +54,7 @@ export function LicenseSection() {
             <Meter label="Clusters" {...p.clusters} />
           </div>
           <LicenseKey plan={p} />
-          <LargerPlans current={p.plan} />
+          <LargerPlans current={p.plan} onSale={p.accepts_keys} />
         </div>
       )}
     </Section>
@@ -65,7 +65,7 @@ export function LicenseSection() {
  * What the plans above this one add, from the list the server checks. Nothing when this is the
  * largest plan. A description with one link to the prices: no button, no countdown.
  */
-function LargerPlans({ current }: { current: string }) {
+function LargerPlans({ current, onSale }: { current: string; onSale: boolean }) {
   const plans = usePlans();
   if (!plans.data) return null;
   const all = plans.data.plans;
@@ -81,6 +81,7 @@ function LargerPlans({ current }: { current: string }) {
       </div>
       <p className="text-[13px] text-subtle">
         Every product, alerts, the assistant and the activity log are in every plan, and no plan limits users.{" "}
+        {!onSale && "This version takes no license keys yet: paid plans start with the first one that does. "}
         <a href={plans.data.pricing_url} target="_blank" rel="noreferrer" className="font-medium text-accent hover:underline">
           See Plans and Prices
         </a>

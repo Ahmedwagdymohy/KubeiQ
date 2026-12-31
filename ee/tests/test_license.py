@@ -209,6 +209,23 @@ def test_a_wrong_clock_is_named_and_fixes_itself(
     assert usage(kubeiq)["license"]["notice"] is None
 
 
+def test_admins_hear_about_the_end_two_weeks_before(
+    start: Start, vendor: Vendor, clock: Clock
+) -> None:
+    kubeiq = start()
+    add(kubeiq, vendor.license())  # a year, until 31 December 2027
+    clock.today = date(2027, 12, 16)
+    assert usage(kubeiq)["license"]["notice"] is None
+    clock.today = date(2027, 12, 17)
+    info = usage(kubeiq)["license"]
+    assert info["state"] == "active"
+    assert "ends on 31 December 2027" in info["notice"] and "14 January 2028" in info["notice"]
+
+    monthly = vendor.license(issued=date(2027, 12, 1), expires=date(2027, 12, 31))
+    add(kubeiq, monthly)  # a short one would say so most of the time
+    assert usage(kubeiq)["license"]["notice"] is None
+
+
 def test_a_license_never_gives_less_than_free(start: Start, vendor: Vendor) -> None:
     kubeiq = start()
     add(kubeiq, vendor.license(limits={"users": 1, "projects": 1, "clusters": 1}))
