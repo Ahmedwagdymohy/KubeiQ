@@ -23,6 +23,7 @@ from kubeiq.detectors.containers import unknown_tags
 from kubeiq.detectors.correlate import correlate
 from kubeiq.detectors.models import Incident
 from kubeiq.detectors.registry import run_detectors
+from kubeiq.gitops.models import Owner
 from kubeiq.intake.match import about
 from kubeiq.intake.models import Brief
 from kubeiq.memory.service import seen_before
@@ -128,6 +129,7 @@ async def diagnose(
                     changes.for_model(incident, changed.get(incident.id, [])) if changes else [],
                     brief.alerts if brief else [],
                     earlier.get(incident.id),
+                    changes.owners.get(incident.id) if changes else None,
                 )
                 for _, incident in ai_jobs
             )
@@ -137,6 +139,7 @@ async def diagnose(
     for incident, result in zip(incidents, diagnoses, strict=True):
         if result is not None:
             result.changes = changed.get(incident.id)
+            result.managed_by = changes.owners.get(incident.id) if changes else None
 
     return DiagnosisReport(
         cluster_id=scope.cluster_id,
@@ -178,6 +181,7 @@ async def _investigate_one(
     changes: list[Change],
     alerts: list[dict[str, str]],
     earlier: dict[str, Any] | None,
+    managed_by: Owner | None = None,
 ) -> Diagnosis:
     name = incident.workload.split("/")[-1]
     await emit("agent", "started", f"{name}: investigating")
@@ -193,6 +197,7 @@ async def _investigate_one(
             changes,
             alerts,
             earlier,
+            managed_by,
         )
     except (LLMError, AgentFailedError) as exc:
         logger.warning("AI investigation failed for {}: {}", incident.id, exc)

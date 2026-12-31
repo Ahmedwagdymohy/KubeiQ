@@ -86,6 +86,20 @@ rules:
   - apiGroups: [security.istio.io]
     resources: [peerauthentications]
     verbs: [get, list, watch]
+  # GitOps awareness: what Argo CD and Flux deliver, their sync state and the revision in the
+  # cluster. Their repository credentials are in Secrets, which stay unreadable.
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list, watch]
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    verbs: [get, list, watch]
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    verbs: [get, list, watch]
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [gitrepositories, ocirepositories, helmrepositories]
+    verbs: [get, list, watch]
   # OPA Gatekeeper's results. Every rule template makes its own kind, so they cannot be listed by
   # name; this API group holds nothing else.
   - apiGroups: [constraints.gatekeeper.sh]

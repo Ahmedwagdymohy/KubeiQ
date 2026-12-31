@@ -249,6 +249,15 @@ const SHAPES: Record<string, ReactNode> = {
       <path d="M12 3v7.5M12 13.5V21M3 12h7.5M13.5 12H21M5.6 5.6l2.5 2.5M15.9 15.9l2.5 2.5M18.4 5.6l-2.5 2.5M8.1 15.9l-2.5 2.5" />
     </>
   ),
+  // A branch that is merged back: what Git says, delivered to the cluster.
+  gitops: (
+    <>
+      <circle cx="6.5" cy="6" r="2" />
+      <circle cx="6.5" cy="18" r="2" />
+      <circle cx="17.5" cy="9" r="2" />
+      <path d="M6.5 8v8M17.5 11c0 3.5-4.5 3-8.6 5.4" />
+    </>
+  ),
   events: <path d="M3.5 12h3.5l2.5-6.5 5 13 2.5-6.5h3.5" />,
   customresourcedefinitions: (
     <path d="M9.5 4.5a2 2 0 0 1 4 0V6H17a1 1 0 0 1 1 1v3.5h-1.5a2 2 0 0 0 0 4H18V18a1 1 0 0 1-1 1h-3.5v-1.5a2 2 0 0 0-4 0V19H6a1 1 0 0 1-1-1v-3.5h1.5a2 2 0 0 0 0-4H5V7a1 1 0 0 1 1-1h3.5Z" />

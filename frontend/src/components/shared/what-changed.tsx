@@ -4,7 +4,7 @@
 import { managerHref } from "@/components/doctor/resource-links";
 import { ProductLink } from "@/components/shared/product-link";
 import { Terminal, TimeAgo } from "@/components/ui";
-import type { Change, ChangeDetail } from "@/lib/api";
+import type { Change, ChangeDetail, ChangeSource } from "@/lib/api";
 import { exactTime } from "@/lib/time";
 
 const KIND_LABEL: Record<Change["kind"], string> = {
@@ -41,6 +41,48 @@ function When({ change }: { change: Change }) {
     <time dateTime={change.at} title={exactTime(change.at)}>
       {gap[0].toUpperCase() + gap.slice(1)} before it started
     </time>
+  );
+}
+
+/** "Synced by Argo CD from commit abc1234", with the commit and pull request when they are known. */
+function Source({ source }: { source: ChangeSource }) {
+  const short = source.commit ? source.commit.slice(0, 7) : source.revision;
+  const what = source.commit ? "commit" : "version";
+  const revision = short ? (
+    source.commit_url ? (
+      <a href={source.commit_url} target="_blank" rel="noreferrer" className="font-mono text-accent hover:underline">
+        {short}
+      </a>
+    ) : (
+      <span className="font-mono text-fg/90">{short}</span>
+    )
+  ) : null;
+  return (
+    <div className="flex flex-col gap-0.5 text-[13px] text-muted">
+      <p>
+        {source.exact ? `Synced by ${source.tool}` : `Delivered by ${source.tool}`} ({source.app})
+        {revision && (
+          <>
+            {source.exact ? ` from ${what} ` : `, now at ${what} `}
+            {revision}
+          </>
+        )}
+      </p>
+      {source.commit_title && (
+        <p className="break-words text-fg/90">
+          {source.commit_title}
+          {source.commit_author && <span className="text-subtle"> · {source.commit_author}</span>}
+        </p>
+      )}
+      {source.pull_url && source.pull_number !== null && (
+        <p className="break-words">
+          <a href={source.pull_url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+            Pull request #{source.pull_number}
+          </a>
+          {source.pull_title && <span className="text-fg/90"> {source.pull_title}</span>}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -119,6 +161,10 @@ export function WhatChanged({
                   <When change={change} />
                   {meta.map((part) => ` · ${part}`)}
                 </p>
+                {change.source && <Source source={change.source} />}
+                {change.outside_git && (
+                  <p className="text-[13px] text-warning">Made outside Git. The next sync may undo it, or the cluster now differs from the repository</p>
+                )}
                 {worthListing(change) && (
                   <ul className="flex flex-col gap-1 rounded-md border border-border bg-surface px-3 py-2 text-sm">
                     {change.details.map((detail) => (

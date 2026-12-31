@@ -37,6 +37,29 @@ class ChangeDetail(BaseModel):
     hidden: bool = False  # the value changed, and may hold a secret
 
 
+class ChangeSource(BaseModel):
+    """Where a change came from, when a GitOps tool delivered it (ADR 0050), and the commit and
+    pull request behind it when a Git connection can read the repository (ADR 0051)."""
+
+    tool: str  # "Argo CD", "Flux"
+    app: str  # the Application, Kustomization or HelmRelease
+    app_kind: str
+    app_namespace: str
+    repo: str | None = None
+    path: str | None = None
+    revision: str | None = None  # as the tool names it: a commit id or a chart version
+    commit: str | None = None  # the full commit id, when the revision is one
+    # True: the tool's own history says this revision was applied at that moment. False: it is
+    # the revision the app holds now, and this is the object's latest change.
+    exact: bool = False
+    commit_title: str | None = None
+    commit_author: str | None = None
+    commit_url: str | None = None
+    pull_number: int | None = None
+    pull_title: str | None = None
+    pull_url: str | None = None
+
+
 class Change(BaseModel):
     kind: Literal["rollout", "restart", "config", "scale", "node"]
     ref: str  # the changed object, e.g. "ConfigMap/shop/web-config"
@@ -54,6 +77,10 @@ class Change(BaseModel):
     relation: str | None = None  # why it is listed: "The failing pods run this version"
     rollback: list[str] = Field(default_factory=list)
     rollback_note: str | None = None
+    source: ChangeSource | None = None
+    # A GitOps tool manages the object and this change did not come from it: the next sync may
+    # undo it, or the cluster now differs from Git.
+    outside_git: bool = False
 
 
 def problem(title: str) -> str:
