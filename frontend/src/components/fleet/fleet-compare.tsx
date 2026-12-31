@@ -84,6 +84,7 @@ export function FleetCompare({ clusters, params, setParams }: { clusters: Cluste
             value={namespace}
             namespaces={leftNamespaces.data ?? []}
             allowAll={false}
+            allLabel="Pick a namespace"
             loading={leftNamespaces.isPending}
             onChange={(ns) => setParams({ left, right, namespace: ns, kind: null, name: null })}
             className="h-9 w-52"

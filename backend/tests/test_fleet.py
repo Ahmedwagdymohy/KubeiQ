@@ -1,6 +1,7 @@
 """Fleet search, inventory and compare: within each caller's access, bounded, never a Secret's
 value, and one broken cluster does not break the answer."""
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -253,6 +254,18 @@ def test_search_says_when_there_is_more(
     assert partial["state"] == "partial" and "more than" in partial["error"]
 
 
+def test_a_search_over_very_many_namespaces_is_cut_and_says_so(
+    client: TestClient, fleet: dict[str, FakeCluster], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(search, "MAX_REQUESTS", 10)
+    dev = member(client, [{"cluster_id": STAGING, "namespaces": ["shop", "billing"]}])
+    answer = find(dev, q="checkout")["clusters"][0]
+    assert answer["state"] == "partial" and "Too many namespaces" in answer["error"]
+    assert len(fleet["staging"].asked) == 10
+    search.forget()
+    assert find(dev, q="checkout", kind="Deployment")["clusters"][0]["state"] == "ok"
+
+
 def test_search_and_labels_parse() -> None:
     assert [k.kind for k in search.kinds_named("StatefulSet")] == ["StatefulSet"]
     assert search.kinds_named(None) == search.KINDS
@@ -391,6 +404,14 @@ def test_inventory_is_honest_about_what_it_could_not_read(
     assert "Access denied" in staging["error"]
     assert production["addons"] is None and production["nodes"] is None
     assert production["complete"] is False and production["error"]
+
+    # More workloads than are read: what is missing from the list is not known either.
+    fleet["staging"].refused = set()
+    fleet["staging"].add("deployments", workload("a"), workload("b"))
+    fleet["staging"].page = 1
+    cut = client.get("/api/v1/fleet/inventory", params={"fresh": True}).json()["clusters"][0]
+    assert cut["complete"] is False and "more than" in cut["error"]
+    fleet["staging"].page = 0
 
     async def offline(self: ClusterRegistry, cluster_id: str) -> ClusterStatus:
         return ClusterStatus(reachable=False, error="Cluster unreachable. Check the VPN")
@@ -570,6 +591,7 @@ def test_compare_checks_access_on_both_sides(
         {"kind": "Service", "name": "checkout"},
         {"kind": "Deployment", "name": "../secrets/keys"},
         {"namespace": "Shop!"},
+        {"namespace": " "},  # never the whole cluster
     ],
 )
 def test_compare_refuses_what_makes_no_sense(
@@ -615,3 +637,21 @@ def test_ingress_and_autoscaler_settings_are_compared() -> None:
         ("Maximum replicas", "4", "10"),
         ("Target cpu", "70%", "60%"),
     ]
+
+
+def test_searches_at_the_same_moment_read_each_list_once(
+    client: TestClient, fleet: dict[str, FakeCluster]
+) -> None:
+    fleet["staging"].delay = fleet["production"].delay = 0.05
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda q: find(client, q=q), ["web", "check", "checkout", "only"]))
+    assert all(c["state"] == "ok" for r in results for c in r["clusters"])
+    paths = [path for path, _ in fleet["staging"].asked]
+    assert len(paths) == len(set(paths)) == len(search.KINDS)
+    # A list that failed is not asked again for a few seconds either.
+    search.forget()
+    fleet["staging"].asked.clear()
+    fleet["staging"].silent = {"pods"}
+    assert find(client, q="web")["clusters"][0]["state"] == "partial"
+    find(client, q="web")
+    assert [p for p, _ in fleet["staging"].asked].count("/api/v1/pods") == 1

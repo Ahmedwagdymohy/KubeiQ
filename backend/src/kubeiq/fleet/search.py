@@ -1,9 +1,10 @@
 """Find objects by name in every cluster the caller may read. Metadata only, live, bounded."""
 
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
@@ -19,7 +20,9 @@ CLUSTER_SECONDS = 10.0
 LIST_LIMIT = 5000  # objects read per kind and cluster; more is reported as "partial"
 PER_CLUSTER = 100
 MAX_HITS = 200
+MAX_REQUESTS = 300  # per cluster and search; someone with very many namespaces picks one
 CACHE_SECONDS = 20.0
+FAILED_SECONDS = 5.0  # a list that failed is not asked again at once
 _CACHE_ENTRIES = 2000
 
 
@@ -120,38 +123,77 @@ class Wanted(NamedTuple):
 
 
 Names = list[tuple[str | None, str, str | None]]  # namespace, name, created
-_names: dict[tuple[str, str, str], tuple[float, Names, bool]] = {}
+Key = tuple[str, str, str]  # cluster, list path, label selector
+_names: dict[Key, tuple[float, Names, bool]] = {}
+_failed: dict[Key, tuple[float, Exception]] = {}
+_reading: dict[Key, threading.Lock] = {}
+_guard = threading.Lock()
 
 
 def forget() -> None:
     _names.clear()
+    _failed.clear()
+
+
+def _known(key: Key) -> tuple[Names, bool] | None:
+    """What was read at this path a moment ago. Raises what it answered when that was an error."""
+    now = time.monotonic()
+    cached = _names.get(key)
+    if cached and now - cached[0] < CACHE_SECONDS:
+        return cached[1], cached[2]
+    failed = _failed.get(key)
+    if failed and now - failed[0] < FAILED_SECONDS:
+        raise failed[1]
+    return None
 
 
 def _names_at(cluster_id: str, api: ApiClient, path: str, labels: str) -> tuple[Names, bool]:
     """Every object at a list path, and whether there were more than the limit. Metadata only:
-    this is the same request for a Secret as for anything else. Kept for a few seconds."""
+    this is the same request for a Secret as for anything else.
+
+    Kept for a few seconds, and read once however many searches ask at the same moment: each
+    letter typed is a search, and a cluster must not get the same list request for every one.
+    """
     key = (cluster_id, path, labels)
-    cached = _names.get(key)
-    now = time.monotonic()
-    if cached and now - cached[0] < CACHE_SECONDS:
-        return cached[1], cached[2]
-    query: list[tuple[str, object]] = [("limit", LIST_LIMIT)]
-    if labels:
-        query.append(("labelSelector", labels))
-    body = request(api, "GET", path, query=query, accept=METADATA_LIST, timeout=REQUEST_TIMEOUT)
-    found: Names = []
-    for item in body.get("items") or []:
-        meta = item.get("metadata") or {}
-        if meta.get("name"):
-            found.append((meta.get("namespace"), meta["name"], meta.get("creationTimestamp")))
-    more = bool((body.get("metadata") or {}).get("continue"))
-    if len(_names) >= _CACHE_ENTRIES:
-        for old in [k for k, v in _names.items() if now - v[0] >= CACHE_SECONDS]:
-            del _names[old]
-        if len(_names) >= _CACHE_ENTRIES:
-            _names.clear()
-    _names[key] = (now, found, more)
-    return found, more
+    if (known := _known(key)) is not None:
+        return known
+    with _guard:
+        reading = _reading.setdefault(key, threading.Lock())
+    with reading:
+        if (known := _known(key)) is not None:  # read while this call waited
+            return known
+        query: list[tuple[str, object]] = [("limit", LIST_LIMIT)]
+        if labels:
+            query.append(("labelSelector", labels))
+        now = time.monotonic()
+        try:
+            body = request(
+                api, "GET", path, query=query, accept=METADATA_LIST, timeout=REQUEST_TIMEOUT
+            )
+        except Exception as exc:
+            _keep(_failed, key, (now, exc), FAILED_SECONDS)
+            raise
+        finally:
+            with _guard:
+                _reading.pop(key, None)
+        found: Names = []
+        for item in body.get("items") or []:
+            meta = item.get("metadata") or {}
+            if meta.get("name"):
+                found.append((meta.get("namespace"), meta["name"], meta.get("creationTimestamp")))
+        more = bool((body.get("metadata") or {}).get("continue"))
+        _keep(_names, key, (now, found, more), CACHE_SECONDS)
+        return found, more
+
+
+def _keep[V: tuple[Any, ...]](cache: dict[Key, V], key: Key, value: V, seconds: float) -> None:
+    """Store, and drop what is out of date once the cache is large. ``value[0]`` is its time."""
+    if len(cache) >= _CACHE_ENTRIES:
+        for old in [k for k, v in list(cache.items()) if value[0] - v[0] >= seconds]:
+            cache.pop(old, None)
+        if len(cache) >= _CACHE_ENTRIES:
+            cache.clear()
+    cache[key] = value
 
 
 _ORDER = {kind.resource: at for at, kind in enumerate(KINDS)}
@@ -224,6 +266,9 @@ def search_cluster(
     hits: list[Hit] = []
     problems: list[str] = []
     refused: list[str] = []
+    if len(jobs) > MAX_REQUESTS:
+        jobs = jobs[:MAX_REQUESTS]
+        problems.append("Too many namespaces to search at once. Pick a namespace, or a kind")
     answered = 0
     pool = ThreadPoolExecutor(max_workers=8)
     try:

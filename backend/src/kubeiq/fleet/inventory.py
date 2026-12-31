@@ -452,6 +452,10 @@ def read_cluster(
     workloads: list[Workload] = []
     for future in lists:
         if (workload_table := answer(future)) is not None:
+            if (workload_table.get("metadata") or {}).get("continue"):
+                problems.append(
+                    f"Has more than {LIST_LIMIT} workloads of a kind; not all were read"
+                )
             try:
                 workloads += _workloads(workload_table)
             except LookupError:

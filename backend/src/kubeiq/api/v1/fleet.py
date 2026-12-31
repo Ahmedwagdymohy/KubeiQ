@@ -172,7 +172,9 @@ async def fleet_compare(
     """How a namespace differs between two clusters, or with ``kind`` and ``name`` one workload
     and the ConfigMaps and Secrets it reads. Secrets by name only; values that may be secret are
     compared and not shown."""
-    here = _namespace(namespace) or ""
+    here = _namespace(namespace)
+    if here is None:
+        raise HTTPException(status_code=422, detail="Pick a namespace to compare")
     there = _namespace(right_namespace) or here
     check(user, "read", left, here)
     check(user, "read", right, there)

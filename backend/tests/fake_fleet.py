@@ -112,7 +112,7 @@ class FakeCluster:
         more = {"continue": "next"} if len(items) > limit else {}
         items = items[:limit]
         if "as=Table" in accept:
-            return _table(resource, items)
+            return {**_table(resource, items), "metadata": more}
         if metadata:
             items = [{"metadata": o["metadata"]} for o in items]
         return {"items": items, "metadata": more}

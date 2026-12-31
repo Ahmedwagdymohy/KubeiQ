@@ -24,6 +24,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | [Cluster Changes](cluster-changes.md) | The admin switch, the changes role, applying a fix from Cluster Doctor, confirmations, production clusters, the terminal and files |
 | [Activity Log](activity-log.md) | What is recorded, exporting it, how long it is kept, sending each event to your own collector |
 | [Overview, Map and Tables](map-and-manager.md) | Arranging the Overview, grouping the Cluster Map, large clusters, columns, the namespace overview, Helm releases, port-forward |
+| [Fleet](fleet.md) | Every cluster at once: the inventory with add-ons and versions, search by name, and how a namespace differs between two clusters |
 | [Cluster Security](cluster-security.md) | Scans and findings, network coverage, Gatekeeper, checking manifests before they are applied, private image registries |
 | [API Tokens and MCP](mcp.md) | Personal tokens, connecting Claude Code, Cursor and other AI tools, what they can read |
 | [Backup and Upgrade](backup-and-upgrade.md) | What to back up, how to upgrade, upgrading from 0.3.0 |

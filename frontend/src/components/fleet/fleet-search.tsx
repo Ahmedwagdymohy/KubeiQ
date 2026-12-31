@@ -16,6 +16,7 @@ const th = "whitespace-nowrap px-3 py-2 text-left font-normal first:pl-4 last:pr
 const td = "px-3 py-2 first:pl-4 last:pr-4";
 const FIELDS = ["q", "kind", "namespace", "label"] as const;
 
+const keyOf = (q: FleetQuery) => FIELDS.map((f) => q[f]).join("\n");
 const sameObject = (a: FleetHit, b: FleetHit) => a.resource === b.resource && a.group === b.group && a.namespace === b.namespace && a.name === b.name;
 
 /**
@@ -23,19 +24,29 @@ const sameObject = (a: FleetHit, b: FleetHit) => a.resource === b.resource && a.
  * A workload that is in two clusters offers Compare.
  */
 export function FleetSearch({ params, setParams }: { params: URLSearchParams; setParams: SetParams }) {
-  const [typed, setTyped] = useState<FleetQuery>(() => ({
-    q: params.get("q") ?? "",
-    kind: params.get("kind") ?? "",
-    namespace: params.get("namespace") ?? "",
-    label: params.get("label") ?? "",
-  }));
-  const [wanted, setWanted] = useState(typed);
+  const inAddress: FleetQuery = { q: params.get("q") ?? "", kind: params.get("kind") ?? "", namespace: params.get("namespace") ?? "", label: params.get("label") ?? "" };
+  const address = keyOf(inAddress);
+  const [typed, setTyped] = useState(inAddress);
+  const [wanted, setWanted] = useState(inAddress);
+  const [seen, setSeen] = useState(address);
+  // The last few addresses this page wrote itself; they can arrive late while someone types.
+  const [written, setWritten] = useState([address]);
+  // Any other address (the command palette, a shared link) is a new search: take it over.
+  if (address !== seen) {
+    setSeen(address);
+    if (!written.includes(address)) {
+      setTyped(inAddress);
+      setWanted(inAddress);
+      setWritten([address]);
+    }
+  }
 
   // The search follows typing after a pause, and the address follows the search.
   useEffect(() => {
     const timer = setTimeout(() => {
       const next = { q: typed.q.trim(), kind: typed.kind, namespace: typed.namespace.trim(), label: typed.label.trim() };
       setWanted(next);
+      setWritten((keys) => [keyOf(next), ...keys].slice(0, 5));
       setParams(Object.fromEntries(FIELDS.map((f) => [f, next[f] || null])));
     }, 300);
     return () => clearTimeout(timer);
@@ -53,6 +64,7 @@ export function FleetSearch({ params, setParams }: { params: URLSearchParams; se
   const set = (field: keyof FleetQuery) => (e: { target: { value: string } }) => setTyped({ ...typed, [field]: e.target.value });
   const hits = found.data?.hits ?? [];
   const troubled = (found.data?.clusters ?? []).filter((c) => c.state !== "ok");
+  const filtered = Boolean(wanted.kind || wanted.namespace || (wanted.q && wanted.label));
 
   return (
     <div className="flex flex-col gap-4">
@@ -66,7 +78,7 @@ export function FleetSearch({ params, setParams }: { params: URLSearchParams; se
           aria-label="Name"
           className={`${control} h-9 min-w-56 flex-1 sm:max-w-md`}
         />
-        <select aria-label="Kind" value={typed.kind} onChange={set("kind")} className={`${control} h-9`}>
+        <select aria-label="Kind" value={typed.kind} onChange={set("kind")} className={`${control} h-9 w-48`}>
           <option value="">Any kind</option>
           {SEARCH_KINDS.map((k) => (
             <option key={k} value={k}>
@@ -100,7 +112,7 @@ export function FleetSearch({ params, setParams }: { params: URLSearchParams; se
             </ul>
           )}
           {hits.length === 0 ? (
-            <EmptyState title="Nothing matches" text={troubled.length ? "In the clusters that answered, no object has this name" : "No object in your clusters has this name. Check the kind and namespace filters"} />
+            <EmptyState title="Nothing matches" text={`${troubled.length ? "In the clusters that answered, no" : "No"} object ${wanted.q ? "has this name" : "has this label"}${filtered ? " with these filters" : ""}`} />
           ) : (
             <div className="overflow-x-auto rounded-lg border border-border">
               <table className="w-full min-w-[720px] text-sm">

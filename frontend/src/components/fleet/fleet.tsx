@@ -67,11 +67,8 @@ export function Fleet() {
         ))}
       </nav>
 
-      {clusters.isPending ? (
-        <SkeletonRows rows={6} />
-      ) : clusters.isError ? (
-        <ErrorState title="The clusters did not load" error={clusters.error} onRetry={() => clusters.refetch()} />
-      ) : clusters.data.length === 0 ? (
+      {/* Inventory and Search ask the server themselves; only Compare needs the list of clusters. */}
+      {clusters.data?.length === 0 ? (
         <EmptyState
           title="No cluster to show"
           text={admin ? "Connect a cluster and add it to a project. Fleet lists, searches and compares the clusters of your projects" : "Ask an admin to add a cluster to one of your projects"}
@@ -87,6 +84,10 @@ export function Fleet() {
         <FleetInventory />
       ) : view === "search" ? (
         <FleetSearch params={params} setParams={setParams} />
+      ) : clusters.isPending ? (
+        <SkeletonRows rows={6} />
+      ) : clusters.isError ? (
+        <ErrorState title="The clusters did not load" error={clusters.error} onRetry={() => clusters.refetch()} />
       ) : (
         <FleetCompare clusters={clusters.data} params={params} setParams={setParams} />
       )}
