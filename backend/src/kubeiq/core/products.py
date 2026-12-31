@@ -12,7 +12,7 @@ from typing import Literal, get_args
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Also the first part of the product's address: /doctor in the app, and its page is gone with it.
-ProductId = Literal["doctor", "map", "manager", "security", "cost"]
+ProductId = Literal["doctor", "map", "manager", "security", "cost", "upgrades"]
 IDS: tuple[ProductId, ...] = get_args(ProductId)
 
 # Deletes what a product keeps about clusters that were removed.

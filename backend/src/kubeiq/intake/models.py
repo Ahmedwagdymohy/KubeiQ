@@ -8,7 +8,22 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 
 from kubeiq.investigations.models import UtcDatetime
 
-SenderKind = Literal["alertmanager", "pagerduty", "opsgenie", "falco"]
+SenderKind = Literal[
+    "alertmanager",
+    "pagerduty",
+    "opsgenie",
+    "falco",
+    "grafana",
+    "incidentio",
+    "rootly",
+    "jsm",
+    "betterstack",
+]
+# Tools that sign what they send. The signing secret is theirs: KubeiQ checks each delivery
+# against it. Rootly and incident.io cannot be relied on to send a header of ours, so for them
+# a right signature is enough by itself (intake/senders.py).
+SIGNING: frozenset[str] = frozenset({"pagerduty", "grafana", "incidentio", "rootly"})
+SIGNATURE_IS_ENOUGH: frozenset[str] = frozenset({"incidentio", "rootly"})
 AlertStatus = Literal["firing", "resolved"]
 # What KubeiQ did with an alert:
 #   received       stored, not looked at yet
@@ -135,7 +150,7 @@ class SourceIn(BaseModel):
     mapping: Mapping = Field(default_factory=Mapping)
     use_model: bool = False
     enabled: bool = True
-    # PagerDuty only: the secret PagerDuty signs with. None keeps the saved one, "" removes it.
+    # The secret the tool signs with (``SIGNING``). None keeps the saved one, "" removes it.
     signing_secret: str | None = Field(default=None, max_length=256)
 
     @model_validator(mode="after")
@@ -146,8 +161,13 @@ class SourceIn(BaseModel):
             raise ValueError("Each cluster can be listed once")
         if any(r.cluster_id and r.cluster_id not in ids for r in self.mapping.rules):
             raise ValueError("A rule names a cluster this source does not cover")
-        if self.signing_secret and self.kind != "pagerduty":
-            raise ValueError("Only PagerDuty signs its requests")
+        if self.signing_secret and self.signing_secret.strip() and self.kind in SIGNING:
+            from kubeiq.intake import senders
+
+            if problem := senders.signing_secret_problem(self.kind, self.signing_secret):
+                raise ValueError(problem)
+        if self.signing_secret and self.kind not in SIGNING:
+            raise ValueError("This tool does not sign its requests")
         return self
 
 

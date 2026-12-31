@@ -25,6 +25,9 @@ class AgentAnswer(BaseModel):
     confidence: int = Field(ge=0, le=100)
     evidence: list[str] = Field(default_factory=list)
     agrees_with_rules: bool | None = None
+    # Not the model's to set: written by agent._guard after its reply was parsed (ADR 0040).
+    commands_left_out: int = 0
+    instructed: bool = False  # text in the evidence tried to instruct the model
 
 
 class ToolStep(BaseModel):
@@ -202,6 +205,25 @@ def from_rules(incident: Incident, bundle: EvidenceBundle, note: str | None = No
     )
 
 
+INSTRUCTED_CAP = 70
+
+
+def _guard_note(answer: AgentAnswer) -> str | None:
+    notes = []
+    if answer.instructed:
+        notes.append(
+            "A log line, event or alert in the evidence held text written to steer the AI. "
+            "It was read as data. Check the cause against the evidence below"
+        )
+    if answer.commands_left_out:
+        count = answer.commands_left_out
+        notes.append(
+            f"{count} suggested command{'' if count == 1 else 's'} left out: only kubectl "
+            "commands that use what the evidence shows are kept"
+        )
+    return ". ".join(notes) or None
+
+
 def from_agent(
     incident: Incident,
     bundle: EvidenceBundle,
@@ -212,6 +234,10 @@ def from_agent(
 ) -> Diagnosis:
     confidence, reasons = score_confidence(incident, bundle, answer, tool_calls=len(steps))
     commands, verify = _commands(incident, bundle, answer.commands or incident.root.commands)
+    if answer.instructed:
+        # The model was told not to obey it; its own confidence is still not taken at its word.
+        confidence = min(confidence, INSTRUCTED_CAP)
+        reasons.append("Text in the evidence tried to instruct the AI; it was read as data")
     return Diagnosis(
         incident_id=incident.id,
         title=incident.title,
@@ -232,6 +258,7 @@ def from_agent(
         related=[f.summary for f in incident.related],
         source="ai",
         agent_steps=steps,
+        note=_guard_note(answer),
         change=_change(incident, commands),
         problem=incident.root.type,
         signature=signature_of(incident),

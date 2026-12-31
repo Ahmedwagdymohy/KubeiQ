@@ -1,0 +1,25 @@
+# Every run of the CronJob fails: the bucket it exports to cannot be reached.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: usage-export
+  namespace: kubeiq-eval-cronjob-failing
+spec:
+  schedule: '* * * * *'
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: app
+            image: busybox:1.36
+            command:
+            - sh
+            - -c
+            - |
+              echo "usage-export 1.1"
+              echo "error: upload failed: bucket s3://usage-reports is not reachable (timeout after 30s)"
+              exit 1

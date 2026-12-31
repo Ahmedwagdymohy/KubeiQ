@@ -33,6 +33,7 @@ from kubeiq.investigations import repository
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import EventOut
 from kubeiq.mcp_sources import agent as outside
+from kubeiq.metrics import service as metric_service
 from kubeiq.runbooks.service import for_incidents
 from kubeiq.settings.ai import effective_settings
 
@@ -135,6 +136,10 @@ class InvestigationRunner:
                         memory=True,
                         external=external,
                         runbooks=lambda problems: for_incidents(problems, alerted),
+                        about=f"investigation {investigation.id}",
+                        metrics=await metric_service.source_for(
+                            session, self.registry, investigation.cluster_id
+                        ),
                     )
             except asyncio.CancelledError:
                 _count(investigation, llm)

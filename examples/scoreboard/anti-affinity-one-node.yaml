@@ -1,0 +1,26 @@
+# Two replicas must run on different nodes and the cluster has one node.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger
+  namespace: kubeiq-eval-anti-affinity-one-node
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ledger
+  template:
+    metadata:
+      labels:
+        app: ledger
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app: ledger
+            topologyKey: kubernetes.io/hostname
+      containers:
+      - name: app
+        image: nginx:1.27-alpine

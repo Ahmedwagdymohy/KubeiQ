@@ -1,24 +1,21 @@
 """What Cluster Cost never scales down, never calls waste and never resizes: KubeiQ itself and
 its agent. Asleep or deleted, they could not wake or report anything again."""
 
-from pathlib import Path
 from typing import Any
 
+from kubeiq.clusters import home
 from kubeiq.core.config import get_settings
 
-# Where a pod finds the namespace it runs in.
-_OWN = Path("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
 NAMESPACES = ("kubeiq", "kubeiq-agent")
 _LABEL = "app.kubernetes.io/name"
 APPS = ("kubeiq", "kubeiq-agent", "kubeiq-node-checks")
 
 
 def namespaces() -> set[str]:
-    names = {*NAMESPACES, get_settings().node_checks_namespace}
-    try:
-        names.add(_OWN.read_text().strip())
-    except OSError:
-        pass  # not in a cluster
+    # The namespace KubeiQ's own pod is in, as everything else knows it (clusters/home.py). By
+    # name, on every cluster: Cluster Cost acts on its own, and does not stop to ask which
+    # cluster it lives in.
+    names = {*NAMESPACES, get_settings().node_checks_namespace, home.namespace() or ""}
     return names - {""}
 
 

@@ -205,4 +205,34 @@ def test_a_limited_viewer_cannot_make_the_chat_read_another_namespace(
     assert events[-1][0] == "messages"
     assert tools.calls == [("get_pod_logs", {"namespace": "shop", "pod": "payment-1"})]
     refused = [m["content"] for m in llm.calls[-1] if m["role"] == "tool"]
-    assert [r.startswith("error:") for r in refused] == [True, True, True, False]
+    # Tool results reach the model between markers (ADR 0040).
+    assert [r.split("\n")[1].startswith("error:") for r in refused] == [True, True, True, False]
+
+
+def test_every_tool_call_of_the_model_is_in_the_activity_log(
+    client: TestClient, finished: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    llm = FakeLLM(
+        [
+            LLMReply(
+                content=None,
+                tool_calls=[
+                    ToolCall("1", "get_pod_logs", {"namespace": "shop", "pod": "payment-1"}),
+                    ToolCall("2", "no_such_tool", {"x" * 40: "y" * 900}),
+                ],
+            ),
+            LLMReply(content="It started after the rollout."),
+        ]
+    )
+    with_llm(monkeypatch, llm)
+    ask(client, finished, "Why now?")
+
+    calls = [e for e in client.get("/api/v1/audit").json() if e["action"] == "ai.tool"]
+    by_target = {e["target"].split()[0]: e for e in calls}
+    read = by_target["get_pod_logs"]
+    assert read["username"] == "admin" and read["ok"] is True
+    assert read["cluster_id"] == "kubeconfig:up" and read["namespace"] == "shop"
+    assert read["target"] == 'get_pod_logs {"pod": "payment-1"}'
+    assert read["detail"] == f"question on investigation {finished}"
+    # What a model made up is cut, and on record as it was asked.
+    assert len(by_target["no_such_tool"]["target"]) <= 300

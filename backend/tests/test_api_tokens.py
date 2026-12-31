@@ -165,6 +165,10 @@ def test_no_write_route_is_open_to_tokens(
             if path == "/api/v1/alerts/{source_id}":  # takes an alert source's secret, no token
                 assert admin.post("/api/v1/alerts/x", json={}).status_code == 401
                 continue
+            if path.startswith(("/api/v1/chat/slack/", "/api/v1/chat/teams/")):
+                # Take Slack's or Teams' own signature, no token (ADR 0047).
+                assert admin.post(path, json={}).status_code == 401
+                continue
             if path == "/api/v1/agent/register":  # takes an agent's install code, no token
                 assert admin.post(path, json={}).status_code == 401
                 continue

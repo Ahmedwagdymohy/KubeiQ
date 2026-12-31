@@ -66,14 +66,14 @@ def test_old_samples_are_averaged_then_dropped(client: TestClient) -> None:
                         nodes=2,
                     )
                 )
-            session.add(UsageSample(cluster_id="c1", at=now - timedelta(days=8), cpu_used=1))
+            session.add(UsageSample(cluster_id="c1", at=now - timedelta(days=31), cpu_used=1))
             session.add(UsageSample(cluster_id="c1", at=now - timedelta(hours=1), cpu_used=1))
             await session.commit()
             await history.downsample(session, now)
 
     asyncio.run(run())
     rows = sorted(asyncio.run(_rows()), key=lambda r: r.at)
-    assert [r.seconds for r in rows] == [600, 60]  # 8-day-old gone; recent raw kept
+    assert [r.seconds for r in rows] == [600, 60]  # 31-day-old gone; recent raw kept
     assert rows[0].cpu_used == 2.0 and rows[0].pods_running == 9
 
 

@@ -1,0 +1,21 @@
+# Two containers of one pod both listen on port 80.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-pair
+  namespace: kubeiq-eval-port-in-use
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway-pair
+  template:
+    metadata:
+      labels:
+        app: gateway-pair
+    spec:
+      containers:
+      - name: web
+        image: nginx:1.27-alpine
+      - name: sidecar
+        image: nginx:1.27-alpine

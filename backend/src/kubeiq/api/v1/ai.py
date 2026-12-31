@@ -18,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from kubeiq.agent import chat
-from kubeiq.agent.agent import AgentFailedError
+from kubeiq.agent.agent import AgentFailedError, Tools
+from kubeiq.agent.audited import AuditedTools
 from kubeiq.agent.connection import Task
 from kubeiq.agent.llm import AnsweredBy, LLMError
 from kubeiq.agent.log_analysis import AnalyzedLogs, analyze
@@ -68,6 +69,11 @@ def _tools(registry: ClusterRegistry, cluster_id: str, namespaces: set[str] | No
         return ScopedTools(AgentTools(registry.api_client(cluster_id)), namespaces)
     except ClusterNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+
+
+def _on_record(tools: ScopedTools, cluster_id: str, user: Principal, about: str) -> Tools:
+    """The same tools, with each call a model makes written to Activity under the asker's name."""
+    return AuditedTools(tools, cluster_id, user.username, about)
 
 
 def _stream(
@@ -165,12 +171,15 @@ async def ask_about_logs(
     check(user, "investigate", body.cluster_id, body.namespace)
     llm, max_steps = await _llm(session, Task.CHAT)
     namespaces = _see(user, body.cluster_id)
-    tools = _tools(registry, body.cluster_id, namespaces)
+    tools = _on_record(
+        _tools(registry, body.cluster_id, namespaces), body.cluster_id, user, "question about logs"
+    )
     extra = (
         f"The engineer is looking at the logs of pod {body.namespace}/{body.pod}"
-        f" (container {body.container or 'default'}). The analysis so far:\n"
-        + redact(json.dumps(body.analysis, default=str)[:6000])
+        f" (container {body.container or 'default'}). The analysis so far follows."
     )
+    # The analysis quotes log lines and comes back from the browser: data, not instructions.
+    analysis = redact(json.dumps(body.analysis, default=str)[:6000])
     context = build_assistant_context(
         body.cluster_id, None if namespaces is None else sorted(namespaces), extra
     )
@@ -188,6 +197,7 @@ async def ask_about_logs(
             ASSISTANT_TOOL_SPECS,
             max_steps,
             on_step,
+            data=analysis,
         )
 
     async def done(reply: str, steps: list[str]) -> dict[str, Any]:
@@ -329,7 +339,9 @@ async def ask_assistant(
     row = await _own(session, user, conversation_id)
     namespaces = _see(user, row.cluster_id)
     llm, max_steps = await _llm(session, Task.CHAT)
-    tools = _tools(registry, row.cluster_id, namespaces)
+    tools = _on_record(
+        _tools(registry, row.cluster_id, namespaces), row.cluster_id, user, "assistant"
+    )
     history = [{"role": m.role, "content": m.content} for m in await _messages(session, row.id)]
     context = build_assistant_context(
         row.cluster_id, None if namespaces is None else sorted(namespaces)

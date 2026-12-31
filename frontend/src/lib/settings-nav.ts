@@ -13,6 +13,7 @@ export const SETTINGS_AREAS = [
   { id: "mcp-sources", label: "MCP Sources", admin: true, group: "Intelligence" },
   { id: "notifications", label: "Notifications", admin: true, group: "Operations" },
   { id: "alerts", label: "Alert Intake", admin: true, group: "Operations" },
+  { id: "chat", label: "Chat Bot", admin: true, group: "Operations" },
   { id: "memory", label: "Team Memory", admin: true, group: "Operations" },
   { id: "runbooks", label: "Runbooks", admin: true, group: "Operations" },
   { id: "registries", label: "Image Registries", admin: true, group: "Operations" },

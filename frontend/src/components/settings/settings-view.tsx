@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { AboutSection } from "@/components/settings/about-section";
 import { AlertsSection } from "@/components/settings/alerts-section";
+import { ChatBotSection } from "@/components/settings/chat-bot-section";
 import { NotificationsSection } from "@/components/settings/notifications-section";
 import { AppearanceSection, DangerSection, GeneralSection } from "@/components/settings/workspace-sections";
 import { GitSection } from "@/components/settings/git-section";
@@ -38,6 +39,7 @@ const VIEWS: Record<SettingsArea, (has: (product: ProductId) => boolean) => Reac
   general: () => <GeneralSection />,
   notifications: () => <NotificationsSection />,
   alerts: () => <AlertsSection />,
+  chat: () => <ChatBotSection />,
   appearance: () => <AppearanceSection />,
   license: () => <LicenseSection />,
   danger: () => <DangerSection />,

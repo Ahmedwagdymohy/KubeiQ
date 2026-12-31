@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from kubeiq.agent import chat
-from kubeiq.agent.agent import AgentFailedError, Outside
+from kubeiq.agent.agent import AgentFailedError, Outside, Tools
+from kubeiq.agent.audited import AuditedTools
 from kubeiq.agent.connection import Task
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
@@ -210,6 +211,16 @@ async def ask(
     parts = diagnosis.workload.split("/")
     readers = memory.within(investigation.cluster_id, parts[1] if len(parts) == 3 else None)
     earlier = await reading.earlier(session, readers, investigation, [diagnosis])
+    asked: Tools | None = (
+        AuditedTools(
+            tools,
+            investigation.cluster_id,
+            user.username,
+            f"question on investigation {investigation.id}",
+        )
+        if tools
+        else None
+    )
     run = _Ask(investigation, diagnosis, history, redact(question.message.strip()), user.username)
     run.earlier = memory.for_model(earlier.get(diagnosis.incident_id))
     # Outside tools answer whoever may investigate there, as in an investigation (ADR 0055).
@@ -217,7 +228,7 @@ async def ask(
     if tools is not None and user.access.can("investigate", investigation.cluster_id, namespace):
         about = f"a question of {user.username} on investigation {investigation.id}"
         run.outside = await outside.load_quietly(session, about, user.username)
-    return EventSourceResponse(run.stream(llm, tools, settings.agent_max_steps), ping=15)
+    return EventSourceResponse(run.stream(llm, asked, settings.agent_max_steps), ping=15)
 
 
 class _Ask:
@@ -239,7 +250,7 @@ class _Ask:
         self.outside: Outside | None = None
 
     async def stream(
-        self, llm: LLMClient, tools: ScopedTools | None, max_steps: int
+        self, llm: LLMClient, tools: Tools | None, max_steps: int
     ) -> AsyncIterator[dict[str, Any]]:
         steps: asyncio.Queue[str | None] = asyncio.Queue()
         by = AnsweredBy(llm)

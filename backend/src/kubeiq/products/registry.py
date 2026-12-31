@@ -37,6 +37,7 @@ from kubeiq.products.security import api as security_api
 from kubeiq.products.security import mcp_tools as security_tools
 from kubeiq.products.security import schedule
 from kubeiq.products.security import service as security
+from kubeiq.products.upgrades import api as upgrade_api
 
 
 def _nothing(_: Settings) -> list[Coroutine[Any, Any, None]]:
@@ -121,6 +122,7 @@ PRODUCTS: tuple[Product, ...] = (
         release=cost_hold.release,
         when_off=cost_hold.warn_when_off,
     ),
+    Product(id="upgrades", name="Upgrade Advisor", routers=(upgrade_api.router,)),
 )
 
 

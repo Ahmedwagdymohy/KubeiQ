@@ -93,7 +93,7 @@ def routes(app: Any) -> set[tuple[str, str]]:
         (" , ", ALL),
         ("manager", ["manager"]),
         ("security, Doctor,", ["doctor", "security"]),
-        ("doctor,map,manager,security,cost", ALL),
+        ("doctor,map,manager,security,cost,upgrades", ALL),
     ],
 )
 def test_the_list_from_the_environment(
@@ -117,7 +117,7 @@ def test_an_unknown_product_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> 
     config.get_settings.cache_clear()
     said = str(stopped.value)
     assert "KUBEIQ_PRODUCTS has unknown products: mapp" in said
-    assert "Valid ones are doctor, map, manager, security, cost" in said
+    assert "Valid ones are doctor, map, manager, security, cost, upgrades" in said
 
 
 # --- Routes ------------------------------------------------------------------------------------
@@ -128,6 +128,7 @@ PATHS = {
     "manager": r"/api/v1/manager/.*",
     "security": r"/api/v1/security/.*",
     "cost": r"/api/v1/cost/.*",
+    "upgrades": r"/api/v1/upgrades(/.*)?",
 }
 
 

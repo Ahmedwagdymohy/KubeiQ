@@ -4,6 +4,8 @@ KubeiQ is one install: the app, the API, a Postgres database and a proxy, starte
 Compose. Every product (Cluster Doctor, Cluster Map, Cluster Manager, Insights, the assistant) is
 included.
 
+To run it inside a Kubernetes cluster instead, see [Install on Kubernetes](helm.md).
+
 ## Requirements
 
 - Docker with Compose v2 (`docker compose version` works), and Docker running
@@ -72,6 +74,7 @@ The free plan has no limit on users and includes 1 project and 5 clusters. See
 | The installer | `KUBEIQ_MASTER_KEY` in `~/kubeiq/backend/.env` |
 | Docker Compose by hand, no `KUBEIQ_MASTER_KEY` set | `/data/.kubeiq-master-key` inside the `backend` container (the `kubeiq-data` volume), generated on first start |
 | Development, outside Docker | `backend/.kubeiq-master-key` |
+| Helm | `kubectl -n kubeiq-system exec kubeiq-0 -c backend -- cat /data/.kubeiq-master-key` |
 
 The master key signs in the built-in admin and is also accepted as an API key
 (`Authorization: Bearer <master-key>`). Treat it like a root password. To change it, set
@@ -228,6 +231,6 @@ curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/c
 | `Docker Compose v2 is required` | Install the Compose plugin; the old `docker-compose` binary is not enough |
 | `... exists and is not a KubeiQ install` | The install directory holds something else. Set `KUBEIQ_DIR` to another path |
 | `KubeiQ did not start` | The API did not answer within two minutes. Read `cd ~/kubeiq && docker compose logs backend` |
-| `KUBEIQ_PRODUCTS has unknown products: ...` in the backend log | A name in `KUBEIQ_PRODUCTS` is misspelled. Use `doctor`, `map`, `manager` or `security`, or leave it empty |
+| `KUBEIQ_PRODUCTS has unknown products: ...` in the backend log | A name in `KUBEIQ_PRODUCTS` is misspelled. Use `doctor`, `map`, `manager`, `security` or `upgrades`, or leave it empty |
 | Docker reports that the port is already allocated | Something else uses the port. Set `KUBEIQ_PORT` to a free one and run the installer again |
 | The page does not load over HTTPS | DNS must point at the server and ports 80 and 443 must be open for the certificate. `docker compose logs proxy` shows why it was refused |

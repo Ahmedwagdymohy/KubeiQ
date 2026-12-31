@@ -41,6 +41,14 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0037](0037-product-flags.md) | Turning products on and off | Accepted |
 | [0038](0038-free-plan-limits.md) | The free plan: no user limit, 1 project, 5 clusters | Accepted |
 | [0039](0039-sign-in-tiers.md) | One OpenID Connect provider is free; SAML, LDAP and groups are Pro | Accepted |
+| [0040](0040-agent-context-and-untrusted-text.md) | The model gets the neighbourhood first, and reads cluster text as data | Accepted |
+| [0041](0041-public-scoreboard.md) | A public scoreboard: numbers come from runs, graded by fixed patterns | Accepted |
+| [0042](0042-prometheus-metrics-as-evidence.md) | Prometheus-compatible metrics are evidence, read through one small source | Accepted |
+| [0043](0043-verified-environments.md) | Verified environments come from recorded runs | Accepted |
+| [0044](0044-upgrade-advisor.md) | Upgrade Advisor: a read-only product that says what the next Kubernetes version breaks | Accepted |
+| [0045](0045-cli-kubectl-plugin-and-local-mode.md) | One small binary: the CLI, the kubectl plugin and local mode | Accepted |
+| [0046](0046-alert-grouping-and-more-intakes.md) | Alert storms are one investigation; five more intakes | Accepted |
+| [0047](0047-chat-bot-and-approvals-interface.md) | Chat bot for Slack and Teams, and the interface for approving in chat | Accepted |
 | [0050](0050-gitops-awareness.md) | GitOps awareness: reading Argo CD and Flux | Accepted |
 | [0051](0051-git-connections-and-fix-as-pull-request.md) | Git connections, the commit behind a change, and fixes as pull requests | Accepted |
 | [0052](0052-deployment-verification.md) | Deployment verification | Accepted |

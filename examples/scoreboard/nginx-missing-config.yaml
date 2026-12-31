@@ -1,0 +1,25 @@
+# nginx is started with a config file that is not in the image.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: static-site
+  namespace: kubeiq-eval-nginx-missing-config
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: static-site
+  template:
+    metadata:
+      labels:
+        app: static-site
+    spec:
+      containers:
+      - name: web
+        image: nginx:1.27-alpine
+        command:
+        - nginx
+        - -g
+        - daemon off;
+        - -c
+        - /etc/nginx/site.conf

@@ -255,6 +255,18 @@ class NearbyTag(BaseModel):
     compatible: bool = False  # False: another major version
 
 
+class MetricFact(BaseModel):
+    """One thing a metrics source says about a pod or workload, with the query it came from
+    (``metrics/evidence.py`` makes them, ``detectors/metrics.py`` reads them)."""
+
+    kind: Literal["cpu_throttling", "memory_trend", "error_rate"]
+    ref: str  # the pod or workload it is about
+    container: str | None = None
+    value: float  # throttling and error rate: a share from 0 to 1; trend: minutes of growth
+    query: str
+    details: dict[str, float | str] = Field(default_factory=dict)
+
+
 class Gap(BaseModel):
     collector: str
     error: str
@@ -280,6 +292,8 @@ class EvidenceBundle(BaseModel):
     storage_classes: list[str] | None = None
     default_storage_class: str | None = None
     nearby_tags: list[NearbyTag] = Field(default_factory=list)  # only when an admin allows it
+    # What a Prometheus-compatible source says (ADR 0042). Empty when the cluster has none.
+    metrics: list[MetricFact] = Field(default_factory=list)
     gaps: list[Gap] = Field(default_factory=list)
 
     @property

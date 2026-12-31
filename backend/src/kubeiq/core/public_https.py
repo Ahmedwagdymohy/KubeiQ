@@ -29,11 +29,19 @@ PORT = 443
 MAX_URL = 4096
 _HOST = re.compile(r"(?=.{4,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
-# Not public, whatever the standard library says of them in this Python version: protocol
+# The one list of what is not public (``addresses.is_public`` asks here too), whatever the
+# standard library says of them in this Python version: protocol
 # assignments, benchmarking, the old 6to4 relays, and site-local IPv6.
 _NEVER = tuple(
     ipaddress.ip_network(n)
-    for n in ("192.0.0.0/24", "198.18.0.0/15", "192.88.99.0/24", "100.64.0.0/10", "fec0::/10")
+    for n in (
+        "192.0.0.0/24",
+        "198.18.0.0/15",
+        "192.88.99.0/24",
+        "100.64.0.0/10",
+        "fec0::/10",
+        "64:ff9b:1::/48",  # NAT64 inside one network
+    )
 )
 _CHUNK = 64 * 1024
 

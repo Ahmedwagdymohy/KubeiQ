@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from kubeiq.agent.diagnosis import AgentAnswer, ToolStep
 from kubeiq.agent.llm import LLMClient
+from kubeiq.agent.neighbourhood import neighbourhood
 from kubeiq.agent.prompts import (
     FINAL_ANSWER_PROMPT,
     FIX_JSON_PROMPT,
@@ -17,11 +18,19 @@ from kubeiq.agent.prompts import (
     build_incident_context,
 )
 from kubeiq.agent.tools import TOOL_SPECS
+from kubeiq.agent.untrusted import Fence, strip_links, vet_commands
 from kubeiq.changes.models import Change
 from kubeiq.collectors.models import EvidenceBundle, ProgressEvent
 from kubeiq.collectors.runner import ProgressCallback
 from kubeiq.detectors.models import Incident
 from kubeiq.gitops.models import Owner
+
+# What one reply of the model may ask to read. A step is meant to cost a few reads; the calls
+# after these get an answer that says so, and are not run.
+MAX_CALLS_PER_REPLY = 8
+TOO_MANY_CALLS = (
+    f"error: not run. One reply may ask for {MAX_CALLS_PER_REPLY} tools. Ask for the rest next"
+)
 
 
 class AgentFailedError(RuntimeError):
@@ -119,34 +128,58 @@ async def investigate(
     managed_by: Owner | None = None,
     outside: Outside | None = None,
     runbooks: list[dict[str, Any]] | None = None,
+    specs: list[dict[str, Any]] | None = None,
 ) -> tuple[AgentAnswer, list[ToolStep]]:
+    """``specs``: the tools on offer, when there are more than the standard ones (metrics).
+    ``outside``: read-only tools of other systems, offered beside them (ADR 0055). Everything a
+    tool returns, of the cluster or of an outside system, reaches the model inside the fence."""
+    specs = specs or TOOL_SPECS
+
     async def emit(detail: str) -> None:
         if on_progress:
             await on_progress(ProgressEvent(step="agent", status="started", detail=detail))
 
     name = incident.workload.split("/")[-1]
-    known_tools = {spec["function"]["name"] for spec in TOOL_SPECS}
+    known_tools = {spec["function"]["name"] for spec in specs}
+    fence = Fence()
+    context = build_incident_context(
+        incident,
+        bundle,
+        changes,
+        alerts,
+        earlier,
+        managed_by=managed_by,
+        runbooks=runbooks,
+        fence=fence,
+        around=neighbourhood(incident, bundle),
+    )
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": with_outside(SYSTEM_PROMPT, outside)},
-        {
-            "role": "user",
-            "content": build_incident_context(
-                incident, bundle, changes, alerts, earlier, managed_by, runbooks
-            ),
-        },
+        {"role": "system", "content": with_outside(SYSTEM_PROMPT, outside) + fence.rule},
+        {"role": "user", "content": context},
     ]
     steps: list[ToolStep] = []
+    shown = [context]  # what the model read: an address in its answer must come from here
     if outside:
         refs = [incident.workload, incident.root.resource, *incident.affected]
         outside.know(own_names(bundle.scope.cluster_id, refs, bundle))
-    specs = TOOL_SPECS + outside.specs if outside else TOOL_SPECS
+        specs = specs + outside.specs
+
+    def checked(answer: AgentAnswer) -> AgentAnswer:
+        return _guard(answer, "\n".join(shown), fence)
 
     for _ in range(max_steps):
         reply = await llm.complete(messages, specs)
         if not reply.tool_calls:
-            return await _finalize(llm, messages, reply.content), steps
+            return checked(await _finalize(llm, messages, reply.content)), steps
         messages.append(reply.as_message())
-        for call in reply.tool_calls:
+        for position, call in enumerate(reply.tool_calls):
+            if position >= MAX_CALLS_PER_REPLY:
+                # Every call needs an answer, and this one is not run: a reply cannot ask for
+                # more reads than a step is meant to cost.
+                messages.append(
+                    {"role": "tool", "tool_call_id": call.id, "content": TOO_MANY_CALLS}
+                )
+                continue
             if outside and outside.has(call.name):
                 await emit(f"{name}: {outside.describe(call.name)}")
                 result = await outside.run(call.name, call.arguments)
@@ -159,11 +192,38 @@ async def investigate(
                     tool=call.name, arguments=call.arguments, ok=not result.startswith("error")
                 )
             )
-            messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+            shown.append(result)
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": fence.wrap(f"result of {call.name}", result),
+                }
+            )
 
     messages.append({"role": "user", "content": FINAL_ANSWER_PROMPT})
     reply = await llm.complete(messages)
-    return await _finalize(llm, messages, reply.content), steps
+    return checked(await _finalize(llm, messages, reply.content)), steps
+
+
+def _guard(answer: AgentAnswer, shown: str, fence: Fence) -> AgentAnswer:
+    """The answer on its way out (ADR 0040): commands kept to what a fix needs, no address the
+    evidence never showed, and a record of text that tried to instruct the model. A model cannot
+    set these fields itself: they are written here, after its reply was parsed."""
+    if fence.injections:
+        shown = ""  # the text that tried to steer the model may be where an address came from
+    answer.commands, answer.commands_left_out = vet_commands(
+        answer.commands, shown, instructed=fence.injections > 0
+    )
+    answer.root_cause = strip_links(answer.root_cause, shown)
+    answer.explanation = strip_links(answer.explanation, shown)
+    answer.fix_steps = [strip_links(step, shown) for step in answer.fix_steps]
+    answer.prevention = strip_links(answer.prevention, shown) if answer.prevention else None
+    answer.evidence = [strip_links(item, shown) for item in answer.evidence]
+    answer.instructed = fence.injections > 0
+    if answer.commands_left_out:
+        logger.warning("Left out {} command(s) of a model's answer", answer.commands_left_out)
+    return answer
 
 
 async def _finalize(
@@ -206,5 +266,8 @@ def describe_call(tool: str, args: dict[str, Any]) -> str:
         if args.get("namespace")
         else "Reading warning events",
         "list_workloads": f"Listing workloads in {args.get('namespace', '')}",
+        "workload_metrics": f"Reading {str(args.get('what', 'metrics')).replace('_', ' ')} history "
+        f"of {args.get('pod_prefix', '')}",
+        "query_metrics": "Querying metrics",
     }
     return phrases.get(tool, tool).strip()

@@ -17,6 +17,7 @@ from kubeiq.api.v1 import (
     ai,
     alerts,
     auth,
+    chatbot,
     clusters,
     connect,
     fleet,
@@ -26,6 +27,7 @@ from kubeiq.api.v1 import (
     mcp_sources,
     me,
     memory,
+    metrics,
     oauth,
     oidc,
     projects,
@@ -55,6 +57,8 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     router.include_router(agent.public)
     # Alerts from Alertmanager, PagerDuty and Opsgenie: authorized by the alert source's secret.
     router.include_router(alerts.public)
+    # The chat bot: what Slack and Teams post, authorized by their own signatures (ADR 0047).
+    router.include_router(chatbot.public)
     # The copy behind a public link to a report: authorized by the link's own token (ADR 0029).
     router.include_router(shares.public)
     # The company's OpenID Connect provider sends the browser back here (ADR 0039).
@@ -99,6 +103,9 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(oauth.admin)
     protected.include_router(mcp_sources.router)
     protected.include_router(runbooks.router)
+    protected.include_router(metrics.router)
+    protected.include_router(chatbot.router)
+    protected.include_router(chatbot.admin)
     for product in products:
         for product_router in product.routers:
             protected.include_router(product_router)

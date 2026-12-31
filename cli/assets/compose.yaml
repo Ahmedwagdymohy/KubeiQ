@@ -1,0 +1,46 @@
+# KubeiQ on this machine, started by "kubeiq local". The app, the API and a proxy in front of
+# both, reachable from this machine only. Data is in the Docker volume kubeiq-local-data (SQLite).
+# Written by the CLI on every start: do not edit, your changes are overwritten.
+name: kubeiq-local
+services:
+  proxy:
+    image: caddy:2.10-alpine
+    ports:
+      - "127.0.0.1:${KUBEIQ_PORT}:80"
+    environment:
+      KUBEIQ_SITE: ":80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+    restart: unless-stopped
+
+  backend:
+    image: ghcr.io/ahmedwagdymohy/kubeiq-backend:${KUBEIQ_VERSION}
+    labels:
+      io.kubeiq.service: backend
+    # Runs as you, so it can read your kubeconfig, which is private to its owner.
+    user: "${KUBEIQ_UID}:${KUBEIQ_GID}"
+    env_file:
+      - ./backend.env
+    environment:
+      KUBEIQ_ENV: production
+      KUBEIQ_KUBECONFIG: /home/kubeiq/.kube/config
+      KUBEIQ_KUBECONFIG_LOCALHOST_ALIAS: host.docker.internal
+      HOME: /home/kubeiq
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ${KUBECONFIG_DIR}:/home/kubeiq/.kube:ro
+      - data:/data
+    restart: unless-stopped
+
+  frontend:
+    image: ghcr.io/ahmedwagdymohy/kubeiq-frontend:${KUBEIQ_VERSION}
+    restart: unless-stopped
+
+volumes:
+  data:

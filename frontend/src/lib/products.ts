@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-import { CostIcon, DistributionIcon, FleetIcon, ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon, TimelineIcon } from "@/components/icons";
+import { CostIcon, DistributionIcon, FleetIcon, ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon, TimelineIcon, UpgradeIcon } from "@/components/icons";
 import type { ProductId } from "@/lib/api";
 
 export const GITHUB_URL = "https://github.com/Ahmedwagdymohy/KubeiQ";
@@ -50,6 +50,13 @@ export const PRODUCTS: Product[] = [
     name: "Cluster Cost",
     description: "What each cluster, namespace and workload costs, and where to spend less",
     icon: CostIcon,
+  },
+  {
+    id: "upgrades",
+    href: "/upgrades",
+    name: "Upgrade Advisor",
+    description: "What the next Kubernetes version breaks, and what waiting costs",
+    icon: UpgradeIcon,
   },
 ];
 

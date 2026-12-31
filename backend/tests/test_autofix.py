@@ -13,6 +13,7 @@ from sqlalchemy import select, update
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.auth import plan
 from kubeiq.autofix import blast, delivery, engine, policy
+from kubeiq.clusters import home
 from kubeiq.clusters.registry import get_registry
 from kubeiq.db.models import AlertOutbox, AuditEvent, AutofixRun, Fix, Investigation
 from kubeiq.detectors.changes import (
@@ -28,6 +29,7 @@ from kubeiq.detectors.changes import (
 )
 from kubeiq.detectors.models import Severity
 from kubeiq.fixes import live
+from tests.conftest import kubeiq_lives_in
 from tests.fake_cluster import FakeCluster
 from tests.test_api_tokens import CLUSTER, member, new_token, sign_in, with_token
 from tests.test_fixes import IMAGE, PATH, REF, in_db
@@ -249,6 +251,43 @@ def test_a_fix_that_is_not_proven_is_put_back(
     assert run.status == "reverted" and "previous values are back" in (run.detail or "")
     assert port(cluster) == 8081 and cluster.writes == 2
     assert [ok for _, ok, _ in recorded("k8s.fix.undo")] == [True]
+
+
+def test_kubeiqs_own_namespace_is_never_fixed_on_its_own(
+    client: TestClient, cluster: FakeCluster, verdicts: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On the cluster KubeiQ runs in, its own namespace holds its keys (clusters/home.py): the
+    one gate refuses the automatic fix like anybody's."""
+    allow(client)
+    kubeiq_lives_in(monkeypatch, "shop")
+    run_all(consider())
+    (run,) = runs()
+    assert run.status == "refused" and run.detail == home.REFUSAL
+    assert port(cluster) == 8081 and cluster.writes == 0
+    assert [(who, ok) for who, ok, _ in recorded("k8s.fix")] == [("kubeiq-autofix", False)]
+    home.forget()
+
+
+def test_a_fix_is_not_put_back_into_kubeiqs_own_namespace(
+    client: TestClient, cluster: FakeCluster, verdicts: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The undo is a change like the fix: where the namespace became KubeiQ's home after the
+    fix, nothing is written and the run says loudly that a person has to look."""
+    allow(client)
+    verdicts.append("failing")
+    check = engine.checker.run
+
+    async def moved_in(fix_id: str, registry: Any) -> None:
+        await check(fix_id, registry)
+        kubeiq_lives_in(monkeypatch, "shop")
+
+    monkeypatch.setattr(engine.checker, "run", moved_in)
+    run_all(consider())
+    (run,) = runs()
+    assert run.status == "stuck" and home.REFUSAL in (run.detail or "")
+    assert port(cluster) == 80 and cluster.writes == 1  # the fix, and no second write
+    assert [ok for _, ok, _ in recorded("k8s.fix.undo")] == [False]
+    home.forget()
 
 
 def test_a_problem_gets_one_try_a_day(

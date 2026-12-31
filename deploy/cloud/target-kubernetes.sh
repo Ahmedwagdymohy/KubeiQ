@@ -119,6 +119,9 @@ envFromSecret: kubeiq-env
 env:
   # Public addresses only, no cloud identity of this cluster's nodes (core/hosted.py).
   KUBEIQ_HOSTED: "true"
+  # Hosted mode refuses private log stores, MCP servers and metrics addresses by itself. Said
+  # here too, so the customer's environment shows it and a build without that rule obeys it.
+  KUBEIQ_ALLOW_PRIVATE_SOURCES: "false"
   KUBEIQ_LOG_JSON: "true"
 # The cluster this runs in is ours. The customer never sees it: no role, no token.
 cluster:

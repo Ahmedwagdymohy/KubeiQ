@@ -1,0 +1,29 @@
+# The app calls a host name that does not exist.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fraud
+  namespace: kubeiq-eval-dns-unknown-host
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fraud
+  template:
+    metadata:
+      labels:
+        app: fraud
+    spec:
+      containers:
+      - name: app
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - |
+          echo "fraud-check 2.0"
+          if ! nslookup api.payments.internal >/dev/null 2>&1; then
+            echo "error: dial tcp: lookup api.payments.internal: no such host"
+            exit 1
+          fi
+          exec sleep 3600

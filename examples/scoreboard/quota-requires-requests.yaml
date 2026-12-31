@@ -1,0 +1,28 @@
+# The ResourceQuota counts CPU requests, so every pod must set one; this workload sets none.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: team-cpu
+  namespace: kubeiq-eval-quota
+spec:
+  hard:
+    requests.cpu: '2'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing-sync
+  namespace: kubeiq-eval-quota
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: billing-sync
+  template:
+    metadata:
+      labels:
+        app: billing-sync
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine

@@ -64,10 +64,25 @@ class Settings(BaseSettings):
     # Notification webhooks may point into private networks (10.x, 192.168.x, ...). Off by
     # default; loopback and cloud metadata addresses are refused either way.
     allow_private_webhooks: bool = False
-    # Log sources and MCP sources may be inside the network around KubeiQ (in-cluster Loki, a
-    # private MCP server). False: only addresses on the public internet are called, and a test
-    # never repeats what the target answered. Cloud metadata addresses are refused either way.
+    # Sources an admin adds (log sources, MCP sources, a metrics address) may be on this machine
+    # or inside the network around KubeiQ: that is where an in-cluster Loki, a private MCP server
+    # or a self-hosted Prometheus lives. False: only addresses on the public internet are called,
+    # and a test never repeats what the target answered. Hosted mode never allows them, whatever
+    # this says (core/addresses.py). Cloud metadata addresses are refused either way.
     allow_private_sources: bool = True
+    # Upgrade Advisor: show the bundled support calendars and prices of EKS, GKE and AKS. Off
+    # until someone has read them against the providers' pages; the page links there instead.
+    upgrade_provider_dates: bool = False
+    # On the cluster KubeiQ itself runs in, let YAML applied through KubeiQ ask for access to a
+    # node (hostPath, hostPID, privileged, ...). Off: such a pod could read KubeiQ's keys from the
+    # node (clusters/home.py). No effect on other clusters, or outside a cluster.
+    allow_host_pods_on_home_cluster: bool = False
+    # The chat bot (ADR 0047): scans and thread questions one channel may ask for, on top of a
+    # few a minute. A scan is real work on the cluster, and a question may cost AI tokens.
+    chat_scans_per_hour: int = 12
+    chat_scans_per_day: int = 60
+    chat_questions_per_hour: int = 60
+    chat_questions_per_day: int = 300
 
     # Ask public registries for existing tags when an image's tag does not exist (ADR 0030). The
     # switch in Settings overrides this once an admin has used it.
@@ -107,6 +122,10 @@ class Settings(BaseSettings):
     kubeconfig: str | None = None
     # Set to host.docker.internal when running in Docker against kind/minikube/k3d clusters.
     kubeconfig_localhost_alias: str | None = None
+
+    # What to call the cluster KubeiQ runs in. Set by the Helm chart, which also gives the pod a
+    # service account with the read-only role. Unset: that cluster is not listed.
+    in_cluster_name: str | None = None
 
     # LLM via LiteLLM. Model uses LiteLLM naming, e.g. "litellm_proxy/<alias>", "openai/gpt-4.1",
     # "anthropic/<model>", "bedrock/<model>", "azure/<deployment>", "ollama/llama3.1".

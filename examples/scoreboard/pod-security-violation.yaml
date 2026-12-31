@@ -1,0 +1,21 @@
+# The namespace enforces the restricted Pod Security level and the pod asks to run privileged.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: node-tuner
+  namespace: kubeiq-eval-secure
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: node-tuner
+  template:
+    metadata:
+      labels:
+        app: node-tuner
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        securityContext:
+          privileged: true

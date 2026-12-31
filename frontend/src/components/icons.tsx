@@ -192,6 +192,14 @@ export const CostIcon = (props: IconProps) => (
   </Icon>
 );
 
+export const UpgradeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 20V9" />
+    <path d="m7 13.5 5-5 5 5" />
+    <path d="M5 4.5h14" />
+  </Icon>
+);
+
 export const TimelineIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M3.5 12h3.5l2.5-6.5 5 13 2.5-6.5h3.5" />

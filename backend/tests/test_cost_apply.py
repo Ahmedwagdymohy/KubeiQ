@@ -10,12 +10,14 @@ from fastapi.testclient import TestClient
 from kubernetes.client.exceptions import ApiException
 from sqlalchemy import select
 
+from kubeiq.clusters import home
 from kubeiq.clusters.registry import get_registry
 from kubeiq.db.models import AlertOutbox, CostChange, CostUsage
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes import live, plan
 from kubeiq.products.cost import apply, lease, service, usage
 from kubeiq.products.cost.rightsize import MIN_APPLY_HOURS, Amount, Recommendation
+from tests.conftest import kubeiq_lives_in
 from tests.fake_cluster import FakeCluster, refused
 from tests.fake_cost import Cluster
 from tests.fake_cost import cost_cluster as cost_cluster
@@ -391,6 +393,28 @@ def test_changes_pass_the_one_gate(
     assert workload.writes == 0
     refusals = [e for e in client.get("/api/v1/audit").json() if e["action"] == "cost.rightsize"]
     assert len(refusals) >= 4 and not any(e["ok"] for e in refusals)
+
+
+def test_kubeiqs_own_namespace_is_never_resized(
+    client: TestClient,
+    editor: TestClient,
+    workload: FakeCluster,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On the cluster KubeiQ runs in, the one gate refuses its namespace (clusters/home.py):
+    the review, the apply of a review made earlier, and taking a change back."""
+    review = reviewed(editor)
+    done = applied(editor)
+    kubeiq_lives_in(monkeypatch, "shop")
+    for path, body in (
+        ("/api/v1/cost/rightsizing/review", WEB),
+        (f"/api/v1/cost/changes/{review['id']}/apply", {}),
+        (f"/api/v1/cost/changes/{done['id']}/undo", {}),
+    ):
+        answer = editor.post(path, json=body)
+        assert answer.status_code == 403 and answer.json()["detail"] == home.REFUSAL, path
+    assert workload.writes == 1  # the change made before, and nothing since
+    home.forget()
 
 
 def test_a_production_cluster_asks_for_its_name(

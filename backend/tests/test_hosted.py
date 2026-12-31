@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -563,6 +564,63 @@ def test_a_log_store_saved_earlier_is_not_asked(hosted_env: None) -> None:
         logs.read(row, query, "token:edge")
     tested = asyncio.run(logs.test(row))
     assert tested.ok is False and NOT_PUBLIC in tested.message
+
+
+METRICS = "/api/v1/metrics"
+EDGE = {"cluster_id": "token:edge"}
+
+
+def _edge(cloud: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kubeiq.api.v1 import settings as settings_api
+    from kubeiq.clusters.base import ClusterStatus
+
+    async def reached(*_: Any, **__: Any) -> ClusterStatus:
+        return ClusterStatus(reachable=True, can_read=True, version="v1.33.0")
+
+    monkeypatch.setattr(settings_api, "test_client", reached)
+    added = cloud.post(
+        "/api/v1/settings/token-clusters", json={**TOKEN, "server": "https://public.example.com"}
+    )
+    assert added.status_code == 201, added.text
+
+
+@pytest.mark.parametrize(
+    "url", [*INSIDE, "http://loop.example.com:9090", "https://metadata.example.com"]
+)
+def test_a_metrics_address_must_be_on_the_public_internet(
+    cloud: TestClient, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    """ADR 0042 with hosted mode: refused when saved, when tried, and when used, whatever
+    KUBEIQ_ALLOW_PRIVATE_SOURCES says (``hosted_env`` sets it to true)."""
+    from kubeiq.metrics.client import PromSource, UrlTransport
+    from kubeiq.metrics.models import MetricsConfig, MetricsError
+
+    _edge(cloud, monkeypatch)
+    source = {"config": {"mode": "url", "url": url}}
+    saved = cloud.put(f"{METRICS}/source", params=EDGE, json=source)
+    assert saved.status_code == 422, saved.text
+    assert NOT_PUBLIC in saved.json()["detail"]
+    assert cloud.get(f"{METRICS}/source", params=EDGE).json() is None
+    tested = cloud.post(f"{METRICS}/source/test", params=EDGE, json=source).json()
+    assert tested["ok"] is False and "not an address" in tested["detail"]
+
+    def never(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("no request may be made")
+
+    saved_earlier = UrlTransport(
+        MetricsConfig(mode="url", url=url), None, httpx.MockTransport(never)
+    )
+    with pytest.raises(MetricsError, match="not an address"):
+        asyncio.run(PromSource(saved_earlier).instant("up"))
+
+
+def test_a_public_metrics_address_is_saved(
+    cloud: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _edge(cloud, monkeypatch)
+    source = {"config": {"mode": "url", "url": "https://public.example.com"}}
+    assert cloud.put(f"{METRICS}/source", params=EDGE, json=source).status_code == 200
+    assert addresses.may_call("https://public.example.com") == [ipaddress.ip_address(PUBLIC)]
 
 
 @pytest.mark.parametrize("url", [f"{address}/mcp" for address in INSIDE])

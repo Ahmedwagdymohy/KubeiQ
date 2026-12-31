@@ -1,0 +1,4 @@
+.DS_Store
+*.tgz
+# Values the checks render the chart with (deploy/helm/check.sh)
+ci/

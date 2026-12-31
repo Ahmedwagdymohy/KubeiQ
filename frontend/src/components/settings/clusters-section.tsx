@@ -46,6 +46,7 @@ export function ClustersSection() {
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   // The list without probing (fast); each row tests its cluster on its own.
   const clusters = useQuery({ queryKey: ["clusters", "connected"], queryFn: api.connectedClusters });
+  const local = about.data?.local_kubeconfig;
   const [adding, setAdding] = useState(false);
   const hosted = useMe().data?.hosted;
   const [editing, setEditing] = useState<{ cluster: Cluster; tab?: "general" | "connection" | "usage" } | null>(null);
@@ -212,8 +213,8 @@ export function ClustersSection() {
 
         <Sources
           files={files.data ?? []}
-          localError={about.data?.local_kubeconfig.error ?? null}
-          localPath={about.data?.local_kubeconfig.path ?? null}
+          localError={local?.error ?? null}
+          localPath={local && (local.contexts > 0 || local.error) ? local.path : null}
           onRemoveFile={removeSource}
           clouds={cloudCards(clouds, everything)}
         />

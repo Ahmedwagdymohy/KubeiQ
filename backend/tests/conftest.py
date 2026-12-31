@@ -53,6 +53,7 @@ def client(  # an app with a real registry and a temporary database
         registry_module.get_token_source,
         registry_module.get_agent_source,
         hub_module.get_hub,
+        registry_module.get_in_cluster_source,
         crypto._fernet,
     )
     for fn in caches:
@@ -61,3 +62,14 @@ def client(  # an app with a real registry and a temporary database
         yield test_client
     for fn in caches:
         fn.cache_clear()
+
+
+def kubeiq_lives_in(monkeypatch: pytest.MonkeyPatch, namespace: str) -> None:
+    """From here on in a test, KubeiQ's own pod runs in ``namespace`` of every cluster it is
+    asked about (clusters/home.py): no change reaches that namespace through KubeiQ."""
+    from kubeiq.clusters import home
+
+    monkeypatch.setenv("KUBEIQ_POD_NAMESPACE", namespace)
+    monkeypatch.setenv("KUBEIQ_POD_NAME", "kubeiq-0")
+    monkeypatch.setattr(home, "_lives_in", lambda api, where: True)
+    home.forget()

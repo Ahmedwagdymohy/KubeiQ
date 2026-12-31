@@ -10,12 +10,14 @@ from kubernetes.client.exceptions import ApiException
 from loguru import logger
 from sqlalchemy import select
 
+from kubeiq.clusters import home
 from kubeiq.clusters.registry import get_registry
 from kubeiq.core import products
 from kubeiq.db.models import AlertOutbox, CostSleep
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes import live
 from kubeiq.products.cost import hold, lease, service, sleep
+from tests.conftest import kubeiq_lives_in
 from tests.fake_cluster import FakeCluster, refused
 from tests.fake_cost import Cluster
 from tests.fake_cost import cost_cluster as cost_cluster
@@ -522,6 +524,23 @@ def test_kubeiqs_agent_stays_up_wherever_it_runs(editor: TestClient, shop: FakeC
     assert replicas(shop)["kubeiq-agent"] == 1 and replicas(shop)["web"] == 0
     skipped = {s["name"]: s["reason"] for s in listed(editor)["schedules"][0]["skipped"]}
     assert skipped["kubeiq-agent"] == "Part of KubeiQ, which has to stay up to wake the rest"
+
+
+def test_kubeiqs_own_namespace_never_sleeps(
+    editor: TestClient, shop: FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asked for by a person, the one gate refuses KubeiQ's own namespace on the cluster it runs
+    in (clusters/home.py). A schedule that was there before is left alone by the loop: Cluster
+    Cost's own guard knows that namespace by name."""
+    made = scheduled(editor)
+    kubeiq_lives_in(monkeypatch, "shop")
+    again = editor.post("/api/v1/cost/sleep", json={**OFFICE, "wake_at": "09:00"})
+    assert again.status_code == 403 and again.json()["detail"] == home.REFUSAL
+    woken = editor.post(f"/api/v1/cost/sleep/{made['id']}/wake", json={})
+    assert woken.status_code == 403 and woken.json()["detail"] == home.REFUSAL
+    run(NIGHT)
+    assert replicas(shop)["web"] != 0 and shop.writes == 0
+    home.forget()
 
 
 def test_the_preview_says_what_would_be_scaled_down(

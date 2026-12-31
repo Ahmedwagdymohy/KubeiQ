@@ -10,7 +10,7 @@ export type Health = {
 export type Cluster = {
   id: string;
   name: string;
-  method: "kubeconfig" | "upload" | "gke" | "eks" | "aks" | "token" | "agent";
+  method: "kubeconfig" | "upload" | "gke" | "eks" | "aks" | "token" | "in-cluster" | "agent";
   server: string | null;
   namespace: string | null;
   is_default: boolean;
@@ -529,7 +529,29 @@ export type WatchIncident = {
   resolution: Episode | null; // how this one ended, once resolved
 };
 
-export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie" | "falco";
+export type ChatChannel = { channel_id: string; project_id: string };
+export type ChatBot = {
+  slack: {
+    enabled: boolean;
+    signing_secret_set: boolean;
+    bot_token_set: boolean;
+    channels: ChatChannel[];
+    team_id: string | null; // the one workspace and app it listens to, learned from the first signed request
+    app_id: string | null;
+    allow_guests: boolean;
+  };
+  teams: { enabled: boolean; security_token_set: boolean; project_id: string | null };
+  /** Where Slack and Teams post to. Null until KubeiQ knows its own address. */
+  address: string | null;
+};
+/** A secret left out keeps the saved one; an empty one removes it. */
+/** One of the signed-in user's own chat accounts. */
+export type ChatLink = { id: string; platform: "slack" | "teams"; name: string; linked_at: string };
+export type ChatBotInput = {
+  slack: { enabled: boolean; signing_secret?: string; bot_token?: string; channels: ChatChannel[]; team_id?: string; app_id?: string; allow_guests: boolean };
+  teams: { enabled: boolean; security_token?: string; project_id: string | null };
+};
+export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie" | "falco" | "grafana" | "incidentio" | "rootly" | "jsm" | "betterstack";
 /** An alert another tool delivered, and what KubeiQ made of it. */
 export type IntakeAlert = {
   id: string;
@@ -805,7 +827,7 @@ export type Roles = {
 export type RoleInput = { name: string; permissions: Permission[] };
 
 /** The product modules (ADR 0006). An install may run only some of them. */
-export type ProductId = "doctor" | "map" | "manager" | "security" | "cost";
+export type ProductId = "doctor" | "map" | "manager" | "security" | "cost" | "upgrades";
 
 export type Me = {
   username: string;
@@ -1830,6 +1852,67 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export type UpgradeLevel = "blocker" | "warning" | "info" | "ok";
+export type UpgradeReport = {
+  cluster_id: string;
+  current: string;
+  current_full: string;
+  target: string;
+  targets: string[];
+  ready: boolean;
+  apis: {
+    level: UpgradeLevel;
+    kind: string;
+    namespace: string | null;
+    name: string;
+    api_version: string;
+    removed_in: string;
+    replacement: string | null;
+    writers: { manager: string; api_version: string; at: string | null }[];
+    advice: string;
+    command: string | null;
+  }[];
+  api_calls: { level: UpgradeLevel; api_version: string; resource: string; removed_in: string | null; replacement: string | null }[];
+  addons: { level: UpgradeLevel; id: string; name: string; version: string | null; image: string; where: string; summary: string; link: string | null }[];
+  nodes: { level: UpgradeLevel; summary: string; nodes: string[]; count: number }[];
+  support: {
+    provider: string | null;
+    level: UpgradeLevel;
+    summary: string;
+    standard_until: string | null;
+    extended_until: string | null;
+    extra_per_month: number | null;
+    link: string | null;
+    as_of: string | null; // set only when the bundled provider dates are turned on
+  };
+  unknown: { what: string; why: string }[];
+  apis_cover: string;
+  data_checked: string; // the day the list was read against apis_source
+  apis_source: string;
+  scanned_objects: number;
+  truncated: boolean;
+};
+
+export type MetricMeasure = "cpu" | "memory" | "throttling" | "restarts" | "network_errors";
+export type MetricSeries = { labels: Record<string, string>; points: [number, number][] };
+export type MetricHistory = { what: MetricMeasure; unit: string; query: string; series: MetricSeries[]; truncated: boolean };
+/** Where a cluster's Prometheus-compatible metrics are: an address, or a Service in the cluster. */
+export type MetricsConfig = {
+  mode: "url" | "service";
+  url?: string | null;
+  namespace?: string | null;
+  service?: string | null;
+  port?: number | null;
+  scheme?: "http" | "https";
+  path_prefix?: string;
+  auth?: "none" | "bearer" | "basic";
+  username?: string | null;
+  headers?: Record<string, string>;
+};
+export type MetricsSource = { config: MetricsConfig; secret_set: boolean; updated_at: string | null; updated_by: string | null };
+export type MetricsCandidate = { namespace: string; service: string; port: number; product: string };
+export type MetricsTest = { ok: boolean; detail: string | null; targets: number; containers: boolean; throttling: boolean; kube_state: boolean };
+
 const encodeCluster = (id: string) => id.split("/").map(encodeURIComponent).join("/");
 
 export const json = (method: string, body?: unknown): RequestInit => ({
@@ -1930,6 +2013,18 @@ export const api = {
   saveWatch: (body: WatchSettings) => request<WatchStatus>("/api/v1/watch", json("PUT", body)),
   clusterSummary: (clusterId: string) =>
     request<ClusterSummary>(`/api/v1/clusters/${encodeCluster(clusterId)}/summary`),
+  upgradeReport: (clusterId: string, target: string | null) =>
+    request<UpgradeReport>(`/api/v1/upgrades?${query({ cluster_id: clusterId, target })}`),
+  metricsStatus: (clusterId: string) => request<{ connected: boolean }>(`/api/v1/metrics/status?${query({ cluster_id: clusterId })}`),
+  metricHistory: (clusterId: string, opts: { namespace: string; pod: string; owner: "pod" | "workload"; what: MetricMeasure; minutes: number }) =>
+    request<MetricHistory>(`/api/v1/metrics/history?${query({ cluster_id: clusterId, ...opts })}`),
+  metricsSource: (clusterId: string) => request<MetricsSource | null>(`/api/v1/metrics/source?${query({ cluster_id: clusterId })}`),
+  metricsCandidates: (clusterId: string) => request<MetricsCandidate[]>(`/api/v1/metrics/discover?${query({ cluster_id: clusterId })}`),
+  saveMetricsSource: (clusterId: string, body: { config: MetricsConfig; secret?: string | null }) =>
+    request<MetricsSource>(`/api/v1/metrics/source?${query({ cluster_id: clusterId })}`, json("PUT", body)),
+  testMetricsSource: (clusterId: string, body: { config: MetricsConfig; secret?: string | null }) =>
+    request<MetricsTest>(`/api/v1/metrics/source/test?${query({ cluster_id: clusterId })}`, json("POST", body)),
+  removeMetricsSource: (clusterId: string) => request<void>(`/api/v1/metrics/source?${query({ cluster_id: clusterId })}`, json("DELETE")),
   usage: (clusterId: string, hours = 24) =>
     request<UsagePoint[]>(`/api/v1/clusters/${encodeCluster(clusterId)}/usage?hours=${hours}`),
   feed: (clusterId: string, opts: { namespace?: string | null; warnings?: boolean; limit?: number } = {}) =>
@@ -2025,6 +2120,11 @@ export const api = {
   saveRegistry: (body: { host: string; username: string; password?: string }) =>
     request<ImageRegistry>("/api/v1/settings/registries", json("PUT", body)),
   removeRegistry: (host: string) => request<void>(`/api/v1/settings/registries/${encodeURIComponent(host)}`, json("DELETE")),
+  chatBot: () => request<ChatBot>("/api/v1/settings/chat-bot"),
+  saveChatBot: (body: ChatBotInput) => request<ChatBot>("/api/v1/settings/chat-bot", json("PUT", body)),
+  chatLinkCode: () => request<{ code: string; command: string; expires_in_seconds: number }>("/api/v1/chat/link-code", json("POST")),
+  chatLinks: () => request<ChatLink[]>("/api/v1/chat/links"),
+  removeChatLink: (id: string) => request<void>(`/api/v1/chat/links/${encodeURIComponent(id)}`, { method: "DELETE" }),
   alertSources: () => request<AlertSource[]>("/api/v1/settings/alert-sources"),
   createAlertSource: (body: AlertSourceInput) => request<AlertSource>("/api/v1/settings/alert-sources", json("POST", body)),
   saveAlertSource: (id: string, body: AlertSourceInput) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}`, json("PUT", body)),

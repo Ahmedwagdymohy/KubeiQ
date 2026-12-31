@@ -37,6 +37,7 @@ from kubeiq.mcp.tools import TOOLS
 from kubeiq.notifications import engine as alerts
 from kubeiq.products import registry as product_registry
 from kubeiq.products.security import manifests
+from kubeiq.settings import crypto
 from kubeiq.settings.service import (
     refresh_clouds_forever,
     sync_clouds,
@@ -82,6 +83,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         doctor = products.is_on("doctor")
         await upgrade_database()
         master_key()  # created and announced on first start
+        crypto.prepare()
         async with get_sessionmaker()() as session:
             await plan.load(session)
             # Without Cluster Doctor nobody could open the result of one that starts again.

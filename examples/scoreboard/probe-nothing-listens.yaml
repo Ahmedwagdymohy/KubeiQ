@@ -1,0 +1,23 @@
+# The readiness probe connects to port 9090; nginx listens on 80.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: search-api
+  namespace: kubeiq-eval-probe-nothing-listens
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: search-api
+  template:
+    metadata:
+      labels:
+        app: search-api
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        readinessProbe:
+          tcpSocket:
+            port: 9090
+          periodSeconds: 5

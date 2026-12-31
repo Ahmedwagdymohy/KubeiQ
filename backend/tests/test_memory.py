@@ -358,7 +358,7 @@ def test_the_model_gets_a_redacted_hint_and_no_more_confidence(
     remembered(step(), **(same | {"signature": "x", "workload": "Deployment/billing/web"}))
 
     earlier = asyncio.run(service.seen_before(CLUSTER, [incident], now()))[incident.id]
-    context = build_incident_context(incident, b, [], earlier)
+    context = build_incident_context(incident, b, [], None, earlier)
     assert "raising the memory limit to 512Mi" in context
     assert "note_by_a_person" in context and "hunter2" not in context
     assert "n7" not in context and "billing" not in context

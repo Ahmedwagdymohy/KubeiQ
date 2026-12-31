@@ -30,6 +30,10 @@ services:
       KUBEIQ_ENV: production
       # Public addresses only, no kubeconfig of this server, no cloud identity (core/hosted.py).
       KUBEIQ_HOSTED: "true"
+      # Hosted mode refuses private log stores, MCP servers and metrics addresses by itself.
+      # Said here too, so the customer's environment shows it and a build without that rule
+      # obeys it.
+      KUBEIQ_ALLOW_PRIVATE_SOURCES: "false"
       KUBEIQ_LOG_JSON: "true"
       KUBEIQ_APP_URL: ${TENANT_URL}
       KUBEIQ_DATABASE_URL: postgresql+asyncpg://kubeiq:${POSTGRES_PASSWORD}@postgres:5432/kubeiq

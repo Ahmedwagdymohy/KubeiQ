@@ -9,11 +9,12 @@ from typing import Any, Literal
 from kubernetes.client import ApiClient
 from loguru import logger
 
-from kubeiq.agent.agent import AgentFailedError, Outside, investigate
+from kubeiq.agent.agent import AgentFailedError, Outside, Tools, investigate
+from kubeiq.agent.audited import AuditedTools
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport, from_agent, from_rules
 from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
 from kubeiq.agent.scoped import ScopedTools
-from kubeiq.agent.tools import AgentTools
+from kubeiq.agent.tools import TOOL_SPECS, AgentTools
 from kubeiq.changes.models import Change
 from kubeiq.changes.service import ChangeFinder
 from kubeiq.collectors.models import EvidenceBundle, ProgressEvent, Scope
@@ -28,6 +29,10 @@ from kubeiq.intake.match import about
 from kubeiq.intake.models import Brief
 from kubeiq.logsources.evidence import add_earlier_logs
 from kubeiq.memory.service import seen_before
+from kubeiq.metrics import evidence as metric_evidence
+from kubeiq.metrics.client import MetricsSource
+from kubeiq.metrics.tools import MetricTools
+from kubeiq.metrics.tools import specs as metric_specs
 from kubeiq.registries.lookup import look_up
 
 # Incident id -> the kind of problem; gives what a model may know of the team's runbooks.
@@ -55,13 +60,19 @@ async def diagnose(
     memory: bool = False,
     external: Outside | None = None,
     runbooks: Runbooks | None = None,
+    about: str | None = None,
+    metrics: MetricsSource | None = None,
 ) -> DiagnosisReport:
     """``skip_ai``: workloads the model has already looked at (Watch asks once per incident).
     ``changes``: finds what changed before each incident; None leaves that out.
     ``brief``: the alerts this scan is for. The model looks only at what they are about.
     ``memory``: tell the model how earlier times of an incident ended.
     ``external``: read-only tools of other systems an admin allowed (ADR 0055), for the model.
-    ``runbooks``: finds the team's runbooks for the incidents a model looks at (ADR 0058)."""
+    ``runbooks``: finds the team's runbooks for the incidents a model looks at (ADR 0058).
+    ``about``: what this run is, for the record of the model's tool calls in Activity. None
+    (a caller without a database, a test) records nothing.
+    ``metrics``: the cluster's Prometheus-compatible source, when it has one (ADR 0042). The
+    rules get a few fixed facts from it and the model a bounded query tool."""
     started = time.monotonic()
 
     async def emit(
@@ -87,6 +98,16 @@ async def diagnose(
 
     await _earlier_logs(bundle, emit)
 
+    if metrics is not None:
+        await emit("metrics", "started")
+        bundle.metrics = await metric_evidence.gather(metrics, bundle)
+        said = len(bundle.metrics)
+        await emit(
+            "metrics",
+            "completed",
+            f"{said} finding{'' if said == 1 else 's'} from metrics" if said else "Nothing unusual",
+        )
+
     await emit("detect", "started")
     incidents = correlate(run_detectors(bundle))
     found = len(incidents)
@@ -99,7 +120,12 @@ async def diagnose(
     changed = await changes.find(api, bundle, incidents) if changes else {}
 
     # The model reads only what the scan covers: a scan of one namespace never leaves it.
-    tools = ScopedTools(AgentTools(api), {scope.namespace} if scope.namespace else None, nodes=True)
+    within = {scope.namespace} if scope.namespace else None
+    scoped = ScopedTools(AgentTools(api), within, nodes=True)
+    tools: Tools = MetricTools(scoped, metrics, within) if metrics is not None else scoped
+    specs = [*TOOL_SPECS, *metric_specs(within)] if metrics is not None else None
+    if about:
+        tools = AuditedTools(tools, scope.cluster_id, about=about)
     diagnoses: list[Diagnosis | None] = [None] * len(incidents)
     ai_jobs: list[tuple[int, Incident]] = []
     for index, incident in enumerate(incidents):
@@ -144,6 +170,7 @@ async def diagnose(
                     external,
                     changes.owners.get(incident.id) if changes else None,
                     guides.get(incident.id),
+                    specs,
                 )
                 for _, incident in ai_jobs
             )
@@ -203,7 +230,7 @@ async def _investigate_one(
     incident: Incident,
     bundle: EvidenceBundle,
     llm: LLMClient,
-    tools: ScopedTools,
+    tools: Tools,
     settings: Settings,
     emit: _Emit,
     on_progress: ProgressCallback | None,
@@ -213,6 +240,7 @@ async def _investigate_one(
     external: Outside | None,
     managed_by: Owner | None = None,
     runbooks: list[dict[str, Any]] | None = None,
+    specs: list[dict[str, Any]] | None = None,
 ) -> Diagnosis:
     name = incident.workload.split("/")[-1]
     await emit("agent", "started", f"{name}: investigating")
@@ -230,6 +258,7 @@ async def _investigate_one(
             earlier,
             managed_by=managed_by,
             outside=external,
+            specs=specs,
             **({"runbooks": runbooks} if runbooks else {}),
         )
     except (LLMError, AgentFailedError) as exc:

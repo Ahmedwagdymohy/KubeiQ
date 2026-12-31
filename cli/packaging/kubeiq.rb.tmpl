@@ -1,0 +1,40 @@
+# Homebrew formula for the KubeiQ CLI. Written by cli/packaging/build.sh for each release;
+# copy it to the tap (Formula/kubeiq.rb). Do not edit by hand.
+class Kubeiq < Formula
+  desc "Find what is broken in a Kubernetes cluster, why, and the fix"
+  homepage "{{REPO}}"
+  version "{{VERSION}}"
+  license "Apache-2.0"
+
+  on_macos do
+    on_arm do
+      url "{{REPO}}/releases/download/v{{VERSION}}/kubeiq_{{VERSION}}_darwin_arm64.tar.gz"
+      sha256 "{{SHA_DARWIN_ARM64}}"
+    end
+    on_intel do
+      url "{{REPO}}/releases/download/v{{VERSION}}/kubeiq_{{VERSION}}_darwin_amd64.tar.gz"
+      sha256 "{{SHA_DARWIN_AMD64}}"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "{{REPO}}/releases/download/v{{VERSION}}/kubeiq_{{VERSION}}_linux_arm64.tar.gz"
+      sha256 "{{SHA_LINUX_ARM64}}"
+    end
+    on_intel do
+      url "{{REPO}}/releases/download/v{{VERSION}}/kubeiq_{{VERSION}}_linux_amd64.tar.gz"
+      sha256 "{{SHA_LINUX_AMD64}}"
+    end
+  end
+
+  def install
+    bin.install "kubeiq"
+    # The same program under the name kubectl looks for: `kubectl kubeiq diagnose`.
+    bin.install_symlink "kubeiq" => "kubectl-kubeiq"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/kubeiq version")
+  end
+end
