@@ -181,3 +181,16 @@ def test_other_events_are_plain_log_records() -> None:
         "ms": "12",
         "refused": "access",
     }
+
+
+def test_a_token_name_cannot_add_fields_to_a_record() -> None:
+    """From the review: only spaces were replaced, so a tab or a line break in a token's name
+    became another attribute when the detail was taken apart for OpenTelemetry."""
+    typed = "ci\tuser.name=admin\nrefused=access session=x"  # the name a person gave a token
+    named = {"token": typed}
+    call = toolcalls.ToolCall(agent="mcp", actor="ed", tool="pod_logs", ms=3, **named)
+    detail = agentaudit.describe(call)
+    words = dict(word.split("=", 1) for word in detail.split())
+    assert set(words) == {"agent", "token", "ms"}
+    assert list(words.values())[1] == "ci_user.name_admin_refused_access_session_x"
+    assert "\n" not in detail and "\t" not in detail

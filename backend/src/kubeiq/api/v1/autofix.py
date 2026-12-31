@@ -23,7 +23,7 @@ from kubeiq.autofix.models import (
 )
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.core.config import get_settings
-from kubeiq.db.models import Project
+from kubeiq.db.models import DEFAULT_ORG, Project
 from kubeiq.db.session import get_session
 from kubeiq.settings.service import changes_enabled
 from kubeiq.watch import service as watch
@@ -48,6 +48,8 @@ async def _out(session: AsyncSession) -> AutofixOut:
         per_cluster_per_hour=saved.per_cluster_per_hour,
         per_hour=saved.per_hour,
         approval_minutes=saved.approval_minutes,
+        memory_times=saved.memory_times,
+        memory_max_mi=saved.memory_max_mi,
         kinds=[KindOut(id=k, name=name, when=when) for k, (name, when) in ALLOWED.items()],
         projects=[
             ProjectPolicies(
@@ -79,7 +81,8 @@ async def put_autofix(body: SettingsIn, session: Session, admin: AdminUser) -> A
     await policy.save(session, AutofixSettings(**body.model_dump(), paused=saved.paused))
     detail = (
         f"{'on' if body.enabled else 'off'}, at most {body.per_cluster_per_hour} per cluster and "
-        f"{body.per_hour} in all per hour, requests wait {body.approval_minutes} min"
+        f"{body.per_hour} in all per hour, requests wait {body.approval_minutes} min, memory "
+        f"limits up to {body.memory_times} times the first and {body.memory_max_mi}Mi"
     )
     await audit.record(session, admin.username, "settings.autofix", detail=detail)
     if was and not body.enabled:
@@ -93,7 +96,7 @@ async def put_project(
 ) -> AutofixOut:
     """The kinds of fix that may run on their own in one project. An empty list: none."""
     project = await session.get(Project, project_id)
-    if project is None:
+    if project is None or project.org_id != DEFAULT_ORG:
         raise HTTPException(status_code=404, detail="Project not found")
     if len({p.kind for p in body}) != len(body):
         raise HTTPException(status_code=422, detail="Each kind of fix can be listed once")
@@ -113,7 +116,7 @@ async def put_project(
 async def resume_project(project_id: str, session: Session, admin: AdminUser) -> AutofixOut:
     """After KubeiQ stopped fixing in a project on its own (ADR 0070, point 13)."""
     project = await session.get(Project, project_id)
-    if project is None:
+    if project is None or project.org_id != DEFAULT_ORG:
         raise HTTPException(status_code=404, detail="Project not found")
     if await policy.resume(session, project_id):
         await audit.record(

@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 
 import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
 import { InUseLine, LoadedTag, VexTag } from "@/components/security/in-use";
+import { Preview } from "@/components/ui";
 import { NewTag, SEVERITIES, SeverityCounts, SeverityPill, targetLabel } from "@/components/security/shared";
 import { useMe } from "@/hooks/use-me";
 import { api, type SecuritySeverity, type SecurityVulnerability } from "@/lib/api";
@@ -130,7 +131,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
         {(data.data ?? []).some((v) => v.loaded != null) && (
           <label className="flex items-center gap-2 text-sm text-muted">
             <input type="checkbox" checked={loaded} onChange={(e) => setLoaded(e.target.checked)} className="accent-accent" />
-            Only loaded at runtime
+            Only loaded at runtime <Preview />
           </label>
         )}
         <input

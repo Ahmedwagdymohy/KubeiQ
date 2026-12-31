@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
+from kubeiq.auth import plan
 from kubeiq.autofix import blast, delivery, engine, policy
 from kubeiq.clusters.registry import get_registry
 from kubeiq.db.models import AlertOutbox, AuditEvent, AutofixRun, Fix, Investigation
@@ -18,6 +19,8 @@ from kubeiq.detectors.changes import (
     SetEnv,
     SetImage,
     SetIngressBackend,
+    SetProbePort,
+    SetResource,
     SetScaleTarget,
     SetSelector,
     Target,
@@ -26,23 +29,76 @@ from kubeiq.detectors.models import Severity
 from kubeiq.fixes import live
 from tests.fake_cluster import FakeCluster
 from tests.test_api_tokens import CLUSTER, member, new_token, sign_in, with_token
-from tests.test_fixes import IMAGE, PATH, REF, deployment, image, in_db
+from tests.test_fixes import IMAGE, PATH, REF, in_db
+from tests.test_fixes import deployment as plain_deployment
 
 PRODUCTION = [{"name": "production", "color": "red"}]
+WEB = Target(kind="Deployment", namespace="shop", name="web")
+# The fix most tests make: the readiness probe asks port 8081, the container listens on 80.
+PROBE = SetProbePort(
+    target=WEB, container="app", probe="readiness", handler="httpGet", was=8081, port=80
+)
+MEMORY = SetResource(
+    target=WEB, container="app", section="limits", resource="memory", was="64Mi", value="256Mi"
+)
+POD = "Pod/shop/web-5d9c7-x1"
+PODS = "/api/v1/namespaces/shop/pods"
+SETS = "/apis/apps/v1/namespaces/shop/replicasets"
 
 
-def report(change: Change | None = IMAGE, source: str = "rules", **more: Any) -> DiagnosisReport:
+def deployment(**meta: Any) -> dict[str, Any]:
+    obj = plain_deployment(**meta)
+    container = obj["spec"]["template"]["spec"]["containers"][0]
+    container["readinessProbe"] = {"httpGet": {"path": "/", "port": 8081}}
+    container["resources"] = {"limits": {"memory": "64Mi"}}
+    return obj
+
+
+def owned_pods(*extra: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """What the cluster says about who owns the pods: web's ReplicaSet, and its one pod."""
+    rs = {
+        "metadata": {
+            "name": "web-5d9c7",
+            "uid": "rs1",
+            "ownerReferences": [{"kind": "Deployment", "uid": "u1", "controller": True}],
+        }
+    }
+    pod = {
+        "metadata": {
+            "name": "web-5d9c7-x1",
+            "uid": "p1",
+            "ownerReferences": [{"kind": "ReplicaSet", "uid": "rs1", "controller": True}],
+        }
+    }
+    return [
+        (PODS, {"metadata": {}, "items": [pod, *extra]}),
+        (SETS, {"metadata": {}, "items": [rs]}),
+    ]
+
+
+def port(cluster: FakeCluster) -> int:
+    container = cluster.objects[PATH]["spec"]["template"]["spec"]["containers"][0]
+    return int(container["readinessProbe"]["httpGet"]["port"])
+
+
+def memory(cluster: FakeCluster) -> str:
+    container = cluster.objects[PATH]["spec"]["template"]["spec"]["containers"][0]
+    return str(container["resources"]["limits"]["memory"])
+
+
+def report(change: Change | None = PROBE, source: str = "rules", **more: Any) -> DiagnosisReport:
+    more.setdefault("affected", [REF, POD])  # as a real scan names them
     diagnosis = Diagnosis(
         incident_id=REF,
-        title="web: ImagePullBackOff",
+        title="web: Unhealthy",
         workload=REF,
         severity=Severity.CRITICAL,
-        root_cause="bad tag",
+        root_cause="the probe asks a port nothing listens on",
         explanation="...",
         confidence=92,
         source=source,  # type: ignore[arg-type]
         change=change,
-        problem="ImagePullBackOff",
+        problem="ProbeFailure",
         **more,
     )
     return DiagnosisReport(
@@ -52,7 +108,7 @@ def report(change: Change | None = IMAGE, source: str = "rules", **more: Any) ->
 
 @pytest.fixture
 def cluster(monkeypatch: pytest.MonkeyPatch) -> FakeCluster:
-    fake = FakeCluster((PATH, deployment()))
+    fake = FakeCluster((PATH, deployment()), *owned_pods())
     monkeypatch.setattr(live, "request", fake.request)
     return fake
 
@@ -77,14 +133,17 @@ def verdicts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def allow(client: TestClient, mode: str = "auto", production: bool = False) -> str:
-    """The three switches: changes, automatic fixes, and the image kind in the one project."""
+    """The three switches: changes, automatic fixes, and two kinds in the one project."""
     member(client, "ed", ["shop"], role="editor")
     assert client.put("/api/v1/settings/changes", json={"enabled": True}).status_code == 200
     assert client.put("/api/v1/autofix", json={"enabled": True}).status_code == 200
     project = client.get("/api/v1/projects").json()[0]["id"]
     saved = client.put(
         f"/api/v1/autofix/projects/{project}",
-        json=[{"kind": "image", "mode": mode, "production": production}],
+        json=[
+            {"kind": "probe_port", "mode": mode, "production": production},
+            {"kind": "resource", "mode": mode, "production": production},
+        ],
     )
     assert saved.status_code == 200, saved.text
     return str(project)
@@ -130,7 +189,7 @@ def test_nothing_runs_until_all_three_switches_are_on(
 ) -> None:
     member(client, "ed", ["shop"], role="editor")
     project = client.get("/api/v1/projects").json()[0]["id"]
-    kinds = [{"kind": "image", "mode": "auto"}]
+    kinds = [{"kind": "probe_port", "mode": "auto"}]
     assert client.get("/api/v1/autofix").json()["enabled"] is False
     client.put(f"/api/v1/autofix/projects/{project}", json=kinds)
     assert consider() == []  # the kind is allowed, automatic fixes are off
@@ -150,7 +209,7 @@ def test_a_fix_that_works_is_kept_recorded_and_announced(
     allow(client)
     run_all(consider())
     (run,) = runs()
-    assert run.status == "fixed" and image(cluster) == "nginx:1.27"
+    assert run.status == "fixed" and port(cluster) == 80
     assert run.investigation_id and run.fix_id
 
     async def proof(session: Any) -> tuple[str | None, str, str]:
@@ -161,7 +220,9 @@ def test_a_fix_that_works_is_kept_recorded_and_announced(
     assert in_db(proof) == (f"autofix:{run.id}", "kubeiq-autofix", "applied")
     log = recorded()
     assert [who for who, _, _ in log] == ["kubeiq-autofix"] * 2
-    assert log[0][2].startswith("Applied a fix: Set the image") and log[1][2].startswith("Fixed")
+    assert log[0][2].startswith("Applied a fix: Point the readiness probe") and log[1][
+        2
+    ].startswith("Fixed")
     assert [(who, ok) for who, ok, _ in recorded("k8s.fix")] == [("kubeiq-autofix", True)]
     assert len(announced()) == 2
     assert client.get("/api/v1/autofix").json()["counts"]["fixed"] == 1
@@ -176,7 +237,7 @@ def test_a_fix_that_is_not_proven_is_put_back(
     run_all(consider())
     (run,) = runs()
     assert run.status == "reverted" and "previous values are back" in (run.detail or "")
-    assert image(cluster) == "nginx:bad" and cluster.writes == 2
+    assert port(cluster) == 8081 and cluster.writes == 2
     assert [ok for _, ok, _ in recorded("k8s.fix.undo")] == [True]
 
 
@@ -231,7 +292,9 @@ def test_ask_first_waits_for_an_editor(
     assert consider() == [] and cluster.writes == 0
     editor = sign_in(client, "ed", "ed-password")
     (waiting,) = editor.get("/api/v1/autofix/runs", params={"status": "pending"}).json()
-    assert waiting["can_decide"] is True and waiting["summary"].startswith("Use image nginx:1.27")
+    assert waiting["can_decide"] is True and waiting["summary"].startswith(
+        "Point the readiness probe"
+    )
     url = f"/api/v1/autofix/runs/{waiting['id']}/decision"
 
     program = with_token(client, new_token(editor)["token"])
@@ -244,7 +307,7 @@ def test_ask_first_waits_for_an_editor(
     assert done.json()["status"] == "running" and done.json()["decided_by"] == "ed"
     assert editor.post(url, json={"approve": True}).status_code == 409  # once
     run_all([waiting["id"]])
-    assert runs()[0].status == "fixed" and image(cluster) == "nginx:1.27"
+    assert runs()[0].status == "fixed" and port(cluster) == 80
     assert recorded("autofix.approve") == [("ed", True, f"Approved: {waiting['summary']}")]
     assert "Approved by ed" in recorded()[-1][2]
 
@@ -298,10 +361,10 @@ def test_production_needs_its_own_switch(
 
     client.put(
         f"/api/v1/autofix/projects/{project}",
-        json=[{"kind": "image", "mode": "auto", "production": True}],
+        json=[{"kind": "probe_port", "mode": "auto", "production": True}],
     )
     run_all(consider(now=datetime.now(UTC) + timedelta(hours=25)))
-    assert runs()[-1].status == "fixed" and image(cluster) == "nginx:1.27"
+    assert runs()[-1].status == "fixed" and port(cluster) == 80
 
 
 def test_an_object_that_gitops_manages_is_left_alone(
@@ -310,7 +373,7 @@ def test_an_object_that_gitops_manages_is_left_alone(
     owned = deployment(
         annotations={"argocd.argoproj.io/tracking-id": "shop:apps/Deployment:shop/web"}
     )
-    fake = FakeCluster((PATH, owned))
+    fake = FakeCluster((PATH, owned), *owned_pods())
     monkeypatch.setattr(live, "request", fake.request)
     allow(client)
     proposed: list[str] = []
@@ -325,7 +388,7 @@ def test_an_object_that_gitops_manages_is_left_alone(
     assert run.status == "refused" and fake.writes == 0
     assert "Argo CD manages this object" in (run.detail or "")
     assert "Opened pull request #12" in (run.detail or "")
-    assert proposed == [f"{REF}:image"]
+    assert proposed == [f"{REF}:probe_port"]
 
 
 def test_the_hourly_limit_and_the_environment_stop_it(
@@ -402,9 +465,9 @@ def test_a_fix_that_cannot_be_put_back_is_said_loudly(
     verdicts.append("failing")
 
     async def check(fix_id: str, _registry: Any) -> None:
-        # Someone changed the image again before KubeiQ could put it back.
+        # Someone changed the port again before KubeiQ could put it back.
         spec = cluster.objects[PATH]["spec"]["template"]["spec"]
-        spec["containers"][0]["image"] = "nginx:1.28"
+        spec["containers"][0]["readinessProbe"]["httpGet"]["port"] = 9090
         async with engine.get_sessionmaker()() as session:
             await session.execute(update(Fix).where(Fix.id == fix_id).values(verdict="failing"))
             await session.commit()
@@ -413,7 +476,7 @@ def test_a_fix_that_cannot_be_put_back_is_said_loudly(
     run_all(consider())
     (run,) = runs()
     assert run.status == "stuck" and "could not be put back" in (run.detail or "")
-    assert image(cluster) == "nginx:1.28"
+    assert port(cluster) == 9090
     assert client.get("/api/v1/autofix").json()["projects"][0]["paused"]
 
 
@@ -432,7 +495,7 @@ def test_after_a_restart_an_unchecked_fix_is_put_back(
     (run_id,) = consider()
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(engine.execute(get_registry(), run_id))
-    assert runs()[0].status == "applied" and image(cluster) == "nginx:1.27"
+    assert runs()[0].status == "applied" and port(cluster) == 80
 
     async def unknown(fix_id: str, _registry: Any) -> None:
         async with engine.get_sessionmaker()() as session:
@@ -440,8 +503,8 @@ def test_after_a_restart_an_unchecked_fix_is_put_back(
             await session.commit()
 
     monkeypatch.setattr(engine.checker, "run", unknown)
-    asyncio.run(engine.resume(get_registry()))
-    assert runs()[0].status == "reverted" and image(cluster) == "nginx:bad"
+    asyncio.run(engine.resume(get_registry(), stale=timedelta(0)))
+    assert runs()[0].status == "reverted" and port(cluster) == 8081
 
 
 def test_the_account_of_a_fix_reaches_one_namespace() -> None:
@@ -455,8 +518,6 @@ def test_the_account_of_a_fix_reaches_one_namespace() -> None:
 
 # --- Blast radius ------------------------------------------------------------------------------
 
-WEB = Target(kind="Deployment", namespace="shop", name="web")
-
 
 def nothing(_kind: str, _name: str | None, _selector: dict[str, str] | None) -> list[Any]:
     return []
@@ -467,21 +528,21 @@ def test_workloads_that_need_a_judgement_are_refused() -> None:
         obj = deployment()
         obj["spec"].update(spec)
         obj["status"] = {"availableReplicas": 2}
-        return blast.check(IMAGE, obj, nothing)
+        return blast.check(PROBE, obj, nothing)
 
     assert said() is None
     assert "paused" in (said(paused=True) or "")
     assert "40 replicas" in (said(replicas=40) or "")
     assert "scaled to zero" in (said(replicas=0) or "")
     assert "Recreate" in (said(strategy={"type": "Recreate"}) or "")
-    system = IMAGE.model_copy(
+    system = PROBE.model_copy(
         update={"target": WEB.model_copy(update={"namespace": "kube-system"})}
     )
     assert "system namespace" in (blast.check(system, deployment(), nothing) or "")
-    daemon = IMAGE.model_copy(update={"target": WEB.model_copy(update={"kind": "DaemonSet"})})
+    daemon = PROBE.model_copy(update={"target": WEB.model_copy(update={"kind": "DaemonSet"})})
     assert "every node" in (blast.check(daemon, deployment(), nothing) or "")
     helm = deployment(annotations={"meta.helm.sh/release-name": "shop"})
-    assert "Helm manages this object" in (blast.check(IMAGE, helm, nothing) or "")
+    assert "Helm manages this object" in (blast.check(PROBE, helm, nothing) or "")
 
 
 def test_a_service_that_still_reaches_pods_is_left_alone() -> None:
@@ -540,3 +601,335 @@ def test_an_ingress_whose_service_is_back_is_left_alone() -> None:
     assert blast.check(change, ingress, services("web")) is None
     assert "exists now" in (blast.check(change, ingress, services("web", "wbe")) or "")
     assert "could not be read" in (blast.check(change, ingress, services()) or "")
+
+
+# --- From the independent review of 2026-12-31 --------------------------------------------------
+
+
+def test_an_image_is_never_changed_without_a_person(
+    client: TestClient, cluster: FakeCluster, verdicts: list[str]
+) -> None:
+    """H1: a tag taken from another pod would let anyone who may create a pod roll a Deployment
+    to a version of their choice."""
+    allow(client)
+    project = client.get("/api/v1/projects").json()[0]["id"]
+    saved = client.put(f"/api/v1/autofix/projects/{project}", json=[{"kind": "image"}])
+    assert saved.status_code == 422
+    assert "image" not in [k["id"] for k in client.get("/api/v1/autofix").json()["kinds"]]
+    assert engine.eligible(report(IMAGE).diagnoses[0]) is None
+    assert consider(report(IMAGE)) == [] and runs() == [] and cluster.writes == 0
+
+
+def test_the_reviewers_image_scenario_is_not_a_missing_tag() -> None:
+    """H1, from the reviewer's probe: an expired pull secret and an unrelated pod with another
+    tag. The cause is no longer "not found", and nothing is proposed as a change."""
+    from kubeiq.agent.diagnosis import from_rules
+    from tests.test_detectors import bundle, container, event, only_incident, pod
+
+    image_name = "registry.example.com/acme/app"
+    bad = pod(
+        name="web-7d9f-x1",
+        app="web",
+        containers=[
+            container(
+                name="app", state="waiting", reason="ImagePullBackOff", image=f"{image_name}:5.0"
+            )
+        ],
+    )
+    other = pod(
+        name="debug-1",
+        app="debug",
+        unhealthy=False,
+        containers=[
+            container(name="sh", image=f"{image_name}:0.1-debug", state="running", ready=True)
+        ],
+    )
+    said = (
+        f'failed to pull and unpack image "{image_name}:5.0": failed to resolve reference: pull '
+        "access denied, repository does not exist or may require authorization: server message: "
+        "insufficient_scope: authorization failed"
+    )
+    found = bundle(pods=[bad, other], events=[event(bad.ref, "Failed", said)])
+    diagnosis = from_rules(only_incident(found), found)
+    assert "not found" not in diagnosis.root_cause and "pull secret" in diagnosis.root_cause
+    assert diagnosis.change is None and engine.eligible(diagnosis) is None
+    assert not any("0.1-debug" in command for command in diagnosis.commands)
+
+    # A tag that really is missing: the suggestion stays, and says where it was seen.
+    gone = bundle(
+        pods=[bad, other],
+        events=[event(bad.ref, "Failed", f"manifest for {image_name}:5.0 not found")],
+    )
+    manual = from_rules(only_incident(gone), gone)
+    assert manual.change is not None and engine.eligible(manual) is None
+    assert any("Another pod in the namespace runs" in step for step in manual.fix_steps)
+
+
+def test_a_pod_that_only_looks_like_the_workloads_stops_the_fix(
+    client: TestClient, verdicts: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M1: a pod with the labels and a made-up owner reference is tied to the Deployment by
+    name. Before a fix, the owner chain must resolve by uid."""
+    fake_pod = {
+        "metadata": {
+            "name": "web-5d9c7-evil",
+            "uid": "p9",
+            "ownerReferences": [{"kind": "ReplicaSet", "uid": "made-up", "controller": True}],
+        }
+    }
+    fake = FakeCluster((PATH, deployment()), *owned_pods(fake_pod))
+    monkeypatch.setattr(live, "request", fake.request)
+    allow(client)
+    spoofed = report(affected=[POD, "Pod/shop/web-5d9c7-evil"])
+
+    async def scan(_api: Any, scope: Any, *_: Any, **__: Any) -> DiagnosisReport:
+        return spoofed.model_copy(update={"namespace": scope.namespace})
+
+    monkeypatch.setattr(engine, "diagnose", scan)
+    run_all(consider(spoofed))
+    (run,) = runs()
+    assert run.status == "refused" and fake.writes == 0
+    assert "web-5d9c7-evil" in (run.detail or "") and "not owned" in (run.detail or "")
+
+
+def test_owner_chains_are_read_by_uid() -> None:
+    web = deployment()
+    rs = {
+        "metadata": {
+            "uid": "rs1",
+            "ownerReferences": [{"kind": "Deployment", "uid": "u1", "controller": True}],
+        }
+    }
+    other_rs = {
+        "metadata": {
+            "uid": "rs2",
+            "ownerReferences": [{"kind": "Deployment", "uid": "u2", "controller": True}],
+        }
+    }
+
+    def pod_of(name: str, owner: str, kind: str = "ReplicaSet") -> dict[str, Any]:
+        refs = [{"kind": kind, "uid": owner, "controller": True}]
+        return {"metadata": {"name": name, "ownerReferences": refs}}
+
+    def read(pods: list[Any]) -> blast.Reader:
+        return lambda kind, _name, _selector: pods if kind == "Pod" else [rs, other_rs]
+
+    mine = read([pod_of("a", "rs1"), pod_of("b", "rs2"), pod_of("c", "u1", "Deployment")])
+    assert blast.owned("Deployment", web, ["Pod/shop/a"], mine) is None
+    # As a real scan names them: the workload itself beside its pod (seen on a kind cluster).
+    assert blast.owned("Deployment", web, ["Deployment/shop/web", "Pod/shop/a"], mine) is None
+    assert "not owned" in (
+        blast.owned("Deployment", web, ["Deployment/shop/web", "Pod/shop/b"], mine) or ""
+    )
+    assert "not owned" in (blast.owned("Deployment", web, ["Pod/shop/b"], mine) or "")
+    assert "not owned" in (blast.owned("Deployment", web, ["Pod/shop/c"], mine) or "")
+    assert "not owned" in (blast.owned("Deployment", web, ["Pod/shop/zz"], mine) or "")
+    assert "could not tie" in (blast.owned("Deployment", web, [], mine) or "")
+    assert "could not tie" in (blast.owned("Deployment", web, ["Deployment/shop/web"], mine) or "")
+    assert "could not read" in (
+        blast.owned("Deployment", web, ["Pod/shop/a"], lambda *_: None) or ""
+    )
+    stateful = read([pod_of("db-0", "u1", "StatefulSet")])
+    assert blast.owned("StatefulSet", web, ["Pod/shop/db-0"], stateful) is None
+
+
+def test_only_a_killed_containers_memory_limit_is_raised_and_only_so_far(
+    client: TestClient, cluster: FakeCluster, verdicts: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M2: no constant request, no half-a-node request, and a ceiling on the doubling."""
+    allow(client)
+    constant = SetResource(target=WEB, section="requests", resource="cpu", value="100m")
+    half_a_node = SetResource(
+        target=WEB, container="app", section="requests", resource="memory", was="64Gi", value="8Gi"
+    )
+    cpu_limit = MEMORY.model_copy(update={"resource": "cpu", "was": "1", "value": "2"})
+    for change in (constant, half_a_node, cpu_limit):
+        assert engine.eligible(report(change).diagnoses[0]) is None
+
+    now = datetime.now(UTC)
+    current = MEMORY
+
+    async def scan(_api: Any, scope: Any, *_: Any, **__: Any) -> DiagnosisReport:
+        return report(current).model_copy(update={"namespace": scope.namespace})
+
+    monkeypatch.setattr(engine, "diagnose", scan)
+    run_all(consider(report(MEMORY), now))
+    assert runs()[-1].status == "fixed" and memory(cluster) == "256Mi"  # 64Mi was the first
+
+    # The next day it is killed again: 256Mi -> 512Mi would be 8 times the first limit.
+    current = MEMORY.model_copy(update={"was": "256Mi", "value": "512Mi"})
+    assert consider(report(current), now + timedelta(hours=25)) == []
+    last = runs()[-1]
+    assert last.status == "refused" and "4 times the 64Mi" in (last.detail or "")
+    assert memory(cluster) == "256Mi" and cluster.writes == 1
+
+    # And never above the absolute amount, whatever the first limit was.
+    big = MEMORY.model_copy(update={"was": "6Gi", "value": "12Gi"})
+    other = report(big).diagnoses[0].model_copy(update={"workload": "Deployment/shop/big"})
+    found = report().model_copy(update={"diagnoses": [other]})
+    assert consider(found, now + timedelta(hours=26)) == []
+    assert "above 8Gi" in (runs()[-1].detail or "")
+
+    state = client.get("/api/v1/autofix").json()
+    assert (state["memory_times"], state["memory_max_mi"]) == (4, 8192)
+    wider = {"enabled": True, "memory_times": 8, "memory_max_mi": 16384}
+    assert client.put("/api/v1/autofix", json=wider).json()["memory_times"] == 8
+    assert client.put("/api/v1/autofix", json=wider | {"memory_times": 99}).status_code == 422
+
+
+def test_an_approval_is_for_the_change_that_was_shown(
+    client: TestClient, cluster: FakeCluster, verdicts: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M3: between the request and the yes the rules may propose something else."""
+    allow(client, mode="approval")
+    consider()
+    (waiting,) = runs()
+    assert waiting.change and '"port":80' in waiting.change
+    other = PROBE.model_copy(update={"port": 9999})
+
+    async def scan(_api: Any, scope: Any, *_: Any, **__: Any) -> DiagnosisReport:
+        return report(other).model_copy(update={"namespace": scope.namespace})
+
+    monkeypatch.setattr(engine, "diagnose", scan)
+    monkeypatch.setattr(engine.runner, "start", lambda _registry, _ids: None)
+    url = f"/api/v1/autofix/runs/{waiting.id}/decision"
+    assert client.post(url, json={"approve": True}).status_code == 200
+    run_all([waiting.id])
+    (run,) = runs()
+    assert run.status == "gone" and cluster.writes == 0 and port(cluster) == 8081
+    assert "not the one this request was for" in (run.detail or "")
+    assert run.summary.startswith("Point the readiness probe") and "80" in run.summary
+
+
+def test_a_paused_project_neither_starts_nor_takes_a_yes(
+    client: TestClient, cluster: FakeCluster, verdicts: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M4: paused was only looked at when a scan came in."""
+    project = allow(client, mode="approval")
+    consider()
+    (waiting,) = runs()
+    in_db(lambda session: policy.pause(session, project, "A fix could not be put back"))
+    url = f"/api/v1/autofix/runs/{waiting.id}/decision"
+    refused = client.post(url, json={"approve": True})
+    assert refused.status_code == 409 and "paused" in refused.json()["detail"]
+    assert runs()[0].status == "pending"
+
+    # A run that was already on its way when the project was paused stops too.
+    async def start(session: Any) -> None:
+        await session.execute(update(AutofixRun).values(status="running"))
+
+    in_db(start)
+    run_all([waiting.id])
+    assert runs()[0].status == "refused" and "paused" in (runs()[0].detail or "")
+    assert cluster.writes == 0
+
+
+def test_the_most_careful_project_wins(
+    client: TestClient, cluster: FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project that holds the whole cluster cannot turn fixes on in a namespace that another
+    project also holds and has not allowed."""
+    allow(client)
+    rule = in_db(lambda s: policy.rule_for(s, CLUSTER, "shop", "probe_port"))
+    assert rule is not None and rule.mode == "auto"
+    wide = {
+        "name": "Platform",
+        "scopes": [{"cluster_id": CLUSTER, "namespaces": []}],
+        "members": [],
+    }
+    monkeypatch.setattr(plan, "max_projects", lambda: 9)
+    made = client.post("/api/v1/projects", json=wide)
+    assert made.status_code == 201, made.text
+    assert in_db(lambda s: policy.rule_for(s, CLUSTER, "shop", "probe_port")) is None
+    client.put(
+        f"/api/v1/autofix/projects/{made.json()['id']}",
+        json=[{"kind": "probe_port", "mode": "approval"}],
+    )
+    both = in_db(lambda s: policy.rule_for(s, CLUSTER, "shop", "probe_port"))
+    assert both is not None and both.mode == "approval"
+
+
+def test_a_second_copy_of_kubeiq_leaves_a_live_run_alone(
+    client: TestClient, cluster: FakeCluster, verdicts: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that said it was alive a moment ago belongs to another process."""
+    allow(client)
+    (run_id,) = consider()
+    slept: list[float] = []
+
+    async def no_sleep(seconds: float) -> None:
+        slept.append(seconds)
+        async with engine.get_sessionmaker()() as session:  # the other process finishes it
+            await session.execute(update(AutofixRun).values(status="fixed"))
+            await session.commit()
+
+    monkeypatch.setattr(engine.asyncio, "sleep", no_sleep)
+    asyncio.run(engine.resume(get_registry()))
+    assert slept and runs()[0].status == "fixed" and runs()[0].detail is None
+    assert cluster.writes == 0
+
+    async def claim_twice(session: Any) -> tuple[bool, bool]:
+        await session.execute(update(AutofixRun).values(status="running"))
+        await session.commit()
+        run = await engine.get(session, run_id)
+        assert run is not None
+        seen = run.heartbeat_at
+        first = await engine._take_over(session, run)
+        session.expunge(run)
+        run.heartbeat_at = seen  # what a second process still believes
+        return first, await engine._take_over(session, run)
+
+    assert in_db(claim_twice) == (True, False)
+
+
+def test_a_check_that_breaks_does_not_leave_a_fix_unwatched(
+    client: TestClient, cluster: FakeCluster, verdicts: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allow(client)
+
+    async def broken(_fix_id: str, _registry: Any) -> None:
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(engine.checker, "run", broken)
+    run_all(consider())
+    (run,) = runs()
+    assert run.status == "stuck" and "could not be checked" in (run.detail or "")
+    assert client.get("/api/v1/autofix").json()["projects"][0]["paused"]
+
+
+def test_a_scan_that_cannot_be_looked_at_is_on_record(
+    client: TestClient, cluster: FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allow(client)
+
+    async def broken(*_: Any) -> list[str]:
+        raise RuntimeError("no such table")
+
+    monkeypatch.setattr(engine, "_consider", broken)
+    assert consider() == []
+    assert recorded()[-1][1] is False and "was not looked at" in recorded()[-1][2]
+
+
+def test_an_object_that_changes_during_the_check_is_left_alone(
+    client: TestClient, cluster: FakeCluster, verdicts: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guards looked at one copy; the patch must be bound to the same one."""
+    allow(client)
+    real = engine.blast.check
+
+    def check_then_someone_writes(*args: Any) -> str | None:
+        answer = real(*args)
+        cluster.touch(PATH)
+        return answer
+
+    monkeypatch.setattr(engine.blast, "check", check_then_someone_writes)
+    run_all(consider())
+    (run,) = runs()
+    assert run.status == "refused" and "changed while KubeiQ was checking" in (run.detail or "")
+    assert cluster.writes == 0
+
+
+def test_nobody_can_be_called_what_kubeiq_calls_itself(client: TestClient) -> None:
+    for name in ("kubeiq-autofix", "kubeiq"):
+        made = client.post("/api/v1/users", json={"username": name, "password": "long-enough-1"})
+        assert made.status_code == 422, name

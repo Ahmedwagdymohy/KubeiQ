@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
 from loguru import logger
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
@@ -33,8 +33,8 @@ from kubeiq.core.config import get_settings
 from kubeiq.db.models import DEFAULT_ORG, AutofixRun, Fix
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.detectors.changes import (
+    WORKLOADS,
     Change,
-    SetImage,
     SetIngressBackend,
     SetProbePort,
     SetResource,
@@ -56,10 +56,16 @@ ACTOR = "kubeiq-autofix"  # the name every automatic change is recorded under
 ACTOR_ID = "autofix"  # not a user id: nobody can sign in as it
 SCAN_TIMEOUT = 120
 LIST_LIMIT = 200
+# A run says it is alive when it starts and when it has applied. One that has been silent for
+# longer than a scan, a check and an undo can take was cut short, by a restart or a crash. A second
+# copy of KubeiQ that starts meanwhile leaves the younger ones alone.
+STALE = timedelta(minutes=6)
 _READS: dict[str, tuple[str, str, str]] = {
     **plan.PATHS,
     "Pod": ("", "v1", "pods"),
+    "ReplicaSet": ("apps", "v1", "replicasets"),
 }
+_considering = asyncio.Lock()  # one scan at a time decides: the limits are counted, then used
 _NOT_KEPT = {
     "failing": "The problem was still there after the fix",
     "other": "The workload had another problem after the fix",
@@ -90,7 +96,18 @@ def eligible(diagnosis: Diagnosis) -> Change | None:
         return None
     if change.type not in ALLOWED or plan.ask(change) is not None:
         return None
+    if isinstance(change, SetResource) and not (
+        change.section == "limits" and change.resource == "memory" and change.container
+    ):
+        # Only the limit of a container that was killed at it. A request set to a constant, or to
+        # half a node, is a guess a person must make (ADR 0070, point 5).
+        return None
     return change
+
+
+def frozen(change: Change) -> str:
+    """A change as stored on its run: what is compared before anything is applied."""
+    return change.model_dump_json()
 
 
 def describe(change: Change) -> str:
@@ -114,10 +131,6 @@ def describe(change: Change) -> str:
         return f"Point the autoscaler at {v(change.value)} (was {v(change.was)})"
     if isinstance(change, SetIngressBackend):
         return f"Send the Ingress's traffic to Service {v(change.value)} (was {v(change.was)})"
-    if isinstance(change, SetImage):
-        return (
-            f"Use image {v(change.image)} for container {v(change.container)} (was {v(change.was)})"
-        )
     return "A fix"
 
 
@@ -128,11 +141,28 @@ async def consider(report: DiagnosisReport, now: datetime | None = None) -> list
     """Look at one Watch scan of a cluster. Returns the runs to start now; those that wait for a
     person are stored and announced. Never raises: Watch goes on without it."""
     try:
-        async with get_sessionmaker()() as session:
+        async with _considering, get_sessionmaker()() as session:
             return await _consider(session, report, now or datetime.now(UTC))
     except Exception as exc:
         logger.warning("Automatic fixes: {} was not looked at: {}", report.cluster_id, exc)
+        await _note_failure(report.cluster_id, exc)
         return []
+
+
+async def _note_failure(cluster_id: str, exc: Exception) -> None:
+    """A scan that could not be looked at is on record, not only in the log."""
+    try:
+        async with get_sessionmaker()() as session:
+            await audit.record(
+                session,
+                ACTOR,
+                ACTION,
+                cluster_id=cluster_id,
+                detail=f"A scan was not looked at: {describe_error(exc)}"[:2000],
+                ok=False,
+            )
+    except Exception as again:
+        logger.warning("Automatic fixes: the failure was not recorded: {}", again)
 
 
 async def _consider(session: AsyncSession, report: DiagnosisReport, now: datetime) -> list[str]:
@@ -162,8 +192,12 @@ async def _consider(session: AsyncSession, report: DiagnosisReport, now: datetim
             mode=rule.mode,
             production=production,
             created_at=now,
+            change=frozen(change),
         )
         if await policy.tried(session, run, now):
+            continue
+        if why := await policy.ceiling(session, cluster_id, run.workload, change):
+            await end(session, _add(session, run), "refused", why)
             continue
         if production and not rule.production:
             await end(
@@ -178,6 +212,7 @@ async def _consider(session: AsyncSession, report: DiagnosisReport, now: datetim
             logger.info("Automatic fixes: the hourly limit is reached, {} waits", run.workload)
             continue
         run.status = "pending" if rule.mode == "approval" else "running"
+        run.heartbeat_at = datetime.now(UTC)
         _add(session, run)
         await session.commit()
         if run.status == "running":
@@ -262,7 +297,18 @@ async def execute(registry: ClusterRegistry, run_id: str) -> None:
                 await end(session, run, "refused", describe_error(exc))
                 return
             fix, confirm = made, await production_name(session, registry, run.cluster_id)
-        await _conclude(session, registry, run, fix, confirm)
+        try:
+            await _conclude(session, registry, run, fix, confirm)
+        except Exception as exc:
+            # Applied and not checked is the one state nobody may be left in.
+            await session.rollback()
+            await end(
+                session,
+                run,
+                "stuck",
+                f"The fix was applied and could not be checked: {describe_error(exc)}. "
+                "Look at it now",
+            )
 
 
 async def _apply(
@@ -273,6 +319,9 @@ async def _apply(
     rule = await policy.rule_for(session, run.cluster_id, run.namespace, run.kind)
     if rule is None:
         raise Stop("refused", "This kind of fix is no longer allowed here")
+    paused = (await policy.load(session)).paused
+    if run.project_id in paused or rule.project_id in paused:
+        raise Stop("refused", "Automatic fixes are paused for this project")
     name = await production_name(session, registry, run.cluster_id)
     if name and not rule.production:
         raise Stop("refused", "It is a production cluster, and that is not turned on here")
@@ -299,11 +348,19 @@ async def _apply(
     if diagnosis is None or diagnosis.change is None:
         raise Stop("gone", "The problem was no longer there when KubeiQ looked again")
     change = diagnosis.change
+    if run.change is None or frozen(change) != run.change:
+        # The rules propose something else now than what was stored, and maybe approved. That
+        # other change had no yes: it is a new problem for the next scan.
+        raise Stop(
+            "gone",
+            "The fix the rules propose now is not the one this request was for"
+            f" ({describe(change)}). Nothing was changed",
+        )
     investigation = await investigations.create(
         session, run.cluster_id, run.namespace, origin=f"{ACTION}:{run.id}"
     )
     await investigations.mark_completed(session, investigation, report)
-    run.investigation_id, run.summary = investigation.id, describe(change)
+    run.investigation_id = investigation.id
     await session.commit()
 
     try:
@@ -314,6 +371,12 @@ async def _apply(
         if live.managed_by(obj) and (sent := await delivery.propose(run, diagnosis)):
             why = f"{why}. {sent}"
         raise Stop("refused", why)
+    if change.target.kind in WORKLOADS and (
+        why := blast.owned(change.target.kind, obj, diagnosis.affected, _reader(api, run.namespace))
+    ):
+        raise Stop("refused", why)
+    if why := await policy.ceiling(session, run.cluster_id, run.workload, change):
+        raise Stop("refused", why)
 
     caller = fixes.Caller(session, registry, actor(run.cluster_id, run.namespace))
     try:
@@ -323,8 +386,16 @@ async def _apply(
     fix = await fixes.get(session, review.id)
     if fix is None:
         raise Stop("refused", "The review was lost")
-    run.fix_id, run.summary = fix.id, fix.summary
+    run.fix_id = fix.id
     await session.commit()
+    # The patch is bound to the object the review read. It must be the one that was checked.
+    bound = fixes.load(fix)
+    meta_now = obj.get("metadata") or {}
+    if bound is None or (bound.uid, bound.version) != (
+        meta_now.get("uid"),
+        meta_now.get("resourceVersion"),
+    ):
+        raise Stop("refused", "The object changed while KubeiQ was checking it")
     if not await policy.is_on(session):  # the kill switch, a moment before the write
         raise Stop("refused", "Automatic fixes were turned off before it was applied")
     try:
@@ -334,7 +405,7 @@ async def _apply(
         if fix.status == "unknown":
             raise Stop("stuck", str(exc.detail)) from None
         raise Stop("refused", str(exc.detail)) from None
-    run.status = "applied"
+    run.status, run.heartbeat_at = "applied", datetime.now(UTC)
     await session.commit()
     await _say(session, run, "Applied a fix", f"{run.summary}. Checking whether it worked")
     return fix, name
@@ -405,33 +476,73 @@ async def interrupted(session: AsyncSession) -> bool:
     return found is not None
 
 
-async def resume(registry: ClusterRegistry) -> None:
-    """At startup: a restart cut these short. What was applied and never checked is put back."""
-    async with get_sessionmaker()() as session:
-        rows = await session.scalars(
-            select(AutofixRun).where(
-                AutofixRun.org_id == DEFAULT_ORG, AutofixRun.status.in_(("running", "applied"))
-            )
-        )
-        for run in rows.all():
-            fix = await fixes.get(session, run.fix_id) if run.fix_id else None
-            if fix is None or fix.status in ("review", "failed"):
-                await end(session, run, "refused", "KubeiQ restarted before it was applied")
-            elif fix.status == "applied":
-                run.status = "applied"
-                await session.commit()
-                try:
-                    name = await production_name(session, registry, run.cluster_id)
-                    await _conclude(session, registry, run, fix, name)
-                except Exception as exc:
-                    await end(session, run, "stuck", f"Not checked: {describe_error(exc)}")
-            else:
-                await end(
-                    session,
-                    run,
-                    "stuck",
-                    "KubeiQ restarted before the cluster answered. The change may have been made",
+async def resume(registry: ClusterRegistry, stale: timedelta = STALE) -> None:
+    """After a start: runs that were cut short. What was applied and never checked is put back.
+
+    Only a run that has been silent for ``stale`` is taken, and only by one process: another copy
+    of KubeiQ may be in the middle of it. Younger ones are looked at again when they are due."""
+    for _ in range(4):
+        async with get_sessionmaker()() as session:
+            rows = await session.scalars(
+                select(AutofixRun).where(
+                    AutofixRun.org_id == DEFAULT_ORG, AutofixRun.status.in_(("running", "applied"))
                 )
+            )
+            waits: list[timedelta] = []
+            for run in rows.all():
+                now = datetime.now(UTC)
+                seen = run.heartbeat_at
+                if seen is not None and seen.tzinfo is None:
+                    seen = seen.replace(tzinfo=UTC)
+                if seen is not None and now - seen < stale:
+                    waits.append(stale - (now - seen))
+                    continue
+                if await _take_over(session, run):
+                    await _resume_one(session, registry, run)
+        if not waits:
+            return
+        await asyncio.sleep(max(w.total_seconds() for w in waits) + 1)
+
+
+async def _take_over(session: AsyncSession, run: AutofixRun) -> bool:
+    """Claim a silent run, decided by the database: two processes never both get it."""
+    silent = (
+        AutofixRun.heartbeat_at.is_(None)
+        if run.heartbeat_at is None
+        else or_(AutofixRun.heartbeat_at == run.heartbeat_at, AutofixRun.heartbeat_at.is_(None))
+    )
+    moved = await session.execute(
+        update(AutofixRun)
+        .where(AutofixRun.id == run.id, AutofixRun.status == run.status, silent)
+        .values(heartbeat_at=datetime.now(UTC))
+    )
+    await session.commit()
+    if int(getattr(moved, "rowcount", 0) or 0) != 1:
+        return False
+    await session.refresh(run)
+    return True
+
+
+async def _resume_one(session: AsyncSession, registry: ClusterRegistry, run: AutofixRun) -> None:
+    fix = await fixes.get(session, run.fix_id) if run.fix_id else None
+    if fix is None or fix.status in ("review", "failed"):
+        await end(session, run, "refused", "KubeiQ restarted before it was applied")
+    elif fix.status == "applied":
+        run.status = "applied"
+        await session.commit()
+        try:
+            name = await production_name(session, registry, run.cluster_id)
+            await _conclude(session, registry, run, fix, name)
+        except Exception as exc:
+            await session.rollback()
+            await end(session, run, "stuck", f"Not checked: {describe_error(exc)}")
+    else:
+        await end(
+            session,
+            run,
+            "stuck",
+            "KubeiQ restarted before the cluster answered. The change may have been made",
+        )
 
 
 # --- The record --------------------------------------------------------------------------------

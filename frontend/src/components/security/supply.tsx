@@ -3,9 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
+import { useToast } from "@/components/toast";
 import { Spinner, TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
-import { type RunningImage, type SignatureState, type SignerIn, supplyApi } from "@/lib/security-api";
+import { type RunningImage, type SbomFormat, type SignatureState, type SignerIn, supplyApi } from "@/lib/security-api";
 
 const STATES: Record<SignatureState, { label: string; tone: string }> = {
   verified: { label: "Signed", tone: "text-healthy" },
@@ -15,6 +16,35 @@ const STATES: Record<SignatureState, { label: string; tone: string }> = {
   no_signer: { label: "No signer saved", tone: "text-subtle" },
   unreadable: { label: "Could not be checked", tone: "text-warning" },
 };
+/** An SBOM is made on request: KubeiQ pulls the image, so the buttons say when one is on its way. */
+function SbomButtons({ cluster, image }: { cluster: string; image: string }) {
+  const toast = useToast();
+  const make = useMutation({
+    mutationFn: (format: SbomFormat) => supplyApi.sbom(cluster, image, format).then((data) => ({ data, format })),
+    onSuccess: ({ data, format }) => {
+      const name = (image.split("@")[0].split("/").pop() ?? "image").split(":")[0];
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${name}.${format === "cyclonedx" ? "cdx" : "spdx"}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
+  if (make.isPending) return <span className="text-sm text-subtle">Reading the image</span>;
+  return (
+    <span className="flex gap-3 text-sm">
+      <button type="button" className="text-accent hover:underline" onClick={() => make.mutate("cyclonedx")}>
+        CycloneDX
+      </button>
+      <button type="button" className="text-accent hover:underline" onClick={() => make.mutate("spdx-json")}>
+        SPDX
+      </button>
+    </span>
+  );
+}
+
 const FIELD = "h-9 rounded-lg border border-control bg-bg px-2.5 text-sm outline-none focus:border-accent";
 const BUTTON = "flex h-9 items-center gap-2 rounded-lg border border-control px-3 text-sm font-medium transition-colors hover:bg-surface disabled:opacity-60";
 
@@ -281,14 +311,7 @@ export function SupplyView({ cluster }: { cluster: string }) {
                 </span>
               </span>
               <Signature image={i} />
-              <span className="flex gap-3 text-sm">
-                <a href={supplyApi.sbomUrl(cluster, i.image, "cyclonedx")} className="text-accent hover:underline" download>
-                  CycloneDX
-                </a>
-                <a href={supplyApi.sbomUrl(cluster, i.image, "spdx-json")} className="text-accent hover:underline" download>
-                  SPDX
-                </a>
-              </span>
+              <SbomButtons cluster={cluster} image={i.image} />
             </li>
           ))}
         </ul>

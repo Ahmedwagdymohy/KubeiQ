@@ -38,6 +38,17 @@ take a maker's statement that a CVE does not affect their image.
 7. **Image names are data.** A name comes from a pod spec, so from anyone who may create a pod.
    It is checked against a strict pattern and given to Cosign and Trivy after `--`.
 
+## Revised 2026-12-31, after an independent review
+- **A VEX statement counts only for images it names.** A product KubeiQ cannot match to an
+  image (a CPE, a hash) is left out; a statement without products is refused. Before, such a
+  product was stored empty and read as "every image". The document is validated as a whole,
+  with limits on size and nesting, so a malformed one is refused with a sentence.
+- **A signer's scope is one of three things**: `*`, a registry or folder (matched at a `/`), or
+  one repository. The same rule the page describes.
+- **An SBOM is asked for with a POST**, by a signed-in person, one at a time each and two in
+  all, with no database connection held while the image is read. It was a link any reader or
+  API token could follow, which started a pull of up to ten minutes.
+
 ## Consequences
 - Verifying needs the registries, and for keyless signatures Sigstore's public services. An
   air-gapped install can verify key-signed images with the transparency log check off.

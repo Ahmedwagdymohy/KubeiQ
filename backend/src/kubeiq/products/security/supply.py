@@ -14,10 +14,10 @@ import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Literal
 
 from kubernetes.client import ApiClient
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -180,16 +180,31 @@ async def signers(session: AsyncSession) -> list[SupplySigner]:
     return list((await session.execute(query.order_by(SupplySigner.name))).scalars())
 
 
+def in_scope(scope: str, image: str) -> bool:
+    """Whether a signer's ``images`` covers this image. Three forms, and nothing else:
+
+    - ``*``: every image
+    - a registry or a folder (``ghcr.io``, ``ghcr.io/acme``, ``ghcr.io/acme/``, ``ghcr.io/acme/*``):
+      every repository under it, at a ``/`` boundary, so ``ghcr.io/acme`` is not ``ghcr.io/acme-x``
+    - a repository (``ghcr.io/acme/web``): that one
+    """
+    scope = scope.strip()
+    if scope == "*":
+        return True
+    wanted = scope.removesuffix("*").rstrip("/")
+    if not wanted:
+        return False
+    repo = repository(image)
+    host = wanted.split("/", 1)[0]
+    if "/" not in wanted and ("." in host or ":" in host or host == "localhost"):
+        return repo.startswith(wanted + "/")  # a bare registry
+    full = repository(wanted)
+    return repo == full or repo.startswith(full + "/")
+
+
 def signers_for(image: str, all_signers: Sequence[SupplySigner]) -> list[SupplySigner]:
     """The signers whose ``images`` this repository is, or is under."""
-    repo = repository(image)
-    found = []
-    for signer in all_signers:
-        scope = signer.images.rstrip("*")
-        wanted = scope if scope.endswith("/") else repository(scope)
-        if repo == wanted or repo.startswith(wanted.rstrip("/") + "/"):
-            found.append(signer)
-    return found
+    return [signer for signer in all_signers if in_scope(signer.images, image)]
 
 
 def verify_command(binary: Path, signer: SupplySigner, reference: str, key: Path) -> list[str]:
@@ -416,71 +431,130 @@ class Statement(BaseModel):
     product."""
 
     vulnerability: str
-    product: str  # an image reference or a package URL (pkg:oci/…); "" means every product
+    product: str  # an image reference or a package URL (pkg:oci/…); never empty
     status: VexStatus
     justification: str | None = None
     note: str | None = None
 
 
-def _product(raw: Any) -> str:
-    if isinstance(raw, str):
-        return raw
-    if isinstance(raw, dict):
-        if raw.get("@id"):
-            return str(raw["@id"])
-        identifiers = raw.get("identifiers") or {}
-        return str(identifiers.get("purl") or "")
-    return ""
+MAX_VEX_DEPTH = 12
+MAX_PRODUCTS = 200
+
+
+def _depth(data: bytes) -> int:
+    """How deep the brackets of a JSON text go, without parsing it. Brackets inside strings count
+    too, which only makes the answer more careful."""
+    deepest = now = 0
+    for byte in data:
+        if byte in b"[{":
+            now += 1
+            deepest = max(deepest, now)
+        elif byte in b"]}":
+            now -= 1
+    return deepest
+
+
+class _VexName(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    aliases: list[Annotated[str, Field(max_length=200)]] = Field(
+        default_factory=list, max_length=50
+    )
+
+
+class _VexProduct(BaseModel):
+    id: str | None = Field(default=None, alias="@id", max_length=2000)
+    identifiers: dict[str, str] = Field(default_factory=dict)
+
+    @property
+    def named(self) -> str:
+        """The image this product is, or "" when it names it in a way KubeiQ cannot match (a CPE,
+        a hash). Such a product is left out: it must never come to mean every image."""
+        return (self.id or self.identifiers.get("purl") or "").strip()
+
+
+class _VexStatement(BaseModel):
+    vulnerability: _VexName | Annotated[str, Field(max_length=200)]
+    status: str = Field(max_length=40)
+    products: list[_VexProduct | Annotated[str, Field(max_length=2000)]] = Field(
+        default_factory=list, max_length=MAX_PRODUCTS
+    )
+    justification: str | None = Field(default=None, max_length=200)
+    impact_statement: str | None = None
+    action_statement: str | None = None
+    status_notes: str | None = None
+
+
+class _VexDocument(BaseModel):
+    context: str = Field(alias="@context", max_length=300)
+    id: str = Field(default="", alias="@id")
+    author: str = ""
+    statements: list[_VexStatement] = Field(max_length=MAX_STATEMENTS)
 
 
 def parse_vex(data: bytes) -> tuple[str, str, list[Statement]]:
-    """An OpenVEX document: its id, its author and its statements. Anything else is refused."""
+    """An OpenVEX document: its id, its author and its statements. Anything else is refused.
+
+    A statement lowers vulnerabilities for everyone, so it counts only for products KubeiQ can
+    match to an image. One without products is refused; a product that cannot be matched is
+    left out."""
     if len(data) > MAX_VEX_BYTES:
         raise SupplyError("A VEX document can be 2 MB at most")
+    if _depth(data) > MAX_VEX_DEPTH:
+        raise SupplyError("That is not an OpenVEX document: it is nested too deeply")
     try:
-        doc = json.loads(data)
-    except ValueError as exc:
+        raw = json.loads(data)
+    except (ValueError, RecursionError) as exc:
         raise SupplyError("That is not JSON") from exc
-    if not isinstance(doc, dict) or "openvex" not in str(doc.get("@context") or ""):
+    if not isinstance(raw, dict) or "openvex" not in str(raw.get("@context") or ""):
         raise SupplyError("That is not an OpenVEX document (its @context names no OpenVEX)")
+    try:
+        doc = _VexDocument.model_validate(raw)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(step) for step in first["loc"])
+        raise SupplyError(f"That is not a valid OpenVEX document: {where}: {first['msg']}") from exc
     statements: list[Statement] = []
-    for raw in (doc.get("statements") or [])[:MAX_STATEMENTS]:
-        if not isinstance(raw, dict):
-            continue
-        vulnerability = raw.get("vulnerability") or {}
-        names = (
-            [vulnerability]
-            if isinstance(vulnerability, str)
-            else [vulnerability.get("name"), *(vulnerability.get("aliases") or [])]
-        )
-        status = _STATUSES.get(str(raw.get("status") or ""))
+    for number, item in enumerate(doc.statements, start=1):
+        status = _STATUSES.get(item.status)
         if status is None:
             continue
-        products = [_product(p) for p in raw.get("products") or []] or [""]
-        note = raw.get("impact_statement") or raw.get("action_statement") or raw.get("status_notes")
+        if not item.products:
+            raise SupplyError(
+                f"Statement {number} names no product. KubeiQ takes a statement only for the "
+                "images it names"
+            )
+        named = item.vulnerability
+        names = [named] if isinstance(named, str) else [named.name, *named.aliases]
+        products = [p if isinstance(p, str) else p.named for p in item.products]
+        note = item.impact_statement or item.action_statement or item.status_notes
         for name in names:
             if not name:
                 continue
             for product in products:
+                if not product.strip():
+                    continue  # not an image KubeiQ can match: never "every image"
                 statements.append(
                     Statement(
-                        vulnerability=str(name)[:64],
-                        product=product[:500],
+                        vulnerability=name[:64],
+                        product=product.strip()[:500],
                         status=status,
-                        justification=str(raw.get("justification") or "")[:100] or None,
-                        note=str(note)[:500] if note else None,
+                        justification=(item.justification or "")[:100] or None,
+                        note=note[:500] if note else None,
                     )
                 )
     if not statements:
-        raise SupplyError("The document has no statement KubeiQ can use")
-    return str(doc.get("@id") or "")[:300], str(doc.get("author") or "")[:200], statements
+        raise SupplyError(
+            "The document has no statement KubeiQ can use: it needs a known status and a "
+            "product named as an image or a package URL (pkg:oci/...)"
+        )
+    return doc.id[:300], doc.author[:200], statements
 
 
 def covers(product: str, image: str) -> bool:
     """Whether a statement's product is this image. A package URL names the image by its last
     name and, when it has one, its registry; a digest in both must be the same."""
-    if not product:
-        return True
+    if not product.strip():
+        return False  # a statement for no product in particular is a statement for none
     theirs, ours = digest_of(product), digest_of(image)
     if theirs and ours and theirs != ours:
         return False

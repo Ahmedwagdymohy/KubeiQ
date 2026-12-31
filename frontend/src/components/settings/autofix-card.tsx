@@ -5,7 +5,7 @@ import Link from "next/link";
 
 import { control, QueryState, secondaryButton, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
-import { Dot, TimeAgo } from "@/components/ui";
+import { Dot, Preview, TimeAgo } from "@/components/ui";
 import { autofixApi, type Autofix, type AutofixMode, type AutofixPolicy, type AutofixProject, type AutofixRun } from "@/lib/autofix-api";
 
 const KEY = ["autofix"];
@@ -49,12 +49,16 @@ export function AutofixCard() {
     per_cluster_per_hour: data.per_cluster_per_hour,
     per_hour: data.per_hour,
     approval_minutes: data.approval_minutes,
+    memory_times: data.memory_times,
+    memory_max_mi: data.memory_max_mi,
   };
 
   return (
     <div className="flex flex-col gap-4 border-t border-border pt-5">
       <div className="flex flex-col gap-1.5">
-        <h2 className="text-sm font-medium">Automatic Fixes</h2>
+        <h2 className="text-sm font-medium">
+          Automatic Fixes <Preview className="ml-1" />
+        </h2>
         <p className="text-sm text-muted">
           Let KubeiQ apply the fixes its rules know exactly, without a click. It checks what the change touches, applies
           it, asks the same rules whether it worked, and puts the previous values back if they do not say yes. Nothing an
@@ -106,6 +110,34 @@ export function AutofixCard() {
                     }}
                   />
                   per cluster per hour
+                </label>
+                <label className="flex items-center gap-2">
+                  Raise a memory limit to at most
+                  <input
+                    type="number"
+                    min={2}
+                    max={16}
+                    className={`${control} w-16`}
+                    defaultValue={data.memory_times}
+                    onBlur={(e) => {
+                      const value = Number(e.target.value);
+                      if (value >= 2 && value <= 16 && value !== data.memory_times) save.mutate({ ...limits, memory_times: value });
+                    }}
+                  />
+                  times what it first was, and never above
+                  <input
+                    type="number"
+                    min={256}
+                    max={1048576}
+                    step={256}
+                    className={`${control} w-24`}
+                    defaultValue={data.memory_max_mi}
+                    onBlur={(e) => {
+                      const value = Number(e.target.value);
+                      if (value >= 256 && value <= 1048576 && value !== data.memory_max_mi) save.mutate({ ...limits, memory_max_mi: value });
+                    }}
+                  />
+                  Mi
                 </label>
                 <button type="button" className={secondaryButton} onClick={() => save.mutate({ ...limits, enabled: false })}>
                   Stop All Automatic Fixes

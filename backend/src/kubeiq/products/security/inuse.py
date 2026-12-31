@@ -51,6 +51,7 @@ class InUse:
     note: str | None = None
     profiled: set[str] = field(default_factory=set)  # workloads the agent has watched
     loaded: dict[str, set[str]] = field(default_factory=dict)  # workload -> CVE ids in use
+    partial: int = 0  # workloads whose lists are unfinished, too long or not all read
 
 
 class RuntimeUse(BaseModel):
@@ -71,12 +72,34 @@ def _labels(item: dict[str, Any]) -> dict[str, str]:
     return {**(meta.get("annotations") or {}), **(meta.get("labels") or {})}
 
 
-def _workload(item: dict[str, Any]) -> str | None:
+def _workload(item: dict[str, Any], own_namespace: bool = False) -> str | None:
+    """The workload an object of Kubescape is about, from its labels.
+
+    ``own_namespace``: the object is stored in its workload's namespace (an application profile),
+    so a label that names another namespace is not believed. Vulnerability manifests are stored
+    in Kubescape's own namespace, where only Kubescape writes: there the label is all there is."""
     labels = _labels(item)
     kind, name = labels.get(_KIND), labels.get(_NAME)
     if not kind or not name:
         return None
-    return ref(labels.get(_NAMESPACE), kind, name)
+    namespace = labels.get(_NAMESPACE)
+    if own_namespace:
+        stored = (item.get("metadata") or {}).get("namespace")
+        if stored and namespace and stored != namespace:
+            return None
+        namespace = namespace or stored
+    return ref(namespace, kind, name)
+
+
+def _done(item: dict[str, Any]) -> bool:
+    return _labels(item).get(_STATUS, "").lower() in _DONE
+
+
+def _not_unfinished(manifest: dict[str, Any]) -> bool:
+    """A list that says it is unfinished (still learning, incomplete, too large) is not used.
+    One that says nothing about itself counts only through its workload's finished profile."""
+    said = _labels(manifest).get(_STATUS)
+    return said is None or said.lower() in _DONE
 
 
 def _list(api: ApiClient, version: str, resource: str) -> list[dict[str, Any]]:
@@ -93,11 +116,15 @@ def _list(api: ApiClient, version: str, resource: str) -> list[dict[str, Any]]:
     return found
 
 
-def cve_ids(manifest: dict[str, Any]) -> set[str]:
-    """The vulnerability ids of one manifest (Grype's format, as Kubescape stores it)."""
+def cve_ids(manifest: dict[str, Any]) -> set[str] | None:
+    """The vulnerability ids of one manifest (Grype's format, as Kubescape stores it). None when
+    it holds more than KubeiQ reads: half a list cannot say what is *not* loaded."""
     payload = (manifest.get("spec") or {}).get("payload") or {}
+    matches = payload.get("matches") or []
+    if not isinstance(matches, list) or len(matches) > MAX_MATCHES:
+        return None
     ids: set[str] = set()
-    for match in (payload.get("matches") or [])[:MAX_MATCHES]:
+    for match in matches:
         vulnerability = match.get("vulnerability") or {}
         if found := str(vulnerability.get("id") or ""):
             ids.add(found)
@@ -122,19 +149,36 @@ def collect(api: ApiClient) -> InUse:
     found = InUse(state="recording")
     try:
         for profile in _list(api, version, PROFILES):
-            done = _labels(profile).get(_STATUS, "").lower() in _DONE
-            if done and (workload := _workload(profile)):
+            if _done(profile) and (workload := _workload(profile, own_namespace=True)):
                 found.profiled.add(workload)
         listed = [
             m for m in _list(api, version, MANIFESTS) if _labels(m).get(_CONTEXT) == "filtered"
         ]
-        for item in listed[:MAX_MANIFESTS]:
+        # A workload has one list per container. "Not loaded" needs all of them, finished, for a
+        # workload the agent has finished watching. Anything less leaves the workload unknown.
+        partial: set[str] = set()
+        for position, item in enumerate(listed):
             meta = item.get("metadata") or {}
             workload = _workload(item)
             if workload is None or not meta.get("name"):
                 continue
+            if (
+                position >= MAX_MANIFESTS
+                or workload not in found.profiled
+                or not _not_unfinished(item)
+            ):
+                partial.add(workload)
+                continue
             path = resource_path(GROUP, version, MANIFESTS, meta.get("namespace"), meta["name"])
-            found.loaded.setdefault(workload, set()).update(cve_ids(get_json(api, path)))
+            full = get_json(api, path)
+            ids = cve_ids(full) if _not_unfinished(full) else None
+            if ids is None:
+                partial.add(workload)
+                continue
+            found.loaded.setdefault(workload, set()).update(ids)
+        for workload in partial:
+            found.loaded.pop(workload, None)
+        found.partial = len(partial)
     except InvalidPathError:
         return InUse(state="unreadable", note="Kubescape's results have names KubeiQ cannot read")
     except ApiException as exc:
@@ -148,8 +192,11 @@ def collect(api: ApiClient) -> InUse:
         return InUse(state="unreadable", note=note)
     if found.loaded:
         found.state = "ready"
-        if len(listed) > MAX_MANIFESTS:
-            found.note = f"Only the first {MAX_MANIFESTS} workloads' results were read"
+        if found.partial:
+            found.note = (
+                f"{found.partial} workloads have no finished list yet, or one too long to read. "
+                "Their vulnerabilities stay not known"
+            )
     else:
         found.note = (
             "The node agent is installed, but it has no list of loaded packages yet. It needs a "

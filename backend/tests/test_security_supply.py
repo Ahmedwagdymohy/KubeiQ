@@ -217,7 +217,7 @@ def test_a_statement_covers_its_product_only() -> None:
     assert not supply.covers(f"pkg:oci/nginx@{DIGEST}", "nginx@sha256:" + "b" * 64)
     assert supply.covers("ghcr.io/acme/web", "ghcr.io/acme/web:1.4")
     assert not supply.covers("pkg:golang/stdlib@1.22", "nginx")
-    assert supply.covers("", "anything")
+    assert not supply.covers("", "anything")  # no product is no image, never every image
 
 
 def test_supply_chain_over_the_api(client: TestClient, cluster: FakeApi) -> None:
@@ -285,7 +285,95 @@ def test_viewers_see_their_namespaces_and_change_nothing(
     assert viewer.post("/api/v1/security/supply/vex", content=json.dumps(VEX)).status_code == 403
     # An SBOM only of an image their namespaces run: never a fetch of the caller's choosing.
     other = {**params, "image": "registry.example.com/private:1"}
-    assert viewer.get("/api/v1/security/supply/sbom", params=other).status_code == 404
+    url = "/api/v1/security/supply/sbom"
+    theirs = {"image": "registry.example.com/private:1"}
+    assert viewer.post(url, params=params, json=theirs).status_code == 404
+    assert viewer.get(url, params=other).status_code == 405  # asked for, never linked to
+
+
+def test_an_sbom_is_one_at_a_time_and_not_for_tokens(
+    client: TestClient, cluster: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kubeiq.products.security import supply_api
+    from tests.test_api_tokens import new_token, with_token
+
+    made: list[str] = []
+    busy: set[str] = set()
+
+    async def sbom(reference: str, form: str, logins: Any = ()) -> bytes:
+        made.append(reference)
+        busy.update(supply_api._sbom_users)  # who is marked while theirs is being made
+        return b"{}"
+
+    monkeypatch.setattr(supply, "sbom", sbom)
+    client.post("/api/v1/settings/kubeconfigs", json={"name": "staging", "content": KUBECONFIG})
+    url, params = "/api/v1/security/supply/sbom", {"cluster_id": CLUSTER}
+    body = {"image": "ghcr.io/acme/web:1.4", "format": "spdx-json"}
+    done = client.post(url, params=params, json=body)
+    assert done.status_code == 200 and "web.spdx.json" in done.headers["content-disposition"]
+    assert len(made) == 1 and not supply_api._sbom_users
+
+    assert len(busy) == 1
+    supply_api._sbom_users.update(busy)
+    try:
+        assert client.post(url, params=params, json=body).status_code == 429
+    finally:
+        supply_api._sbom_users.clear()
+    program = with_token(client, new_token(client)["token"])
+    assert program.post(url, params=params, json=body).status_code == 403
+    assert len(made) == 1
+
+
+def test_signer_scopes_do_what_they_say() -> None:
+    """From the review: ``*`` matched only docker.io/library, a bare registry matched nothing."""
+    images = ("nginx:1", "ghcr.io/acme-evil/x:1", "ghcr.io/acme/x:1", "docker.io/evil/x")
+    expect = {
+        "*": list(images),
+        "ghcr.io/acme": ["ghcr.io/acme/x:1"],
+        "ghcr.io/acme/": ["ghcr.io/acme/x:1"],
+        "ghcr.io/acme/*": ["ghcr.io/acme/x:1"],
+        "ghcr.io/acme/x": ["ghcr.io/acme/x:1"],
+        "ghcr.io": ["ghcr.io/acme-evil/x:1", "ghcr.io/acme/x:1"],
+        "docker.io": ["nginx:1", "docker.io/evil/x"],
+        "nginx": ["nginx:1"],
+        "/": [],
+        "": [],
+    }
+    for scope, wanted in expect.items():
+        assert [i for i in images if supply.in_scope(scope, i)] == wanted, scope
+
+
+def test_a_vex_product_kubeiq_cannot_match_never_means_every_image() -> None:
+    """M5, from the reviewer's probe: a product with only a CPE was stored as "" and covered
+    every image in every cluster."""
+
+    def document(*statements: Any) -> bytes:
+        return json.dumps(
+            {"@context": "https://openvex.dev/ns/v0.2.0", "statements": statements}
+        ).encode()
+
+    cpe = {"identifiers": {"cpe23": "cpe:2.3:a:acme:tool:1.0"}}
+    base = {"vulnerability": {"name": "CVE-2026-0001"}, "status": "not_affected"}
+    with pytest.raises(supply.SupplyError, match="no statement KubeiQ can use"):
+        supply.parse_vex(document({**base, "products": [cpe]}))
+    with pytest.raises(supply.SupplyError, match="names no product"):
+        supply.parse_vex(document(base))
+    _, _, kept = supply.parse_vex(document({**base, "products": [cpe, "ghcr.io/acme/web:1.4"]}))
+    assert [s.product for s in kept] == ["ghcr.io/acme/web:1.4"]
+    assert not supply.covers("", "ghcr.io/other/app:1")  # an old row can never mean "all"
+
+    # Malformed input is a refusal with a sentence, never a crash.
+    for bad in (
+        {"vulnerability": ["CVE-1"], "status": "fixed", "products": ["nginx"]},
+        {"vulnerability": "CVE-1", "status": "fixed", "products": 5},
+        {"vulnerability": {"name": 7}, "status": "fixed", "products": ["nginx"]},
+        "a statement",
+    ):
+        with pytest.raises(supply.SupplyError, match="not a valid OpenVEX"):
+            supply.parse_vex(document(bad))
+    deep = b'{"@context":"openvex","statements":' + b"[" * 100000 + b"]" * 100000 + b"}"
+    with pytest.raises(supply.SupplyError, match="nested too deeply"):
+        supply.parse_vex(deep)
 
 
 def test_vex_marks_without_removing() -> None:

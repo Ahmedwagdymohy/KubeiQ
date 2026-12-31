@@ -35,9 +35,12 @@ its telemetry.
 - Paid: it is an organisation feature. The free core keeps the activity log it has.
 - A call through an API token appears twice with the feature on: once as the core's `mcp.<tool>`
   summary and once as `tool.mcp.<tool>`. Filtering on `tool.` gives exactly the calls.
-- The identity of an investigation KubeiQ started is `kubeiq`; who asked for it is the
-  activity event of the investigation itself. Carrying the requester into each call needs the
-  investigation to store who started it.
+- An investigation a person starts carries that person as the actor of its tool calls
+  (`investigations.started_by`, added for this). One that KubeiQ starts itself (Watch, an alert,
+  an automatic fix) has the actor `kubeiq`. Nobody can take the names `kubeiq` or
+  `kubeiq-autofix` as a username.
+- Every value in a record's detail is one word: whitespace, control characters and `=` in a
+  token's name are replaced, so a name cannot add a field to the record.
 - The stream sends to a webhook with KubeiQ's signature header. A collector's OTLP/HTTP receiver
   accepts the body; one that requires its own authentication header needs a proxy in between.
 - **Not tried against a real OpenTelemetry Collector.**

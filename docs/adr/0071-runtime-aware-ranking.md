@@ -34,6 +34,17 @@ runs, and it keeps, per workload, the vulnerabilities in the packages that were 
 7. **Matched by vulnerability id** (and its other names, such as a GHSA for a CVE) and workload.
    Trivy and Grype name packages differently, so package names are not compared.
 
+## Revised 2026-12-31, after an independent review
+"Not loaded" moves a vulnerability below everything else, so it must not be said from half a
+list. A workload's lists are used only when the agent has finished its profile (and the profile
+is stored in the workload's own namespace), no list says it is unfinished, every list was read
+and none is longer than KubeiQ reads. Otherwise the workload is "not known", which keeps the
+place its severity gives it. A vulnerability manifest carries its workload only in labels, in
+Kubescape's own namespace: KubeiQ trusts those as it trusts Kubescape, and a profile in the
+workload's namespace must agree before anything is lowered. Whether real manifests carry a
+status of their own was not checked against a real node agent: one without a status counts
+through its profile.
+
 ## Consequences
 - The read-only role gains `get, list` on three kinds of that API group. Clusters connected
   before need the role applied again for the mark to appear; the scan says so when it is refused.

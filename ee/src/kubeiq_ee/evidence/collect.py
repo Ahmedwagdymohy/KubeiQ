@@ -136,7 +136,9 @@ async def secrets(session: AsyncSession) -> Evidence:
         summary="KubeiQ never reads the value of a Kubernetes Secret, and masks secrets in "
         "logs before anything is stored or sent to a model",
         facts={
-            "secret_values_read": 0,
+            # A statement about how KubeiQ is built, not a count of anything: it has no code
+            # path that reads a Secret's value, so there is nothing to measure.
+            "secret_values": "never read, by design (not a measurement)",
             "scanner_requests_refused": refused,
             "stored_credentials": "encrypted at rest, write-only through the API",
         },

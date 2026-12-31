@@ -298,6 +298,7 @@ def detect_oom(bundle: EvidenceBundle) -> list[Finding]:
 
 
 _NOT_FOUND = "not found in the registry"
+_REFUSED = "the repository is not there, or the pull secret is missing or no longer valid"
 
 
 def _failed_pulls(
@@ -374,6 +375,8 @@ def _pull_fix(
     bundle: EvidenceBundle, pod: PodSnapshot, c: ContainerSnapshot, workload: str, cause: str
 ) -> _PullFix:
     ns = _kubectl_ns(pod)
+    if _REFUSED in cause:
+        return _PullFix()  # two different fixes, and nothing here says which
     if "pull secret" in cause:
         registry = c.image.split("/")[0] if "." in c.image.split("/")[0] else "docker.io"
         patch = json.dumps(
@@ -391,7 +394,8 @@ def _pull_fix(
         return _PullFix()
     repository = image_repository(c.image)
     # Kubernetes takes almost any text as an image name, and people paste this into a shell.
-    running = running_image(bundle, repository, exclude=c.image)
+    own = running_image(bundle, repository, exclude=c.image, workload=workload)
+    running = own or running_image(bundle, repository, exclude=c.image)
     near = None if running else next((n for n in bundle.nearby_tags if n.image == c.image), None)
     suggested = near.tag if near and near.compatible else None
     if running:
@@ -403,9 +407,21 @@ def _pull_fix(
     return _PullFix(
         [f"kubectl set image {target(workload)} {c.name}={image} {ns}"],
         changes.image(workload, c, running, suggested),
-        _tag_advice(near) if near else None,
+        _tag_advice(near) if near else _running_advice(running, bool(own)),
         _registry_says(near) if near else None,
         suggested,
+    )
+
+
+def _running_advice(running: str | None, own: bool) -> str | None:
+    """A tag another pod runs is a suggestion too: say where it was seen, so nobody takes a
+    neighbour's debug build, or last week's version, for the answer."""
+    if running is None:
+        return None
+    where = "The other pods of this workload run" if own else "Another pod in the namespace runs"
+    return (
+        f"{where} {running}. This is a suggestion: it may be an older version, so check that it "
+        "is the one you want before you set it"
     )
 
 
@@ -439,7 +455,20 @@ def _classify_pull_error(c: ContainerSnapshot, text: str) -> tuple[str, str, Cer
             "Fix the image field in the pod spec",
             Certainty.HIGH,
         )
-    if re.search(r"(?i)not found|manifest unknown|does not exist|no such manifest", text):
+    missing = re.search(r"(?i)not found|manifest unknown|does not exist|no such manifest", text)
+    refused = re.search(
+        r"(?i)may require|unauthorized|authentication required|denied|forbidden|insufficient_scope"
+        r"|authorization failed",
+        text,
+    )
+    if missing and refused:
+        # A registry gives one answer for "not there" and "not for you", so neither is known.
+        return (
+            f"The registry refused {c.image}: {_REFUSED}",
+            "Check that the image name is right and that the pull secret is still valid",
+            Certainty.MEDIUM,
+        )
+    if missing:
         return (
             f"Image {c.image} {_NOT_FOUND} (wrong tag or name)",
             "Set the full image name with a tag that exists in the registry",

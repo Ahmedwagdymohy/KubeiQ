@@ -14,6 +14,8 @@ from kubeiq.auth import repository as auth_repository
 from kubeiq.autofix.models import ALLOWED, AutofixSettings, Counts, PolicyIn
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import DEFAULT_ORG, AutofixPolicy, AutofixRun, Project
+from kubeiq.detectors.changes import Change, SetResource
+from kubeiq.detectors.commands import format_memory, to_mebibytes
 from kubeiq.settings import repository
 from kubeiq.settings.service import changes_enabled
 
@@ -65,18 +67,28 @@ async def rule_for(
 ) -> Rule | None:
     """The rule for this kind of fix here, or None when no project allows it.
 
-    A namespace can be in several projects. Then every one of them that names this kind must
-    agree: one "ask first" makes it ask, and production needs all of them."""
+    A namespace can be in several projects. Then the most careful of them wins: one project
+    that does not allow this kind here turns it off, one "ask first" makes it ask, and production
+    needs all of them. So a project that covers a whole cluster cannot turn fixes on in a
+    namespace that another project also holds."""
     if kind not in ALLOWED:
         return None
     rows = await session.execute(
         select(AutofixPolicy, Project)
         .join(Project, Project.id == AutofixPolicy.project_id)
-        .where(AutofixPolicy.org_id == DEFAULT_ORG, AutofixPolicy.kind == kind)
+        .where(
+            AutofixPolicy.org_id == DEFAULT_ORG,
+            Project.org_id == DEFAULT_ORG,
+            AutofixPolicy.kind == kind,
+        )
         .order_by(Project.created_at)
     )
     found = [(p, project) for p, project in rows.all() if _covers(project, cluster_id, namespace)]
     if not found:
+        return None
+    holders = await session.scalars(select(Project).where(Project.org_id == DEFAULT_ORG))
+    allowing = {project.id for _, project in found}
+    if any(p.id not in allowing and _covers(p, cluster_id, namespace) for p in holders.all()):
         return None
     first = found[0][1]
     return Rule(
@@ -134,6 +146,55 @@ async def set_policies(
         row.set_at = datetime.now(UTC)
     await session.commit()
     return said
+
+
+async def ceiling(
+    session: AsyncSession, cluster_id: str, workload: str, change: Change
+) -> str | None:
+    """Why a memory limit may not be raised to this value on its own, or None.
+
+    Doubling has no end of its own: a leak would be fed until the node is full. So the limit
+    stops at a multiple of the one KubeiQ found the first time it fixed this container, and at an
+    absolute amount, both set by an admin."""
+    if not isinstance(change, SetResource):
+        return None
+    wanted, now = to_mebibytes(change.value), to_mebibytes(change.was)
+    if wanted is None or now is None:
+        return "KubeiQ could not read the memory amounts of this fix"
+    settings = await load(session)
+    if wanted > settings.memory_max_mi:
+        return (
+            f"{change.value} is above {format_memory(settings.memory_max_mi)}, the most an "
+            "automatic fix may set"
+        )
+    rows = await session.scalars(
+        select(AutofixRun.change)
+        .where(
+            AutofixRun.org_id == DEFAULT_ORG,
+            AutofixRun.cluster_id == cluster_id,
+            AutofixRun.workload == workload,
+            AutofixRun.kind == "resource",
+            AutofixRun.status.in_(COUNTED),
+            AutofixRun.change.is_not(None),
+        )
+        .order_by(AutofixRun.created_at)
+    )
+    first = now
+    for stored in rows.all():
+        try:
+            earlier = SetResource.model_validate_json(stored or "")
+        except ValueError:
+            continue
+        if earlier.container == change.container and (was := to_mebibytes(earlier.was)):
+            first = was
+            break
+    if wanted > first * settings.memory_times:
+        return (
+            f"{change.value} is more than {settings.memory_times} times the {format_memory(first)} "
+            "this container had before KubeiQ first raised it. A person should look at why it "
+            "needs so much"
+        )
+    return None
 
 
 async def tried(session: AsyncSession, run: AutofixRun, now: datetime) -> bool:

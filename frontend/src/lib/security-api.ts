@@ -1,4 +1,4 @@
-import { API_BASE_URL, json, query, request } from "@/lib/api";
+import { json, query, request } from "@/lib/api";
 
 /** Runtime-aware ranking: what Kubescape's node agent knew at the last scan. */
 export type RuntimeUse = {
@@ -30,7 +30,9 @@ export type SbomFormat = "cyclonedx" | "spdx-json";
 export const supplyApi = {
   get: (clusterId: string) => request<Supply>(`/api/v1/security/supply?${query({ cluster_id: clusterId })}`),
   verify: (clusterId: string) => request<Supply>(`/api/v1/security/supply/verify?${query({ cluster_id: clusterId })}`, { method: "POST" }),
-  sbomUrl: (clusterId: string, image: string, format: SbomFormat) => `${API_BASE_URL}/api/v1/security/supply/sbom?${query({ cluster_id: clusterId, image, format })}`,
+  /** Asked for, not linked to: KubeiQ pulls the image, which can take minutes. One at a time. */
+  sbom: (clusterId: string, image: string, format: SbomFormat) =>
+    request<unknown>(`/api/v1/security/supply/sbom?${query({ cluster_id: clusterId, image })}`, json("POST", { image, format })),
   signers: () => request<Signer[]>("/api/v1/security/supply/signers"),
   addSigner: (body: SignerIn) => request<Signer>("/api/v1/security/supply/signers", json("POST", body)),
   removeSigner: (id: string) => request<void>(`/api/v1/security/supply/signers/${id}`, { method: "DELETE" }),

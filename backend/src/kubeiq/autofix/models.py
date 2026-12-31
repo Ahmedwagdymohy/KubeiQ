@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Kind = Literal["probe_port", "resource", "selector", "scale_target", "ingress_backend", "image"]
+Kind = Literal["probe_port", "resource", "selector", "scale_target", "ingress_backend"]
 Mode = Literal["auto", "approval"]
 RunStatus = Literal[
     "pending",  # waits for a person to approve
@@ -30,8 +30,8 @@ ALLOWED: dict[str, tuple[str, str]] = {
         "A readiness or liveness probe checks a port the container does not listen on",
     ),
     "resource": (
-        "Memory or CPU amount",
-        "A container is killed at its memory limit, or a request makes it unschedulable",
+        "Memory limit",
+        "A container is killed at its memory limit. The limit is doubled, up to the ceiling below",
     ),
     "selector": ("Service selector", "A Service selects no pods because one label value is wrong"),
     "scale_target": ("Autoscaler target", "An autoscaler points at a workload that is not there"),
@@ -39,7 +39,6 @@ ALLOWED: dict[str, tuple[str, str]] = {
         "Ingress backend",
         "An Ingress sends traffic to a Service that is not there",
     ),
-    "image": ("Image tag", "A pod cannot pull its image, and the other pods run a tag that works"),
 }
 
 
@@ -50,6 +49,10 @@ class AutofixSettings(BaseModel):
     per_cluster_per_hour: int = Field(default=3, ge=1, le=60)
     per_hour: int = Field(default=10, ge=1, le=200)
     approval_minutes: int = Field(default=60, ge=5, le=1440)
+    # How far a memory limit may be raised: times the limit KubeiQ first found on the workload,
+    # and never above this many Mi, however often the container is killed.
+    memory_times: int = Field(default=4, ge=2, le=16)
+    memory_max_mi: int = Field(default=8192, ge=256, le=1048576)
     # project id -> why KubeiQ stopped fixing there until an admin resumes it
     paused: dict[str, str] = Field(default_factory=dict)
 
@@ -59,6 +62,8 @@ class SettingsIn(BaseModel):
     per_cluster_per_hour: int = Field(default=3, ge=1, le=60)
     per_hour: int = Field(default=10, ge=1, le=200)
     approval_minutes: int = Field(default=60, ge=5, le=1440)
+    memory_times: int = Field(default=4, ge=2, le=16)
+    memory_max_mi: int = Field(default=8192, ge=256, le=1048576)
 
 
 class KindOut(BaseModel):
@@ -108,6 +113,8 @@ class AutofixOut(BaseModel):
     per_cluster_per_hour: int
     per_hour: int
     approval_minutes: int
+    memory_times: int
+    memory_max_mi: int
     kinds: list[KindOut]
     projects: list[ProjectPolicies]
     counts: Counts

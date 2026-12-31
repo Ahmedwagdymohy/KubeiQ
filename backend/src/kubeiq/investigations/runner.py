@@ -99,7 +99,7 @@ class InvestigationRunner:
                 )
                 with toolcalls.acting(
                     "doctor",
-                    actor="kubeiq",
+                    actor=investigation.started_by or "kubeiq",
                     session=investigation.id,
                     cluster_id=investigation.cluster_id,
                 ):

@@ -4,6 +4,8 @@
 - **Date:** 2026-12-31
 - **Extends:** ADR 0009 (opt-in cluster changes), ADR 0023 (Apply Fix)
 - **Decided by:** the founder, 2026-12-31 ("automatic fixes go ahead behind a new ADR")
+- **Revised:** 2026-12-31, after an independent review, before any release (points 3a to 3c, 9a,
+  10a, 11a and 14a, and the list of kinds went from six to five)
 
 ## Context
 ADR 0009 says every change is confirmed in the UI by a person. ADR 0023 keeps that for Apply Fix: a
@@ -29,6 +31,25 @@ change what ADR 0009 and ADR 0023 require of a change a person makes.
 3. **Restart, roll back and scale are not in it.** No rule produces them as a typed change today.
    Adding a kind needs the work ADR 0023 asks for, and a line in this ADR's list.
 
+   **The five kinds** (`ALLOWED` in `autofix/models.py`): probe port, memory limit, Service
+   selector, autoscaler target, Ingress backend.
+3a. **An image is never changed on its own.** The first version of this ADR allowed it when
+   "the other pods run a tag that works". The rule that finds such a tag takes it from any
+   running pod with the same repository, and pods are tied to workloads by name and labels. So
+   anyone who may create a pod could have rolled a Deployment to a tag of their choice, an old
+   vulnerable one included, and the check afterwards would have said "fixed". It would also
+   have rolled back a rollout whose tag was not pushed yet. Which version runs is a person's
+   decision. Cluster Doctor still suggests the tag, and says where it saw it. The kind can come
+   back only by a new ADR, once the rule takes a tag from ready pods owned, by uid, by the
+   same workload.
+3b. **Of the resource changes, only a memory limit.** A container killed at its limit gets
+   the limit doubled. A request set to a constant (for an autoscaler) or to half the largest
+   node (for a pod that fits nowhere) is a guess with side effects, on scheduling and on how an
+   autoscaler counts: those stay with a person.
+3c. **A memory limit has a ceiling**: at most 4 times the limit KubeiQ first found on that
+   container (kept on the first run, so ten daily doublings do not add up), and never above
+   8 Gi. Both are settings an admin sees and can change. At the ceiling the run is refused.
+
 ### Who turns it on
 4. **Off by default, three switches deep.** Cluster changes are on (ADR 0009). An admin turns
    automatic fixes on (Settings, a second switch). An admin adds, per project, each kind of fix that
@@ -52,11 +73,24 @@ change what ADR 0009 and ADR 0023 require of a change a person makes.
    request path), in a system namespace, a DaemonSet, paused or `OnDelete`, larger than 20 replicas,
    a `Recreate` rollout with pods that still serve, or a Service or Ingress that still reaches ready
    pods. A refusal is recorded and said; the fix stays available to a person.
+9a. **The pods of the finding must be the workload's, by uid.** The rules tie a pod to a
+   workload by its name and labels, which is enough to explain a problem and not enough to act
+   on one. Before a workload is changed, every pod the finding came from must be owned by it
+   through owner references that resolve by uid on the live cluster (pod, ReplicaSet,
+   Deployment; or pod, StatefulSet). One pod that is not stops the fix. The guards and the
+   patch use one read of the object: if it changed in between, nothing is applied.
 10. **The same rules decide whether it worked** (ADR 0023, point 13). "Fixed" keeps the change.
     Anything else, "still there", "another problem" or "not known after three minutes", puts the
     previous values back with Apply Fix's undo. KubeiQ keeps only what it can show worked.
+10a. **A run applies the change it stored, or nothing.** The exact change is kept on the run
+    when it is proposed. After the fresh scan, a different change (another value, another
+    container) ends the run as "gone": an approval is for what the approver saw.
 11. **Once per problem.** The same problem on the same workload is tried once in 24 hours, whatever
     the outcome. KubeiQ never retries its own fix.
+11a. **Where projects overlap, the most careful one wins.** A namespace can be in several
+    projects. A fix runs there only if every one of them allows that kind; one "ask first"
+    makes it ask; production needs all of them. A project that holds a whole cluster cannot
+    turn fixes on in a namespace another project also holds.
 
 ### Limits and stopping
 12. **Rate limits**, set by the admin: 3 automatic fixes per cluster per hour and 10 per hour in all
@@ -66,6 +100,9 @@ change what ADR 0009 and ADR 0023 require of a change a person makes.
 14. **Kill switch.** Turning the switch off stops new fixes at once and rejects the ones that wait
     for approval. A fix that was already applied is still checked and, if needed, put back: stopping
     must never leave a change nobody watches.
+14a. **A paused project runs nothing**: not a new fix, not one that was on its way, not one
+    that is approved afterwards. A check that itself fails ends the run as "needs a look",
+    never as "applied" with nobody watching.
 
 ### Record
 15. **Every step is in the activity log**: proposed, approved or rejected (by whom), applied,
@@ -92,7 +129,16 @@ change what ADR 0009 and ADR 0023 require of a change a person makes.
   have worked. That is the price of never keeping an unproven change; the fix stays available to
   a person, who is not bound by the three minutes.
 - The engine runs in the KubeiQ process. After a restart, a fix that was applied and not yet
-  checked is put back if it can be, and reported either way.
+  checked is put back if it can be, and reported either way. A run says it is alive when it
+  starts and when it has applied; only a run silent for six minutes is taken over, and by one
+  process, so a second copy of KubeiQ that starts meanwhile does not undo a live run.
+- The hourly limits are counted and then used. One process decides one scan at a time, so they
+  hold there. Two copies of KubeiQ deciding at the same instant could pass a limit by one.
+- "Managed by GitOps" is read from the marks Helm, Argo CD and Flux leave. An object applied
+  by a pipeline with plain `kubectl apply` is not recognised, so it can be fixed and then
+  overwritten by the pipeline. The guide says so.
+- The uid check can be used to stop a fix: a pod made to look like the workload's blocks it.
+  That is the safe direction, and the refusal names the pod.
 - Objects owned by GitOps are never patched. `autofix/delivery.py` names the call a pull request
   integration needs (`propose_change`); until one registers, the refusal tells people to change Git.
 - A new kind of change is allowed here only by editing `ALLOWED` in `autofix/models.py` and this

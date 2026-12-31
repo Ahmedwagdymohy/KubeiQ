@@ -86,6 +86,8 @@ class Investigation(Base):
     tokens: Mapped[int | None] = mapped_column(Integer)  # model tokens this run used
     # Who started it when it was not a person: "alert:<alert source id>" (ADR 0024).
     origin: Mapped[str | None] = mapped_column(String(64))
+    # Who asked for it. None: KubeiQ itself (Watch, an alert, an automatic fix).
+    started_by: Mapped[str | None] = mapped_column(String(254))
     # What they cost in US dollars; None when the price of any of them is not known.
     cost: Mapped[float | None] = mapped_column(Float)
 
@@ -1024,6 +1026,11 @@ class AutofixRun(Base):
     decided_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(default=_now)
     finished_at: Mapped[datetime | None] = mapped_column()
+    # The exact change the rules proposed, as JSON: what an approver said yes to. A run applies
+    # this change or nothing.
+    change: Mapped[str | None] = mapped_column(Text)
+    # When the process that runs it last said so. A run without a recent one was cut short.
+    heartbeat_at: Mapped[datetime | None] = mapped_column()
 
 
 class SupplySigner(Base):

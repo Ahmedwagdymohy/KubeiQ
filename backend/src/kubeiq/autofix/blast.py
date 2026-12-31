@@ -50,6 +50,52 @@ def check(change: Change, obj: dict[str, Any], read: Reader) -> str | None:
     return "KubeiQ has no check for this kind of change"
 
 
+def _uid(obj: dict[str, Any]) -> str:
+    return str((obj.get("metadata") or {}).get("uid") or "")
+
+
+def _controller(obj: dict[str, Any]) -> tuple[str, str]:
+    """The kind and uid of the controller an object says it has."""
+    for ref in (obj.get("metadata") or {}).get("ownerReferences") or []:
+        if ref.get("controller"):
+            return str(ref.get("kind") or ""), str(ref.get("uid") or "")
+    return "", ""
+
+
+def owned(kind: str, obj: dict[str, Any], affected: list[str], read: Reader) -> str | None:
+    """Why the pods of a finding are not proven to be this workload's, or None.
+
+    The rules tie a pod to its workload by name and labels, which anyone who may create a pod can
+    imitate. Before KubeiQ changes a workload on its own, every pod the finding came from must be
+    owned by it, by uid: Pod -> ReplicaSet -> Deployment, or Pod -> StatefulSet."""
+    target = _uid(obj)
+    # A finding also names the workload itself (its stalled rollout): only its pods are checked.
+    names = {ref.rsplit("/", 1)[-1] for ref in affected if ref.startswith("Pod/")}
+    if not target or not names:
+        return "KubeiQ could not tie this problem to pods of the workload"
+    live_pods = read("Pod", None, None)
+    if live_pods is None:
+        return "KubeiQ could not read the pods of the namespace"
+    parents = {target}
+    if kind == "Deployment":
+        sets = read("ReplicaSet", None, None)
+        if sets is None:
+            return "KubeiQ could not read the ReplicaSets of the namespace"
+        parents = {_uid(s) for s in sets if _controller(s) == ("Deployment", target) and _uid(s)}
+    wanted = "ReplicaSet" if kind == "Deployment" else kind
+    mine = {
+        str((p.get("metadata") or {}).get("name"))
+        for p in live_pods
+        if _controller(p)[0] == wanted and _controller(p)[1] in parents
+    }
+    if strangers := sorted(names - mine):
+        return (
+            f"Pod {strangers[0]} shows the problem but is not owned by this {kind}, so the "
+            "problem may not be the workload's"
+        )
+    return None
+
+
 def _workload(kind: str, obj: dict[str, Any]) -> str | None:
     spec, status = obj.get("spec") or {}, obj.get("status") or {}
     if kind == "DaemonSet":

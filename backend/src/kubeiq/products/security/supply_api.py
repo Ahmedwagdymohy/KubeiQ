@@ -5,12 +5,12 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import repository
-from kubeiq.auth.deps import AdminUser, CurrentUser, Principal, check
+from kubeiq.auth.deps import AdminUser, CurrentUser, Principal, SignedInUser, check
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
@@ -29,6 +29,7 @@ ClusterId = Annotated[str, Query(min_length=1)]
 # One at a time per cluster: each run downloads from registries.
 _verifying: set[str] = set()
 _sboms = asyncio.Semaphore(2)
+_sbom_users: set[str] = set()  # who has one being made
 
 
 class ImageOut(supply.RunningImage):
@@ -123,16 +124,24 @@ async def verify(
     return await get_supply(session, registry, user, cluster_id)
 
 
-@router.get("/sbom")
-async def get_sbom(
+class SbomIn(BaseModel):
+    image: str = Field(min_length=1, max_length=500)
+    format: supply.SbomFormat = "cyclonedx"
+
+
+@router.post("/sbom")
+async def make_sbom(
+    body: SbomIn,
     session: Session,
     registry: Registry,
-    user: CurrentUser,
+    user: SignedInUser,
     cluster_id: ClusterId,
-    image: Annotated[str, Query(min_length=1, max_length=500)],
-    form: Annotated[supply.SbomFormat, Query(alias="format")] = "cyclonedx",
 ) -> Response:
-    """The SBOM of one image the reader's namespaces run. Read from the registry on request."""
+    """The SBOM of one image the reader's namespaces run. Read from the registry on request.
+
+    It pulls an image for minutes, so it is asked for, not linked to: a signed-in person, one at
+    a time each, two at a time in all, and nothing waits in a queue. Not ``@reads``: an API token
+    cannot start it."""
     namespaces = _namespaces(user, cluster_id)
     try:
         images = await _running(registry, cluster_id, namespaces)
@@ -140,17 +149,30 @@ async def get_sbom(
         raise
     except Exception as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, describe_error(exc)) from exc
-    found = next((i for i in images if i.image == image), None)
+    found = next((i for i in images if i.image == body.image), None)
     if found is None:  # never a way to make KubeiQ fetch an image of the caller's choosing
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No running pod you can see uses this image")
+    if user.user_id in _sbom_users:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "You already have an SBOM being made. Wait for it"
+        )
+    if _sboms.locked():
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Two SBOMs are being made now. Try again in a few minutes",
+        )
     logins, _ = await registries.credentials(session)
+    await session.close()  # nothing of the database is held while an image is pulled
+    _sbom_users.add(user.user_id)
     try:
         async with _sboms:
-            data = await supply.sbom(found.reference, form, logins)
+            data = await supply.sbom(found.reference, body.format, logins)
     except (supply.SupplyError, tools.ToolError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-    name = supply.repository(image).rsplit("/", 1)[-1]
-    ending = "cdx.json" if form == "cyclonedx" else "spdx.json"
+    finally:
+        _sbom_users.discard(user.user_id)
+    name = supply.repository(body.image).rsplit("/", 1)[-1]
+    ending = "cdx.json" if body.format == "cyclonedx" else "spdx.json"
     return Response(
         data,
         media_type="application/json",
