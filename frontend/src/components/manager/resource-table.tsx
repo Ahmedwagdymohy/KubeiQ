@@ -201,7 +201,7 @@ export function ResourceTable({
         ) : (
           list.isFetching && <Spinner />
         )}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex min-w-0 max-w-full items-center gap-2">
           <ColumnMenu
             columns={ordered}
             visible={visibleColumns.map((c) => c.id)}
@@ -216,7 +216,7 @@ export function ResourceTable({
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter by name"
             aria-label="Filter by name"
-            className={`${control} w-44 sm:w-56`}
+            className={`${control} w-44 min-w-0 shrink sm:w-56`}
           />
         </div>
       </div>
