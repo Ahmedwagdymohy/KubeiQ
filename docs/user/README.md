@@ -17,6 +17,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | Page | What it covers |
 |------|----------------|
 | [Watch and Alerts](watch-and-alerts.md) | Scheduled scans, incidents, channels, alert rules, cooldown, quiet hours, alerts per cluster |
+| [Verified Environments](verified-environments.md) | Where KubeiQ has actually run, with date and version, and what has not been tried yet |
 | [Chat Bot](chat-bot.md) | `/kubeiq diagnose` in Slack and Microsoft Teams: setup, what a channel may see, questions in the thread |
 | [Moving from Opsgenie](migrate-from-opsgenie.md) | Keep alerts arriving in KubeiQ from Jira Service Management, incident.io, Rootly, PagerDuty or Better Stack |
 | [Command Line and kubectl Plugin](cli.md) | `kubeiq diagnose` in a terminal or a pipeline, the kubectl plugin, and `kubeiq local` to try KubeiQ on your machine |
