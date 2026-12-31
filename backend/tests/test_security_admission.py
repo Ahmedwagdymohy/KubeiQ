@@ -377,7 +377,8 @@ def test_a_cel_exception_always_names_its_namespace() -> None:
     pods = named[1]["expression"]
     assert "object.metadata.name == 'web'" in pods  # exact: not webhook-...
     assert "object.metadata.name.startsWith('api-')" in pods
-    assert "generateName.startsWith('api-')" in pods  # a pod of a Deployment has no name yet
+    # a pod of a Deployment has no name yet
+    assert "object.metadata.generateName : '').startsWith('api-')" in pods
     assert "startsWith('')" not in pods and "replace(" not in pods
     for bad in (["**"], ["*"], ["*web"], ["we*b"], ["web**"], ["Web"], ["a'b"]):
         with pytest.raises(admission.PolicyError, match="not a pod name"):
