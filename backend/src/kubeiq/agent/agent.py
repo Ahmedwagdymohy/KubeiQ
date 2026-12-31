@@ -23,6 +23,13 @@ from kubeiq.collectors.models import EvidenceBundle, ProgressEvent
 from kubeiq.collectors.runner import ProgressCallback
 from kubeiq.detectors.models import Incident
 
+# What one reply of the model may ask to read. A step is meant to cost a few reads; the calls
+# after these get an answer that says so, and are not run.
+MAX_CALLS_PER_REPLY = 8
+TOO_MANY_CALLS = (
+    f"error: not run. One reply may ask for {MAX_CALLS_PER_REPLY} tools. Ask for the rest next"
+)
+
 
 class AgentFailedError(RuntimeError):
     pass
@@ -100,7 +107,14 @@ async def investigate(
         if not reply.tool_calls:
             return checked(await _finalize(llm, messages, reply.content)), steps
         messages.append(reply.as_message())
-        for call in reply.tool_calls:
+        for position, call in enumerate(reply.tool_calls):
+            if position >= MAX_CALLS_PER_REPLY:
+                # Every call needs an answer, and this one is not run: a reply cannot ask for
+                # more reads than a step is meant to cost.
+                messages.append(
+                    {"role": "tool", "tool_call_id": call.id, "content": TOO_MANY_CALLS}
+                )
+                continue
             if (
                 call.name in known_tools
             ):  # unknown tools still get an error reply, but no progress line
