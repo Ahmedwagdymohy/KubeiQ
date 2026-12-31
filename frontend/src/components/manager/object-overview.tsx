@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { CuratedOverview } from "@/components/manager/curated-overview";
 import { age } from "@/components/manager/kinds";
 import { hasPlaceholder, Terminal } from "@/components/ui";
 import type { KindInfo, KubeObject, PortForward } from "@/lib/api";
@@ -104,6 +105,7 @@ export function ObjectOverview({ cluster, detail, kind }: { cluster: string; det
 
   return (
     <div className="flex flex-col gap-6 p-6">
+      {detail.curated && <CuratedOverview cluster={cluster} view={detail.curated} />}
       <div className="flex flex-col divide-y divide-border">
         {meta.namespace && <Row label="Namespace">{meta.namespace}</Row>}
         <Row label="Created">
@@ -163,7 +165,7 @@ export function ObjectOverview({ cluster, detail, kind }: { cluster: string; det
 
       {detail.port_forward && <Forward forward={detail.port_forward} />}
 
-      {status.conditions?.length ? (
+      {status.conditions?.length && !detail.curated?.conditions.length ? (
         <Block title="Conditions">
           <div className="flex flex-col divide-y divide-border rounded-md border border-border">
             {status.conditions.map((c) => (

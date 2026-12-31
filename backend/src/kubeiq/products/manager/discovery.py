@@ -19,6 +19,7 @@ CATEGORIES: dict[str, list[tuple[str, str]]] = {
         ("apps", "replicasets"),
         ("batch", "jobs"),
         ("batch", "cronjobs"),
+        ("argoproj.io", "rollouts"),
     ],
     "Network": [
         ("", "services"),
@@ -28,11 +29,15 @@ CATEGORIES: dict[str, list[tuple[str, str]]] = {
         ("discovery.k8s.io", "endpointslices"),
         ("gateway.networking.k8s.io", "gateways"),
         ("gateway.networking.k8s.io", "httproutes"),
+        ("cert-manager.io", "certificates"),
+        ("cert-manager.io", "issuers"),
+        ("cert-manager.io", "clusterissuers"),
     ],
     "Config": [
         ("", "configmaps"),
         ("", "secrets"),
         ("autoscaling", "horizontalpodautoscalers"),
+        ("keda.sh", "scaledobjects"),
         ("policy", "poddisruptionbudgets"),
         ("", "resourcequotas"),
         ("", "limitranges"),
@@ -55,6 +60,8 @@ CATEGORIES: dict[str, list[tuple[str, str]]] = {
     ],
     "Cluster": [
         ("", "nodes"),
+        ("karpenter.sh", "nodepools"),
+        ("karpenter.sh", "nodeclaims"),
         ("", "namespaces"),
         ("", "events"),
         ("apiextensions.k8s.io", "customresourcedefinitions"),
@@ -72,7 +79,7 @@ def label(kind: str) -> str:
     words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", kind)
     if words.endswith("s"):
         return words + "es"
-    if words.endswith("y"):
+    if words.endswith("y") and words[-2:-1] not in "aeiou":
         return words[:-1] + "ies"
     return words + "s"
 

@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from kubeiq.products.manager.curated import Curated
+
 
 class Kind(BaseModel):
     group: str  # "" for the core group
@@ -60,6 +62,8 @@ class ObjectDetail(BaseModel):
     yaml: str
     values_hidden: bool = False
     port_forward: PortForward | None = None  # None for kinds that have no ports
+    # Status, facts and conditions in plain words, for the kinds in curated.py (ADR 0058).
+    curated: Curated | None = None
 
 
 class KubeEvent(BaseModel):

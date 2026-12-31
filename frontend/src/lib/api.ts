@@ -269,7 +269,10 @@ export type Investigation = InvestigationSummary & {
   report: Report | null;
   events: ProgressEvent[];
   memory: Record<string, Recall>; // by incident id
+  runbooks?: Record<string, RunbookShown[]>; // the team's runbooks that fit, by incident id
 };
+/** A runbook beside a diagnosis, and the problem or alert label it is shown for. */
+export type RunbookShown = { id: string; title: string; body: string; matched: string; updated_by: string; updated_at: string };
 
 /** One diagnosis in a report; the times come from Watch and are null when it has no record. */
 export type IssueReport = {
@@ -923,6 +926,15 @@ export type ResourceList = {
   rows: ResourceRow[];
   truncated: boolean;
 };
+/** What KubeiQ knows about a popular custom resource (cert-manager, KEDA, Gateway API, ...). */
+export type CuratedView = {
+  status: string;
+  tone: "ok" | "warning" | "bad" | "done";
+  summary: string;
+  facts: { label: string; value: string }[];
+  conditions: { type: string; state: "ok" | "bad" | "waiting"; text: string; message: string | null; since: string | null }[];
+  related: { label: string; group: string; version: string; resource: string; namespace: string | null; name: string }[];
+};
 export type KubeObject = {
   object: Record<string, unknown> & {
     metadata?: {
@@ -938,6 +950,7 @@ export type KubeObject = {
   };
   yaml: string;
   values_hidden: boolean;
+  curated?: CuratedView | null;
   /** `kubectl port-forward` commands. Null for kinds without ports. */
   port_forward: PortForward | null;
 };
@@ -1365,7 +1378,7 @@ export type FindingFix = {
   caution: string | null;
 } & AnsweredBy;
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -1399,12 +1412,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const encodeCluster = (id: string) => id.split("/").map(encodeURIComponent).join("/");
 
-const json = (method: string, body?: unknown): RequestInit => ({
+export const json = (method: string, body?: unknown): RequestInit => ({
   method,
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
-const query = (params: Record<string, string | number | boolean | null | undefined>) =>
+export const query = (params: Record<string, string | number | boolean | null | undefined>) =>
   Object.entries(params)
     .filter(([, v]) => v !== null && v !== undefined && v !== "")
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)

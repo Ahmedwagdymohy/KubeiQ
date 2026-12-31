@@ -23,19 +23,21 @@ CORE = {
 CRD = {
     "resources": [
         {"name": "certificates", "kind": "Certificate", "namespaced": True, "verbs": ["list"]},
+        {"name": "orders", "kind": "Order", "namespaced": True, "verbs": ["list"]},
     ]
 }
 
 
 def test_discovery_groups_kinds_into_categories() -> None:
     kinds = _kinds("", "v1", CORE) + _kinds("cert-manager.io", "v1", CRD)
-    assert [k.resource for k in kinds] == ["pods", "secrets", "nodes", "certificates"]
+    assert [k.resource for k in kinds] == ["pods", "secrets", "nodes", "certificates", "orders"]
     categories = {c.name: [k.resource for k in c.kinds] for c in categorize(kinds)}
     assert categories == {
         "Workloads": ["pods"],
+        "Network": ["certificates"],  # a kind KubeiQ has its own view for (ADR 0058)
         "Config": ["secrets"],
         "Cluster": ["nodes"],
-        "Custom Resources": ["certificates"],
+        "Custom Resources": ["orders"],
     }
 
 
@@ -43,6 +45,7 @@ def test_labels_are_plural_and_spaced() -> None:
     assert label("PersistentVolumeClaim") == "Persistent Volume Claims"
     assert label("Ingress") == "Ingresses"
     assert label("NetworkPolicy") == "Network Policies"
+    assert label("Gateway") == "Gateways"
 
 
 def test_secret_values_and_applied_config_are_dropped() -> None:
