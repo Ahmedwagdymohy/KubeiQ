@@ -174,15 +174,15 @@ another project holds them. Nothing changes in the clusters.
 
 | Limit | Free plan |
 |-------|-----------|
-| Users | 3, the built-in admin included |
+| Users | No limit |
 | Projects | 1 |
-| Clusters | 3, counted as distinct clusters across projects |
+| Clusters | 5, counted as distinct clusters across projects |
 
 **Settings › License** shows the plan and a meter for each limit.
 
 When a limit is reached:
 
-- Adding a user or a project is refused with the limit and a link to the waitlist.
+- Adding a project is refused with the limit and a link to the waitlist.
 - A cluster beyond the limit still connects but stays outside the project until a place is free.
   Removing or hiding a cluster frees its place.
 
@@ -223,14 +223,13 @@ Settings wins over it.
 | After that | The Free limits apply to adding more |
 
 Nothing is deleted when a license ends or is removed. Everyone can still sign in, every cluster and
-project stays, and you can edit what you have. Only adding a user, project or cluster beyond the
+project stays, and you can edit what you have. Only adding a project or cluster beyond the
 Free limits is refused until there is a new key.
 
 ## What Can Go Wrong
 
 | Message | Cause and fix |
 |---------|---------------|
-| `The Free plan allows up to 3 users` | Remove a user or revoke an invitation, or join the waitlist |
 | `The Free plan allows 1 project` | Put the clusters and members in the existing project |
 | `The Pro license ended on ...` when adding something | Add a new key under **Settings › License** |
 | `This license key was changed or is incomplete` | Part of the key is missing or altered. Copy it again from the original message |

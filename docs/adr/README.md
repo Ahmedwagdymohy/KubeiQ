@@ -11,11 +11,11 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0005](0005-hybrid-diagnosis-async-investigations.md) | Hybrid diagnosis and async investigations | Accepted |
 | [0006](0006-one-platform-products-as-modules.md) | One platform, products as modules | Accepted |
 | [0007](0007-cluster-map-built-on-headlamp-logic.md) | Cluster Map built on Headlamp's map logic | Accepted |
-| [0008](0008-users-master-key-and-projects.md) | Users, master key sign-in and project-scoped access | Accepted |
+| [0008](0008-users-master-key-and-projects.md) | Users, master key sign-in and project-scoped access | Accepted, limits superseded by 0038 |
 | [0009](0009-opt-in-cluster-changes.md) | Cluster changes are opt-in, confirmed and audited | Accepted |
 | [0010](0010-production-deployment.md) | Production deployment: one entry point, Postgres, published images | Accepted |
 | [0011](0011-connecting-clusters.md) | Connecting clusters: read-only service accounts and cloud identity | Accepted |
-| [0012](0012-projects-hold-clusters.md) | Projects hold the clusters; first sign-in sets one up | Accepted |
+| [0012](0012-projects-hold-clusters.md) | Projects hold the clusters; first sign-in sets one up | Accepted, limits superseded by 0038 |
 | [0013](0013-sign-in-with-google.md) | Sign in with Google in the free core | Accepted |
 | [0014](0014-one-command-connect.md) | Connecting a cluster with one command | Accepted |
 | [0015](0015-usage-history.md) | Usage history for trend lines: measured samples in our own database | Accepted |
@@ -39,3 +39,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0035](0035-security-phase-3.md) | Cluster Security phase 3: scheduled scans, node checks, runtime alerts | Accepted |
 | [0036](0036-permissions-and-custom-roles.md) | Permissions as verbs, and custom roles | Accepted |
 | [0037](0037-product-flags.md) | Turning products on and off | Accepted |
+| [0038](0038-free-plan-limits.md) | The free plan: no user limit, 1 project, 5 clusters | Accepted |

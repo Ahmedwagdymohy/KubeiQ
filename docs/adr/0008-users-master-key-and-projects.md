@@ -1,6 +1,6 @@
 # 0008 — Users, master key sign-in and project-scoped access
 
-- **Status:** Accepted
+- **Status:** Accepted. Superseded in part: the free plan limits by ADR 0012, then ADR 0038
 - **Date:** 2026-10-23
 
 ## Context

@@ -175,7 +175,7 @@ function AddClusters({ project }: { project: Project }) {
   const all = useQuery({ queryKey: ["clusters", "all"], queryFn: api.allClusters });
   const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
   const inProject = new Set(project.scopes.map((s) => s.cluster_id));
-  const max = plan.data ? plan.data.clusters.max : 3;
+  const max = plan.data ? plan.data.clusters.max : 5;
   const used = plan.data?.clusters.used ?? inProject.size;
   const full = atLimit({ used, max });
 

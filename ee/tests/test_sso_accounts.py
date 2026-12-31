@@ -15,7 +15,7 @@ from tests.test_google_signin import sign_in as google_sign_in
 
 from conftest import Clock, Start, Vendor
 from fake_oidc import FakeOidc
-from kubeiq.auth import two_factor
+from kubeiq.auth import plan, two_factor
 from kubeiq.db.models import AuthSession, ExternalIdentity, GroupMembership, User
 from kubeiq_ee.sso import oidc
 from office import (
@@ -336,9 +336,11 @@ async def _run(session: Any, statement: Any) -> None:
 
 
 def test_new_accounts_stay_within_the_plan(
-    start: Start, vendor: Vendor, clock: Clock, idp: FakeOidc
+    start: Start, vendor: Vendor, clock: Clock, idp: FakeOidc, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    office = Office(start, vendor, clock, users=4)
+    office = Office(start, vendor, clock)
+    # No license limits users since Free stopped doing so (ADR 0038); a plan source still can.
+    monkeypatch.setattr(plan, "max_users", lambda: 4)
     office.turn_on("oidc", **oidc_settings(idp))
     for i in range(3):
         idp.claims = {"sub": f"p{i}", "email": f"p{i}@acme.io"}
