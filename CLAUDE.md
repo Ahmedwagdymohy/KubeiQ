@@ -193,6 +193,7 @@ cd backend && uv sync                 # install
 uv run uvicorn kubeiq.main:app --reload
 uv run pytest                         # tests (SQLite)
 KUBEIQ_TEST_DATABASE_URL=postgresql+asyncpg://user:pass@localhost:5432/scratch uv run pytest   # same suite on Postgres (the database is emptied)
+uv run pytest --part 1/3               # one of three parts of the suite; CI runs them side by side
 KUBEIQ_E2E_KUBECONFIG=/tmp/kubeiq-e2e.kubeconfig uv run pytest tests/e2e -v   # the release gate, on a kind cluster only
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src
