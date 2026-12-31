@@ -34,6 +34,11 @@ another tool) for as long as it is broken. Past the 10 minutes each of them star
    alert about a whole namespace (not known to be the same problem), and anything older than the hour
    (an old answer is not repeated). The joined alert takes the first one's investigation time, so the
    hour does not start again with every alert.
+3a. **A second or worse failure is news.** An alert joins only when that workload was already told
+   an alert of the same name, at least as severe. What another workload of the same scan was told
+   does not count. Severity words are compared across vocabularies ("P1 - Critical", "sev-2",
+   "crit"); a word KubeiQ does not know ranks above them all, so such an alert is looked at
+   instead of being joined as "no worse".
 4. **Five more senders:** Grafana Alerting, incident.io, Rootly, Jira Service Management and Better
    Stack. Each is a parser in `intake/senders.py` to the same `Incoming`, so cleaning, redaction,
    matching, limits and access are the ones every sender already has. Jira Service Management took

@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     # until someone has read them against the providers' pages; the page links there instead.
     upgrade_provider_dates: bool = False
     allow_private_sources: bool = True
+    # On the cluster KubeiQ itself runs in, let YAML applied through KubeiQ ask for access to a
+    # node (hostPath, hostPID, privileged, ...). Off: such a pod could read KubeiQ's keys from the
+    # node (clusters/home.py). No effect on other clusters, or outside a cluster.
+    allow_host_pods_on_home_cluster: bool = False
     # The chat bot (ADR 0047): scans and thread questions one channel may ask for, on top of a
     # few a minute. A scan is real work on the cluster, and a question may cost AI tokens.
     chat_scans_per_hour: int = 12

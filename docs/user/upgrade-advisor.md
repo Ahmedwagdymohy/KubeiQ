@@ -82,10 +82,14 @@ the table is from and tells you to check your provider.
 What ends up under Not Checked:
 
 - A kind KubeiQ may not list.
+- Node versions, when KubeiQ could not read the kubelet version of a node or the cluster listed no
+  nodes.
+- Everything, when the cluster answered "not found" for every kind KubeiQ asked for. A proxy in
+  front of the cluster does that; a cluster does not.
 - The objects of a kind after the first 5,000, and add-ons among Deployments or DaemonSets after
   the first 5,000.
 - The count of calls to deprecated APIs, when KubeiQ may not read it, or when the API server's
-  metrics page did not arrive within 30 seconds. Reviews and events leave no
+  metrics page did not arrive within 30 seconds or was larger than 64 MiB. Reviews and events leave no
   object behind, so for those the count is the only check, and the page says that too.
 
 An object whose only trace of an old version is the note `kubectl apply` left on it is shown as
@@ -99,6 +103,9 @@ the cluster again.
 - The list of removed APIs follows the Kubernetes deprecation guide as it stood on 2026-12-31 and
   covers Kubernetes up to 1.32. The page shows that day and links to the guide. For later
   versions, trust the calls the API server counts and the release notes.
+- The rules for ingress-nginx, Cluster Autoscaler, kube-proxy and metrics-server were compared with
+  the pages they link to on the same day. For other add-ons KubeiQ shows the version it found and
+  has no rule.
 - PodSecurityPolicy objects are looked for on clusters that still have the kind (1.24 and older).
 - A manifest that was never applied to the cluster is not seen.
 - KubeiQ does not run the upgrade.

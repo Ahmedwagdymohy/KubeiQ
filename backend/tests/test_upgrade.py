@@ -595,8 +595,9 @@ class Whole:
         monkeypatch.setattr(
             scan, "VersionApi", lambda api: N(get_code=lambda **kw: N(git_version=version))
         )
+        self.nodes = [node]
         monkeypatch.setattr(
-            scan, "CoreV1Api", lambda api: N(list_node=lambda **kw: N(items=[node]))
+            scan, "CoreV1Api", lambda api: N(list_node=lambda **kw: N(items=self.nodes))
         )
 
 
@@ -622,6 +623,71 @@ def test_ready_only_when_everything_was_read(monkeypatch: pytest.MonkeyPatch) ->
     whole.kube.refuse = {"metrics": 403}
     blind = scan.scan(object(), "c", None)
     assert not blind.ready and [u.what for u in blind.unknown] == ["Calls to deprecated APIs"]
+
+
+def test_nodes_whose_version_was_not_read_are_not_called_fine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace as N
+
+    whole = Whole(monkeypatch)
+    whole.nodes = [N(metadata=N(name="n1"), status=None, spec=None)]
+    unread = scan.scan(object(), "c", None)
+    assert not unread.ready and [(u.what, u.why) for u in unread.unknown] == [
+        ("Node versions", "KubeiQ could not read the kubelet version of 1 of 1 nodes")
+    ]
+    whole.nodes = []
+    none = scan.scan(object(), "c", None)
+    assert not none.ready and "listed no nodes" in none.unknown[0].why
+    assert none.nodes == []
+
+
+def test_a_cluster_that_says_not_found_to_everything_is_not_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A proxy in front of the cluster that answers 404 for every path."""
+    whole = Whole(monkeypatch)
+
+    def nothing(api: Any, method: str, path: str, **kw: Any) -> Any:
+        raise ApiException(status=404)
+
+    monkeypatch.setattr(kube, "request", nothing)
+    report = scan.scan(object(), "c", None)
+    assert not report.ready
+    assert "Objects written with APIs that are going away" in [u.what for u in report.unknown]
+    assert whole.kube.asked == []
+
+
+@pytest.mark.parametrize(
+    "page",
+    ["\n" * 50_000, "x" * 50_000, " \n\t\n" * 20_000],
+    ids=["blank lines", "one endless line", "white space"],
+)
+def test_the_metrics_page_is_bounded_by_its_bytes_whatever_is_in_them(
+    monkeypatch: pytest.MonkeyPatch, page: str
+) -> None:
+    fake = Cluster({"metrics": page + "\n" + METRICS})
+    monkeypatch.setattr(kube, "open_stream", fake.open_stream)
+    monkeypatch.setattr(scan, "MAX_METRICS_BYTES", 20_000)
+    monkeypatch.setattr(kube, "MAX_LINE_BYTES", 30_000)
+    calls, unknown = scan.api_calls(object(), (1, 32))
+    assert calls == [] and unknown is not None and fake.page.released
+    assert fake.page.sent <= 20_000 // 4096 + 2  # it stopped there: the rest was never read
+
+    # The same for time, with nothing but blank lines arriving.
+    monkeypatch.setattr(scan, "MAX_METRICS_BYTES", 10**9)
+    ticks = iter(range(0, 10_000, 7))
+    monkeypatch.setattr(scan.time, "monotonic", lambda: float(next(ticks)))
+    calls, unknown = scan.api_calls(object(), (1, 32))
+    assert calls == [] and unknown is not None and fake.page.sent < 10
+
+
+def test_one_endless_line_is_not_kept_in_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = Cluster({"metrics": "x" * 200_000})
+    monkeypatch.setattr(kube, "open_stream", fake.open_stream)
+    monkeypatch.setattr(kube, "MAX_LINE_BYTES", 30_000)
+    calls, unknown = scan.api_calls(object(), (1, 32))
+    assert calls == [] and unknown is not None and fake.page.sent <= 30_000 // 4096 + 2
 
 
 def test_reviews_and_events_are_said_when_their_only_check_cannot_run(

@@ -137,6 +137,10 @@ async def with_saved(
     if row is None or saved is None:
         if blank:
             raise MovedError(f"Enter a value for the header {blank[0]}")
+        if row is not None and wants_secret and row.secret:
+            # What was saved cannot be read, so nobody knows which server the token was for:
+            # it goes to none. Saving with the token typed again replaces it.
+            raise MovedError("The saved source cannot be read. Enter the token again")
         return config, secret
     if not same_place(config, saved):
         if (wants_secret and row.secret) or blank:

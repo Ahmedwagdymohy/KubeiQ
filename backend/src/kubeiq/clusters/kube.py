@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import quote
@@ -136,14 +137,34 @@ def abandon(raw: Any) -> None:
         raw.release_conn()
 
 
-def lines(raw: Any) -> Iterator[bytes]:
-    """Newline-separated chunks of a streaming response, as they arrive."""
+class StreamCutError(Exception):
+    """A streamed answer went past the size or the time its reader allowed."""
+
+
+MAX_LINE_BYTES = 1 << 20
+
+
+def lines(raw: Any, max_bytes: int | None = None, until: float | None = None) -> Iterator[bytes]:
+    """Newline-separated chunks of a streaming response, as they arrive.
+
+    ``max_bytes`` and ``until`` (a ``time.monotonic()`` moment) bound the read by what arrives,
+    not by what is yielded: blank lines and a line that never ends count too. Past either, or
+    past ``MAX_LINE_BYTES`` in one line when a bound is set, ``StreamCutError``."""
+    bounded = max_bytes is not None or until is not None
     buffer = b""
+    read = 0
     for chunk in raw.stream(4096, decode_content=True):
+        read += len(chunk)
+        if max_bytes is not None and read > max_bytes:
+            raise StreamCutError
+        if until is not None and time.monotonic() > until:
+            raise StreamCutError
         buffer += chunk
         while b"\n" in buffer:
             line, buffer = buffer.split(b"\n", 1)
             if line.strip():
                 yield line
+        if bounded and len(buffer) > MAX_LINE_BYTES:
+            raise StreamCutError
     if buffer.strip():
         yield buffer

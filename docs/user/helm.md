@@ -142,6 +142,22 @@ things follow.
 - **An editor acts with KubeiQ's rights, not their own.** A pod they create can run under any service
   account of that namespace. Do not give editors `kube-system` or other namespaces with powerful service
   accounts, and remember that a project covering the whole cluster includes them.
+- **An editor on this cluster is as trusted as an admin of its nodes**, unless every namespace they can
+  edit enforces the `baseline` Pod Security level:
+
+  ```bash
+  kubectl label namespace shop pod-security.kubernetes.io/enforce=baseline
+  ```
+
+  A pod that reaches a node can read every Secret on it, KubeiQ's keys included. KubeiQ refuses YAML
+  that asks for that on the cluster it runs in: `hostPath` and other volumes that are not the
+  namespace's own, `hostPID`, `hostIPC`, `hostNetwork`, `privileged`, added capabilities, a node name,
+  host ports, unconfined profiles. This covers what is applied through KubeiQ. It does not cover a pod a
+  controller makes for the editor (a custom resource of an operator, for one), and only Pod Security
+  stops that. To let KubeiQ apply such YAML on this cluster, set `KUBEIQ_ALLOW_HOST_PODS_ON_HOME_CLUSTER:
+  "true"` under `env`. Other clusters are not affected by the rule.
+- **Draining the node KubeiQ runs on moves KubeiQ too.** KubeiQ is stopped with the node's other pods and
+  starts again on another node; the drain goes on in the cluster, but its result is not shown.
 
 In production, keep the two keys in a Secret of your own (`keys.encryption.existingSecret`,
 `keys.master.existingSecret`): it is backed up with your other Secrets and is not lost with the volume.

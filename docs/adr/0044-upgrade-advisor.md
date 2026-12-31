@@ -60,8 +60,16 @@ provider consoles and spreadsheets.
 ## Limits, stated plainly
 - Run for real against kind only (one node, no deprecated writers, no managed provider). EKS, GKE
   and AKS detection and the support calendar are covered by tests, not by a run on those services.
-- The removed-API table was read against the Kubernetes deprecation guide on 2026-12-31, whose
-  newest section was v1.32. The page shows that day.
+- The removed-API table was compared with the source of the Kubernetes deprecation guide on
+  2026-12-31, row by row (26 rows; its newest section was v1.32). The page shows that day. The
+  four add-on rules and the skew rule were compared with their pages the same day. What to use
+  in place of v1 Endpoints and componentstatuses was not checked against a page; it carries no
+  date, and the API server's own counter is what says they are deprecated.
+- Not ready is also said when no kubelet version could be read, when the cluster lists no nodes,
+  and when every kind KubeiQ asks for comes back "not found" (a proxy answering in the cluster's
+  place). The metrics page is bounded by the bytes and seconds that arrive, whatever is in them.
+- Anyone who may create a DaemonSet named like kube-proxy can make a blocker appear that is not
+  one. It cannot make a real one disappear.
 - A check is kept for a minute per cluster and target, in the API process. With several replicas
   each keeps its own.
 - Support dates and prices were written in June 2026 from memory of the providers' pages and must be

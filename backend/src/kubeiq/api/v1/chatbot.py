@@ -10,6 +10,7 @@ from typing import Annotated, Any
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import repository as audit
@@ -44,6 +45,13 @@ NOT_LINKED = (
     "KubeiQ does not know who you are yet. In KubeiQ open Settings, Account, select "
     "Link a Chat Account, and send the command it shows. Results posted here can be read "
     "without it."
+)
+CHECKING = "Checking with Slack that you may start scans here."
+# Not knowing is a no: a guest is not let through because Slack was slow or a scope is missing.
+UNSURE = (
+    "KubeiQ could not check with Slack whether you are a member of this workspace, so nothing "
+    "was started. Try again. If it keeps happening, a KubeiQ admin gives the bot a token with "
+    "the `users:read` scope, or allows guests, under Settings, Chat Bot."
 )
 GUESTS = (
     "Guests and people from other organisations can read results here, but not start scans or "
@@ -84,14 +92,16 @@ async def _from_slack(request: Request, session: AsyncSession) -> tuple[bytes, d
     return raw, doc
 
 
-async def _outsider(doc: dict[str, Any], actor: ChatActor) -> bool:
-    """A guest, or someone from another organisation, who may only read here."""
+async def _kind(doc: dict[str, Any], actor: ChatActor) -> str:
+    """ "member", "guest" (a guest, or someone from another organisation, who may only read
+    here) or "unknown" when Slack did not say. Asks Slack: never call it before answering Slack,
+    which waits three seconds."""
     if doc["slack"].get("allow_guests"):
-        return False
+        return "member"
     if actor.outsider:
-        return True
+        return "guest"
     token = service.secret(doc, "slack", "bot_token")
-    return token is not None and await slack.user_kind(token, actor.user_id) == "guest"
+    return await slack.user_kind(token, actor.user_id) if token else "unknown"
 
 
 def _field(form: dict[str, list[str]], name: str, limit: int = 300) -> str:
@@ -179,13 +189,51 @@ async def slack_command(request: Request, session: Session) -> dict[str, str]:
             f"Settings, Chat Bot. Its ID is `{slack.escape(commands.echo(channel, 24))}`."
         )
     text = _field(form, "text")
-    outsider = commands.parse(text).verb == "diagnose" and await _outsider(doc, actor)
-    result = await _run(session, actor, text, scoped[1], channel, outsider)
+    url = _field(form, "response_url", 600)
+    kind: str | None = "member"
+    if commands.parse(text).verb == "diagnose" and not doc["slack"].get("allow_guests"):
+        kind = slack.known_kind(actor.user_id)  # what Slack said lately; asks nobody
+    if kind is None:
+        # Slack waits three seconds for this answer, and asking it who this is can take longer:
+        # answer now, ask in the task that starts the scan.
+        _later(_checked_scan(doc, actor, text, scoped[1], channel, project_id, url))
+        return _only_you(CHECKING)
+    result = await _run(session, actor, text, scoped[1], channel, outsider=kind != "member")
     if isinstance(result, str):
         return _only_you(result)
     token = service.secret(doc, "slack", "bot_token")
-    _later(_finish_slack(result, channel, project_id, _field(form, "response_url", 600), token))
+    _later(_finish_slack(result, channel, project_id, url, token))
     return {"response_type": "in_channel", "text": result.said}
+
+
+async def _checked_scan(
+    doc: dict[str, Any],
+    actor: ChatActor,
+    text: str,
+    access: Access,
+    channel: str,
+    project_id: str,
+    url: str,
+) -> None:
+    """Ask Slack who this is, then start the scan they asked for. The answers go to the
+    command's own address."""
+    result: commands.Started | str
+    try:
+        kind = await _kind(doc, actor)
+        if kind == "unknown":
+            result = UNSURE
+        else:
+            async with get_sessionmaker()() as session:
+                result = await _run(session, actor, text, access, channel, kind == "guest")
+    except Exception as exc:
+        logger.warning("A scan asked for in Slack could not be started: {}", type(exc).__name__)
+        result = "KubeiQ could not start the scan. Try again."
+    if isinstance(result, str):
+        await slack.respond(url, result, in_channel=False)
+        return
+    await slack.respond(url, result.said, in_channel=True)
+    token = service.secret(doc, "slack", "bot_token")
+    await _finish_slack(result, channel, project_id, url, token)
 
 
 async def _finish_slack(
@@ -242,13 +290,27 @@ async def slack_event(request: Request, session: Session) -> dict[str, Any]:
     if await service.allow(session, "question", f"slack:{channel}", service.question_limits()):
         return {"ok": True}
     question = _MENTION.sub(" ", str(event.get("text", ""))[:2000])
-    _later(_answer_slack(token, channel, thread, row.investigation_id, question))
+    # A guest of the workspace follows the same setting. Slack is asked after this answer.
+    asker = None if doc["slack"].get("allow_guests") else str(event.get("user", ""))[:64]
+    _later(_answer_slack(token, channel, thread, row.investigation_id, question, asker))
     return {"ok": True}
 
 
 async def _answer_slack(
-    token: str, channel: str, thread: str, investigation_id: str, question: str
+    token: str,
+    channel: str,
+    thread: str,
+    investigation_id: str,
+    question: str,
+    asker: str | None = None,
 ) -> None:
+    """``asker``: the user to ask Slack about first. None when guests may ask too."""
+    if asker is not None:
+        kind = await slack.user_kind(token, asker) if asker else "unknown"
+        if kind == "unknown":
+            await slack.post(token, channel, UNSURE, thread)
+        if kind != "member":
+            return
     part = await commands.answer(investigation_id, question)
     if part is not None:
         await slack.post(token, channel, slack.part_text(part), thread)
@@ -279,13 +341,33 @@ async def slack_action(request: Request, session: Session) -> dict[str, Any]:
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Not an action") from exc
     if not await service.pinned(session, doc, team, app):
-        said = OTHER_WORKSPACE
-    elif await _outsider(doc, actor):
-        said = GUESTS
-    else:
-        said = await _decide(session, doc, actor, channel, kind, ident, name)
-    await slack.respond(url, slack.escape(said), in_channel=said.startswith(("Approved", "Reject")))
+        _later(slack.respond(url, OTHER_WORKSPACE, in_channel=False))
+        return {}
+    # Slack waits three seconds for this answer: the checks and the decision come after it.
+    _later(_press(doc, actor, channel, kind, ident, name, url))
     return {}
+
+
+async def _press(
+    doc: dict[str, Any],
+    actor: ChatActor,
+    channel: str,
+    kind: str,
+    ident: str,
+    approve: bool,
+    url: str,
+) -> None:
+    try:
+        who = await _kind(doc, actor)
+        if who != "member":
+            said = GUESTS if who == "guest" else UNSURE
+        else:
+            async with get_sessionmaker()() as session:
+                said = await _decide(session, doc, actor, channel, kind, ident, approve)
+    except Exception as exc:
+        logger.warning("A decision made in Slack could not be taken: {}", type(exc).__name__)
+        said = "KubeiQ could not record that. Try again, or decide in KubeiQ."
+    await slack.respond(url, slack.escape(said), in_channel=said.startswith(("Approved", "Reject")))
 
 
 async def _access_of_user(session: AsyncSession, username: str) -> Access | None:

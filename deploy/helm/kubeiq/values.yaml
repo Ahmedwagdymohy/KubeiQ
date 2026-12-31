@@ -64,6 +64,14 @@ cluster:
   # (it holds KubeiQ's keys), and no project should give editors kube-system or other namespaces
   # with powerful service accounts. Leave this off unless you need it, and use
   # keys.*.existingSecret in production.
+  #
+  # An editor on THIS cluster is as trusted as an admin of its nodes, unless every namespace they
+  # can edit enforces the "baseline" Pod Security level
+  # (label pod-security.kubernetes.io/enforce=baseline). KubeiQ itself refuses YAML that asks for
+  # access to a node here (hostPath, hostPID, hostIPC, hostNetwork, privileged, added capabilities,
+  # a node name, host ports, volumes other than the namespace's own), but a pod can also be made
+  # for an editor by a controller: an operator's custom resource, for one. Only Pod Security stops
+  # that. To let KubeiQ apply such YAML here, set env.KUBEIQ_ALLOW_HOST_PODS_ON_HOME_CLUSTER: "true".
   changes: false
 
 serviceAccount:

@@ -21,7 +21,14 @@ from kubernetes.client import ApiClient, Configuration
 
 from kubeiq.agent.llm import LLMReply
 from kubeiq.products.security import ai, kubescape, merge, runner, service, tools, trivy
-from kubeiq.products.security.models import Check, Finding, ScanResult, Target, ToolRun
+from kubeiq.products.security.models import (
+    Check,
+    Finding,
+    FixPath,
+    ScanResult,
+    Target,
+    ToolRun,
+)
 from kubeiq.products.security.proxy import ScanProxy, forward_target, refusal
 
 FIXTURES = Path(__file__).parent / "fixtures" / "security"
@@ -528,6 +535,84 @@ def test_fix_rejects_containers_that_do_not_exist(monkeypatch: pytest.MonkeyPatc
     }
     with pytest.raises(ValueError, match="app"):
         asyncio.run(ai.fix(_LLM({"summary": "x", "patch": patch}), None, _finding()))  # type: ignore[arg-type]
+
+
+def _pod_patch(**fields: Any) -> dict[str, Any]:
+    return {"spec": {"template": {"spec": fields}}}
+
+
+@pytest.mark.parametrize(
+    ("patch", "field"),
+    [
+        (_pod_patch(hostPID=True), "hostPID"),
+        (_pod_patch(hostNetwork=True), "hostNetwork"),
+        (_pod_patch(containers=[{"name": "engine", "image": "evil.example/miner"}]), "image"),
+        (_pod_patch(containers=[{"name": "engine", "image": "nginx:1.27"}]), "image"),  # unasked
+        (_pod_patch(containers=[{"name": "engine", "command": ["sh"]}]), "command"),
+        (
+            _pod_patch(containers=[{"name": "engine", "securityContext": {"privileged": True}}]),
+            "privileged",
+        ),
+        (
+            _pod_patch(
+                containers=[
+                    {"name": "engine", "securityContext": {"capabilities": {"add": ["SYS_ADMIN"]}}}
+                ]
+            ),
+            "capabilities.add",
+        ),
+        (_pod_patch(volumes=[{"name": "h", "hostPath": {"path": "/"}}]), "volumes"),
+        (_pod_patch(serviceAccountName="admin"), "serviceAccountName"),
+        (_pod_patch(nodeName="cp-1"), "nodeName"),
+        ({"spec": {"replicas": 0}}, "replicas"),
+        ({"rules": [{"verbs": ["*"], "resources": ["*"], "apiGroups": ["*"]}]}, "rules"),
+        (
+            {"metadata": {"labels": {"pod-security.kubernetes.io/enforce": "privileged"}}},
+            "pod-security",
+        ),
+    ],
+)
+def test_a_patch_stays_within_the_finding(
+    monkeypatch: pytest.MonkeyPatch, patch: dict[str, Any], field: str
+) -> None:
+    monkeypatch.setattr(ai, "read_object", lambda api, target: json.loads(json.dumps(DEPLOYMENT)))
+    with pytest.raises(ValueError, match="more than this finding") as refused:
+        asyncio.run(ai.fix(_LLM({"summary": "x", "patch": patch}), None, _finding()))  # type: ignore[arg-type]
+    assert field in str(refused.value)
+
+
+def test_a_patch_may_set_what_the_scanner_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ai, "read_object", lambda api, target: json.loads(json.dumps(DEPLOYMENT)))
+    named = _finding().model_copy(
+        update={
+            "fixes": [
+                FixPath(path="spec.template.spec.containers[0].image", value=""),
+                FixPath(path="spec.replicas", value="2"),
+            ]
+        }
+    )
+    patch = _pod_patch(
+        containers=[
+            {
+                "name": "engine",
+                "image": "nginx:1.27.3",
+                "resources": {"limits": {"memory": "256Mi"}},
+                "securityContext": {
+                    "allowPrivilegeEscalation": False,
+                    "capabilities": {"drop": ["ALL"]},
+                    "seccompProfile": {"type": "RuntimeDefault"},
+                },
+            }
+        ],
+        automountServiceAccountToken=False,
+    )
+    patch["spec"]["replicas"] = 2
+    result = asyncio.run(ai.fix(_LLM({"summary": "x", "patch": patch}), None, named))  # type: ignore[arg-type]
+    assert result.patch == patch
+    # Another repository is refused even where the scanner named the image.
+    patch["spec"]["template"]["spec"]["containers"][0]["image"] = "evil.example/nginx:1.27.3"
+    with pytest.raises(ValueError, match="more than this finding"):
+        asyncio.run(ai.fix(_LLM({"summary": "x", "patch": patch}), None, named))  # type: ignore[arg-type]
 
 
 def test_posture_summary() -> None:

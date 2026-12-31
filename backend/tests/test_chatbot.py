@@ -2,6 +2,7 @@
 refuse; then a scan from a channel, within that channel's project, and the approval interface a
 later phase plugs into."""
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -14,12 +15,16 @@ from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.chatbot import approvals, commands, slack, teams
+from kubeiq.api.v1 import chatbot as chat_api
+from kubeiq.chatbot import approvals, commands, service, slack, teams
 from kubeiq.clusters.base import ClusterStatus
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.core import config
+from kubeiq.db.models import ChatEvent
+from kubeiq.db.session import get_sessionmaker
 from kubeiq.investigations import runner
 from tests.test_alert_intake import CLUSTER, Scans
 from tests.test_api_tokens import member, new_token, sign_in, with_token
@@ -56,6 +61,9 @@ class Chat:
                 "signing_secret": SIGNING,
                 "channels": [{"channel_id": CHANNEL, "project_id": self.project}],
             }
+            # With no bot token Slack cannot be asked who someone is, and a scan starts only
+            # where guests may start them too (test_a_guest_... covers the other case).
+            | ({} if "bot_token" in slack_settings else {"allow_guests": True})
             | slack_settings,
             "teams": {"security_token": TEAMS_KEY, "project_id": self.project},
         }
@@ -93,9 +101,18 @@ class Chat:
             "user_name": "sara",
             "response_url": URL,
         } | more
+        before = len(self.responses)
         response = self.slack("commands", urlencode(form).encode())
         assert response.status_code == 200, response.text
-        return dict(response.json())
+        said = dict(response.json())
+        if said.get("text") != chat_api.CHECKING:
+            return said
+        # Slack was asked who this is after the command was answered: what the person then
+        # sees comes to the command's own address. Handed back as if it were the answer.
+        assert said["response_type"] == "ephemeral"
+        self.wait(self.responses, before + 1)
+        _, text, in_channel = self.responses.pop(before)
+        return {"response_type": "in_channel" if in_channel else "ephemeral", "text": text}
 
     def teams(
         self, text: str, key: str = TEAMS_KEY, sender: str = "29:1abc", message: str = "1"
@@ -257,7 +274,7 @@ def test_a_command_becomes_a_threaded_root_cause(chat: Chat) -> None:
     # A question in that thread is answered from that investigation, with no model.
     def mention(text: str, thread_ts: str = "17000000.000001", **more: Any) -> Any:
         event = {"type": "app_mention", "channel": CHANNEL, "text": f"<@UBOT> {text}"}
-        event |= {"thread_ts": thread_ts} | more
+        event |= {"thread_ts": thread_ts, "user": "U1"} | more
         body = {"type": "event_callback", "team_id": "T1", "api_app_id": "A1APP", "event": event}
         return chat.slack("events", json.dumps(body).encode())
 
@@ -285,6 +302,20 @@ def test_a_command_becomes_a_threaded_root_cause(chat: Chat) -> None:
     mention("why?")
     time.sleep(0.3)
     assert len(chat.posted) == before + 3
+
+    # A guest of the workspace asks nothing either, and when Slack does not say who someone is
+    # the answer is that, not the diagnosis. Both until an admin allows guests.
+    chat.set_up(bot_token="xoxb-not-a-real-token")  # noqa: S106
+    chat.kinds["U7"] = "guest"
+    mention("why?", user="U7")
+    time.sleep(0.3)
+    assert len(chat.posted) == before + 3
+    chat.kinds["U8"] = "unknown"
+    mention("why?", user="U8")
+    assert chat.wait(chat.posted, before + 4)[before + 3][1]["text"] == chat_api.UNSURE
+    chat.set_up(bot_token="xoxb-not-a-real-token", allow_guests=True)  # noqa: S106
+    mention("why?", user="U7")
+    assert "Why" in chat.wait(chat.posted, before + 5)[before + 4][1]["text"]
 
     challenge = {"type": "url_verification", "challenge": "abc123"}
     assert chat.slack("events", json.dumps(challenge).encode()).json() == {"challenge": "abc123"}
@@ -655,3 +686,68 @@ def test_teams_shows_cluster_text_as_text(chat: Chat) -> None:
     # What a person typed and KubeiQ says back cannot be a link either.
     said = chat.teams("frobnicate[x](https://evil.example)").json()["text"]
     assert "](" not in said
+
+
+def test_not_knowing_who_someone_is_starts_no_scan(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Slack is asked after the command is answered, and "it did not say" is a no."""
+    chat.set_up(bot_token="xoxb-not-a-real-token")  # noqa: S106
+    asked: list[str] = []
+
+    async def slow(token: str, user_id: str) -> str:
+        asked.append(user_id)
+        await asyncio.sleep(0.5)  # longer than the command's own answer takes
+        return chat.kinds.get(user_id, "member")
+
+    monkeypatch.setattr(slack, "user_kind", slow)
+    form = {"command": "/kubeiq", "text": "diagnose -n shop", "channel_id": CHANNEL}
+    form |= {"team_id": "T1", "api_app_id": "A1APP", "user_id": "U1", "response_url": URL}
+    began = time.monotonic()
+    first = chat.slack("commands", urlencode(form).encode()).json()
+    assert first == {"response_type": "ephemeral", "text": chat_api.CHECKING}
+    assert time.monotonic() - began < 0.4  # answered before Slack was heard from
+    (_, text, in_channel), *_ = chat.wait(chat.responses, 1)
+    assert in_channel and text == "Looking into namespace `shop` on `staging`."
+    chat.wait(chat.scans.asked, 1)
+
+    # Slack does not say (no users:read scope, or it cannot be reached): nothing starts.
+    chat.kinds["U1"] = "unknown"
+    said = chat.command("diagnose -n shop")
+    assert said == {"response_type": "ephemeral", "text": chat_api.UNSURE}
+    # No bot token at all: the same, until an admin allows guests.
+    chat.set_up(link=False, bot_token="")
+    assert chat.command("diagnose -n shop")["text"] == chat_api.UNSURE
+    time.sleep(0.2)
+    assert len(chat.scans.asked) == 1
+    # Other commands ask Slack nothing.
+    assert "diagnose" in chat.command("help")["text"] and asked == ["U1", "U1"]
+
+    # What Slack said in the last minutes is remembered, and then the command answers itself.
+    chat.set_up(link=False, bot_token="xoxb-not-a-real-token")  # noqa: S106
+    slack._kinds["U1"] = (time.monotonic(), "member")
+    again = chat.slack("commands", urlencode(form).encode()).json()
+    assert again["response_type"] == "in_channel"
+    slack._kinds["U1"] = (time.monotonic(), "guest")
+    assert chat.slack("commands", urlencode(form).encode()).json()["text"] == chat_api.GUESTS
+
+
+async def test_requests_that_arrive_together_do_not_pass_a_limit(chat: Chat) -> None:
+    limits = [(5, timedelta(hours=1), "an hour")]
+
+    async def one() -> str | None:
+        async with get_sessionmaker()() as session:
+            return await service.allow(session, "scan", "slack:C-together", limits)
+
+    answers = await asyncio.gather(*(one() for _ in range(40)))
+    passed = sum(a is None for a in answers)
+    assert 1 <= passed <= 5  # never past the limit, however many are in flight
+    for _ in range(5 - passed):  # what a burst refused too early is still to be had
+        assert await one() is None
+    passed = 5
+    assert await one() == "an hour"
+    async with get_sessionmaker()() as session:
+        kept = await session.scalar(
+            select(func.count()).select_from(ChatEvent).where(ChatEvent.key == "slack:C-together")
+        )
+    assert kept == passed  # a refused request is not counted

@@ -11,19 +11,18 @@
   "sets": {
     "gate": {
       "scenarios": 18,
-      "found": 18
+      "found": 18,
+      "found_by_model": 0
     },
     "scoreboard": {
       "scenarios": 38,
-      "found": 25
+      "found": 25,
+      "found_by_model": 0
     }
   },
   "summary": {
-    "scenarios": 56,
-    "found": 43,
     "answered_by_rules": 56,
     "answered_by_model": 0,
-    "found_by_model": 0,
     "no_diagnosis": 0,
     "scan_seconds": 112.0,
     "model_calls": 0,

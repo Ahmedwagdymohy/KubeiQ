@@ -13,7 +13,9 @@ for carry no link.
 from dataclasses import dataclass
 
 # --- Kubernetes APIs that were removed --------------------------------------------------------
-# Read against the guide on the day below: its newest "removed APIs" section was v1.32.
+# Compared with the guide's source on the day below, row by row (group/version, kinds and the
+# release that stopped serving them): the same 26 rows. Its newest "removed APIs" section was
+# v1.32.
 APIS_SOURCE = "https://kubernetes.io/docs/reference/using-api/deprecation-guide/"
 APIS_CHECKED = "2026-12-31"
 APIS_COVER = (1, 32)  # removals up to and including this release are listed
@@ -139,10 +141,13 @@ REMOVED_APIS: tuple[RemovedApi, ...] = (
     ),
 )
 
-# Deprecated with no removal announced: (apiVersion, resource) -> what to use.
+# Deprecated with no removal announced: (apiVersion, resource) -> what to use. That they are
+# deprecated is the API server's own word (its counter names them); this only adds what to use.
+# Not checked recently against a page, and no date is shown for it: for Endpoints see
+# https://kubernetes.io/docs/reference/kubernetes-api/service-resources/endpoints-v1/
 DEPRECATED: dict[tuple[str, str], str] = {
-    ("v1", "endpoints"): "discovery.k8s.io/v1 EndpointSlice",  # deprecated in 1.33
-    ("v1", "componentstatuses"): "the components' own health endpoints",  # deprecated in 1.19
+    ("v1", "endpoints"): "discovery.k8s.io/v1 EndpointSlice",
+    ("v1", "componentstatuses"): "the components' own health endpoints",
 }
 
 # Where each kind lives today, to list its objects: kind -> (group, resource, namespaced).
@@ -235,7 +240,10 @@ def node_skew(component: tuple[int, int]) -> int:
 
 
 # --- Add-ons ----------------------------------------------------------------------------------
-# The four rules below were read against their links on 2026-12-31.
+# The four rules below were compared with the text at their links on 2026-12-31: the retirement
+# announcement (maintenance ends in March 2026), the Cluster Autoscaler README (use the version
+# made for the control plane's minor), the version skew policy (kube-proxy: three minors older,
+# two before 1.25, never newer) and the metrics-server compatibility matrix (the four rows).
 ADDONS_CHECKED = "2026-12-31"
 
 

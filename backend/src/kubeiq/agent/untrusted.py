@@ -112,7 +112,8 @@ def vet_commands(
 ) -> tuple[list[str], int]:
     """A model's commands, kept to what a fix needs. Returns them and how many were left out.
 
-    ``known_text`` is what the model was shown: an address may only be used when it is in there.
+    ``known_text`` is what the model was shown: an address or an image may only be used when it
+    is in there. A placeholder (``<name>``) comes back in single quotes.
     ``instructed``: the evidence held text addressed to the model. Then no command it wrote is
     kept, however harmless it looks: the rules' own commands are still there.
     """
@@ -122,10 +123,11 @@ def vet_commands(
         command = _plain(command).strip()
         if not command:
             continue
-        if not instructed and vetting.safe(command, known_text):
-            kept.append(command)
-        else:
+        shown = None if instructed else vetting.keep(command, known_text)
+        if shown is None:
             dropped += 1
+        else:
+            kept.append(shown)
     return kept, dropped
 
 

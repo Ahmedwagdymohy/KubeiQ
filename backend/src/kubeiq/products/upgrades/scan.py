@@ -37,6 +37,7 @@ READERS = 4  # kinds listed at the same time
 MAX_FINDINGS = 300
 APPLIED = "kubectl apply (last applied)"
 MAX_METRICS_BYTES = 64 * 1024 * 1024
+MAX_COUNTER_LINES = 5000  # far more than the API server has deprecated resources
 METRICS_SECONDS = 30  # for the whole of the API server's metrics page
 _COUNTER = b"apiserver_requested_deprecated_apis{"
 LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
@@ -136,6 +137,18 @@ def api_findings(
     # Some thirty kinds, each a list or more: read a few at a time, or a far cluster times out.
     with ThreadPoolExecutor(max_workers=READERS) as pool:
         answers = list(pool.map(fetch, by_kind))
+    if by_kind and all(isinstance(a, ApiException) and a.status == 404 for a in answers):
+        # No cluster lacks every one of these kinds. Something else is answering.
+        unknown.append(
+            Unknown(
+                what="Objects written with APIs that are going away",
+                why=(
+                    'The cluster answered "not found" for every kind KubeiQ asked for, which a '
+                    "Kubernetes API server does not do. Something between KubeiQ and the cluster "
+                    "may be answering in its place"
+                ),
+            )
+        )
     for (kind, removals), answer in zip(by_kind.items(), answers, strict=True):
         group, resource, namespaced = data.KIND_HOME[kind]
         going = {r.api_version: r for r in removals}
@@ -315,18 +328,15 @@ def _counter_lines(api: ApiClient) -> str:
     page is megabytes, most of it histograms: it is read as it arrives, only these lines are
     kept, and the reading ends at a size and at a time. ``TimeoutError`` when it took too long;
     a page cut at the size limit is an error too, since the lines may lie after the cut."""
-    started = time.monotonic()
+    until = time.monotonic() + METRICS_SECONDS
     raw = kube.open_stream(api, "/metrics", accept="text/plain", read_timeout=METRICS_SECONDS)
     kept: list[str] = []
-    read = 0
     try:
-        for line in kube.lines(raw):
-            read += len(line) + 1
-            if line.startswith(_COUNTER):
+        # Bounded by the bytes and the time that arrive, whatever is in them.
+        for line in kube.lines(raw, max_bytes=MAX_METRICS_BYTES, until=until):
+            if line.startswith(_COUNTER) and len(kept) < MAX_COUNTER_LINES:
                 kept.append(line.decode(errors="replace"))
-            if time.monotonic() - started > METRICS_SECONDS or read > MAX_METRICS_BYTES:
-                raise TimeoutError
-    except (ReadTimeoutError, ProtocolError) as exc:
+    except (ReadTimeoutError, ProtocolError, kube.StreamCutError) as exc:
         raise TimeoutError from exc
     finally:
         kube.abandon(raw)  # read to its end or not: megabytes may still be on their way
@@ -705,6 +715,21 @@ def scan(
     except Exception as exc:
         logger.info("Upgrade Advisor could not list nodes: {}", type(exc).__name__)
         unknown.append(Unknown(what="Node versions", why="KubeiQ could not list nodes"))
+    else:
+        unread = sum(1 for version in kubelets.values() if minor_of(version) is None)
+        if not kubelets or unread:
+            # Nothing was judged for these nodes: that is not the same as "within the skew".
+            unknown.append(
+                Unknown(
+                    what="Node versions",
+                    why=(
+                        f"KubeiQ could not read the kubelet version of {unread} of "
+                        f"{len(kubelets)} nodes"
+                        if kubelets
+                        else "The cluster listed no nodes, so no kubelet version was checked"
+                    ),
+                )
+            )
     nodes = node_findings(kubelets, current, aim)
 
     # Last: the metrics page is large, and leaving it part-way must not slow another read.
