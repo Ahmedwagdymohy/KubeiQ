@@ -23,6 +23,8 @@ class Source(BaseModel):
     target: str | None = None  # the branch, tag or version that is followed
     chart: str | None = None
     values_files: list[str] = Field(default_factory=list)
+    # Flux: where the GitRepository (or other source object) lives, when the app names one.
+    namespace: str | None = None
 
 
 class Delivery(BaseModel):
@@ -90,6 +92,13 @@ class Owner(BaseModel):
     revision: str | None = None
     synced_at: datetime | None = None
     drifted: bool = False  # this very object differs from Git
+    source_namespace: str | None = None  # Flux: where the app's source object lives
+    # The app is in one of the cluster's trusted GitOps namespaces, and it really delivers this
+    # object: it lists it, not merely a label on the object names it. Only an owner with both is
+    # believed about its repository (ADR 0050, amended).
+    trusted: bool = False
+    verified: bool = False
+    note: str | None = None  # more than one app claims the object: which one this is
 
 
 class State(BaseModel):
@@ -99,3 +108,5 @@ class State(BaseModel):
     apps: list[App] = Field(default_factory=list)
     # A tool is installed and KubeiQ's role may not read it: the admin applies the role again.
     forbidden: list[Tool] = Field(default_factory=list)
+    # Namespaces whose apps are believed about what they deliver (``gitops/trust.py``).
+    trusted: list[str] = Field(default_factory=lambda: ["argocd", "flux-system"])

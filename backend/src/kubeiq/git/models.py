@@ -12,6 +12,8 @@ PROVIDER_LABELS: dict[str, str] = {"github": "GitHub", "gitlab": "GitLab"}
 class GitError(Exception):
     """The Git host did not do what was asked. The text is safe to show."""
 
+    status: int | None = None  # the host's answer, when it was an error of its own
+
 
 class NotFoundError(GitError):
     """No such repository, file or commit, or the token may not see it."""

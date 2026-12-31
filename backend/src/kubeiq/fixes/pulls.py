@@ -165,8 +165,7 @@ async def _app(registry: ClusterRegistry, request: Request) -> App:
         state = await gitops.state_of(request.cluster_id, api)
     except Exception as exc:
         raise PullError("The cluster could not be read", status=502) from exc
-    owner = gitops.owner_in(state, target.kind, target.namespace, target.name)
-    app = gitops.app_of(state, owner) if owner else None
+    app = gitops.delivering(state, target.kind, target.namespace, target.name)
     if app is None:
         raise PullError(
             f"No Argo CD or Flux app delivers {target.kind} {target.name}, "
@@ -389,9 +388,10 @@ async def _ready(session: AsyncSession, registry: ClusterRegistry, request: Requ
     repo = repos.parse(app.source.repo)
     if repo is None:
         raise PullError("The address of the app's repository is not one KubeiQ can open")
-    row = await connections.for_repo(session, repo, write=True)
+    cluster, namespace = request.cluster_id, request.change.target.namespace
+    row = await connections.for_app(session, cluster, app, namespace=namespace, write=True)
     if row is None:
-        reading = await connections.for_repo(session, repo)
+        reading = await connections.for_app(session, cluster, app, namespace=namespace)
         raise PullError(
             f"The connection {reading.name} may not open pull requests. An admin can allow it "
             "in Settings"

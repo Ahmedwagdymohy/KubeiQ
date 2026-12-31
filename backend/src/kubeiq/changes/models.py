@@ -45,6 +45,7 @@ class ChangeSource(BaseModel):
     app: str  # the Application, Kustomization or HelmRelease
     app_kind: str
     app_namespace: str
+    source_namespace: str | None = None  # Flux: where the app's source object lives
     repo: str | None = None
     path: str | None = None
     revision: str | None = None  # as the tool names it: a commit id or a chart version

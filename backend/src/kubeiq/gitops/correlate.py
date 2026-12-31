@@ -30,6 +30,7 @@ def source(app: App, revision: str | None, exact: bool) -> ChangeSource:
         app=app.name,
         app_kind=app.kind,
         app_namespace=app.namespace,
+        source_namespace=app.source.namespace,
         repo=app.source.repo,
         path=app.source.path,
         revision=revision,

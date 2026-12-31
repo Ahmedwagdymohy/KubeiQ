@@ -1,6 +1,6 @@
 """Git connections (Settings, admins only) and the commits behind a workload (ADR 0051)."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import repository as audit
-from kubeiq.auth.deps import AdminUser, CurrentUser, check, require_admin
+from kubeiq.auth.deps import AdminUser, CurrentUser, LoginThrottle, check, require_admin
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
@@ -17,11 +17,15 @@ from kubeiq.git import connections, service
 from kubeiq.git.connections import ConnectionIn, ConnectionOut, TestResult
 from kubeiq.git.service import RecentCommits
 from kubeiq.gitops import service as gitops
+from kubeiq.gitops import trust
+from kubeiq.gitops.trust import TrustIn, TrustOut
 
 admin = APIRouter(prefix="/settings/git", tags=["settings"], dependencies=[Depends(require_admin)])
 router = APIRouter(prefix="/git", tags=["git"])
 Session = Annotated[AsyncSession, Depends(get_session)]
 Registry = Annotated[ClusterRegistry, Depends(get_registry)]
+# Each answer can cost the Git host a few requests: enough for someone reading, not for a loop.
+_commits = LoginThrottle(limit=30, window=60)
 
 
 @admin.get("", response_model=list[ConnectionOut])
@@ -46,13 +50,43 @@ async def _save(
     result = connections.view(row)
     detail = (
         f"{result.provider} {result.host}"
-        + (f", only {', '.join(result.owners)}" if result.owners else "")
+        + (f", only {', '.join(result.owners)}" if result.owners else ", all repositories")
+        + (
+            f", for clusters {', '.join(result.clusters)}"[:300]
+            if result.clusters
+            else ", for no cluster yet"
+        )
+        + (f", namespaces {', '.join(result.namespaces)}" if result.namespaces else "")
         + (", may open pull requests" if result.pull_requests else ", read only")
         + ("" if body.token else ", same token")
     )
     action = "settings.git.add" if created else "settings.git.edit"
     await audit.record(session, user, action, target=result.name, detail=detail)
+    service.forget()
     return result
+
+
+@admin.get("/trust", response_model=list[TrustOut])
+async def trusted_namespaces(session: Session) -> list[TrustOut]:
+    """The clusters whose trusted GitOps namespaces an admin changed. Every other cluster trusts
+    the tools' own namespaces."""
+    return await trust.listed(session)
+
+
+@admin.put("/trust", response_model=TrustOut)
+async def trust_namespaces(body: TrustIn, session: Session, user: AdminUser) -> TrustOut:
+    """Which namespaces of a cluster hold GitOps apps that KubeiQ believes: only their apps lead
+    to a Git connection."""
+    saved = await trust.save(session, body, user.username, datetime.now(UTC))
+    gitops.forget(body.cluster_id)
+    await audit.record(
+        session,
+        user.username,
+        "settings.git.trust",
+        cluster_id=body.cluster_id,
+        detail="GitOps apps are trusted in " + (", ".join(saved.namespaces) or "no namespace"),
+    )
+    return saved
 
 
 @admin.post("", response_model=ConnectionOut, status_code=status.HTTP_201_CREATED)
@@ -110,6 +144,10 @@ async def workload_commits(
     whoever may read the workload: which repository that is comes from the cluster, never from
     the caller."""
     check(user, "read", cluster_id, namespace)
+    if not _commits.allow(user.username):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "That was many requests in a row. Wait a minute"
+        )
     try:
         api = registry.api_client(cluster_id)
     except ClusterNotFoundError as exc:
@@ -118,12 +156,18 @@ async def workload_commits(
         state = await gitops.state_of(cluster_id, api)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
-    owner = gitops.owner_in(state, kind, namespace, name)
-    app = gitops.app_of(state, owner) if owner else None
+    app = gitops.delivering(state, kind, namespace, name)
     if app is None:
+        owner = gitops.owner_in(state, kind, namespace, name)
+        if owner and user.access.can("read", cluster_id, owner.namespace):
+            # Only said to those who may read the app: that it exists is theirs to know.
+            return RecentCommits(
+                connected=False,
+                note=f"Commits are read only for apps in this cluster's trusted GitOps "
+                f"namespaces, and {owner.name} is in {owner.namespace}. An admin can add it "
+                "in Settings",
+            )
         return RecentCommits(connected=False, note="No GitOps app delivers this workload")
     if app.source.kind != "git":
         return RecentCommits(connected=False, note="The app's source is not a Git repository")
-    since = datetime.now(UTC) - timedelta(days=days)
-    target = app.source.target if app.source.target not in (None, "HEAD") else None
-    return await service.recent(session, app.source.repo, app.source.path, target, since)
+    return await service.recent(session, cluster_id, app, namespace, days)

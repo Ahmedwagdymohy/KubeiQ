@@ -33,10 +33,24 @@ Dashboards that show sync state exist (Lens charges for it). None joins it to a 
    be applied, and nothing more. KubeiQ does not compute its own diff against the repository.
 
 ### Who manages an object
-6. **The app's own list decides**: Argo CD's `status.resources`, a Kustomization's inventory, and for
-   a HelmRelease the workloads that carry its name as labels (it lists nothing itself).
-7. **A label or annotation on the object counts only when the app it names exists.** Anyone who may
-   edit an object can write a label on it.
+6. **The app's own list decides**: Argo CD's `status.resources`, a Kustomization's inventory, a
+   HelmRelease's inventory where Flux records one, and otherwise the workloads that carry the
+   release's name as labels **in the namespace the release installs to** (its `targetNamespace` or
+   its own). *(Amended 2026-12-31.)*
+7. **A label or annotation on the object is shown, not believed.** Anyone who may edit an object can
+   write one. It counts as delivery only where the app's own list cannot say otherwise (it has none,
+   or it was cut) and the object is where the app installs. Otherwise the app it names is shown only
+   to people who may read that app's namespace, and nothing is done with its repository.
+   *(Amended 2026-12-31. Before, a label naming any existing app made it the owner and revealed its
+   repository, folder, revision and commits.)*
+
+7a. **Only apps in a cluster's trusted GitOps namespaces are believed about what they deliver and
+   from where** (added 2026-12-31). The default is `argocd` and `flux-system`; an admin changes the
+   list per cluster in Settings › Git. A Flux app is trusted only when its source object is in a
+   trusted namespace too. An app elsewhere is still listed and shown with its own details to people
+   who may read its namespace, and to readers of a workload in the app's own namespace; it is never
+   the owner used for commits, pull requests or comments (ADR 0051, decision 5). When two apps claim
+   one object, the one in a trusted namespace is the owner and the answer says so.
 
 ### Which delivery a change was
 8. **A change is tied to a revision by the tool's history, in time**: Argo CD's sync history (start
@@ -63,6 +77,15 @@ Dashboards that show sync state exist (Lens charges for it). None joins it to a 
 14. **The state of a cluster is read once per half minute** for everyone who asks. That no tool is
     installed is remembered for five minutes.
 15. **KubeiQ does not sync, refresh or roll back an app.** It shows the tool's own command.
+
+## Amended 2026-12-31 (security review)
+- Decisions 6 and 7 changed and 7a was added, as marked above.
+- Decision 3: the tools' messages are now redacted before they are shown too, not only before a
+  model: a failed fetch can quote an address with a password in it.
+- Decision 14: the kept state is per organisation and cluster.
+- Teams that keep Argo CD Applications or Flux sources in their own namespaces see "Delivered from
+  Git" as before only on workloads in that same namespace, and get commits and pull requests only
+  after an admin adds the namespace to the cluster's trusted list.
 
 ## Consequences
 - Connected clusters need the read-only role applied again to show their apps.

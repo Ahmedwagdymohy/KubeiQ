@@ -19,6 +19,7 @@ from kubeiq.git.client import GitHub, GitLab, title_of
 from kubeiq.git.models import GitError, NotFoundError, RefusedError
 from kubeiq.gitops import reading
 from kubeiq.gitops import service as gitops
+from kubeiq.gitops.models import App, Resource, Source
 from tests.fake_api import FakeApi
 from tests.fake_git import TOKEN, FakeGit
 from tests.test_gitops import application
@@ -70,7 +71,8 @@ def test_titles_are_one_bounded_line_without_secrets() -> None:
 
 
 def add(client: TestClient, **more: Any) -> dict[str, Any]:
-    body = {"name": "Deploy repos", "provider": "github", "token": TOKEN} | more
+    body = {"name": "Deploy repos", "provider": "github", "token": TOKEN}
+    body |= {"owners": ["acme"], "clusters": [CLUSTER]} | more
     answer = client.post(URL, json=body)
     assert answer.status_code == 201, answer.text
     return dict(answer.json())
@@ -99,6 +101,7 @@ def test_the_token_is_saved_encrypted_and_never_comes_back(
 def test_a_saved_token_never_moves_to_another_host(client: TestClient, git: FakeGit) -> None:
     made = add(client)
     edit = {"name": "Deploy repos", "provider": "github", "host": "git.internal.example.com"}
+    edit |= {"owners": ["acme"]}
     moved = client.put(f"{URL}/{made['id']}", json=edit)
     assert moved.status_code == 422 and "token for the new host" in moved.text
     renamed = client.put(f"{URL}/{made['id']}", json=edit | {"host": "", "pull_requests": True})
@@ -107,13 +110,15 @@ def test_a_saved_token_never_moves_to_another_host(client: TestClient, git: Fake
     for bad in ({"host": "github.com/acme"}, {"owners": ["../x"]}, {"name": "<b>"}, {"token": "x"}):
         assert (
             client.post(
-                URL, json={"name": "B", "provider": "github", "token": TOKEN} | bad
+                URL,
+                json={"name": "B", "provider": "github", "token": TOKEN, "owners": ["acme"]} | bad,
             ).status_code
             == 422
         )
     assert (
         client.post(
-            URL, json={"name": "Deploy repos", "provider": "gitlab", "token": TOKEN}
+            URL,
+            json={"name": "Deploy repos", "provider": "gitlab", "token": TOKEN, "owners": ["a"]},
         ).status_code
         == 409
     )
@@ -135,27 +140,167 @@ def test_only_admins_reach_the_connections(viewer: TestClient, git: FakeGit) -> 
     )
 
 
+def argo(repo: str = "https://github.com/acme/deploy.git", namespace: str = "argocd") -> App:
+    return App(
+        tool="argocd",
+        kind="Application",
+        namespace=namespace,
+        name="shop-web",
+        source=Source(kind="git", repo=repo, path="apps/shop", target="main"),
+        resources=[Resource(kind="Deployment", namespace="shop", name="web", group="apps")],
+    )
+
+
+def pick(app: App, write: bool = False, cluster: str = CLUSTER, namespace: str = "shop") -> Any:
+    async def run() -> str | None:
+        async with get_sessionmaker()() as session:
+            row = await connections.for_app(session, cluster, app, namespace=namespace, write=write)
+            return row.name if row else None
+
+    return asyncio.run(run())
+
+
 def test_the_narrowest_connection_is_used_and_only_for_its_host(
     client: TestClient, git: FakeGit
 ) -> None:
-    add(client, name="Everything")
+    add(client, name="Everything", owners=[], all_repositories=True)
     add(client, name="Acme", owners=["acme"], pull_requests=True)
     add(client, name="One repo", owners=["acme/deploy"])
-    add(client, name="GitLab", provider="gitlab", host="gitlab.example.com", token=GITLAB_TOKEN)
+    add(
+        client,
+        name="GitLab",
+        provider="gitlab",
+        host="gitlab.example.com",
+        token=GITLAB_TOKEN,
+        owners=["shop"],
+    )
+    assert pick(argo()) == "One repo"
+    assert pick(argo("https://github.com/acme/other")) == "Acme"
+    assert pick(argo("https://github.com/acme/other"), write=True) == "Acme"
+    assert pick(argo("https://github.com/acme-evil/deploy")) == "Everything"
+    assert pick(argo("git@gitlab.example.com:shop/web.git")) == "GitLab"
+    assert pick(argo("https://bitbucket.org/acme/deploy")) is None
+    # Review L7: the closest connection only reads, so nothing is written with a broader one.
+    assert pick(argo(), write=True) is None
 
-    async def pick(url: str, write: bool = False) -> str | None:
+
+def test_a_connection_lists_its_repositories_or_only_reads(
+    client: TestClient, git: FakeGit
+) -> None:
+    """Review H1(a): "all repositories" is a separate choice that never writes."""
+    body = {"name": "B", "provider": "github", "token": TOKEN}
+    nothing = client.post(URL, json=body)
+    assert nothing.status_code == 422 and "List the organisations" in nothing.text
+    both = client.post(URL, json=body | {"all_repositories": True, "pull_requests": True})
+    assert both.status_code == 422 and "only reads" in both.text
+    mixed = client.post(URL, json=body | {"all_repositories": True, "owners": ["acme"]})
+    assert mixed.status_code == 422
+    for bad in ({"namespaces": ["Not_A_Namespace"]}, {"clusters": ["x" * 600]}):
+        assert client.post(URL, json=body | {"owners": ["acme"]} | bad).status_code == 422
+    made = add(client, name="Everything", owners=[], all_repositories=True)
+    assert made["all_repositories"] is True and made["clusters"] == [CLUSTER]
+    other = argo("https://github.com/other/private")
+    assert pick(other) == "Everything"
+    assert pick(other, write=True) is None
+
+    # Even a row that was changed behind the API never writes for a repository it does not list.
+    async def force() -> None:
         async with get_sessionmaker()() as session:
-            repo = repos.parse(url)
-            assert repo
-            row = await connections.for_repo(session, repo, write)
-            return row.name if row else None
+            row = (await connections.rows(session))[0]
+            row.pull_requests = True
+            await session.commit()
 
-    assert asyncio.run(pick("https://github.com/acme/deploy")) == "One repo"
-    assert asyncio.run(pick("https://github.com/acme/deploy", write=True)) == "Acme"
-    assert asyncio.run(pick("https://github.com/acme-evil/deploy")) == "Everything"
-    assert asyncio.run(pick("https://github.com/other/x", write=True)) is None
-    assert asyncio.run(pick("git@gitlab.example.com:shop/web.git")) == "GitLab"
-    assert asyncio.run(pick("https://bitbucket.org/acme/deploy")) is None
+    asyncio.run(force())
+    assert pick(other, write=True) is None
+
+
+def test_a_connection_is_only_for_the_clusters_and_namespaces_it_lists(
+    client: TestClient, git: FakeGit
+) -> None:
+    """Review H1(b): no cluster listed means none."""
+    made = add(client, clusters=[])
+    assert made["clusters"] == [] and pick(argo()) is None
+    body = {"name": "Deploy repos", "provider": "github", "owners": ["acme"]}
+    client.put(f"{URL}/{made['id']}", json=body | {"clusters": ["upload:other/other"]})
+    assert pick(argo()) is None and pick(argo(), cluster="upload:other/other") == "Deploy repos"
+    client.put(f"{URL}/{made['id']}", json=body | {"clusters": [CLUSTER], "namespaces": ["shop"]})
+    assert pick(argo()) == "Deploy repos"
+    assert pick(argo(), namespace="bank") is None
+    activity = client.get("/api/v1/audit").text
+    assert "for no cluster yet" in activity and "namespaces shop" in activity
+
+
+def test_only_apps_in_the_tools_namespaces_reach_a_connection(
+    client: TestClient, git: FakeGit
+) -> None:
+    """Review H1(c): whoever writes an app in their own namespace decides what repository it
+    names, so it never unlocks the token unless an admin trusts that namespace."""
+    add(client, pull_requests=True)
+    forged = argo(namespace="team-a")
+    assert pick(argo()) == "Deploy repos" and pick(argo(), write=True) == "Deploy repos"
+    assert pick(forged) is None and pick(forged, write=True) is None
+    # A Flux app in the tool's namespace that reads its repository from a tenant's source.
+    borrowed = argo(namespace="flux-system")
+    borrowed.source.namespace = "team-a"
+    assert pick(borrowed) is None
+    borrowed.source.namespace = "flux-system"
+    assert pick(borrowed) == "Deploy repos"
+
+    trust = f"{URL}/trust"
+    assert client.get(trust).json() == []
+    bad = client.put(trust, json={"cluster_id": CLUSTER, "namespaces": ["Team A"]})
+    assert bad.status_code == 422
+    saved = client.put(trust, json={"cluster_id": CLUSTER, "namespaces": ["argocd", "team-a"]})
+    assert saved.status_code == 200 and saved.json()["namespaces"] == ["argocd", "team-a"]
+    assert client.get(trust).json()[0]["cluster_id"] == CLUSTER
+    assert pick(forged) == "Deploy repos"
+    assert pick(borrowed) is None  # flux-system was taken off the list
+    assert pick(forged, cluster="upload:other/other") is None  # trusted on that cluster only
+    assert "settings.git.trust" in client.get("/api/v1/audit").text
+
+
+def test_connections_and_the_gitops_state_are_kept_per_organisation(
+    client: TestClient, git: FakeGit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review L8."""
+    add(client)
+
+    async def run() -> None:
+        async with get_sessionmaker()() as session:
+            for index in range(connections.MAX_CONNECTIONS):
+                body = connections.ConnectionIn(
+                    name=f"Other {index}", provider="github", token=TOKEN, owners=["acme"]
+                )
+                await connections.save(
+                    session, body, "root", datetime.now(UTC), None, org_id="other"
+                )
+            assert len(await connections.rows(session)) == 1
+            assert len(await connections.rows(session, "other")) == connections.MAX_CONNECTIONS
+            mine = (await connections.rows(session))[0]
+            assert await connections.find(session, mine.id, "other") is None
+            assert await connections.for_app(session, CLUSTER, argo(), org_id="other") is None
+            # The other organisation being full does not stop this one.
+            body = connections.ConnectionIn(
+                name="Second", provider="github", token=TOKEN, owners=["acme"]
+            )
+            await connections.save(session, body, "admin", datetime.now(UTC), None)
+
+    asyncio.run(run())
+
+    api = FakeApi()
+    monkeypatch.setattr(reading, "get_json", api.get_json)
+    gitops.forget()
+    api.serve(reading.ARGO_APPS, [application()])
+
+    async def states() -> None:
+        first = await gitops.state_of(CLUSTER, None)  # type: ignore[arg-type]
+        api.serve(reading.ARGO_APPS, [])
+        assert (await gitops.state_of(CLUSTER, None)).apps == first.apps  # type: ignore[arg-type]
+        other = await gitops.state_of(CLUSTER, None, org_id="other")  # type: ignore[arg-type]
+        assert first.apps and not other.apps
+
+    asyncio.run(states())
+    gitops.forget()
 
 
 # --- The commit and pull request behind a change -------------------------------------------------
@@ -176,10 +321,12 @@ def delivered(repo: str, commit: str) -> Change:
     )
 
 
-def enrich(changes: list[Change]) -> None:
+def enrich(changes: list[Change], app: App | None = None) -> None:
     async def run() -> None:
         async with get_sessionmaker()() as session:
-            await service.enrich(session, changes)
+            for change in changes:
+                assert change.source
+                await service.enrich(session, CLUSTER, app or argo(change.source.repo), [change])
 
     asyncio.run(run())
 
@@ -222,7 +369,14 @@ def test_a_change_gets_its_commit_and_pull_request_from_github(
 
 def test_the_same_from_a_companys_own_gitlab(client: TestClient, git: FakeGit) -> None:
     git.tokens["gitlab.example.com"] = GITLAB_TOKEN
-    add(client, name="GitLab", provider="gitlab", host="gitlab.example.com", token=GITLAB_TOKEN)
+    add(
+        client,
+        name="GitLab",
+        provider="gitlab",
+        host="gitlab.example.com",
+        token=GITLAB_TOKEN,
+        owners=["platform/shop"],
+    )
     repo = git.repo("platform/shop/deploy", "gitlab.example.com")
     sha = repo.commit("main", "Raise the memory limit", {"k8s/web.yaml": "x"})
     repo.pulls.append(

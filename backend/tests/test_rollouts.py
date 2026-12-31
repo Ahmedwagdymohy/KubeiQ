@@ -266,6 +266,7 @@ def test_the_verdict_names_the_commit_and_is_posted_on_its_pull_request(
     repo.pulls.append({"number": 7, "title": "Bump web", "state": "merged", "commits": [SHA]})
     world["apps"].append(argo_app())
     body = {"name": "Deploy", "provider": "github", "token": TOKEN}
+    body |= {"owners": ["acme"], "clusters": [CLUSTER]}
     connection = client.post("/api/v1/settings/git", json=body).json()
 
     rolled_out(minutes=-1, manager="argocd-controller")
