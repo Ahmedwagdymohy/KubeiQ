@@ -39,10 +39,16 @@ How KubeiQ knows who is who:
   the provider does not call verified, and the sign-in name, are not used unless you choose so
   below.
 - **An invitation to be an admin waits for you.** After their first sign-in the person cannot get
-  in yet. Under **Users** the row shows what the provider calls them, with **It Was Them** and
-  **Not Them**. Ask the person before you confirm: a display name can be chosen, and whoever you
-  confirm becomes an admin. **Not Them** opens the invitation again. The same happens when you
-  move an admin with **Use Company Sign-In**. Editors and viewers do not wait.
+  in yet. Under **Users** the row shows what the provider calls them, their **ID at the
+  provider** (the provider's own, nobody can choose it; compare it with the user's ID in your
+  provider's admin console), how their email came to count, and **It Was Them** and **Not
+  Them**. Ask the person before you confirm: a display name can be chosen, and whoever you
+  confirm becomes an admin. **Not Them** opens the invitation again, and that person at the
+  provider cannot take it a second time. The same happens when you move an admin with **Use
+  Company Sign-In**.
+- **Editors and viewers do not wait.** When you later select **Make Admin** for someone who
+  signs in with your provider, KubeiQ shows the same details first, and the activity log keeps
+  them. Check them: whoever took the invitation is who becomes the admin.
 - **Only plain addresses.** Letters a to z, digits and `. _ % + ' -`. Other alphabets have
   characters that look the same, so such an address is never allowed and never matched.
 - **After that the email means nothing.** KubeiQ remembers your provider's own lasting ID for the
@@ -189,6 +195,19 @@ nothing: what they gave ends at the person's next sign-in, and an admin can chan
 If the provider is gone too, open **Settings › Users** and select **Give a Password** on someone's row.
 Their account becomes a normal KubeiQ account with the access it has now.
 
+## Behind Another Proxy
+
+KubeiQ counts answers to a company sign-in per visitor address, 60 a minute
+(`KUBEIQ_SSO_ANSWERS_PER_MINUTE` in `backend/.env`, `0` for no limit). Opening the sign-in page is
+not counted.
+
+With a load balancer or an ingress in front of KubeiQ's own proxy, every visitor arrives with that
+one address, so they share the 60, and one visitor who sends failing answers can keep everyone
+from signing in for as long as they go on. Tell KubeiQ's proxy which addresses are yours: uncomment
+the `trusted_proxies` block at the top of `deploy/Caddyfile` in the install folder, put your load
+balancer's address range in it, and run `docker compose restart proxy`. Name only addresses you
+run. Signing in with the master key or a password is not affected by this limit.
+
 ## What Can Go Wrong
 
 The sign-in page says little on purpose. The reason is under **Settings › Activity**, as a failed
@@ -198,7 +217,7 @@ sign-in.
 |---------|---------------|
 | "This account is not allowed yet" | Their email is not under **Users**, it belongs to an account with a password (use **Use Company Sign-In**), the provider sends another address, or it does not say the address is verified (see **Providers That Do Not Say "Verified"**; Entra ID needs a switch there). Activity says which |
 | "An admin has to confirm your first sign-in" | The invitation makes them an admin. Open **Users** and select **It Was Them** |
-| "Too many sign-ins from here" | More than 30 sign-ins a minute came from one address. Wait a minute |
+| "Too many sign-ins from here" | More than 60 sign-ins a minute came back from one address, failed ones included. Wait a minute. If it happens to everyone at once, see **Behind Another Proxy** |
 | "You are in none of the groups" | The group is not listed, is written differently, or the provider sends no groups. Activity says which |
 | "The sign-in took too long" | It was started in another browser or more than 10 minutes ago, or the address in the form is not the one people use |
 | "This account could not be confirmed" | See Activity. Often the secret, the certificate, or a server clock that is off by more than a minute |

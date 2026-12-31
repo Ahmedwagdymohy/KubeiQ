@@ -149,6 +149,17 @@ class UserUpdate(BaseModel):
     company_sign_in: bool = False
 
 
+class IdentityOut(BaseModel):
+    """Who at the identity provider an account belongs to. For the admin who confirms a first
+    sign-in or makes the account an admin: the id is the provider's and cannot be chosen."""
+
+    subject: str  # the provider's own lasting id for the person
+    # How the invitation's address was matched: verified by the provider, or through a switch an
+    # admin turned on. None: not by invitation (groups, or an account its owner connected).
+    matched_by: Literal["verified", "unstated", "username"] | None = None
+    since: datetime  # the first sign-in
+
+
 class UserOut(BaseModel):
     id: str
     username: str
@@ -162,8 +173,8 @@ class UserOut(BaseModel):
     # "waiting": someone took this admin invitation at the identity provider, and an admin has
     # to confirm it was the right person before they can sign in (ADR 0039).
     status: Literal["invited", "waiting", "active"] = "active"
-    waiting_as: str | None = None  # what the provider calls whoever took it
-    waiting_since: datetime | None = None
+    waiting_as: str | None = None  # what the provider calls whoever took it; they chose it
+    identity: IdentityOut | None = None
     last_sign_in: datetime | None = None
     two_factor: bool = False
 

@@ -185,19 +185,21 @@ def _person(config: Oidc, claims: dict[str, Any]) -> Person:
         names = [claims.get("email"), *names]
     # The way to an invitation is narrower: an address the provider says it verified. Anything
     # else people may be able to set for themselves, so an admin has to choose it (ADR 0039).
-    mail = []
+    mail: dict[str, str] = {}  # address: how it counts
     if stated or (verified is None and config.email_unstated):
-        mail.append(claims.get("email"))
+        if found := address(claims.get("email")):
+            mail[found] = "verified" if stated else "unstated"
     if config.email_from_username:
-        mail.append(claims.get("preferred_username"))
-    emails = [found for found in map(address, mail) if found]
+        if found := address(claims.get("preferred_username")):
+            mail.setdefault(found, "username")
     return Person(
         kind="oidc",
         issuer=f"oidc:{config.issuer.rstrip('/')}",
         subject=str(claims["sub"]),
         names=tuple(n for n in names if isinstance(n, str)),
         groups=as_groups(groups),
-        emails=tuple(dict.fromkeys(emails)),
+        emails=tuple(mail),
+        email_ways=tuple(mail.values()),
     )
 
 

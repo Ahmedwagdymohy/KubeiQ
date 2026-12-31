@@ -843,7 +843,8 @@ export type User = {
   /** waiting: someone took this admin invitation at the provider; an admin confirms it was them */
   status?: "invited" | "waiting" | "active";
   waiting_as?: string | null;
-  waiting_since?: string | null;
+  /** who at the identity provider the account belongs to; matched_by: how the invitation's address counted */
+  identity?: { subject: string; matched_by: "verified" | "unstated" | "username" | null; since: string } | null;
   last_sign_in?: string | null;
   two_factor: boolean;
 };

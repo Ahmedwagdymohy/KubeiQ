@@ -212,9 +212,12 @@ def test_a_stored_address_is_checked_again_when_it_is_used(hosted_env: None) -> 
     [
         ("https://public.example.com/v1", True),
         ("http://127.0.0.1:11434", False),
+        ("https://127.0.0.1:11434", False),
         ("http://inside.example.com:4000", False),
+        ("https://inside.example.com:4000", False),
         ("https://both.example.com", False),
         ("http://postgres:5432", False),
+        ("http://public.example.com/v1", False),  # public, but in the open
     ],
 )
 def test_an_ai_endpoint_must_be_on_the_public_internet(
@@ -224,7 +227,8 @@ def test_an_ai_endpoint_must_be_on_the_public_internet(
     response = cloud.post("/api/v1/settings/ai/connections", json=body)
     assert response.status_code == (201 if ok else 422), response.text
     if not ok:
-        assert "public internet" in response.text or "Could not find" in response.text
+        said = ("public internet", "Could not find", "must start with https://")
+        assert any(text in response.text for text in said)
 
 
 def test_a_provider_that_signs_in_as_the_server_is_not_offered(cloud: TestClient) -> None:
