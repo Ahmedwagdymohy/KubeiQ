@@ -108,6 +108,8 @@ their features.
 
 ### Changed
 
+- A Service whose Deployment is scaled to zero is now reported as that, as a warning. It used to be called a
+  wrong selector.
 - **The free plan has no user limit and includes 5 clusters** (was 3 users and 3 clusters). It still has one
   project (ADR 0038).
 - SAML, LDAP and groups at your identity provider are part of Pro (was Enterprise).
@@ -119,7 +121,7 @@ their features.
 ### Security
 
 - Text from a cluster (logs, events, annotations) is marked as data before a model reads it, and a command a model
-  writes is shown only if a strict grammar accepts it. Commands that print a Secret are never shown (ADR 0040).
+  writes is shown only if a strict grammar accepts it, also in chat answers. Commands that print a Secret are never shown (ADR 0040).
 - A security fix written by a model may change only what the finding is about.
 - Secret masking takes time in proportion to the text, so a hostile log can no longer hold the server. It also masks
   private keys that were cut short, URL passwords right after a word or with an `@` in them, and random secrets right after `=`.

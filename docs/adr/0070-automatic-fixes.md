@@ -128,6 +128,11 @@ change what ADR 0009 and ADR 0023 require of a change a person makes.
     that is approved afterwards. A check that itself fails ends the run as "needs a look",
     never as "applied" with nobody watching.
 
+14a. **One hand on a workload at a time.** A workload that right-sizing changed and still watches
+   (ADR 0063), and a namespace that a sleep schedule holds (ADR 0065), are left alone: nothing is
+   stored, and the next scan asks again. Two parts of KubeiQ changing one value would each take the
+   other for a person, and the value from before both would be lost.
+
 ### Record
 15. **Every step is in the activity log**: proposed, approved or rejected (by whom), applied,
     kept, put back, refused (why), and each change of the switches. The fix itself is recorded by
