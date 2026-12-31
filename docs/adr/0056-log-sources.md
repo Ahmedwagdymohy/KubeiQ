@@ -101,6 +101,46 @@ Loki and Grafana are AGPL-3.0, and Elasticsearch has its own licences.
     fewer lines than the limit. Holes in a log are worse than a shorter log, for a person and for
     a model. Documents come back as one sorted list and need none of this.
 
+## Amended 2026-12-31: one cluster per read
+
+A security review found that a source for several clusters (or for every cluster, the default)
+answered a read about one cluster with the lines of all of them: the query held the namespace and
+the pod, and at most one fixed cluster value per source. Decision 3 is replaced by:
+
+3a. **A source that covers more than one cluster, or every cluster, must have the cluster's label**
+    (`cluster_field`). It is refused on saving and testing without it. Only a source that names
+    exactly one cluster may have none: the admin then says the store holds that cluster alone.
+3b. **Each cluster has its own value of that label** (`log_sources.cluster_values`, cluster ID to
+    value). A named cluster with no value entered gets its cluster ID, written into the row. A
+    source for every cluster keeps only the values entered and uses the ID for the rest. Two
+    clusters cannot share a value.
+3c. **Every read names its cluster** (`service.history(row, query, cluster_id)`), in the log view
+    and in a diagnosis. `service.label_value` gives the value or refuses; `covering()` skips a
+    source that refuses, so it returns nothing for a cluster that has no value. A query from a
+    source with a label and no value cannot be written (`queries.Source.cluster`).
+3d. **The answer is checked as well as the query.** A Loki stream whose label is not the value, and
+    a document whose field is not exactly the value, is dropped: analysed text matches loosely
+    ("prod" finds "prod-eu"). So the cluster field must be part of the stored document.
+3e. **Rows from before are not guessed at.** `cluster_values` is NULL for them (migration
+    `p2f2_log_source_clusters` only adds the column). A row with exactly one cluster works as it
+    did, with its one `cluster_value`. A row for several clusters with no label, or with one value
+    for all of them, answers for none; Settings shows why and what to fill in, and Test says the
+    same without asking the store.
+3f. **Test warns** (it still passes) when a source without the label points at a store whose logs
+    carry a usual cluster label with more than one value, and when a value entered is not among
+    the label's values of the last 24 hours. At most 21 values are asked for
+    (`/loki/api/v1/label/<name>/values`, a `terms` aggregation). Best effort: a store that uses
+    another name for its clusters is not noticed.
+
+Decision 21 stands and is now tested: `/logs/history` behaves like the live log route
+(`GET /manager/logs`). The `logs` permission on the namespace is checked first, personal API tokens
+may call it (a GET), lines are returned as written (redaction is for evidence and models), at most
+2,000 lines, and no audit record: Activity lists changes and sign-ins, not what was read.
+
+The aggregated tail (Cluster Manager, `products/manager/tail.py`) asks every 30 seconds whether its reader
+may still read the namespace's logs, with the session or token looked up again, and closes with a
+"denied" event when not. One person may have 2 views open (was 4) of the 16 for everyone.
+
 ## Consequences
 - The store's account sees which pods KubeiQ asks about, and its operators can see the queries.
 - A store that only the cluster can reach (a Service address) cannot be asked by a KubeiQ outside
