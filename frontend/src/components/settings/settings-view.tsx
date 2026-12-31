@@ -14,6 +14,7 @@ import { ActivitySection } from "@/components/settings/activity-section";
 import { AISection } from "@/components/settings/ai-section";
 import { ChangesSection } from "@/components/settings/changes-section";
 import { ClustersSection } from "@/components/settings/clusters-section";
+import { McpSourcesSection } from "@/components/settings/mcp-sources-section";
 import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
 import { RegistriesSection } from "@/components/settings/registries-section";
@@ -40,6 +41,7 @@ const VIEWS: Record<SettingsArea, (has: (product: ProductId) => boolean) => Reac
   license: () => <LicenseSection />,
   danger: () => <DangerSection />,
   ai: () => <AISection />,
+  "mcp-sources": (has) => (has("doctor") ? <McpSourcesSection /> : <p className="text-sm text-muted">MCP sources are used by Cluster Doctor, which is not turned on.</p>),
   clusters: () => <ClustersSection />,
   memory: () => <MemorySection />,
   registries: (has) => (

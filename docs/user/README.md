@@ -30,6 +30,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | [Cluster Security](cluster-security.md) | Scans and findings, network coverage, Gatekeeper, checking manifests before they are applied, private image registries |
 | [Headlamp Plugin](headlamp-plugin.md) | KubeiQ's diagnosis inside Headlamp: install, the token, matching clusters, allowed origins |
 | [API Tokens and MCP](mcp.md) | Personal tokens, signing in from Claude Code, Cursor and other AI tools, what they can read, proposed changes, the context file |
+| [MCP Sources](mcp-sources.md) | Let investigations read from monitoring, tickets and other systems through their MCP servers, with a list of allowed tools |
 | [Backup and Upgrade](backup-and-upgrade.md) | What to back up, how to upgrade, upgrading from 0.3.0 |
 
 ## When Something Is Wrong

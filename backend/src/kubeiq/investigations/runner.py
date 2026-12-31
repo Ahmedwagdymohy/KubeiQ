@@ -31,6 +31,7 @@ from kubeiq.intake import service as intake
 from kubeiq.investigations import repository
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import EventOut
+from kubeiq.mcp_sources import agent as outside
 from kubeiq.settings.ai import effective_settings
 
 NOT_FOR_ALERTS = (
@@ -96,6 +97,12 @@ class InvestigationRunner:
                 scope = Scope(
                     cluster_id=investigation.cluster_id, namespace=investigation.namespace
                 )
+                # Read-only tools of other systems an admin allowed: only with a model.
+                external = (
+                    await outside.load_quietly(session, f"investigation {investigation.id}")
+                    if llm is not None
+                    else None
+                )
                 report = await diagnose(
                     api,
                     scope,
@@ -106,6 +113,7 @@ class InvestigationRunner:
                     changes=ChangeFinder(investigation.cluster_id),
                     brief=brief,
                     memory=True,
+                    external=external,
                 )
             except asyncio.CancelledError:
                 _count(investigation, llm)
