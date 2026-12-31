@@ -24,7 +24,7 @@ export function GitSection() {
     <Section
       id="git"
       title="Git"
-      description="Connect GitHub or GitLab so an incident names the commit and pull request behind a change. KubeiQ reads only the repositories your GitOps apps deliver from"
+      description="Connect GitHub or GitLab so an incident names the commit and pull request behind a change, and so a fix can be proposed as a pull request when you allow it. KubeiQ reads only the repositories your GitOps apps deliver from and never merges"
     >
       <div className="flex flex-col gap-6">
         <QueryState query={connections} rows={2} title="The Git connections did not load" />

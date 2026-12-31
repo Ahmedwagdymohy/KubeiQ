@@ -77,6 +77,45 @@ Titles are cut to one line and masked like logs before any AI model sees them.
 
 When several connections fit a repository, the narrowest one is used.
 
+## Open a Fix as a Pull Request
+
+For a workload that Argo CD or Flux delivers, the right place for a fix is the repository. When
+Cluster Doctor has a fix it can write itself (an image tag, a probe port, a memory or CPU value, a
+selector), it offers **Open Pull Request** under the diagnosis.
+
+**Before the first one**, an admin turns on **May open pull requests** on the Git connection, and
+its token needs write access (see the table above).
+
+1. Open the issue in **Cluster Doctor** and select **Open Pull Request** (GitLab: **Open Merge
+   Request**).
+2. If the fix needs a value only you know, such as the image tag, enter it.
+3. Review the change: the repository, the branch, the file and the exact lines.
+4. Select **Open Pull Request**. KubeiQ creates one branch named `kubeiq/fix-<workload>-<id>`, one
+   commit and one pull request to the branch the app follows.
+
+The pull request describes the problem, the evidence, what the change affects and who asked for it.
+Your team reviews and merges it like any other. **KubeiQ never merges, never pushes to an existing
+branch and never deletes anything.** The fix reaches the cluster when the pull request is merged and
+the GitOps tool syncs.
+
+The issue then shows the pull request and whether it is waiting, merged or closed. While one is
+waiting, a new scan of the same workload shows it and does not offer a second.
+
+**Who can do it:** people with the changes role on the workload's namespace (see
+[Cluster Changes](cluster-changes.md)). Cluster changes do not have to be on: nothing in the cluster
+changes. Every attempt is in the [Activity Log](activity-log.md).
+
+**When KubeiQ declines**
+
+| Message | Why |
+|---------|-----|
+| "No file under ... defines ..." | The folder holds templates (a Helm chart with unusual values, Jsonnet), or the object is defined elsewhere |
+| "... is defined more than once" | Two files define the object. KubeiQ cannot tell which one this cluster uses |
+| "... does not hold what the cluster runs" | The file and the cluster differ: someone changed the cluster by hand, or an overlay sets the field |
+| "... follows v1.4.0, which is not a branch" | The app is pinned to a tag or a commit, so there is no branch to propose to |
+| "Git would hold this value as plain text" | The fix needs a value for an environment variable. Add it by hand, from a Secret |
+| "The repository changed since you reviewed this" | Someone pushed in between. Review again |
+
 ## What Can Go Wrong
 
 | Problem | Likely cause |

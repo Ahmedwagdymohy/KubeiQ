@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { ApplyFix } from "@/components/doctor/apply-fix";
+import { FixPullRequest } from "@/components/doctor/fix-pull-request";
 import { Evidence } from "@/components/doctor/evidence";
 import { ShareReport } from "@/components/doctor/report";
 import { managerHref, mapHref, parseRef } from "@/components/doctor/resource-links";
@@ -170,6 +171,14 @@ function IncidentRow({
           )}
 
           <ManagedByNote cluster={clusterId} owner={diagnosis.managed_by} workload={diagnosis.workload} />
+
+          {diagnosis.change && diagnosis.managed_by && (
+            <FixPullRequest
+              investigationId={investigationId}
+              incidentId={diagnosis.incident_id}
+              where={`${diagnosis.change.target.kind} ${diagnosis.change.target.name} in ${diagnosis.change.target.namespace}`}
+            />
+          )}
 
           {diagnosis.change && (
             <ApplyFix investigationId={investigationId} incidentId={diagnosis.incident_id} clusterId={clusterId} target={diagnosis.change.target} />

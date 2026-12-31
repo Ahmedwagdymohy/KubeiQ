@@ -21,6 +21,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | [Users and Projects](users-and-projects.md) | The master key admin, users, viewer, editor and custom roles, two-factor sign-in, projects, the free plan, license keys |
 | [Sign In with Google](google-sign-in.md) | The OAuth client, the redirect URI, allowing people by email |
 | [Company Sign-In](company-sign-in.md) | OpenID Connect, SAML and LDAP: setting up the provider, groups and roles, connecting existing accounts. Needs a license |
+| [GitOps and Git](gitops.md) | What Argo CD and Flux deliver, the commit behind an incident, connecting GitHub or GitLab, opening a fix as a pull request |
 | [Cluster Changes](cluster-changes.md) | The admin switch, the changes role, applying a fix from Cluster Doctor, confirmations, production clusters, the terminal and files |
 | [Activity Log](activity-log.md) | What is recorded, exporting it, how long it is kept, sending each event to your own collector |
 | [Overview, Map and Tables](map-and-manager.md) | Arranging the Overview, grouping the Cluster Map, large clusters, columns, the namespace overview, Helm releases, port-forward |
