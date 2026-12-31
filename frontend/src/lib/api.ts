@@ -94,6 +94,27 @@ export type Change = {
   relation: string | null;
   rollback: string[];
   rollback_note: string | null;
+  source?: ChangeSource | null; // the GitOps app that delivered it, and its commit
+  outside_git?: boolean; // made by hand to an object that Git describes
+};
+
+/** Where a change came from: the GitOps app, and the commit and pull request behind it. */
+export type ChangeSource = {
+  tool: string;
+  app: string;
+  app_kind: string;
+  app_namespace: string;
+  repo: string | null;
+  path: string | null;
+  revision: string | null;
+  commit: string | null;
+  exact: boolean;
+  commit_title: string | null;
+  commit_author: string | null;
+  commit_url: string | null;
+  pull_number: number | null;
+  pull_title: string | null;
+  pull_url: string | null;
 };
 
 /** A change made while an earlier incident was open. */
@@ -173,6 +194,7 @@ export type Diagnosis = {
   evidence: string[];
   proof?: EvidenceItem[]; // missing on reports saved before it existed
   changes?: Change[] | null; // null or missing: not looked at
+  managed_by?: import("@/lib/gitops").GitOpsOwner | null; // the Argo CD or Flux app that delivers it
   affected: string[];
   related: string[];
   source: "rules" | "ai";
@@ -1365,7 +1387,7 @@ export type FindingFix = {
   caution: string | null;
 } & AnsweredBy;
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -1404,7 +1426,7 @@ const json = (method: string, body?: unknown): RequestInit => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
-const query = (params: Record<string, string | number | boolean | null | undefined>) =>
+export const query = (params: Record<string, string | number | boolean | null | undefined>) =>
   Object.entries(params)
     .filter(([, v]) => v !== null && v !== undefined && v !== "")
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)

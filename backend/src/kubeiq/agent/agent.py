@@ -20,6 +20,7 @@ from kubeiq.changes.models import Change
 from kubeiq.collectors.models import EvidenceBundle, ProgressEvent
 from kubeiq.collectors.runner import ProgressCallback
 from kubeiq.detectors.models import Incident
+from kubeiq.gitops.models import Owner
 
 
 class AgentFailedError(RuntimeError):
@@ -68,6 +69,7 @@ async def investigate(
     changes: list[Change] | None = None,
     alerts: list[dict[str, str]] | None = None,
     earlier: dict[str, Any] | None = None,
+    managed_by: Owner | None = None,
 ) -> tuple[AgentAnswer, list[ToolStep]]:
     async def emit(detail: str) -> None:
         if on_progress:
@@ -79,7 +81,9 @@ async def investigate(
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": build_incident_context(incident, bundle, changes, alerts, earlier),
+            "content": build_incident_context(
+                incident, bundle, changes, alerts, earlier, managed_by
+            ),
         },
     ]
     steps: list[ToolStep] = []

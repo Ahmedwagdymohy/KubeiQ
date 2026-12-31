@@ -9,6 +9,7 @@ import { managerHref, mapHref, parseRef } from "@/components/doctor/resource-lin
 import { ProductLink } from "@/components/shared/product-link";
 import { SeenBefore } from "@/components/shared/seen-before";
 import { AnsweredBy } from "@/components/shared/answered-by";
+import { ManagedByNote } from "@/components/shared/managed-by";
 import { WhatChanged } from "@/components/shared/what-changed";
 import { ChevronIcon, SparkleIcon } from "@/components/icons";
 import { Dot, hasPlaceholder, RichText, Terminal } from "@/components/ui";
@@ -167,6 +168,8 @@ function IncidentRow({
               )}
             </div>
           )}
+
+          <ManagedByNote cluster={clusterId} owner={diagnosis.managed_by} />
 
           {diagnosis.change && (
             <ApplyFix investigationId={investigationId} incidentId={diagnosis.incident_id} clusterId={clusterId} target={diagnosis.change.target} />

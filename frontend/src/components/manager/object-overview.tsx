@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { age } from "@/components/manager/kinds";
+import { ManagedByLine, useGitOpsOwner } from "@/components/shared/managed-by";
 import { hasPlaceholder, Terminal } from "@/components/ui";
 import type { KindInfo, KubeObject, PortForward } from "@/lib/api";
 import { releaseHref } from "@/lib/helm";
@@ -101,6 +102,7 @@ export function ObjectOverview({ cluster, detail, kind }: { cluster: string; det
   const labels = Object.entries(meta.labels ?? {});
   const containers = containersOf(obj);
   const statuses = new Map((status.containerStatuses ?? []).map((s) => [s.name, s]));
+  const owner = useGitOpsOwner(cluster, kind.kind, meta.namespace ?? null, meta.name ?? "", Boolean(meta.name));
 
   return (
     <div className="flex flex-col gap-6 p-6">
@@ -130,6 +132,11 @@ export function ObjectOverview({ cluster, detail, kind }: { cluster: string; det
             <Link href={releaseHref(cluster, releaseNamespace, release)} className="text-accent hover:underline">
               {release}
             </Link>
+          </Row>
+        )}
+        {owner.data && (
+          <Row label="Delivered by">
+            <ManagedByLine cluster={cluster} owner={owner.data} />
           </Row>
         )}
       </div>

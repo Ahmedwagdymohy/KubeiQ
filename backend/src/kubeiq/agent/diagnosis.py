@@ -10,6 +10,7 @@ from kubeiq.collectors.models import EvidenceBundle, Gap
 from kubeiq.detectors.changes import Change as FixChange
 from kubeiq.detectors.commands import arrange, is_fix, verify_commands
 from kubeiq.detectors.models import Certainty, Incident, Severity
+from kubeiq.gitops.models import Owner
 from kubeiq.memory.signature import Signature, signature_of
 
 
@@ -57,6 +58,8 @@ class Diagnosis(BaseModel):
     fell_back: bool = False  # in place of the one chosen for investigations
     # What changed before it started, most likely first. None: not looked at.
     changes: list[Change] | None = None
+    # The Argo CD or Flux app that delivers the workload, and how it is doing (ADR 0050).
+    managed_by: Owner | None = None
     # The first command as a change KubeiQ can make itself (ADR 0023), and the problem it is for.
     change: FixChange | None = None
     problem: str | None = None
