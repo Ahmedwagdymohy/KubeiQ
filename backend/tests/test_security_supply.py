@@ -9,8 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kubeiq.db.models import SupplySigner
-from kubeiq.products.security import runner, supply, tools
-from kubeiq.products.security.models import Vulnerability
+from kubeiq.products.security import announce, groups, runner, supply, tools
+from kubeiq.products.security.models import ScanResult, Target, Vulnerability
 from tests.fake_api import FakeApi
 from tests.test_security import CLUSTER, KUBECONFIG, _store, _viewer
 
@@ -403,3 +403,84 @@ def test_vex_marks_without_removing() -> None:
     assert [v.id for v in marked] == ["CVE-2026-0009", "CVE-2026-0001"]
     assert marked[1].vex == "not_affected"
     assert marked[1].vex_note == "vulnerable_code_not_in_execute_path"
+
+
+@pytest.mark.parametrize("hosted", [True, False])
+async def test_in_kubeiq_cloud_the_programs_go_out_through_the_gate(
+    monkeypatch: pytest.MonkeyPatch, hosted: bool
+) -> None:
+    """An image is named by whoever runs a pod, and may name an address of the hosting network."""
+    seen: list[dict[str, str]] = []
+
+    async def program(command: list[str], env: dict[str, str], seconds: float) -> tuple[int, str]:
+        seen.append(env)
+        return 1, "no signatures found"
+
+    settings = supply.get_settings().model_copy(update={"hosted": hosted})
+    monkeypatch.setattr(supply, "get_settings", lambda: settings)
+    monkeypatch.setattr(supply.runner, "run_process", program)
+    monkeypatch.setattr(supply.tools, "resolve", lambda name: Path("/bin/false"))
+    image = supply.RunningImage(image="10.0.0.5:5000/internal/x:1", digest=DIGEST)
+    await supply.verify([image], [signer(images="10.0.0.5:5000/internal/")])
+    checked = len(seen)
+    with pytest.raises(supply.SupplyError):
+        await supply.sbom(image.reference, "cyclonedx")
+    assert 0 < checked < len(seen)
+    for env in seen:
+        assert (
+            "HTTPS_PROXY" in env and env["HTTP_PROXY"].startswith("http://127.0.0.1:")
+        ) == hosted
+
+
+async def test_what_the_maker_settled_is_not_a_fix_to_make() -> None:
+    def cve(vex: str | None) -> Vulnerability:
+        return Vulnerability(
+            image="ghcr.io/acme/web:1.4",
+            id="CVE-2026-1",
+            package="openssl",
+            installed="1",
+            fixed="2",
+            severity="critical",
+            workloads=[Target(kind="Deployment", name="web", namespace="shop")],
+            new=True,
+            vex=vex,
+        )
+
+    for status in ("not_affected", "fixed"):
+        assert groups.build([], [cve(status)]) == []
+        result = ScanResult(vulnerabilities=[cve(status)])
+        assert announce.message("s", "c", "prod", result) is None
+    for open_ in (None, "affected", "under_investigation"):
+        assert len(groups.build([], [cve(open_)])) == 1
+        assert announce.message("s", "c", "prod", ScanResult(vulnerabilities=[cve(open_)]))
+
+
+def test_a_registry_on_this_machine_is_known_by_any_of_its_names() -> None:
+    """Programs use no proxy for those, so the gate of KubeiQ Cloud would not see them."""
+    for name in (
+        "localhost:5000/x",
+        "a.localhost/x",
+        "127.0.0.1:5000/x:1",
+        "127.9.9.9/x",
+        "0.0.0.0/x",
+    ):
+        assert supply.here(name), name
+    for name in ("nginx:1.27", "10.0.0.5:5000/x", "ghcr.io/acme/web:1.4", "localhosted.dev/x"):
+        assert not supply.here(name), name
+
+
+async def test_kubeiq_cloud_does_not_ask_a_registry_on_its_own_machine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def program(*_: Any) -> tuple[int, str]:
+        raise AssertionError("no program may start")
+
+    settings = supply.get_settings().model_copy(update={"hosted": True})
+    monkeypatch.setattr(supply, "get_settings", lambda: settings)
+    monkeypatch.setattr(supply.runner, "run_process", program)
+    monkeypatch.setattr(supply.tools, "resolve", lambda name: Path("/bin/false"))
+    image = supply.RunningImage(image="localhost:5000/x:1", digest=DIGEST)
+    (check,) = await supply.verify([image], [signer(images="*")])
+    assert check.state == "unreadable"
+    with pytest.raises(supply.SupplyError):
+        await supply.sbom("localhost:5000/x:1", "cyclonedx")

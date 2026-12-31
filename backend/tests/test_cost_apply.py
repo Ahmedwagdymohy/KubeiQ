@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from kubeiq.clusters import home
 from kubeiq.clusters.registry import get_registry
-from kubeiq.db.models import AlertOutbox, CostChange, CostUsage
+from kubeiq.db.models import AlertOutbox, AutofixRun, CostChange, CostUsage
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes import live, plan
 from kubeiq.products.cost import apply, lease, service, usage
@@ -929,3 +929,33 @@ def test_two_copies_of_kubeiq_do_not_both_settle_a_change(
     asyncio.run(lease.give_back(f"change:{done['id']}", "the-other-copy"))
     watch()
     assert status_of(editor)["status"] == "reverted"
+
+
+def test_a_workload_an_automatic_fix_is_checking_is_left_alone(
+    editor: TestClient, workload: FakeCluster
+) -> None:
+    async def fixing(status: str) -> None:
+        async with get_sessionmaker()() as session:
+            row = await session.get(AutofixRun, "r1") or AutofixRun(
+                id="r1",
+                project_id="p",
+                cluster_id=WEB["cluster_id"],
+                namespace="shop",
+                workload="Deployment/shop/web",
+                kind="resource",
+                problem="x",
+                mode="auto",
+            )
+            row.status = status
+            session.add(row)
+            await session.commit()
+
+    review = reviewed(editor)
+    path = f"/api/v1/cost/changes/{review['id']}/apply"
+    for status in ("running", "applied"):
+        asyncio.run(fixing(status))
+        got = editor.post(path, json={})
+        assert got.status_code == 409 and "automatic fix" in got.json()["detail"]
+    assert workload.writes == 0
+    asyncio.run(fixing("fixed"))  # the same review still works
+    assert editor.post(path, json={}).status_code == 200 and workload.writes == 1

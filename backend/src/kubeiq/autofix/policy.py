@@ -12,9 +12,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import repository as auth_repository
 from kubeiq.autofix.models import ALLOWED, AutofixSettings, Counts, PolicyIn
+from kubeiq.core import products
 from kubeiq.core.config import get_settings
-from kubeiq.db.models import DEFAULT_ORG, AutofixPolicy, AutofixRun, Project
-from kubeiq.detectors.changes import Change, SetResource
+from kubeiq.db.models import (
+    DEFAULT_ORG,
+    AutofixPolicy,
+    AutofixRun,
+    CostChange,
+    CostSleep,
+    Project,
+)
+from kubeiq.detectors.changes import Change, SetResource, Target
 from kubeiq.detectors.commands import MIN_MEMORY_MI, format_memory, to_mebibytes
 from kubeiq.settings import repository
 from kubeiq.settings.service import changes_enabled
@@ -215,6 +223,35 @@ async def tried(session: AsyncSession, run: AutofixRun, now: datetime) -> bool:
     )
     found = list(rows.all())
     return any(status != "retry" for status in found) or len(found) >= RETRIES
+
+
+async def elsewhere(session: AsyncSession, cluster_id: str, target: Target) -> str | None:
+    """Why another part of KubeiQ is in charge of this object right now, or None. Two of them
+    changing one workload would each take the other's change for a person's, and the value it
+    had before the first would be lost."""
+    if not products.is_on("cost"):
+        return None  # nothing follows these rows then
+    asleep = await session.scalar(
+        select(CostSleep.id).where(
+            CostSleep.org_id == DEFAULT_ORG,
+            CostSleep.cluster_id == cluster_id,
+            CostSleep.namespace == target.namespace,
+            CostSleep.state != "awake",
+        )
+    )
+    if asleep:
+        return "KubeiQ holds the namespace asleep"
+    sized = await session.scalar(
+        select(CostChange.id).where(
+            CostChange.org_id == DEFAULT_ORG,
+            CostChange.cluster_id == cluster_id,
+            CostChange.namespace == target.namespace,
+            CostChange.kind == target.kind,
+            CostChange.name == target.name,
+            CostChange.status.in_(("applying", "applied")),
+        )
+    )
+    return "KubeiQ is still watching a right-sizing change of it" if sized else None
 
 
 async def room(session: AsyncSession, cluster_id: str, now: datetime) -> bool:

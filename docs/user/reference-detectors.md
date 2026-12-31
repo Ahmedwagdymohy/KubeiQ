@@ -124,6 +124,7 @@ The re-run commands use `jq`.
 | Failure | Root cause KubeiQ gives | Fix offered |
 |---------|-------------------------|-------------|
 | Service selector matches no pods, and pods have a near-identical label | `Service selector app=<wrong> matches no pods (pods use app=<right>)` | `kubectl patch service <name> -p ...` with the label the pods use |
+| Service whose workload is scaled to zero | `Deployment <name> is scaled to zero, so Service <name> has no pods` | `kubectl scale deployment/<name> --replicas=1`. Not reported while a sleep schedule holds the workload at zero |
 | Service selector matches no pods | `Service selector <selector> matches no pods` | `kubectl edit service <name>` |
 | Ingress routes to a Service that does not exist | `Ingress <name> routes to Service <service>, which does not exist (the namespace has Service <near>)` | A `kubectl patch ingress ... --type json` pointing at the near-named Service; without one, `kubectl edit ingress` |
 | cert-manager certificate expired | `The certificate for <names> expired on <date>` | Guidance: fix what the issuer reports; cert-manager then renews it |

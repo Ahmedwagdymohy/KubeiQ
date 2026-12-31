@@ -7,11 +7,13 @@ by the pinned Cosign (ADR 0072) against the signers an admin saved; without one 
 """
 
 import asyncio
+import contextlib
+import ipaddress
 import json
 import re
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
@@ -21,11 +23,13 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.core.config import get_settings
+from kubeiq.core.egress_gate import EgressGate
 from kubeiq.core.k8s import get_json
 from kubeiq.db.models import DEFAULT_ORG, SupplyCheck, SupplySigner, VexStatement
 from kubeiq.investigations.models import UtcDatetime
 from kubeiq.products.security import registry_access, runner, tools
-from kubeiq.products.security.models import Vulnerability
+from kubeiq.products.security.models import SETTLED, Vulnerability
 from kubeiq.settings.registries import Credential
 
 PAGE = 500
@@ -46,7 +50,6 @@ SbomFormat = Literal["cyclonedx", "spdx-json"]
 State = Literal["verified", "unsigned", "other_digest", "untrusted", "no_signer", "unreadable"]
 VexStatus = Literal["not_affected", "fixed", "under_investigation", "affected"]
 # The statuses that say "this needs nothing from you here".
-SETTLED: frozenset[str] = frozenset({"not_affected", "fixed"})
 _STATUSES: dict[str, VexStatus] = {
     "not_affected": "not_affected",
     "fixed": "fixed",
@@ -62,6 +65,9 @@ class SupplyError(ValueError):
 # --- images ------------------------------------------------------------------------------------
 
 
+HERE = "It is in a registry on the node itself, which KubeiQ Cloud cannot reach"
+
+
 def repository(image: str) -> str:
     """``nginx:1.27`` and ``docker.io/library/nginx@sha256:…`` are the same repository."""
     name = image.split("@", 1)[0]
@@ -74,6 +80,22 @@ def repository(image: str) -> str:
     if "." not in parts[0] and ":" not in parts[0] and parts[0] != "localhost":
         return f"docker.io/{name}"
     return name.replace("index.docker.io/", "docker.io/", 1)
+
+
+def here(image: str) -> bool:
+    """Whether an image names a registry on this very machine. Programs never use a proxy for
+    those, so in KubeiQ Cloud the gate would not see them."""
+    host = repository(image).split("/", 1)[0].lower()
+    name = host[1:].split("]", 1)[0] if host.startswith("[") else host.split(":", 1)[0]
+    name = name.rstrip(".")
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None) or address
+    return bool(mapped.is_loopback or mapped.is_unspecified)
 
 
 def digest_of(text: str) -> str | None:
@@ -263,6 +285,8 @@ async def verify_one(
         return Check(**base, state="no_signer", detail="No signer is saved for this repository")
     if not _IMAGE.fullmatch(image.reference):
         return Check(**base, state="unreadable", detail="Its name cannot be given to Cosign")
+    if get_settings().hosted and here(image.image):
+        return Check(**base, state="unreadable", detail=HERE)
     worst: tuple[State, str] = ("unsigned", "It has no signature")
     order: list[State] = ["unsigned", "unreadable", "untrusted"]
     for signer in mine:
@@ -312,6 +336,18 @@ async def _tag_signer(
     return None
 
 
+@contextlib.contextmanager
+def _way_out() -> Iterator[dict[str, str]]:
+    """What a program needs in its environment to reach a registry. In KubeiQ Cloud that is the
+    gate the scanners use too: an image is named by whoever runs a pod, and may name an address
+    inside the hosting network (ADR 0085)."""
+    if not get_settings().hosted:
+        yield {}
+        return
+    with EgressGate() as gate:
+        yield gate.environment()
+
+
 async def verify(
     images: Sequence[RunningImage],
     trusted: Sequence[SupplySigner],
@@ -322,11 +358,11 @@ async def verify(
         raise SupplyError("Save a signer first: without one no signature can be trusted")
     binary = tools.resolve("cosign") or await tools.install("cosign")
     gate = asyncio.Semaphore(PARALLEL)
-    with tempfile.TemporaryDirectory(prefix="kubeiq-cosign-") as folder:
+    with tempfile.TemporaryDirectory(prefix="kubeiq-cosign-") as folder, _way_out() as way_out:
         work = Path(folder)
         (work / "home").mkdir()
         env = {"PATH": "/usr/bin:/bin", "HOME": str(work / "home"), "TMPDIR": str(work)}
-        env |= registry_access.prepare(list(logins), work)
+        env |= registry_access.prepare(list(logins), work) | way_out
 
         async def one(image: RunningImage) -> Check:
             async with gate:
@@ -399,12 +435,14 @@ async def sbom(reference: str, form: SbomFormat, logins: Sequence[Credential] = 
     """The software bill of materials of one image, made by the pinned Trivy from its layers."""
     if not _IMAGE.fullmatch(reference):
         raise SupplyError("That image name cannot be read")
+    if get_settings().hosted and here(reference):
+        raise SupplyError(HERE)
     binary = tools.resolve("trivy") or await tools.install("trivy")
-    with tempfile.TemporaryDirectory(prefix="kubeiq-sbom-") as folder:
+    with tempfile.TemporaryDirectory(prefix="kubeiq-sbom-") as folder, _way_out() as way_out:
         work = Path(folder)
         (work / "home").mkdir()
         env = {"PATH": "/usr/bin:/bin", "HOME": str(work / "home"), "TMPDIR": str(work)}
-        env |= registry_access.prepare(list(logins), work)
+        env |= registry_access.prepare(list(logins), work) | way_out
         output = work / "sbom.json"
         command = sbom_command(binary, reference, form, output)
         command[-2:-2] = registry_access.arguments(list(logins))

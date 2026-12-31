@@ -58,10 +58,10 @@ def looks_like_instruction(text: str) -> bool:
 
 def defang(text: str) -> str:
     """For the short fields of an alert: what addresses the model is cut out, the rest stays."""
-    return _INSTRUCTION.sub(REMOVED, _plain(text))
+    return _INSTRUCTION.sub(REMOVED, plain(text))
 
 
-def _plain(text: str) -> str:
+def plain(text: str) -> str:
     return _HIDDEN.sub("", _ANSI.sub("", text.replace("\r\n", "\n").replace("\r", "\n")))
 
 
@@ -90,7 +90,7 @@ class Fence:
 
     def wrap(self, label: str, text: str) -> str:
         """``text`` between this conversation's markers. ``label`` says what it is."""
-        body = _plain(text).replace(self.token, "")
+        body = plain(text).replace(self.token, "")
         if looks_like_instruction(_unescaped(body)):
             self.injections += 1
         name = re.sub(r"[^a-z0-9_ -]", "", label.lower())[:40]
@@ -104,7 +104,7 @@ def _unescaped(text: str) -> str:
     """Fenced text is often JSON, where a line break is the two characters ``\\n`` and a hidden
     character is ``\\u200b``. Read it the way the model will before looking for instructions."""
     text = _ESCAPED.sub(lambda m: chr(int(m[1], 16)), text)
-    return _plain(re.sub(r"\\[nrt]", "\n", text).replace('\\"', '"'))
+    return plain(re.sub(r"\\[nrt]", "\n", text).replace('\\"', '"'))
 
 
 def vet_commands(
@@ -120,7 +120,7 @@ def vet_commands(
     kept: list[str] = []
     dropped = 0
     for command in commands:
-        command = _plain(command).strip()
+        command = plain(command).strip()
         if not command:
             continue
         shown = None if instructed else vetting.keep(command, known_text)

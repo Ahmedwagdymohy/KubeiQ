@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.auth import repository as audit
 from kubeiq.auth.changes import production_name
 from kubeiq.clusters.errors import describe_error
+from kubeiq.clusters.kube import SLEEP_NOTE
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.core import k8s
 from kubeiq.core.products import Holding
@@ -57,7 +58,7 @@ RELEASE_TRIES = 5
 MAX_SCHEDULES = 200
 WEEK_MINUTES = 7 * 24 * 60
 # Written on a workload KubeiQ scaled to zero, for people: the replicas it had.
-HELD = "kubeiq.io/sleep-replicas"
+HELD = SLEEP_NOTE
 # Set by the workload's owner: "never" keeps it running through every schedule.
 OPT_OUT = "kubeiq.io/sleep"
 KINDS = {"Deployment": "deployments", "StatefulSet": "statefulsets"}
@@ -446,6 +447,10 @@ async def put_to_sleep(
     if row.state == "awake":
         row.state, row.asleep_since, row.counted_at, row.skipped = "falling", now, now, []
         await session.commit()
+        if await guard.being_fixed(session, row.cluster_id, row.namespace):
+            row.state, row.asleep_since, row.counted_at = "awake", None, None
+            await session.commit()
+            return  # the next round, a minute later, asks again
     held = {(h["kind"], h["name"]): Held.model_validate(h) for h in row.held}
     paid = costs(priced, row.namespace) if priced else {}
     skipped: list[Skipped] = []

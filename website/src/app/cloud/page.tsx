@@ -16,11 +16,11 @@ export const metadata = pageMeta({
 const PLAN = [
   {
     title: "Your Own KubeiQ",
-    text: "Each customer gets a KubeiQ of their own, with its own database, its own encryption key and its own HTTPS address. It has the same four products as the version you install yourself",
+    text: "Each customer gets a KubeiQ of their own, with its own database, its own encryption key and its own HTTPS address. It has the same products as the version you install yourself",
   },
   {
     title: "Clusters Connect Through the Agent",
-    text: "On KubeiQ Cloud the agent is the only way to connect a cluster. It runs in the cluster and opens one outgoing connection, so the cluster opens no port. Its role is read-only with no access to Secrets. The agent is new in KubeiQ 0.6, so you can read today exactly what it may do",
+    text: "On KubeiQ Cloud the agent is the only way to connect a cluster. It runs in the cluster and opens one outgoing connection, so the cluster opens no port. Its role is read-only with no access to Secrets. The agent is part of the version you install yourself, so you can read today exactly what it may do",
   },
   {
     title: "Your Model, Your Key",

@@ -33,6 +33,7 @@ from kubeiq.products.security import (
     nodes,
     reports,
     runner,
+    supply,
     tools,
 )
 from kubeiq.products.security.inuse import RuntimeUse
@@ -402,6 +403,7 @@ async def save(
             result.findings,
             result.vulnerabilities,
         )
+        supply.apply_vex(result.vulnerabilities, await supply.statements(session))
         if message := announce.message(
             scan_id, scan.cluster_id, await _cluster_name(session, scan.cluster_id, cluster), result
         ):

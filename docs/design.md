@@ -416,7 +416,7 @@ Dressed as a chart room. Every page opens on a cyan poster field with a large
   (an archival engraving on the home page, the product's screenshot on product pages). Home: the
   **bearing finder** (steer the wheel to one of nine broken workloads from a real scan and read its log
   entry: position, observed root cause, action, check), how a scan runs as a dark-to-light accordion,
-  one incident as a plate with margin notes, the four products pinned on an 1894 Admiralty chart, the
+  one incident as a plate with margin notes, the products pinned on an 1894 Admiralty chart, the
   failures band, pricing as colour fields (Free on the inverse ground, Pro on cyan because it is the
   plan on sale, Enterprise and KubeiQ Cloud in a quiet column), the one-word Install band and a footer
   with the name cropped by the edge. The home hero's picture is a close crop of one Cluster Doctor

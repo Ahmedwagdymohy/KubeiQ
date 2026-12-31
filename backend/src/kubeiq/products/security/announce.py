@@ -32,7 +32,7 @@ def message(scan_id: str, cluster_id: str, cluster: str, result: ScanResult) -> 
         {
             (v.id, v.package): v
             for v in reversed(result.vulnerabilities)
-            if v.new and v.severity == "critical" and v.fixed and v.accepted is None
+            if v.new and v.severity == "critical" and v.fixed and v.to_do
         }.values()
     )[::-1]
     if not findings and not fixable:

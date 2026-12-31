@@ -11,7 +11,8 @@ import { InstallBand } from "@/components/install-band";
 import { JsonLd } from "@/components/json-ld";
 import { Plans } from "@/components/plans";
 import { ScanStages } from "@/components/scan-stages";
-import { EXAMPLE_COUNT, GITHUB_URL, LICENSE_URL, RELEASE_TAG, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
+import { scoreboard } from "@/lib/scoreboard";
+import { GITHUB_URL, LICENSE_URL, RELEASE_TAG, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 
 const inline = "font-semibold underline decoration-2 underline-offset-4";
 
@@ -21,18 +22,17 @@ const WHY = [
     text: (
       <>
         Known failures are recognized by rules, so you get one line naming the cause and a complete fix
-        command before any AI model is involved. Every release is tested on {EXAMPLE_COUNT} broken
-        workloads, and the{" "}
+        command before any AI model is involved. The{" "}
         <Link href="/scorecard" className={inline}>
           scorecard
         </Link>{" "}
-        shows the result
+        shows every case we test, the ones it misses included
       </>
     ),
   },
   {
     title: "Proof Under Every Root Cause",
-    text: "Show Evidence opens the exact log line, event or field behind a result, each linked to the object in Cluster Manager. When a model helped, you see what it looked at",
+    text: "Show Evidence opens the exact log line, event or field behind a result. Connect Prometheus, your log store or Git and their evidence shows there too. When a model helped, you see what it looked at",
   },
   {
     title: "Watch Tells You Why",
@@ -42,8 +42,8 @@ const WHY = [
     title: "One Install, Read-Only",
     text: (
       <>
-        One command installs every product on your own servers. KubeiQ only reads your clusters until an
-        admin turns changes on, and never reads the values of Secrets. The{" "}
+        One command installs every product on your own server, or in a cluster with Helm. KubeiQ only reads
+        your clusters until an admin turns changes on, and never reads the values of Secrets. The{" "}
         <Link href="/security" className={inline}>
           security page
         </Link>{" "}
@@ -61,7 +61,7 @@ const JSON_LD = {
   description: SITE_DESCRIPTION,
   url: SITE_URL,
   applicationCategory: "DeveloperApplication",
-  operatingSystem: "Docker",
+  operatingSystem: "Docker, Kubernetes",
   license: LICENSE_URL,
   sameAs: GITHUB_URL,
   image: `${SITE_URL}/screens/doctor-incident-dark.webp`,
@@ -80,6 +80,7 @@ const ORGANIZATION = {
 };
 
 export default function Home() {
+  const { open } = scoreboard();
   return (
     <>
       <JsonLd data={JSON_LD} />
@@ -92,7 +93,7 @@ export default function Home() {
             KubeiQ finds why your Kubernetes workloads fail and hands you the commands to fix them.
             Self-hosted, read-only by default, and it works without an AI model
             <Link href="/scorecard" className={`mt-3 block text-base ${inline}`}>
-              It named the cause of {EXAMPLE_COUNT} of {EXAMPLE_COUNT} test failures with no model
+              With no model it named the cause in {open.found} of {open.total} open test cases. See each one
             </Link>
           </>
         }

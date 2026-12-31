@@ -8,6 +8,7 @@ on:
     paths:
       - "website/**"
       - "CHANGELOG.md" # the changelog page is built from it
+      - "docs/scoreboard/**" # and the scorecard from this
       - ".github/workflows/website.yml"
   workflow_dispatch:
 

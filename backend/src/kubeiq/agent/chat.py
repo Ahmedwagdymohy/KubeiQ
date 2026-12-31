@@ -14,6 +14,7 @@ from kubeiq.agent.agent import (
     own_names,
     with_outside,
 )
+from kubeiq.agent.answers import vet_answer
 from kubeiq.agent.diagnosis import Diagnosis
 from kubeiq.agent.llm import LLMClient
 from kubeiq.agent.prompts import CHAT_SYSTEM_PROMPT, build_chat_context
@@ -139,9 +140,11 @@ async def converse(
 
 
 def _checked(content: str | None, shown: list[str], question: str, fence: Fence) -> str:
-    """The answer without addresses that nothing showed. When text tried to steer the model, only
-    the asker's own are kept: that text may be where the others came from."""
-    return strip_links(_clean(content), question if fence.injections else "\n".join(shown))
+    """The answer without addresses that nothing showed and commands that do not pass the grammar
+    (ADR 0040). When text tried to steer the model, only the asker's own addresses are kept, and no
+    command: that text may be where the others came from."""
+    known = question if fence.injections else "\n".join(shown)
+    return strip_links(vet_answer(_clean(content), known, fence.injections > 0), known)
 
 
 def _clean(content: str | None) -> str:

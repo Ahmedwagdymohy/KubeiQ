@@ -9,6 +9,8 @@ the user reviews; applying it goes through Cluster Manager, where ADR 0009 appli
 import asyncio
 import json
 import re
+from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 
 import yaml
@@ -25,7 +27,7 @@ from kubeiq.agent import vetting
 from kubeiq.agent.llm import LLMClient
 from kubeiq.agent.untrusted import Fence
 from kubeiq.core.k8s import REQUEST_TIMEOUT
-from kubeiq.products.security.models import IN_CLUSTER, Finding, Target, Vulnerability
+from kubeiq.products.security.models import IN_CLUSTER, SEVERITIES, Finding, Target, Vulnerability
 from kubeiq.security.redaction import redact
 
 MAX_OBJECT_CHARS = 12_000
@@ -146,17 +148,23 @@ def _title(finding: Finding) -> str:
     return finding.title
 
 
+def _by_severity(found: Sequence[Finding | Vulnerability]) -> dict[str, int]:
+    counts = Counter(f.severity for f in found)
+    return {s: counts.get(s, 0) for s in SEVERITIES}
+
+
 def summary_input(
     score: int | None,
     summary: dict[str, Any],
     findings: list[Finding],
     vulnerabilities: list[Vulnerability],
 ) -> str:
+    """``findings`` and ``vulnerabilities``: all that are open. The counts are of those."""
     facts = {
         "score": score,
-        "findings_by_severity": summary.get("findings"),
-        "vulnerabilities_by_severity": summary.get("vulnerabilities"),
-        "fixable_vulnerabilities": summary.get("fixable"),
+        "findings_by_severity": _by_severity(findings),
+        "vulnerabilities_by_severity": _by_severity(vulnerabilities),
+        "fixable_vulnerabilities": sum(1 for v in vulnerabilities if v.fixed),
         "frameworks": [
             {"name": f["name"], "score": f["score"]} for f in summary.get("frameworks") or []
         ],

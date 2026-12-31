@@ -139,7 +139,7 @@ Then ask, for example: "Use kubeiq to find out why payment keeps restarting."
 If KubeiQ has an AI model, `investigate` uses it like a scan in the app does, within the same
 daily token budget.
 
-There is no tool for upgrade reports or cost: KubeiQ has neither yet.
+There is no tool for Cluster Cost or Upgrade Advisor yet: open those in the app.
 
 ## Proposed Changes
 

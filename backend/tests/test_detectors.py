@@ -684,3 +684,37 @@ def test_a_model_never_decides_what_is_changed() -> None:
     # Without commands of its own, or repeating the rules' command, the rules' change stays.
     assert answered().change == incident.root.change
     assert answered(*incident.root.commands).change == incident.root.change
+
+
+def test_a_service_whose_workload_is_scaled_to_zero_is_not_a_selector_typo() -> None:
+    """Its neighbour has nearly the same label: that is no reason to point the Service at it."""
+    svc = ServiceSnapshot(
+        ref="Service/shop/checkout",
+        name="checkout",
+        namespace="shop",
+        type="ClusterIP",
+        selector={"app": "checkout"},
+    )
+    p = pod(name="checkout-v2-7f9c-x", app="checkout-v2", unhealthy=False)
+    stopped = WorkloadSnapshot(
+        ref="Deployment/shop/checkout",
+        kind="Deployment",
+        name="checkout",
+        namespace="shop",
+        desired=0,
+        ready=0,
+        available=0,
+        updated=0,
+        pod_labels={"app": "checkout", "tier": "web"},
+    )
+    root = only_incident(bundle(pods=[p], services=[svc], workloads=[stopped])).root
+    assert root.type == "ScaledToZero" and root.change is None
+    assert root.cause == "Deployment checkout is scaled to zero, so Service checkout has no pods"
+    assert root.commands == ["kubectl scale deployment/checkout --replicas=1 -n shop"]
+    # KubeiQ holds it at zero for a sleep schedule: that is what someone asked for.
+    asleep = stopped.model_copy(update={"asleep": True})
+    assert run_detectors(bundle(pods=[p], services=[svc], workloads=[asleep])) == []
+    # A workload at zero that the Service does not select changes nothing.
+    other = stopped.model_copy(update={"pod_labels": {"app": "ledger"}})
+    root = only_incident(bundle(pods=[p], services=[svc], workloads=[other])).root
+    assert root.type == "SelectorMismatch"

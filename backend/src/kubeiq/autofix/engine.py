@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
 from loguru import logger
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
@@ -68,6 +68,7 @@ APPLY_TRIES = 3
 # short, by a restart or a crash. A second copy of KubeiQ leaves the ones that still speak alone.
 BEAT = timedelta(seconds=30)
 STALE = timedelta(minutes=6)
+KEEP = timedelta(days=400)  # an ended run; an evidence report covers up to a year
 UNDO_WAIT = 60  # seconds, for someone else's undo of the same fix to finish
 _READS: dict[str, tuple[str, str, str]] = {
     **plan.PATHS,
@@ -236,6 +237,9 @@ async def _consider(
         )
         if await policy.tried(session, run, now):
             continue
+        if why := await policy.elsewhere(session, cluster_id, change.target):
+            logger.info("Automatic fixes: {} is left alone: {}", run.workload, why)
+            continue
         if why := await _strangers(registry, cluster_id, change, diagnosis.affected):
             # Nothing is stored and nobody is told: the next scan asks again.
             logger.info("Automatic fixes: {} is left alone: {}", run.workload, why)
@@ -272,7 +276,17 @@ def _add(session: AsyncSession, run: AutofixRun) -> AutofixRun:
 
 
 async def expire(session: AsyncSession, now: datetime) -> None:
-    """Requests nobody answered in time."""
+    """Requests nobody answered in time. Ended runs older than ``KEEP`` go: Activity has them.
+    Memory fixes stay: the first one of a container is what ``policy.ceiling`` measures from."""
+    await session.execute(
+        delete(AutofixRun).where(
+            AutofixRun.org_id == DEFAULT_ORG,
+            AutofixRun.finished_at.is_not(None),
+            AutofixRun.kind != "resource",
+            AutofixRun.created_at < now - KEEP,
+        )
+    )
+    await session.commit()
     wait = timedelta(minutes=(await policy.load(session)).approval_minutes)
     rows = await session.scalars(
         select(AutofixRun).where(
@@ -446,6 +460,10 @@ async def _apply(
             continue  # the object moved between the check and the review: check it again
         if not await policy.is_on(session):  # the kill switch, a moment before the write
             raise Stop("refused", "Automatic fixes were turned off before it was applied")
+        # This run is stored as "running" by now. The others store that they start before they ask
+        # about runs, so of two that start together at least one sees the other.
+        if why := await policy.elsewhere(session, run.cluster_id, change.target):
+            raise Stop("retry", f"{why}. Nothing was changed, and KubeiQ looks again later")
         try:
             fix = await fixes.apply(caller, fix, name)
         except HTTPException as exc:

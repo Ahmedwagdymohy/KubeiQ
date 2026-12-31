@@ -692,6 +692,9 @@ def test_posture_summary() -> None:
     result = asyncio.run(ai.summarize(llm, content))
     assert len(result.priorities) == 5 and result.headline.startswith("Workloads")
     assert "CVE-2024-0001" in llm.prompts[0]
+    # The counts are of what it was given: accepted and settled ones are not in them.
+    counted = json.loads(content)["vulnerabilities_by_severity"]
+    assert sum(counted.values()) == len(combined.vulnerabilities)
 
 
 def test_patch_command_quotes_safely() -> None:

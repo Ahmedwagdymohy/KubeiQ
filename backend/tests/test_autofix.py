@@ -15,7 +15,16 @@ from kubeiq.auth import plan
 from kubeiq.autofix import blast, delivery, engine, policy
 from kubeiq.clusters import home
 from kubeiq.clusters.registry import get_registry
-from kubeiq.db.models import AlertOutbox, AuditEvent, AutofixRun, Fix, Investigation
+from kubeiq.db.models import (
+    AlertOutbox,
+    AuditEvent,
+    AutofixRun,
+    CostChange,
+    CostSleep,
+    Fix,
+    Investigation,
+)
+from kubeiq.db.session import get_sessionmaker
 from kubeiq.detectors.changes import (
     Change,
     SetEnv,
@@ -1207,3 +1216,111 @@ def test_nobody_can_be_called_what_kubeiq_calls_itself(client: TestClient) -> No
     for name in ("kubeiq-autofix", "kubeiq"):
         made = client.post("/api/v1/users", json={"username": name, "password": "long-enough-1"})
         assert made.status_code == 422, name
+
+
+def test_a_workload_right_sizing_still_watches_is_left_to_it(
+    client: TestClient, cluster: FakeCluster, verdicts: list[str]
+) -> None:
+    """Both change the memory limit. Whoever came second would take the first for a person, and
+    the limit from before both would be lost."""
+    allow(client)
+
+    async def sized(session: Any, status: str = "applied") -> None:
+        row = await session.get(CostChange, "c1") or CostChange(
+            id="c1", cluster_id=CLUSTER, namespace="shop", kind="Deployment", name="web"
+        )
+        row.status = status
+        session.add(row)
+        await session.commit()
+
+    in_db(sized)
+    assert consider() == [] and runs() == []  # nothing stored: it is not the one try of the day
+    in_db(lambda session: sized(session, "kept"))
+    (run_id,) = consider()
+    in_db(lambda session: sized(session, "applying"))  # it started while this one waited
+    before = port(cluster)
+    run_all([run_id])
+    assert runs()[0].status == "retry" and port(cluster) == before
+
+
+def test_a_sleeping_namespace_is_left_alone(client: TestClient, cluster: FakeCluster) -> None:
+    allow(client)
+
+    async def sleep(session: Any, state: str = "asleep") -> None:
+        row = await session.get(CostSleep, "s1") or CostSleep(
+            id="s1", cluster_id=CLUSTER, namespace="shop", wake_at="08:00", sleep_at="19:00"
+        )
+        row.state = state
+        session.add(row)
+        await session.commit()
+
+    for state in ("falling", "asleep"):
+        in_db(lambda session, state=state: sleep(session, state))
+        assert consider() == [] and runs() == []
+    in_db(lambda session: sleep(session, "awake"))
+    assert len(consider()) == 1
+
+
+def test_ended_runs_do_not_stay_for_ever(client: TestClient, cluster: FakeCluster) -> None:
+    now = datetime.now(UTC)
+
+    async def old(session: Any) -> None:
+        for name, days, ended in (
+            ("a", 500, True),
+            ("b", 500, False),
+            ("c", 300, True),
+            ("d", 500, True),  # where the memory of a container started, for the ceiling
+        ):
+            at = now - timedelta(days=days)
+            session.add(
+                AutofixRun(
+                    id=name,
+                    project_id="p",
+                    cluster_id=CLUSTER,
+                    namespace="shop",
+                    workload=name,
+                    kind="resource" if name == "d" else "probe",
+                    problem="x",
+                    mode="auto",
+                    status="fixed" if ended else "running",
+                    created_at=at,
+                    finished_at=at if ended else None,
+                )
+            )
+        await session.commit()
+
+    in_db(old)
+    in_db(lambda session: engine.expire(session, now))
+    assert sorted(r.id for r in runs()) == ["b", "c", "d"]
+
+
+def test_right_sizing_that_starts_between_the_review_and_the_write_wins(
+    client: TestClient,
+    cluster: FakeCluster,
+    verdicts: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    allow(client)
+    (run_id,) = consider()
+    reviewed = engine._reviewed
+
+    async def then_sized(session: Any, *args: Any) -> Any:
+        fix = await reviewed(session, *args)
+        async with get_sessionmaker()() as other:
+            other.add(
+                CostChange(
+                    id="c1",
+                    cluster_id=CLUSTER,
+                    namespace="shop",
+                    kind="Deployment",
+                    name="web",
+                    status="applying",
+                )
+            )
+            await other.commit()
+        return fix
+
+    monkeypatch.setattr(engine, "_reviewed", then_sized)
+    before = port(cluster)
+    run_all([run_id])
+    assert runs()[0].status == "retry" and port(cluster) == before

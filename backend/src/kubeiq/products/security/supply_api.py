@@ -19,6 +19,7 @@ from kubeiq.db.models import DEFAULT_ORG, SupplySigner, VexStatement
 from kubeiq.db.session import get_session
 from kubeiq.investigations.models import UtcDatetime
 from kubeiq.products.security import supply, tools
+from kubeiq.products.security.models import SETTLED
 from kubeiq.settings import registries
 
 router = APIRouter(prefix="/supply", tags=["security"])
@@ -245,7 +246,7 @@ def _documents(rows: list[VexStatement]) -> list[VexDocument]:
             ),
         )
         doc.statements += 1
-        doc.settled += row.status in supply.SETTLED
+        doc.settled += row.status in SETTLED
     return list(found.values())
 
 
