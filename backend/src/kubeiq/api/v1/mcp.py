@@ -44,6 +44,8 @@ def origin_ok(origin: str | None) -> bool:
     """
     if origin is None:
         return True
+    if origin == "null":  # a page without an address of its own: never
+        return False
     return origin.rstrip("/") in {o.rstrip("/") for o in get_settings().cors_origins}
 
 

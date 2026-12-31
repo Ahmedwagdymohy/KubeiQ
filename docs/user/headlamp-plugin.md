@@ -58,15 +58,30 @@ Headlamp running inside a cluster calls it `main`: choose its KubeiQ cluster by 
 - **Only a personal token is sent.** The plugin refuses anything that does not start with
   `kiqpat_`, such as the master key.
 - **Use HTTPS** for KubeiQ's address.
-- **Headlamp's desktop app** sends the origin `null`. KubeiQ answers it only with `null` in
-  `KUBEIQ_CORS_ORIGINS`, which admits every page without an address of its own. Such a page still
-  needs a token. Prefer a Headlamp served from an address.
+- **Headlamp's desktop app** has no address, so it cannot be named in `KUBEIQ_CORS_ORIGINS`
+  (KubeiQ refuses `null` and `*` there and does not start). See
+  [Headlamp's Desktop App](#headlamps-desktop-app).
+
+## Headlamp's Desktop App
+
+The desktop app loads its pages from files, so there is no address to allow. Prefer a Headlamp
+served from an address. To use the desktop app, set this in `~/kubeiq/backend/.env` on the KubeiQ
+server and recreate the API container:
+
+```bash
+KUBEIQ_HEADLAMP_DESKTOP=true
+```
+
+KubeiQ then answers pages without an address for the four reads the plugin makes, and only when
+the request carries an API token and no sign-in cookie. Nothing else is answered: not the rest of
+the API, not the terminal, not the MCP endpoint. Any local file or sandboxed frame is such a page,
+so one that has got hold of a token can make those four reads with it. It is off by default.
 
 ## What Can Go Wrong
 
 | The section says | Cause and fix |
 |------------------|---------------|
-| `Could not reach KubeiQ at ...` | The address is wrong, it redirects, KubeiQ is down, or Headlamp's address is missing from `KUBEIQ_CORS_ORIGINS` |
+| `Could not reach KubeiQ at ...` | The address is wrong, it redirects, KubeiQ is down, or Headlamp's address is missing from `KUBEIQ_CORS_ORIGINS` (the desktop app needs `KUBEIQ_HEADLAMP_DESKTOP=true`) |
 | `This API token does not work. It may have expired or been revoked` | Create a new token and save it in the plugin's settings |
 | `KubeiQ has no cluster named ...` | Choose the cluster in the plugin's settings. A cluster missing from the list is in no project of the token's user |
 | `No problem found.` on a failing workload | The rules do not recognise this failure. Investigate the workload in Cluster Doctor |
