@@ -108,7 +108,9 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
   const isMe = me.data?.username === user.username;
   const company = isCompanyAccount(user.auth_provider);
   const access = user.builtin
-    ? "Signs in with the master key"
+    ? me.data?.hosted
+      ? "KubeiQ Cloud support. Every sign-in is in the activity log"
+      : "Signs in with the master key"
     : user.role === "admin"
       ? user.group_admin
         ? "Full access through a company group"

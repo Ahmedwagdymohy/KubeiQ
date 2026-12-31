@@ -11,6 +11,7 @@ from kubeiq.auth import repository, roles, two_factor
 from kubeiq.auth.deps import COOKIE, principal_for
 from kubeiq.auth.models import CodeNeeded, Me, ProjectAccess, ScopeAccess
 from kubeiq.core.config import Settings
+from kubeiq.core.hosted import is_hosted
 from kubeiq.db.models import User
 from kubeiq.settings.service import changes_enabled
 
@@ -84,7 +85,7 @@ async def start_session(
         max_age=max_age,
         httponly=True,
         samesite="lax",
-        secure=request.url.scheme == "https",
+        secure=request.url.scheme == "https" or is_hosted(),
         path="/",
     )
 
@@ -104,7 +105,7 @@ async def ask_for_code(
         max_age=two_factor.CHALLENGE_SECONDS,
         httponly=True,
         samesite="strict",
-        secure=request.url.scheme == "https",
+        secure=request.url.scheme == "https" or is_hosted(),
         path=CODE_PATH,
     )
     # Someone knows the password. Worth seeing when no sign-in follows.

@@ -7,6 +7,7 @@ import { useConfirm } from "@/components/dialog";
 import { dangerAction, Field, primaryButton, QueryState, Section, secondaryButton, textAction } from "@/components/settings/fields";
 import { Waitlist } from "@/components/settings/plan-usage";
 import { useToast } from "@/components/toast";
+import { useMe } from "@/hooks/use-me";
 import { api, atLimit, type License, type Plan, type Usage } from "@/lib/api";
 
 const TIERS: [string, string][] = [
@@ -100,6 +101,7 @@ function Meter({ label, used, max }: Usage & { label: string }) {
 /** The key in use and the form to add or replace it. The key itself is never shown again. */
 function LicenseKey({ plan }: { plan: Plan }) {
   const { license } = plan;
+  const hosted = useMe().data?.hosted;
   const [replacing, setReplacing] = useState(false);
   const queryClient = useQueryClient();
   const confirm = useConfirm();
@@ -114,8 +116,8 @@ function LicenseKey({ plan }: { plan: Plan }) {
       refresh();
     },
   });
-  // Nothing to show or do: this version takes no license keys.
-  if (!license && !plan.accepts_keys) return null;
+  // Nothing to show or do: this version takes no license keys, or the plan comes with KubeiQ Cloud.
+  if (hosted || (!license && !plan.accepts_keys)) return null;
   const saved = license?.source === "settings";
   const facts: [string, string | null | undefined][] = [
     ["Customer", license?.customer],

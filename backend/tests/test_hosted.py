@@ -1,0 +1,304 @@
+"""Hosted mode (ADR 0085): nothing reaches into the network KubeiQ Cloud runs in."""
+
+import ipaddress
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from kubeiq.clusters import registry as registry_module
+from kubeiq.clusters.errors import describe_error
+from kubeiq.clusters.uploaded import UploadedKubeconfigSource
+from kubeiq.core import addresses, config, hosted
+from kubeiq.core.config import Settings
+from kubeiq.db import session as db_session
+from kubeiq.main import create_app
+from kubeiq.notifications import channels
+from kubeiq.notifications.models import Alert
+from kubeiq.settings import crypto
+from kubeiq.tunnel import hub as hub_module
+from tests.conftest import AUTH
+from tests.database import database_url
+from tests.test_settings import KUBECONFIG
+
+PUBLIC, PRIVATE = "93.184.216.34", "10.0.0.7"
+# Where each name leads. Nothing here is looked up for real.
+NAMES = {
+    "public.example.com": PUBLIC,
+    "inside.example.com": PRIVATE,
+    "both.example.com": f"{PUBLIC},{PRIVATE}",
+    "metadata.example.com": "169.254.169.254",
+    "loop.example.com": "127.0.0.1",
+    "shared.example.com": "100.64.0.9",  # carrier-grade NAT: some clouds put pods there
+}
+TOKEN = {"name": "edge", "token": "sa-token"}
+ADMIN = {"username": "owner@example.com", "role": "admin"}
+
+
+def _resolve(url: str) -> list[addresses.IPAddress]:
+    from urllib.parse import urlsplit
+
+    host = urlsplit(url).hostname or ""
+    if host in NAMES:
+        return [ipaddress.ip_address(a) for a in NAMES[host].split(",")]
+    try:
+        return [ipaddress.ip_address(host)]
+    except ValueError:
+        raise OSError("no such name") from None
+
+
+@pytest.fixture
+def hosted_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("KUBEIQ_HOSTED", "true")
+    monkeypatch.setenv("KUBEIQ_SECRET_KEY", "a-test-encryption-key")
+    monkeypatch.setenv("KUBEIQ_DATABASE_URL", database_url(tmp_path / "test.db"))
+    monkeypatch.setenv("KUBEIQ_DATA_DIR", str(tmp_path))
+    # What a careless deployment could leave behind; hosted mode must not act on any of it.
+    monkeypatch.setenv("KUBEIQ_ALLOW_PRIVATE_WEBHOOKS", "true")
+    monkeypatch.setenv("KUBEIQ_KUBECONFIG", str(tmp_path / "kubeconfig"))
+    (tmp_path / "kubeconfig").write_text(KUBECONFIG)
+    monkeypatch.setattr(addresses, "resolve", _resolve)
+    caches = (
+        config.get_settings,
+        db_session.get_engine,
+        db_session.get_sessionmaker,
+        registry_module.get_registry,
+        registry_module.get_local_source,
+        registry_module.get_uploaded_source,
+        registry_module.get_token_source,
+        registry_module.get_agent_source,
+        hub_module.get_hub,
+        crypto._fernet,
+    )
+    for fn in caches:
+        fn.cache_clear()
+    yield
+    for fn in caches:
+        fn.cache_clear()
+
+
+@pytest.fixture
+def cloud(hosted_env: None) -> Iterator[TestClient]:
+    with TestClient(create_app(), headers=AUTH) as client:
+        yield client
+
+
+# ---------- Starting ----------
+
+
+@pytest.mark.parametrize("missing", ["secret_key", "master_key"])
+def test_hosted_mode_does_not_start_without_its_keys(missing: str) -> None:
+    keys: dict[str, Any] = {"secret_key": "s" * 32, "master_key": "kiq-m", missing: None}
+    with pytest.raises(ValidationError, match=f"KUBEIQ_{missing.upper()}"):
+        Settings(_env_file=None, hosted=True, **keys)
+    with pytest.raises(ValidationError, match="KUBEIQ_"):
+        Settings(_env_file=None, hosted=True, **{**keys, missing: "  "})
+
+
+def test_hosted_mode_switches_off_what_reaches_inward(hosted_env: None) -> None:
+    settings = config.get_settings()
+    assert settings.hosted
+    assert settings.allow_private_webhooks is False
+    assert settings.kubeconfig is None and settings.kubeconfig_localhost_alias is None
+    assert settings.cors_origins == []
+
+
+def test_a_self_hosted_install_is_not_changed() -> None:
+    settings = Settings(_env_file=None, allow_private_webhooks=True, kubeconfig="/x")
+    assert not settings.hosted and settings.allow_private_webhooks and settings.kubeconfig == "/x"
+    hosted.check_public("https://10.0.0.7:6443")  # no error: private addresses are theirs
+
+
+# ---------- Clusters ----------
+
+
+def test_only_the_agent_tokens_and_the_connect_command_bring_clusters(cloud: TestClient) -> None:
+    methods = {type(s).__name__ for s in registry_module.get_registry()._sources}
+    assert methods == {"UploadedKubeconfigSource", "TokenSource", "AgentSource"}
+    # The server's own kubeconfig has a cluster in it, and it is not listed.
+    assert cloud.get("/api/v1/clusters", params={"all": True, "check": False}).json() == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("post", "/api/v1/settings/kubeconfigs", {"name": "staging", "content": KUBECONFIG}),
+        ("get", "/api/v1/settings/gke", None),
+        ("put", "/api/v1/settings/gke", {"projects": []}),
+        ("post", "/api/v1/settings/gke/check", {"project_id": "p"}),
+        ("get", "/api/v1/settings/eks", None),
+        ("put", "/api/v1/settings/eks", {"scopes": []}),
+        ("get", "/api/v1/settings/aks", None),
+        ("put", "/api/v1/settings/aks", {"scopes": []}),
+    ],
+)
+def test_this_machines_files_and_identity_are_closed(
+    cloud: TestClient, method: str, path: str, body: dict[str, Any] | None
+) -> None:
+    response = cloud.request(method, path, json=body)
+    assert response.status_code == 403, response.text
+    assert "KubeiQ Cloud" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        f"https://{PRIVATE}:6443",
+        "https://inside.example.com",
+        "https://both.example.com",  # one private answer is enough to refuse
+        "https://metadata.example.com",
+        "https://loop.example.com:6443",
+        "https://shared.example.com",
+        "https://[::ffff:10.0.0.7]",
+        "https://nowhere.example.com",
+    ],
+)
+def test_a_token_cluster_must_be_on_the_public_internet(cloud: TestClient, server: str) -> None:
+    for path in ("/api/v1/settings/token-clusters/test", "/api/v1/settings/token-clusters"):
+        response = cloud.post(path, json={**TOKEN, "server": server})
+        if path.endswith("/test"):
+            assert response.status_code == 200
+            error = response.json()["error"]
+        else:
+            assert response.status_code == 422
+            error = response.json()["detail"]
+        assert "public internet" in error or "could not be found" in error
+        assert "Agent" in error
+    assert cloud.get("/api/v1/clusters", params={"all": True, "check": False}).json() == []
+
+
+def test_a_public_api_server_is_tried(cloud: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kubeiq.api.v1 import settings as settings_api
+    from kubeiq.clusters.base import ClusterStatus
+
+    seen: list[str] = []
+
+    async def reached(client: Any, *_: Any, **__: Any) -> ClusterStatus:
+        seen.append(client.configuration.host)
+        return ClusterStatus(reachable=True, can_read=True, version="v1.33.0")
+
+    monkeypatch.setattr(settings_api, "test_client", reached)
+    added = cloud.post(
+        "/api/v1/settings/token-clusters", json={**TOKEN, "server": "https://public.example.com"}
+    )
+    assert added.status_code == 201, added.text
+    assert seen == ["https://public.example.com"]
+
+
+def test_a_stored_address_is_checked_again_when_it_is_used(hosted_env: None) -> None:
+    """A cluster saved before, or a name that now leads inside, never gets a client."""
+    source = UploadedKubeconfigSource()
+    import yaml
+
+    private = yaml.safe_load(KUBECONFIG)  # its server is https://10.0.0.1:6443
+    with pytest.raises(hosted.NotPublicAddressError) as refused:
+        source.client_for(private, "staging")
+    assert "Agent" in describe_error(refused.value)
+    private["clusters"][0]["cluster"]["server"] = "https://public.example.com"
+    private["clusters"][0]["cluster"]["proxy-url"] = "http://10.0.0.9:3128"
+    client = source.client_for(private, "staging")
+    assert client.configuration.host == "https://public.example.com"
+    assert client.configuration.proxy is None  # a proxy would carry the call inside
+
+
+# ---------- AI, notifications ----------
+
+
+@pytest.mark.parametrize(
+    ("base", "ok"),
+    [
+        ("https://public.example.com/v1", True),
+        ("http://127.0.0.1:11434", False),
+        ("http://inside.example.com:4000", False),
+        ("https://both.example.com", False),
+        ("http://postgres:5432", False),
+    ],
+)
+def test_an_ai_endpoint_must_be_on_the_public_internet(
+    cloud: TestClient, base: str, ok: bool
+) -> None:
+    body = {"name": "Gateway", "provider": "custom", "model": "m", "api_base": base, "api_key": "k"}
+    response = cloud.post("/api/v1/settings/ai/connections", json=body)
+    assert response.status_code == (201 if ok else 422), response.text
+    if not ok:
+        assert "public internet" in response.text or "Could not find" in response.text
+
+
+def test_a_provider_that_signs_in_as_the_server_is_not_offered(cloud: TestClient) -> None:
+    offered = [p["id"] for p in cloud.get("/api/v1/settings/providers").json()]
+    assert "bedrock" not in offered and "openai" in offered
+    body = {"name": "Ours", "provider": "bedrock", "model": "anthropic.claude"}
+    response = cloud.post("/api/v1/settings/ai/connections", json=body)
+    assert response.status_code == 422 and "KubeiQ Cloud" in response.text
+
+
+def test_webhooks_stay_public_whatever_the_environment_says(hosted_env: None) -> None:
+    with pytest.raises(channels.SendError, match="internal address"):
+        channels.check_address("https://inside.example.com/hook")
+    assert channels.check_address("https://public.example.com/hook")
+
+
+def test_mail_goes_to_public_servers_only(
+    hosted_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialled: list[str] = []
+
+    class Refuse:
+        def __init__(self, host: str, *_: Any, **__: Any) -> None:
+            dialled.append(host)
+            raise OSError("stop here")
+
+    monkeypatch.setattr(channels.smtplib, "SMTP", Refuse)
+    alert = Alert(
+        key="k", rule="workload.failing", cluster_id=None, cluster=None, title="t", text="b"
+    )
+    mail = {"sender": "a@example.com", "to": "b@example.com", "port": 25}
+    with pytest.raises(channels.SendError, match="public internet"):
+        channels.send("email", {**mail, "host": "inside.example.com"}, alert)
+    with pytest.raises(channels.SendError, match="public internet"):
+        channels.send("email", {**mail, "host": PRIVATE}, alert)
+    assert dialled == []
+    with pytest.raises(channels.SendError, match="Email failed"):
+        channels.send("email", {**mail, "host": "public.example.com"}, alert)
+    assert dialled == ["public.example.com"]
+
+
+# ---------- The customer's side ----------
+
+
+def test_the_app_is_told_it_is_hosted(cloud: TestClient) -> None:
+    assert cloud.get("/api/v1/auth/me").json()["hosted"] is True
+    assert cloud.get("/api/v1/auth/providers").json()["hosted"] is True
+    about = cloud.get("/api/v1/settings/about").json()
+    assert about["local_kubeconfig"] == {"path": "", "contexts": 0, "error": None}
+    assert cloud.get("/api/v1/plan").json()["accepts_keys"] is False
+
+
+def test_sessions_are_always_marked_secure(cloud: TestClient) -> None:
+    created = cloud.post("/api/v1/users", json=ADMIN).json()
+    with TestClient(cloud.app) as browser:  # plain http, as the API sees it behind the proxy
+        login = browser.post(
+            "/api/v1/auth/login",
+            json={"username": ADMIN["username"], "password": created["password"]},
+        )
+        assert login.status_code == 200, login.text
+        assert "secure" in login.headers["set-cookie"].lower()
+
+
+def test_a_reset_keeps_the_admin_who_asked_for_it(cloud: TestClient) -> None:
+    """The customer has no master key to come back with."""
+    owner = cloud.post("/api/v1/users", json=ADMIN).json()
+    cloud.post("/api/v1/users", json={"username": "second@example.com", "role": "user"})
+    with TestClient(cloud.app, base_url="https://testserver") as browser:
+        browser.post(
+            "/api/v1/auth/login",
+            json={"username": ADMIN["username"], "password": owner["password"]},
+        )
+        done = browser.post("/api/v1/settings/danger/reset", json={"confirm": "reset workspace"})
+        assert done.status_code == 204, done.text
+        assert browser.get("/api/v1/auth/me").status_code == 200  # still signed in
+    names = {u["username"] for u in cloud.get("/api/v1/users").json()["users"]}
+    assert ADMIN["username"] in names and "second@example.com" not in names

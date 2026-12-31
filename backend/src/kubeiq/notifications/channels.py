@@ -11,7 +11,7 @@ from email.message import EmailMessage
 from typing import Any
 from urllib.parse import urlsplit
 
-from kubeiq.core import addresses
+from kubeiq.core import addresses, hosted
 from kubeiq.core.config import get_settings
 from kubeiq.notifications.models import Alert
 
@@ -152,6 +152,10 @@ def _email(config: dict[str, Any], alert: Alert) -> None:
     message["To"] = ", ".join(recipients)
     message.set_content(_plain(alert))
     port = int(config.get("port") or 587)
+    try:
+        hosted.check_public(str(config["host"]), "The mail server")
+    except hosted.NotPublicAddressError as exc:
+        raise SendError(str(exc)) from None
     try:
         if port == 465:
             server: smtplib.SMTP = smtplib.SMTP_SSL(

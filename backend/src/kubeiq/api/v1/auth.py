@@ -4,7 +4,7 @@ Users with two-factor on get a session only after a second step with a code (ADR
 """
 
 import asyncio
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
@@ -41,6 +41,8 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 class SignInMethods(BaseModel):
     google: bool
     sso: list[sign_in_providers.SignInOption]  # added by an extension (ADR 0031)
+    # KubeiQ Cloud: the login page says nothing about a master key. Left out when it is not.
+    hosted: Literal[True] | None = None
 
 
 @router.post("/login", response_model=Me | CodeNeeded)
@@ -91,12 +93,13 @@ async def login_code(
     return await me_view(session, user.id, user.username, user.effective_role)
 
 
-@router.get("/providers")
+@router.get("/providers", response_model=SignInMethods, response_model_exclude_none=True)
 async def providers(session: SessionDep) -> SignInMethods:
     """Sign-in options the login page offers (public)."""
     return SignInMethods(
         google=await google.load_config(session) is not None,
         sso=await sign_in_providers.options(session),
+        hosted=True if get_settings().hosted else None,
     )
 
 

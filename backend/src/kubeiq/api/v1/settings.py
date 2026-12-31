@@ -49,7 +49,7 @@ from kubeiq.clusters.registry import (
     test_client,
 )
 from kubeiq.clusters.token import TokenClusterIn
-from kubeiq.core import products
+from kubeiq.core import hosted, products
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import (
     DEFAULT_ORG,
@@ -88,7 +88,7 @@ from kubeiq.settings.models import (
     TestResult,
     WorkspaceSettings,
 )
-from kubeiq.settings.providers import PROVIDERS, Provider
+from kubeiq.settings.providers import PROVIDERS, SERVER_IDENTITY, Provider
 from kubeiq.sharing import service as sharing
 from kubeiq.tunnel import service as agents
 from kubeiq.tunnel.hub import get_hub
@@ -102,10 +102,14 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 GkeDep = Annotated[GkeSource, Depends(get_gke_source)]
 EksDep = Annotated[EksSource, Depends(get_eks_source)]
 AksDep = Annotated[AksSource, Depends(get_aks_source)]
+# Kubeconfig files and the machine's cloud identity: closed on KubeiQ Cloud (ADR 0085).
+SelfHostedOnly = Depends(hosted.self_hosted_only)
 
 
 @router.get("/providers", response_model=list[Provider])
 async def providers() -> list[Provider]:
+    if hosted.is_hosted():
+        return [p for p in PROVIDERS if p.id not in SERVER_IDENTITY]
     return PROVIDERS
 
 
@@ -254,7 +258,12 @@ async def list_kubeconfigs(session: SessionDep) -> list[KubeconfigOut]:
     return [_kubeconfig_out(row) for row in await repository.list_kubeconfigs(session)]
 
 
-@router.post("/kubeconfigs", response_model=KubeconfigOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/kubeconfigs",
+    response_model=KubeconfigOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[SelfHostedOnly],
+)
 async def add_kubeconfig(
     body: KubeconfigIn, session: SessionDep, admin: AdminUser
 ) -> KubeconfigOut:
@@ -328,7 +337,13 @@ async def _token_entry(session: AsyncSession, name: str) -> dict[str, Any] | Non
 
 
 async def _test_token(body: TokenClusterIn, token: str) -> ClusterStatus:
-    client = get_token_source().client_for(body.name, body.server, token, body.ca)
+    try:
+        # In a thread: on KubeiQ Cloud the address is looked up first.
+        client = await asyncio.to_thread(
+            get_token_source().client_for, body.name, body.server, token, body.ca
+        )
+    except hosted.NotPublicAddressError as exc:
+        return ClusterStatus(reachable=False, error=describe_error(exc))
     return await test_client(client, PROBE_TIMEOUT_SECONDS + 2)
 
 
@@ -478,12 +493,12 @@ async def _gke_view(gke: GkeSource) -> GkeSettingsOut:
     return GkeSettingsOut(identity=identity, projects=gke.status())
 
 
-@router.get("/gke", response_model=GkeSettingsOut)
+@router.get("/gke", response_model=GkeSettingsOut, dependencies=[SelfHostedOnly])
 async def get_gke(gke: GkeDep) -> GkeSettingsOut:
     return await _gke_view(gke)
 
 
-@router.put("/gke", response_model=GkeSettingsOut)
+@router.put("/gke", response_model=GkeSettingsOut, dependencies=[SelfHostedOnly])
 async def put_gke(
     body: GkeSettingsIn, session: SessionDep, gke: GkeDep, admin: AdminUser
 ) -> GkeSettingsOut:
@@ -510,7 +525,7 @@ async def put_gke(
     return await _gke_view(gke)
 
 
-@router.post("/gke/check", response_model=GkeProjectCheck)
+@router.post("/gke/check", response_model=GkeProjectCheck, dependencies=[SelfHostedOnly])
 async def check_gke(body: GkeProject, gke: GkeDep) -> GkeProjectCheck:
     """Before a project is added: can KubeiQ list its clusters, reach them and read them?"""
     try:
@@ -606,12 +621,12 @@ async def _eks_view(eks: EksSource) -> EksSettingsOut:
     )
 
 
-@router.get("/eks", response_model=EksSettingsOut)
+@router.get("/eks", response_model=EksSettingsOut, dependencies=[SelfHostedOnly])
 async def get_eks(eks: EksDep) -> EksSettingsOut:
     return await _eks_view(eks)
 
 
-@router.put("/eks", response_model=EksSettingsOut)
+@router.put("/eks", response_model=EksSettingsOut, dependencies=[SelfHostedOnly])
 async def put_eks(
     body: EksSettingsIn, session: SessionDep, eks: EksDep, admin: AdminUser
 ) -> EksSettingsOut:
@@ -620,7 +635,7 @@ async def put_eks(
     return await _eks_view(eks)
 
 
-@router.post("/eks/check", response_model=CloudCheck)
+@router.post("/eks/check", response_model=CloudCheck, dependencies=[SelfHostedOnly])
 async def check_eks(body: EksScope, request: Request, eks: EksDep) -> CloudCheck:
     return await _check_cloud(eks, body, f"{base_url(request)}/api/v1/connect.sh")
 
@@ -632,12 +647,12 @@ async def _aks_view(aks: AksSource) -> AksSettingsOut:
     )
 
 
-@router.get("/aks", response_model=AksSettingsOut)
+@router.get("/aks", response_model=AksSettingsOut, dependencies=[SelfHostedOnly])
 async def get_aks(aks: AksDep) -> AksSettingsOut:
     return await _aks_view(aks)
 
 
-@router.put("/aks", response_model=AksSettingsOut)
+@router.put("/aks", response_model=AksSettingsOut, dependencies=[SelfHostedOnly])
 async def put_aks(
     body: AksSettingsIn, session: SessionDep, aks: AksDep, admin: AdminUser
 ) -> AksSettingsOut:
@@ -646,7 +661,7 @@ async def put_aks(
     return await _aks_view(aks)
 
 
-@router.post("/aks/check", response_model=CloudCheck)
+@router.post("/aks/check", response_model=CloudCheck, dependencies=[SelfHostedOnly])
 async def check_aks(body: AksScope, request: Request, aks: AksDep) -> CloudCheck:
     return await _check_cloud(aks, body, f"{base_url(request)}/api/v1/connect.sh")
 
@@ -906,7 +921,10 @@ async def reset_workspace(
         if table.name not in _KEPT:
             await session.execute(delete(table))
     for user in await auth_repository.list_users(session):
-        if user.username != base.admin_username:
+        # On KubeiQ Cloud the customer has no master key: the admin who resets stays, or nobody
+        # could sign in afterwards.
+        kept = user.username == base.admin_username or (base.hosted and user.id == admin.user_id)
+        if not kept:
             await auth_repository.delete_user_sessions(session, user.id)
             await two_factor.remove(session, user.id)
             await session.delete(user)
@@ -926,10 +944,14 @@ async def about(base: SettingsDep, session: SessionDep) -> AboutOut:
         users=await auth_repository.count_users(session),
         version=__version__,
         database="PostgreSQL" if base.database_url.startswith("postgres") else "SQLite",
-        secrets="Encrypted with KUBEIQ_SECRET_KEY"
+        secrets="Encrypted with a key of this workspace alone"
+        if base.hosted
+        else "Encrypted with KUBEIQ_SECRET_KEY"
         if base.secret_key
         else "Encrypted with a key generated on this server",
-        local_kubeconfig=LocalKubeconfig(
+        local_kubeconfig=LocalKubeconfig(path="", contexts=0)
+        if base.hosted  # the server is ours; its files are nobody's business
+        else LocalKubeconfig(
             path=str(local.path), contexts=len(local.list_clusters()), error=local.error
         ),
     )

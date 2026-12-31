@@ -17,6 +17,7 @@ from kubeiq.clusters.base import (
     exec_login,
 )
 from kubeiq.clusters.kubeconfig import KubeconfigSource
+from kubeiq.core import hosted
 from kubeiq.settings import kubeconfigs
 
 
@@ -76,4 +77,8 @@ class UploadedKubeconfigSource(ClusterSource):
         )
         if self._localhost_alias:
             KubeconfigSource._apply_localhost_alias(configuration, self._localhost_alias)
+        # Every stored address passes here: uploaded files, the connect command and tokens.
+        hosted.check_public(configuration.host, "The cluster's API server")
+        if hosted.is_hosted():
+            configuration.proxy = None  # nothing in a file may send the call through a proxy
         return ApiClient(configuration)

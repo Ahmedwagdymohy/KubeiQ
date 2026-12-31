@@ -7,6 +7,7 @@ import { Step } from "@/components/settings/cluster-parts";
 import { Field, input, primaryButton, secondaryButton } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
 import { Dot, Spinner, Terminal } from "@/components/ui";
+import { useMe } from "@/hooks/use-me";
 import { api, apiOrigin, type ConnectStatus } from "@/lib/api";
 
 /** Where the cluster runs: clouds first give kubectl access the usual way. */
@@ -141,6 +142,7 @@ export function ConnectPanel({
   const [context, setContext] = useState("");
   const [changes, setChanges] = useState(false);
   const [paste, setPaste] = useState(false);
+  const hosted = useMe().data?.hosted;
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const [projectId, setProjectId] = useState<string | null>(null);
   const project = projectId ?? projects.data?.[0]?.id ?? null;
@@ -278,12 +280,18 @@ export function ConnectPanel({
         />
       </Step>
 
-      <p className="text-[13px] text-subtle">
-        Is this machine unable to reach KubeiQ?{" "}
-        <button type="button" onClick={() => setPaste(true)} className="font-medium text-accent hover:underline">
-          Add a kubeconfig file instead
-        </button>
-      </p>
+      {hosted ? (
+        <p className="text-[13px] text-subtle">
+          This works when the cluster&apos;s API server has a public address. For a private cluster, use the Agent.
+        </p>
+      ) : (
+        <p className="text-[13px] text-subtle">
+          Is this machine unable to reach KubeiQ?{" "}
+          <button type="button" onClick={() => setPaste(true)} className="font-medium text-accent hover:underline">
+            Add a kubeconfig file instead
+          </button>
+        </p>
+      )}
     </div>
   );
 }

@@ -158,6 +158,10 @@ def get_agent_source() -> AgentSource:
 
 @lru_cache
 def get_registry() -> ClusterRegistry:
+    if get_settings().hosted:
+        # Never this machine's kubeconfig or cloud identity: they are ours (ADR 0085). "upload"
+        # stays for clusters added with the connect command; the files themselves are refused.
+        return ClusterRegistry([get_uploaded_source(), get_token_source(), get_agent_source()])
     return ClusterRegistry(
         [
             get_local_source(),
