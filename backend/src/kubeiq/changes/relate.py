@@ -32,6 +32,7 @@ _FITS: dict[str, set[str]] = {
     "VolumeMountFailed": {"volumes", "config"},
     "VolumeClaimPending": {"volumes"},
     "SelectorMismatch": {"labels", "replicas"},
+    "ScaledToZero": {"replicas"},
     "NoReadyEndpoints": {"labels", "replicas", "image", "env", "config", "probe", "command"},
     "NodeNotReady": {"node"},
     "Evicted": {"node", "resources", "placement"},

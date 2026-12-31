@@ -79,6 +79,10 @@ confirmed by a person, so the rule for an unattended one has to be written down.
     capacity freed, and the bill falls when the cluster autoscaler removes the emptied nodes.
     The page says so.
 
+11. **Asleep is not broken.** The rules know a workload KubeiQ holds at zero by its note, and say
+   nothing about its Services. A workload somebody else scaled to zero is named as the reason its
+   Service has no pods; it is never called a wrong selector.
+
 ## Consequences
 - The loop runs in the API process every minute, so a schedule is followed to the minute, not to
   the second. **Several API replicas are safe**: a lease in the database (`cost_leases`, ADR

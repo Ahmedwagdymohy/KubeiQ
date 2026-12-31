@@ -114,6 +114,8 @@ class WorkloadSnapshot(BaseModel):
     updated: int
     labels: dict[str, str] = Field(default_factory=dict)
     selector: dict[str, str] = Field(default_factory=dict)
+    pod_labels: dict[str, str] = Field(default_factory=dict)  # of its pod template
+    asleep: bool = False  # KubeiQ holds it at zero for a sleep schedule
     claim_templates: list[str] = Field(default_factory=list)  # StatefulSets
     conditions: list[Condition] = Field(default_factory=list)
     # The object as the API returned it, for comparing specs (kubeiq/changes). Never serialized.
