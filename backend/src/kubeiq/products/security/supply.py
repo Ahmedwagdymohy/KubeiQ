@@ -551,10 +551,13 @@ def parse_vex(data: bytes) -> tuple[str, str, list[Statement]]:
 
 
 def covers(product: str, image: str) -> bool:
-    """Whether a statement's product is this image. A package URL names the image by its last
-    name and, when it has one, its registry; a digest in both must be the same."""
+    """Whether a statement's product is this image. A package URL names the image by its
+    repository (``repository_url``); a digest in both must be the same. One that gives only a
+    last name ("pkg:oci/nginx") says nothing about whose nginx it is: it counts only for the
+    image with the very digest it names."""
     if not product.strip():
         return False  # a statement for no product in particular is a statement for none
+    product = product.replace("%3A", ":").replace("%3a", ":")  # a package URL writes sha256%3A
     theirs, ours = digest_of(product), digest_of(image)
     if theirs and ours and theirs != ours:
         return False
@@ -568,7 +571,7 @@ def covers(product: str, image: str) -> bool:
             key, _, value = qualifier.partition("=")
             if key == "repository_url":
                 return repository(value.replace("%2F", "/").replace("%2f", "/")) == repo
-        return repo.rsplit("/", 1)[-1] == name
+        return bool(theirs) and theirs == ours and repo.rsplit("/", 1)[-1] == name
     return _IMAGE.fullmatch(product) is not None and repository(product) == repository(image)
 
 

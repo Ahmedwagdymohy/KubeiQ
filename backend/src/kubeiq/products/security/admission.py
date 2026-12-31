@@ -441,6 +441,7 @@ def scoped(state: PolicyState, namespaces: set[str] | None) -> PolicyState:
 _CONTAINERS = (
     "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])"
 )
+_CHANGED = "request.operation != 'UPDATE' || object.spec != oldObject.spec"
 _DEBUG = "has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : []"
 _PREFIX = re.compile(r"[a-z0-9][a-z0-9._:/-]{0,199}")
 _LABEL = re.compile(r"[a-zA-Z0-9]([a-zA-Z0-9._/-]{0,61}[a-zA-Z0-9])?")
@@ -675,7 +676,11 @@ def draft(body: DraftIn, engines: Engines) -> Draft:
         notes_scope = "Only pods with " + ", ".join(f"{k}={v}" for k, v in body.labels.items())
     else:
         notes_scope = ""
-    body_spec: dict[str, Any] = {}
+    # A pod that already runs and breaks the policy must still be able to lose a finalizer or
+    # get a label: only a new pod, or a change to a pod's spec, is looked at.
+    body_spec: dict[str, Any] = {
+        "matchConditions": [{"name": "new-or-changed", "expression": _CHANGED}]
+    }
     if template.variables:
         body_spec["variables"] = [
             {"name": key, "expression": value} for key, value in template.variables.items()
@@ -692,8 +697,9 @@ def draft(body: DraftIn, engines: Engines) -> Draft:
     notes = [
         "It reports and refuses nothing. Read what it reports for a week, then turn on enforcing"
         if not body.enforce
-        else "It refuses new pods that break it, and changes to a pod that would break it. Pods "
-        "that already run keep running",
+        else "It refuses new pods that break it, and a change to the spec of a pod that breaks "
+        "it (its image, a debug container). Pods that already run keep running, and their labels "
+        "and finalizers can still change",
         "System namespaces are left out, so the cluster's own parts keep starting",
     ]
     if notes_scope:

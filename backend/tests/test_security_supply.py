@@ -211,7 +211,14 @@ def test_vex_documents_are_parsed_and_refused() -> None:
 
 
 def test_a_statement_covers_its_product_only() -> None:
-    assert supply.covers("pkg:oci/nginx", "nginx:1.27")
+    # A last name alone does not say whose nginx: only the image with that very digest.
+    assert not supply.covers("pkg:oci/nginx", "nginx:1.27")
+    assert not supply.covers("pkg:oci/nginx", "evil.example/x/nginx:1")
+    assert not supply.covers(f"pkg:oci/nginx@{DIGEST}", "evil.example/x/nginx:1")
+    assert supply.covers(f"pkg:oci/nginx@{DIGEST}", f"ghcr.io/acme/nginx@{DIGEST}")
+    assert supply.covers(
+        f"pkg:oci/nginx@{DIGEST.replace(':', '%3A')}", f"ghcr.io/acme/nginx:1@{DIGEST}"
+    )
     assert supply.covers("pkg:oci/nginx?repository_url=index.docker.io/library/nginx", "nginx")
     assert not supply.covers("pkg:oci/nginx?repository_url=ghcr.io/acme/nginx", "nginx:1.27")
     assert not supply.covers(f"pkg:oci/nginx@{DIGEST}", "nginx@sha256:" + "b" * 64)

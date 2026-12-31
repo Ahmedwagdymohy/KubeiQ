@@ -161,11 +161,13 @@ async def make_sbom(
             status.HTTP_429_TOO_MANY_REQUESTS,
             "Two SBOMs are being made now. Try again in a few minutes",
         )
-    logins, _ = await registries.credentials(session)
-    await session.close()  # nothing of the database is held while an image is pulled
+    # Nothing is awaited between the two checks above and taking the place: a second request
+    # cannot slip in and wait in a queue.
     _sbom_users.add(user.user_id)
     try:
         async with _sboms:
+            logins, _ = await registries.credentials(session)
+            await session.close()  # nothing of the database is held while an image is pulled
             data = await supply.sbom(found.reference, body.format, logins)
     except (supply.SupplyError, tools.ToolError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc

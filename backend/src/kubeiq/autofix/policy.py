@@ -15,7 +15,7 @@ from kubeiq.autofix.models import ALLOWED, AutofixSettings, Counts, PolicyIn
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import DEFAULT_ORG, AutofixPolicy, AutofixRun, Project
 from kubeiq.detectors.changes import Change, SetResource
-from kubeiq.detectors.commands import format_memory, to_mebibytes
+from kubeiq.detectors.commands import MIN_MEMORY_MI, format_memory, to_mebibytes
 from kubeiq.settings import repository
 from kubeiq.settings.service import changes_enabled
 
@@ -23,6 +23,9 @@ KEY = "autofix"
 ONCE_IN = timedelta(hours=24)  # the same problem on the same workload is tried once
 PAUSE_AFTER = 2  # fixes put back in one project within ONCE_IN
 COUNTED = ("running", "applied", "fixed", "reverted", "stuck")  # runs that changed something
+# A run that gave up because the object kept changing under it ("retry") changed nothing and
+# decided nothing, so it is not the problem's one try. It may happen this often in ONCE_IN.
+RETRIES = 3
 
 
 async def load(session: AsyncSession) -> AutofixSettings:
@@ -188,7 +191,9 @@ async def ceiling(
         if earlier.container == change.container and (was := to_mebibytes(earlier.was)):
             first = was
             break
-    if wanted > first * settings.memory_times:
+    # The smallest step of a fix (256Mi, `raised_memory`) is always within reach: a limit of
+    # 16Mi would otherwise be refused every day for a step that is small by any measure.
+    if wanted > max(first * settings.memory_times, MIN_MEMORY_MI):
         return (
             f"{change.value} is more than {settings.memory_times} times the {format_memory(first)} "
             "this container had before KubeiQ first raised it. A person should look at why it "
@@ -199,10 +204,8 @@ async def ceiling(
 
 async def tried(session: AsyncSession, run: AutofixRun, now: datetime) -> bool:
     """Whether this problem on this workload already had its one try."""
-    count = await session.scalar(
-        select(func.count())
-        .select_from(AutofixRun)
-        .where(
+    rows = await session.scalars(
+        select(AutofixRun.status).where(
             AutofixRun.org_id == DEFAULT_ORG,
             AutofixRun.cluster_id == run.cluster_id,
             AutofixRun.workload == run.workload,
@@ -210,7 +213,8 @@ async def tried(session: AsyncSession, run: AutofixRun, now: datetime) -> bool:
             AutofixRun.created_at >= now - ONCE_IN,
         )
     )
-    return bool(count)
+    found = list(rows.all())
+    return any(status != "retry" for status in found) or len(found) >= RETRIES
 
 
 async def room(session: AsyncSession, cluster_id: str, now: datetime) -> bool:

@@ -33,7 +33,7 @@ export type AutofixRun = {
   problem: string;
   summary: string;
   mode: AutofixMode;
-  status: "pending" | "running" | "applied" | "fixed" | "reverted" | "stuck" | "refused" | "rejected" | "expired" | "gone";
+  status: "pending" | "running" | "applied" | "fixed" | "reverted" | "stuck" | "refused" | "rejected" | "expired" | "gone" | "retry";
   detail: string | null;
   investigation_id: string | null;
   decided_by: string | null;

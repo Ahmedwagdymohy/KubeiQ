@@ -20,6 +20,7 @@ const OUTCOME: Record<AutofixRun["status"], { tone: string; text: string }> = {
   rejected: { tone: "info", text: "Rejected" },
   expired: { tone: "info", text: "Expired" },
   gone: { tone: "info", text: "No longer needed" },
+  retry: { tone: "info", text: "Will look again" },
 };
 
 /**

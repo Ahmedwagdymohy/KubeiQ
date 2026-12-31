@@ -19,12 +19,15 @@ FRONTEND = {
 }
 
 
-def manifest(name: str, context: str, *ids: str, **labels: str) -> dict[str, Any]:
+def manifest(
+    name: str, context: str, *ids: str, image: str | None = "docker.io/library/nginx:1.25"
+) -> dict[str, Any]:
     return {
         "metadata": {
             "name": name,
             "namespace": "kubescape",
-            "labels": {**FRONTEND, "kubescape.io/context": context, **labels},
+            "labels": {**FRONTEND, "kubescape.io/context": context},
+            "annotations": {"kubescape.io/image-tag": image} if image else {},
         },
         "spec": {"payload": {"matches": [{"vulnerability": {"id": i}} for i in ids]}},
     }
@@ -44,7 +47,10 @@ def installed(cluster: FakeApi, *manifests: dict[str, Any]) -> None:
             "name": "replicaset-frontend-1",
             "namespace": "kubeiq-demo",
             "labels": FRONTEND,
-            "annotations": {"kubescape.io/status": "completed"},
+            "annotations": {
+                "kubescape.io/status": "completed",
+                "kubescape.io/completion": "complete",
+            },
         }
     }
     cluster.serve(f"{API}/applicationprofiles", [profile])
@@ -197,10 +203,10 @@ def _marks(cluster: FakeApi) -> tuple[inuse.InUse, list[bool | None]]:
     return found, [v.loaded for v in rows]
 
 
-def vulnerability(cve: str) -> Vulnerability:
+def vulnerability(cve: str, image: str = "nginx:1.25") -> Vulnerability:
     target = Target(kind="Deployment", namespace="kubeiq-demo", name="frontend")
     return Vulnerability(
-        image="nginx:1.27",
+        image=image,
         id=cve,
         package="p",
         installed="1",
@@ -219,7 +225,7 @@ def test_not_loaded_needs_a_finished_and_complete_list(
 
     # The list says it is still being made.
     learning = manifest("frontend-nginx", "filtered", "CVE-2024-0003")
-    learning["metadata"]["annotations"] = {"kubescape.io/status": "learning"}
+    learning["metadata"]["annotations"]["kubescape.io/status"] = "learning"
     installed(cluster, learning)
     found, marks = _marks(cluster)
     assert marks == [None, None] and found.partial == 1 and found.state == "recording"
@@ -247,8 +253,83 @@ def test_not_loaded_needs_a_finished_and_complete_list(
     # The agent has not finished watching the workload.
     installed(cluster, manifest("frontend-nginx", "filtered", "CVE-2024-0003"))
     profiles = cluster.answers[f"{API}/applicationprofiles"]
-    profiles[0]["metadata"]["annotations"] = {"kubescape.io/status": "initializing"}
+    profiles[0]["metadata"]["annotations"]["kubescape.io/status"] = "initializing"
     assert _marks(cluster)[1] == [None, None]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        {"kubescape.io/status": "ready"},  # still learning
+        {"kubescape.io/completion": "partial"},  # the agent missed the start
+        {"kubescape.io/completion": None},  # says nothing about it
+    ],
+)
+def test_only_a_completed_and_complete_profile_counts(
+    cluster: FakeApi, said: dict[str, str | None]
+) -> None:
+    """Second review: "ready" and "partial" profiles were taken as finished."""
+    installed(cluster, manifest("frontend-nginx", "filtered", "CVE-2024-0003"))
+    annotations = cluster.answers[f"{API}/applicationprofiles"][0]["metadata"]["annotations"]
+    for name, value in said.items():
+        annotations.pop(name)
+        if value:
+            annotations[name] = value
+    found, marks = _marks(cluster)
+    assert marks == [None, None] and not found.profiled and found.state == "recording"
+
+
+def test_a_partial_list_is_not_used(cluster: FakeApi) -> None:
+    partial = manifest("frontend-nginx", "filtered", "CVE-2024-0003")
+    partial["metadata"]["annotations"]["kubescape.io/completion"] = "partial"
+    installed(cluster, partial)
+    assert _marks(cluster)[1] == [None, None]
+
+
+def test_a_list_speaks_only_for_its_own_image(cluster: FakeApi) -> None:
+    """Second review: the lists of a workload were merged, so a sidecar without a list of its
+    own had every one of its vulnerabilities marked "not loaded"."""
+    installed(cluster, manifest("frontend-nginx", "filtered", "CVE-2024-0003"))
+    found = inuse.collect(None)  # type: ignore[arg-type]
+    rows = [
+        vulnerability("CVE-2024-0003"),
+        vulnerability("CVE-2024-0002"),
+        vulnerability("CVE-2024-0002", image="envoyproxy/envoy:v1.30"),  # the sidecar
+        vulnerability("CVE-2024-0003", image="envoyproxy/envoy:v1.30"),  # loaded, but by nginx
+    ]
+    usage = inuse.mark(rows, found)
+    assert [v.loaded for v in rows] == [True, False, None, None]
+    assert (usage.loaded, usage.not_loaded, usage.unknown) == (1, 1, 2)
+
+    # With a list of its own the sidecar is known too, and each image keeps its own answer.
+    installed(
+        cluster,
+        manifest("frontend-nginx", "filtered", "CVE-2024-0003"),
+        manifest("frontend-envoy", "filtered", "CVE-2024-0002", image="envoyproxy/envoy:v1.30"),
+    )
+    found = inuse.collect(None)  # type: ignore[arg-type]
+    inuse.mark(rows, found)
+    assert [v.loaded for v in rows] == [True, False, True, False]
+
+    # A list that does not say which image it is about leaves the whole workload unknown.
+    installed(
+        cluster,
+        manifest("frontend-nginx", "filtered", "CVE-2024-0003"),
+        manifest("frontend-other", "filtered", "CVE-2024-0002", image=None),
+    )
+    found = inuse.collect(None)  # type: ignore[arg-type]
+    inuse.mark(rows, found)
+    assert [v.loaded for v in rows] == [None, None, None, None] and found.partial == 1
+
+
+def test_an_image_has_one_name() -> None:
+    assert inuse.image_keys("nginx") == inuse.image_keys("docker.io/library/nginx:latest")
+    assert inuse.image_keys("ghcr.io/acme/api:1.2") == {"ghcr.io/acme/api:1.2"}
+    assert inuse.image_keys("registry:5000/api") == {"registry:5000/api:latest"}
+    digest = "sha256:" + "a" * 64
+    assert inuse.image_keys(f"nginx:1.25@{digest}") == {"nginx:1.25", f"nginx@{digest}"}
+    assert inuse.image_keys(f"docker-pullable://nginx@{digest}") == {f"nginx@{digest}"}
+    assert inuse.image_keys(" ") == set()
 
 
 def test_a_profile_cannot_speak_for_another_namespace(cluster: FakeApi) -> None:

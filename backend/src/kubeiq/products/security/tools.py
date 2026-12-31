@@ -1,7 +1,8 @@
 """The programs Cluster Security runs (ADR 0016, 0072): pinned versions, checked installs.
 
 KubeiQ downloads each one once into ``<data_dir>/scanners`` the first time it is needed, checks
-the download against the SHA-256 pinned here and keeps only the binary. An admin can point at
+the download against the SHA-256 pinned here and keeps only the binary, which is held to a
+SHA-256 pinned here too, before every use. An admin can point at
 preinstalled binaries instead (``KUBEIQ_TRIVY_PATH``, ``KUBEIQ_KUBESCAPE_PATH``,
 ``KUBEIQ_COSIGN_PATH``), for air-gapped installs. A program on PATH is never used: its version
 and output format are unknown.
@@ -35,7 +36,11 @@ GITHUB_ACTIONS = "https://token.actions.githubusercontent.com"
 @dataclass(frozen=True)
 class Asset:
     url: str
-    sha256: str
+    sha256: str  # of the download
+    # Of the program inside, when the download is an archive: what the installed file is held to
+    # before every use. Written by hand from ``pins.py``, which prints it after it verified the
+    # download's signature.
+    binary_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -84,18 +89,22 @@ REGISTRY: dict[ToolName, Tool] = {
             "linux-amd64": Asset(
                 _TRIVY + "Linux-64bit.tar.gz",
                 "c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f",
+                "93f9da8e4ba5e0c1c76d8234ed2494cf9afb0a96fd21953e424bb795f3299b8e",
             ),
             "linux-arm64": Asset(
                 _TRIVY + "Linux-ARM64.tar.gz",
                 "a1ee9f6ffb7d112b64ff726a2a0717c21175c1114361391f4a132956751a13b3",
+                "869e310e208f0f2e3e90e4f842cc6adaa2b2c046fecbaade481e6b23fcc8f2a9",
             ),
             "darwin-amd64": Asset(
                 _TRIVY + "macOS-64bit.tar.gz",
                 "291edaa9778acbe4693d067b5ad60ee11570e5ac68296e85595417528ca641e4",
+                "484287e06ab2e4038c42ba396da8637aaaca0967e3e65840563706a0284169b4",
             ),
             "darwin-arm64": Asset(
                 _TRIVY + "macOS-ARM64.tar.gz",
                 "4a77108cccf8e55c8d6823e1e759939a622277e66cd0daa3c1fc621ed69e4568",
+                "32b84c068e11e5381fc85d3fe2e8ac238659ab22524ce1b2b9dfcbd0b1f7331a",
             ),
         },
         Signed(
@@ -113,18 +122,22 @@ REGISTRY: dict[ToolName, Tool] = {
             "linux-amd64": Asset(
                 _KUBESCAPE + "linux_amd64.tar.gz",
                 "6c9fd51bcdcd1093d19383ef20e1c58c2bf83c9026073f8dcc786680ed2a0093",
+                "011569dbcde85afc96cf63262e4f967166b6680fd70a623e9065334b6767b244",
             ),
             "linux-arm64": Asset(
                 _KUBESCAPE + "linux_arm64.tar.gz",
                 "416326e66c5d6cd5a542fceb912072e7c5dc2bb313d6c35d5dd13ff8fc26d31d",
+                "eb1ab035ead666df9ceb263d2c8fd7ae5302eaa3c9544ec64144c36c91e3d455",
             ),
             "darwin-amd64": Asset(
                 _KUBESCAPE + "darwin_amd64.tar.gz",
                 "b1156cf76b6f8ab42558dbcf01d79a928991b47dae9aae4077610ad6ff54e961",
+                "8675e08968f55c1acb11a3ce16ef43f277fdfca491fc9ec7173c173d2a59f9d5",
             ),
             "darwin-arm64": Asset(
                 _KUBESCAPE + "darwin_arm64.tar.gz",
                 "73d7fa93c3071b7cb137e4e56f1be56290d1d83dc3fcb191214d670515aea499",
+                "53d0204518d34b30ef47d29a06f37630e67b06543722978cadcc17fb759211e8",
             ),
         },
         Signed(
@@ -225,22 +238,15 @@ def resolve(name: ToolName) -> Path | None:
 _checked: dict[str, tuple[int, int]] = {}  # binary -> the size and time it was last hashed at
 
 
-def _seal(path: Path) -> Path:
-    return path.with_name(path.name + ".sha256")
-
-
-def expected_digest(name: ToolName, path: Path) -> str | None:
-    """What the installed binary must hash to. A program that is its own download (Cosign) is
-    held to the digest pinned in this file. One that came out of an archive is held to the digest
-    written beside it when the verified archive was unpacked."""
+def expected_digest(name: ToolName) -> str | None:
+    """What the installed binary must hash to: pinned in this file, for a program that is its own
+    download (Cosign) and for one that came out of an archive alike. Nothing on disk is trusted
+    to say what the binary should be."""
     tool = REGISTRY[name]
-    if tool.plain:
-        asset = tool.assets.get(platform_key())
-        return asset.sha256 if asset else None
-    try:
-        return _seal(path).read_text().strip() or None
-    except OSError:
+    asset = tool.assets.get(platform_key())
+    if asset is None:
         return None
+    return asset.sha256 if tool.plain else asset.binary_sha256
 
 
 def intact(name: ToolName, path: Path) -> bool:
@@ -254,7 +260,7 @@ def intact(name: ToolName, path: Path) -> bool:
     seen = (stat.st_size, stat.st_mtime_ns)
     if _checked.get(str(path)) == seen:
         return True
-    expected = expected_digest(name, path)
+    expected = expected_digest(name)
     digest = hashlib.sha256()
     try:
         with path.open("rb") as file:
@@ -306,14 +312,13 @@ async def install(name: ToolName, client: httpx.AsyncClient | None = None) -> Pa
         if own:
             await http.aclose()
     binary = extract(name, archive, asset.sha256)
+    if hashlib.sha256(binary).hexdigest() != expected_digest(name):
+        raise ToolError(f"The {name} program in the download does not match its pinned checksum")
     target = installed_path(name)
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(".partial")
     partial.write_bytes(binary)
     os.chmod(partial, 0o700)  # only KubeiQ's own user runs it
-    seal = _seal(target)
-    seal.write_text(hashlib.sha256(binary).hexdigest())
-    os.chmod(seal, 0o600)
     partial.replace(target)
     _checked.pop(str(target), None)
     return target
