@@ -26,7 +26,7 @@ check-agent: ## The Go agent (skipped without Go; CI always runs it)
 		cd agent && test -z "$$(gofmt -l .)" && go vet ./... && go test ./...; \
 	else echo "Go is not installed: skipping the agent checks (CI runs them)"; fi
 
-check-chart: ## Lint, render and validate the Helm chart (needs helm; HELM=/path/to/helm to choose one)
+check-chart: ## Lint, render and validate the Helm chart (needs helm; HELM=/path/to/helm to choose one). On a throwaway cluster: deploy/helm/try.sh
 	deploy/helm/check.sh
 
 sync-connect: ## Copy what the backend serves from deploy/: connect.sh, rbac and kube-bench.yaml
