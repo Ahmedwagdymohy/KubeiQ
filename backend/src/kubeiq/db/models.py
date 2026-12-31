@@ -21,6 +21,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     text,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -1023,3 +1024,58 @@ class AutofixRun(Base):
     decided_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(default=_now)
     finished_at: Mapped[datetime | None] = mapped_column()
+
+
+class SupplySigner(Base):
+    """Whose image signatures count, and for which repositories (ADR 0073). A public key or a
+    keyless identity: neither is a secret."""
+
+    __tablename__ = "supply_signers"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    images: Mapped[str] = mapped_column(String(300))
+    public_key: Mapped[str | None] = mapped_column(Text)
+    identity: Mapped[str | None] = mapped_column(String(500))
+    issuer: Mapped[str | None] = mapped_column(String(300))
+    transparency_log: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class SupplyCheck(Base):
+    """The last signature check of one image running in a cluster."""
+
+    __tablename__ = "supply_checks"
+    __table_args__ = (Index("ix_supply_checks_cluster", "org_id", "cluster_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512))
+    image: Mapped[str] = mapped_column(String(500))
+    digest: Mapped[str | None] = mapped_column(String(80))
+    state: Mapped[str] = mapped_column(String(16))
+    signer: Mapped[str | None] = mapped_column(String(80))
+    detail: Mapped[str | None] = mapped_column(Text)
+    checked_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class VexStatement(Base):
+    """One statement of an uploaded OpenVEX document: a vulnerability, a product, a status."""
+
+    __tablename__ = "vex_statements"
+    __table_args__ = (Index("ix_vex_statements_vulnerability", "org_id", "vulnerability"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    document: Mapped[str] = mapped_column(String(36))  # one upload
+    document_name: Mapped[str] = mapped_column(String(300))
+    author: Mapped[str] = mapped_column(String(200))
+    vulnerability: Mapped[str] = mapped_column(String(64))
+    product: Mapped[str] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(24))
+    justification: Mapped[str | None] = mapped_column(String(100))
+    note: Mapped[str | None] = mapped_column(String(500))
+    uploaded_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)

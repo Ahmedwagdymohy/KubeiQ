@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
-import { InUseLine, LoadedTag } from "@/components/security/in-use";
+import { InUseLine, LoadedTag, VexTag } from "@/components/security/in-use";
 import { NewTag, SEVERITIES, SeverityCounts, SeverityPill, targetLabel } from "@/components/security/shared";
 import { useMe } from "@/hooks/use-me";
 import { api, type SecuritySeverity, type SecurityVulnerability } from "@/lib/api";
@@ -173,6 +173,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
                         </span>
                         {v.new && <NewTag />}
                         <LoadedTag loaded={v.loaded} />
+                        <VexTag status={v.vex} note={v.vex_note} />
                       </span>
                       <span className="col-start-2 font-mono text-xs text-subtle sm:col-start-auto">
                         {v.package} {v.installed}

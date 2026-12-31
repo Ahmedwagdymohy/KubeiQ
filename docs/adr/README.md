@@ -41,3 +41,5 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0037](0037-product-flags.md) | Turning products on and off | Accepted |
 | [0070](0070-automatic-fixes.md) | Automatic fixes from an allowlist: rules only, per project, checked and put back | Accepted |
 | [0071](0071-runtime-aware-ranking.md) | Runtime-aware ranking from Kubescape's node agent, with no sensor of KubeiQ's own | Accepted |
+| [0072](0072-pinned-and-signed-engines.md) | Embedded engines pinned by digest, signatures verified when pinned | Accepted |
+| [0073](0073-supply-chain.md) | Supply chain tab: signatures against named signers, SBOMs on request, VEX that never hides | Accepted |

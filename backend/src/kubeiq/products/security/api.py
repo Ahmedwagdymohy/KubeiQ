@@ -35,6 +35,8 @@ from kubeiq.products.security import (
     runtime,
     schedule,
     service,
+    supply,
+    supply_api,
     tools,
     uploads,
 )
@@ -348,7 +350,8 @@ async def get_vulnerabilities(
             merged[key].loaded = inuse.overall(merged[key].workloads)
         else:
             merged[key] = v
-    return list(merged.values())[:MAX_ROWS]
+    found = list(merged.values())[:MAX_ROWS]
+    return supply.apply_vex(found, await supply.statements(session))
 
 
 class InUseOut(BaseModel):
@@ -644,3 +647,6 @@ async def upload_manifest(
         most = uploads.MAX_UPLOAD // 1024 // 1024
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"The most is {most} MB")
     return await _check_manifest(name, data)
+
+
+router.include_router(supply_api.router)

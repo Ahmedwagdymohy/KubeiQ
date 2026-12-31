@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     # <data_dir>/scanners on first use. Set to use binaries you provide (air-gapped installs).
     trivy_path: str | None = None
     kubescape_path: str | None = None
+    # Cosign, for verifying image signatures (ADR 0072). Installed on first use, like the scanners.
+    cosign_path: str | None = None
     # KubeLinter, for the manifest check beside Trivy. Only used when it is set here.
     kube_linter_path: str | None = None
     security_scan_minutes: int = 20  # a scan that takes longer is stopped

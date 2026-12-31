@@ -1,0 +1,286 @@
+"""Supply chain: running images, signatures, SBOMs and VEX (ADR 0073)."""
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from kubeiq.db.models import SupplySigner
+from kubeiq.products.security import runner, supply, tools
+from kubeiq.products.security.models import Vulnerability
+from tests.fake_api import FakeApi
+from tests.test_security import CLUSTER, KUBECONFIG, _store, _viewer
+
+DIGEST = "sha256:" + "a" * 64
+KEY = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQY=\n-----END PUBLIC KEY-----"
+
+
+def pod(namespace: str, name: str, image: str, digest: str | None = DIGEST) -> dict[str, Any]:
+    return {
+        "metadata": {"namespace": namespace, "name": name},
+        "spec": {"containers": [{"name": "app", "image": image}]},
+        "status": {
+            "containerStatuses": [
+                {"name": "app", "imageID": f"docker-pullable://{image.split(':')[0]}@{digest}"}
+            ]
+            if digest
+            else []
+        },
+    }
+
+
+@pytest.fixture
+def cluster(monkeypatch: pytest.MonkeyPatch) -> FakeApi:
+    api = FakeApi()
+    monkeypatch.setattr(supply, "get_json", api.get_json)
+    api.serve(
+        "/api/v1/pods",
+        [
+            pod("shop", "web-1", "ghcr.io/acme/web:1.4"),
+            pod("shop", "web-2", "ghcr.io/acme/web:1.4"),
+            pod("payments", "pay-1", f"registry.example.com/pay@{DIGEST}"),
+            pod("kube-system", "dns", "nginx:1.27", None),
+        ],
+    )
+    return api
+
+
+def signer(**values: Any) -> SupplySigner:
+    base: dict[str, Any] = {"id": "s1", "name": "Acme", "images": "ghcr.io/acme/"}
+    return SupplySigner(**{**base, "public_key": KEY, "transparency_log": True, **values})
+
+
+def test_repository_names() -> None:
+    assert supply.repository("nginx:1.27") == "docker.io/library/nginx"
+    assert supply.repository("bitnami/redis") == "docker.io/bitnami/redis"
+    assert supply.repository(f"ghcr.io/acme/web@{DIGEST}") == "ghcr.io/acme/web"
+    assert supply.repository("localhost:5000/web:dev") == "localhost:5000/web"
+
+
+def test_running_images_carry_the_digest_that_was_pulled(cluster: FakeApi) -> None:
+    images = {i.image: i for i in supply.running(cluster)}  # type: ignore[arg-type]
+    web = images["ghcr.io/acme/web:1.4"]
+    assert (web.pods, web.digest, web.pinned) == (2, DIGEST, False)
+    assert web.reference == f"ghcr.io/acme/web@{DIGEST}"
+    assert images[f"registry.example.com/pay@{DIGEST}"].pinned
+    assert images["nginx:1.27"].reference == "nginx:1.27"  # no digest yet: by its tag
+    only = supply.running(cluster, {"shop"})  # type: ignore[arg-type]
+    assert [i.image for i in only] == ["ghcr.io/acme/web:1.4"]
+
+
+def test_a_signer_covers_its_repositories_only() -> None:
+    acme = signer()
+    assert supply.signers_for("ghcr.io/acme/web:1.4", [acme]) == [acme]
+    assert supply.signers_for("ghcr.io/acme-evil/web:1.4", [acme]) == []
+    one = signer(images="nginx")
+    assert supply.signers_for("docker.io/library/nginx:1.27", [one]) == [one]
+    assert supply.signers_for("docker.io/library/nginx-unprivileged", [one]) == []
+
+
+def test_signers_are_checked() -> None:
+    ok = supply.SignerIn(name="Acme", images="ghcr.io/acme/", public_key=KEY).checked()
+    assert ok.public_key == KEY + "\n"
+    with pytest.raises(supply.SupplyError, match="not both"):
+        supply.SignerIn(name="a", images="b", public_key=KEY, identity="x").checked()
+    with pytest.raises(supply.SupplyError, match="issuer"):
+        supply.SignerIn(name="a", images="b", identity="me@example.com").checked()
+    with pytest.raises(supply.SupplyError, match="public key"):
+        private = "-----BEGIN PRIVATE KEY-----\nxx\n-----END PRIVATE KEY-----"
+        supply.SignerIn(name="a", images="b", public_key=private).checked()
+    with pytest.raises(ValueError, match="dash"):
+        supply.SignerIn(name="a", images="b", identity="--key=/etc/passwd", issuer="https://x")
+
+
+def test_verify_command_cannot_be_given_options_by_an_image() -> None:
+    command = supply.verify_command(Path("/c"), signer(), "ghcr.io/acme/web@x", Path("/k.pub"))
+    assert command[-2:] == ["--", "ghcr.io/acme/web@x"]
+    assert command[:5] == ["/c", "verify", "--output", "json", "--key"]
+    keyless = signer(public_key=None, identity="ci@acme.dev", issuer="https://accounts.google.com")
+    command = supply.verify_command(Path("/c"), keyless, "x", Path("/k"))
+    assert "--certificate-identity" in command and "--key" not in command
+    assert "--insecure-ignore-tlog=true" not in command
+
+
+def test_verify_reads_cosigns_answers(
+    cluster: FakeApi, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = {
+        "ghcr.io/acme/web": (0, ""),
+        "ghcr.io/acme/old": (1, "Error: no signatures found"),
+        "ghcr.io/acme/other": (1, "Error: no matching signatures: invalid signature"),
+        "ghcr.io/acme/gone": (1, "GET https://ghcr.io/v2/: UNAUTHORIZED"),
+    }
+    seen: list[list[str]] = []
+
+    async def process(command: list[str], env: dict[str, str], seconds: float) -> tuple[int, str]:
+        seen.append(command)
+        assert set(env) >= {"HOME", "PATH"} and "KUBECONFIG" not in env
+        assert command[-2] == "--"  # whatever an image is called, it is never an option
+        name = command[-1].split("@")[0].split(":")[0]
+        return answers.get(name, (1, "Error: no signatures found"))
+
+    monkeypatch.setattr(runner, "run_process", process)
+    monkeypatch.setattr(tools, "resolve", lambda name: tmp_path / name)
+    images = [
+        supply.RunningImage(image="ghcr.io/acme/web:1.4", digest=DIGEST),
+        supply.RunningImage(image="ghcr.io/acme/old:1"),
+        supply.RunningImage(image="ghcr.io/acme/other:1"),
+        supply.RunningImage(image="ghcr.io/acme/gone:1"),
+        supply.RunningImage(image="nginx:1.27"),
+        supply.RunningImage(image="ghcr.io/acme/--help"),
+    ]
+    checks = asyncio.run(supply.verify(images, [signer()]))
+    assert [c.state for c in checks] == [
+        "verified",
+        "unsigned",
+        "untrusted",
+        "unreadable",
+        "no_signer",
+        "unsigned",
+    ]
+    assert checks[0].signer == "Acme"
+    assert seen[0][-1] == f"ghcr.io/acme/web@{DIGEST}"  # the bytes that run, not the tag
+    assert len(seen) == 5  # nothing was run for the image nobody signs for
+    with pytest.raises(supply.SupplyError, match="signer"):
+        asyncio.run(supply.verify(images, []))
+
+
+def test_sbom_command() -> None:
+    command = supply.sbom_command(Path("/t"), "nginx:1.27", "cyclonedx", Path("/o"))
+    assert command[:4] == ["/t", "image", "--format", "cyclonedx"]
+    assert command[-2:] == ["--", "nginx:1.27"]
+    assert "remote" in command
+    with pytest.raises(supply.SupplyError):
+        asyncio.run(supply.sbom("--config=/etc/passwd", "cyclonedx"))
+
+
+VEX = {
+    "@context": "https://openvex.dev/ns/v0.2.0",
+    "@id": "https://acme.dev/vex/2026-1",
+    "author": "Acme Security",
+    "statements": [
+        {
+            "vulnerability": {"name": "CVE-2026-0001"},
+            "products": [{"@id": "pkg:oci/nginx?repository_url=index.docker.io/library/nginx"}],
+            "status": "not_affected",
+            "justification": "vulnerable_code_not_in_execute_path",
+        },
+        {
+            "vulnerability": {"name": "CVE-2026-0002"},
+            "products": [{"@id": "pkg:oci/other"}],
+            "status": "not_affected",
+        },
+        {"vulnerability": {"name": "CVE-2026-0003"}, "status": "wrong"},
+    ],
+}
+
+
+def test_vex_documents_are_parsed_and_refused() -> None:
+    name, author, statements = supply.parse_vex(json.dumps(VEX).encode())
+    assert (name, author, len(statements)) == ("https://acme.dev/vex/2026-1", "Acme Security", 2)
+    for bad in (b"{", b"[]", b'{"@context": "https://example.com"}', b'{"@context": "openvex"}'):
+        with pytest.raises(supply.SupplyError):
+            supply.parse_vex(bad)
+
+
+def test_a_statement_covers_its_product_only() -> None:
+    assert supply.covers("pkg:oci/nginx", "nginx:1.27")
+    assert supply.covers("pkg:oci/nginx?repository_url=index.docker.io/library/nginx", "nginx")
+    assert not supply.covers("pkg:oci/nginx?repository_url=ghcr.io/acme/nginx", "nginx:1.27")
+    assert not supply.covers(f"pkg:oci/nginx@{DIGEST}", "nginx@sha256:" + "b" * 64)
+    assert supply.covers("ghcr.io/acme/web", "ghcr.io/acme/web:1.4")
+    assert not supply.covers("pkg:golang/stdlib@1.22", "nginx")
+    assert supply.covers("", "anything")
+
+
+def test_supply_chain_over_the_api(client: TestClient, cluster: FakeApi) -> None:
+    client.post("/api/v1/settings/kubeconfigs", json={"name": "staging", "content": KUBECONFIG})
+    params = {"cluster_id": CLUSTER}
+    out = client.get("/api/v1/security/supply", params=params).json()
+    assert out["images"][0]["image"] == "ghcr.io/acme/web:1.4"
+    assert (out["signers"], out["can_verify"], out["cosign"]) == (0, True, "3.1.7")
+
+    # Without a signer nothing is verified, and nothing is called signed.
+    assert client.post("/api/v1/security/supply/verify", params=params).status_code == 422
+    added = client.post(
+        "/api/v1/security/supply/signers",
+        json={"name": "Acme", "images": "ghcr.io/acme/", "public_key": KEY},
+    )
+    assert added.status_code == 201
+    assert client.get("/api/v1/security/supply/signers").json()[0]["name"] == "Acme"
+
+    # A VEX document moves what it settles to the end of the list, and marks it.
+    _store(CLUSTER)
+    before = client.get("/api/v1/security/vulnerabilities", params=params).json()
+    target = before[0]
+    document = {
+        **VEX,
+        "statements": [
+            {
+                "vulnerability": {"name": target["id"]},
+                "products": [{"@id": target["image"]}],
+                "status": "not_affected",
+                "impact_statement": "The module is not built in",
+            }
+        ],
+    }
+    uploaded = client.post("/api/v1/security/supply/vex", content=json.dumps(document))
+    assert uploaded.status_code == 201, uploaded.text
+    after = client.get("/api/v1/security/vulnerabilities", params=params).json()
+    assert len(after) == len(before)
+    assert after[-1]["id"] == target["id"]
+    assert (after[-1]["vex"], after[-1]["vex_note"]) == (
+        "not_affected",
+        "The module is not built in",
+    )
+    listed = client.get("/api/v1/security/supply/vex").json()
+    assert (listed[0]["statements"], listed[0]["settled"]) == (1, 1)
+    assert client.delete(f"/api/v1/security/supply/vex/{listed[0]['document']}").status_code == 204
+    again = client.get("/api/v1/security/vulnerabilities", params=params).json()
+    assert all(v["vex"] is None for v in again)
+    assert client.post("/api/v1/security/supply/vex", content=b"{}").status_code == 422
+
+    actions = [e["action"] for e in client.get("/api/v1/audit").json()]
+    assert {"security.signer.add", "security.vex.add", "security.vex.remove"} <= set(actions)
+
+
+def test_viewers_see_their_namespaces_and_change_nothing(
+    client: TestClient, cluster: FakeApi
+) -> None:
+    viewer = _viewer(client, ["shop"])
+    params = {"cluster_id": CLUSTER}
+    out = viewer.get("/api/v1/security/supply", params=params).json()
+    assert [i["image"] for i in out["images"]] == ["ghcr.io/acme/web:1.4"]
+    assert out["can_verify"] is False
+    assert viewer.post("/api/v1/security/supply/verify", params=params).status_code == 403
+    body = {"name": "Mine", "images": "ghcr.io/", "public_key": KEY}
+    assert viewer.post("/api/v1/security/supply/signers", json=body).status_code == 403
+    assert viewer.post("/api/v1/security/supply/vex", content=json.dumps(VEX)).status_code == 403
+    # An SBOM only of an image their namespaces run: never a fetch of the caller's choosing.
+    other = {**params, "image": "registry.example.com/private:1"}
+    assert viewer.get("/api/v1/security/supply/sbom", params=other).status_code == 404
+
+
+def test_vex_marks_without_removing() -> None:
+    rows = [
+        Vulnerability(
+            image="nginx:1.27", id="CVE-2026-0001", package="a", installed="1", severity="critical"
+        ),
+        Vulnerability(
+            image="nginx:1.27", id="CVE-2026-0009", package="b", installed="1", severity="low"
+        ),
+    ]
+    _, _, parsed = supply.parse_vex(json.dumps(VEX).encode())
+    from kubeiq.db.models import VexStatement
+
+    known = [
+        VexStatement(document="d", document_name="n", author="a", uploaded_by="u", **s.model_dump())
+        for s in parsed
+    ]
+    marked = supply.apply_vex(rows, known)
+    assert [v.id for v in marked] == ["CVE-2026-0009", "CVE-2026-0001"]
+    assert marked[1].vex == "not_affected"
+    assert marked[1].vex_note == "vulnerable_code_not_in_execute_path"

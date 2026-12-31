@@ -81,6 +81,47 @@ says that it may not read Kubescape's results:
 kubectl apply -f https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/rbac/kubeiq-readonly.yaml
 ```
 
+## Supply Chain
+
+**Supply chain** lists the images of the pods running now: how many pods use each, whether the
+spec names it by digest or by a tag that can move, and the digest the node pulled. It needs no scan.
+
+### Signatures
+
+An image counts as signed only when someone you trust signed it. An admin adds the signers under
+**Trusted signers**:
+
+| Field | Meaning |
+|-------|---------|
+| Images | One repository (`ghcr.io/acme/web`), or every repository under a path ending in a slash (`ghcr.io/acme/`) |
+| Public key | The contents of `cosign.pub`, for images signed with a key |
+| Keyless identity | The identity and issuer in the certificate, for images signed in CI without a key |
+
+**Verify signatures** then checks every running image with Cosign, against the digest that runs:
+
+| Answer | Meaning |
+|--------|---------|
+| Signed by *name* | That signer's signature is valid for these bytes |
+| Not signed | The image has no signature |
+| Signed by someone else | It has a signature, but not from a signer saved for its repository |
+| No signer saved | Nobody is trusted for this repository, so nothing was checked |
+| Could not be checked | The registry could not be read. Private registries need the logins under **Scan Private Images** |
+
+KubeiQ reports this. It does not stop unsigned images from running: that takes an admission
+policy, which [Policy Management](policy-management.md) can draft.
+
+### SBOM
+
+**CycloneDX** and **SPDX** beside an image download its software bill of materials, read from the
+image's registry at that moment. It can take a minute for a large image.
+
+### VEX
+
+An image's maker can state that a vulnerability does not affect the image, in an
+[OpenVEX](https://openvex.dev) file. An admin adds the file under **VEX documents**. On
+**Vulnerabilities**, what a document settles is marked *Not affected (VEX)* or *Fixed (VEX)* and
+moves to the end of the list. Nothing is removed, and every upload is in the activity log.
+
 ## Gatekeeper
 
 With OPA Gatekeeper installed, **Compliance** lists its rules, what each does and how many objects

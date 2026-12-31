@@ -1234,6 +1234,9 @@ export type SecurityVulnerability = {
   new?: boolean;
   /** loaded at runtime in one of these workloads; false: in none; null: not known */
   loaded?: boolean | null;
+  /** what an uploaded VEX document says about it for this image */
+  vex?: "not_affected" | "fixed" | "under_investigation" | "affected" | null;
+  vex_note?: string | null;
 };
 export type SecurityControl = {
   framework: string;
