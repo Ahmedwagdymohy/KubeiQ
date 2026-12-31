@@ -310,7 +310,7 @@ export function Timeline() {
               <ErrorState title="The clusters did not load" error={clusters.error} onRetry={() => clusters.refetch()} />
             ) : (
               <EmptyState
-                title="No cluster to show"
+                title="No Cluster to Show"
                 text={admin ? "Connect a cluster to see what happens in it" : "Ask an admin to add a cluster to one of your projects"}
                 action={
                   admin && (

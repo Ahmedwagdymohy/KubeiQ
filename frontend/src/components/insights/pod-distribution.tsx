@@ -113,7 +113,7 @@ export function PodDistribution() {
           <ErrorState title="The clusters did not load" error={clusters.error} onRetry={() => clusters.refetch()} />
         ) : (
           <EmptyState
-            title="No cluster to show"
+            title="No Cluster to Show"
             text={admin ? "Connect a cluster to see how its pods spread over its nodes" : "Ask an admin to add a cluster to one of your projects"}
             action={
               admin && (
@@ -181,9 +181,9 @@ export function PodDistribution() {
           </div>
 
           <section className="flex flex-col rounded-lg border border-border">
-            <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
               <h2 className="font-semibold">Pods per Node</h2>
-              <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-subtle">
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle">
                 {LEGEND.map(([tone, label]) => (
                   <span key={tone} className="flex items-center gap-1.5">
                     <span aria-hidden className={`h-2.5 w-2.5 ${DOT[tone]}`} />

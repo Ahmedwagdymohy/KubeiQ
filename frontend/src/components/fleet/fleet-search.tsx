@@ -76,9 +76,9 @@ export function FleetSearch({ params, setParams }: { params: URLSearchParams; se
           onChange={set("q")}
           placeholder="Name, or part of it"
           aria-label="Name"
-          className={`${control} h-9 min-w-56 flex-1 sm:max-w-md`}
+          className={`${control} h-9 w-full sm:w-auto sm:min-w-56 sm:max-w-md sm:flex-1`}
         />
-        <select aria-label="Kind" value={typed.kind} onChange={set("kind")} className={`${control} h-9 w-48`}>
+        <select aria-label="Kind" value={typed.kind} onChange={set("kind")} className={`${control} h-9 w-full sm:w-48`}>
           <option value="">Any kind</option>
           {SEARCH_KINDS.map((k) => (
             <option key={k} value={k}>
@@ -86,12 +86,12 @@ export function FleetSearch({ params, setParams }: { params: URLSearchParams; se
             </option>
           ))}
         </select>
-        <input value={typed.namespace} onChange={set("namespace")} placeholder="Namespace" aria-label="Namespace" className={`${control} h-9 w-40`} />
-        <input value={typed.label} onChange={set("label")} placeholder="Label, as app=web" aria-label="Label" className={`${control} h-9 w-48 font-mono text-[13px] placeholder:font-sans`} />
+        <input value={typed.namespace} onChange={set("namespace")} placeholder="Namespace" aria-label="Namespace" className={`${control} h-9 w-full sm:w-40`} />
+        <input value={typed.label} onChange={set("label")} placeholder="Label, as app=web" aria-label="Label" className={`${control} h-9 w-full font-mono sm:w-48 text-[13px] placeholder:font-sans`} />
       </div>
 
       {!ready ? (
-        <EmptyState title="Find an object in every cluster" text="Type at least two letters of its name, or a label. The search reads names live from each cluster, within what your projects let you see" />
+        <EmptyState title="Find an Object in Every Cluster" text="Type at least two letters of its name, or a label. The search reads names live from each cluster, within what your projects let you see" />
       ) : found.isPending ? (
         <SkeletonRows rows={8} />
       ) : found.isError ? (
@@ -112,7 +112,7 @@ export function FleetSearch({ params, setParams }: { params: URLSearchParams; se
             </ul>
           )}
           {hits.length === 0 ? (
-            <EmptyState title="Nothing matches" text={`${troubled.length ? "In the clusters that answered, no" : "No"} object ${wanted.q ? "has this name" : "has this label"}${filtered ? " with these filters" : ""}`} />
+            <EmptyState title="Nothing Matches" text={`${troubled.length ? "In the clusters that answered, no" : "No"} object ${wanted.q ? "has this name" : "has this label"}${filtered ? " with these filters" : ""}`} />
           ) : (
             <div className="overflow-x-auto rounded-lg border border-border">
               <table className="w-full min-w-[720px] text-sm">

@@ -310,7 +310,8 @@ function LicenseNotice() {
 
 /** Shown until an AI model is configured, so users know what they are missing. */
 function AINotice() {
-  const ai = useQuery({ queryKey: ["settings", "ai"], queryFn: api.aiSettings, retry: false });
+  const admin = useMe().data?.role === "admin"; // only an admin may read these settings, or add a model
+  const ai = useQuery({ queryKey: ["settings", "ai"], queryFn: api.aiSettings, retry: false, enabled: admin });
   const doctor = useProducts().has("doctor");
   if (!doctor || !ai.data || ai.data.active_model) return null;
   return (
