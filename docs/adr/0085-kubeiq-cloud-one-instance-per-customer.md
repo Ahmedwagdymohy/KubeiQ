@@ -44,11 +44,20 @@ the customer's. For a hosted one it is ours.
    - The license routes are closed: the plan is `KUBEIQ_LICENSE_KEY`, set by us.
    - Cookies are always `Secure`; the app says nothing about a master key or the server's files.
      `Me.hosted` and the sign-in options tell the app.
+   - A cluster's API server is called over HTTPS with its certificate checked, never through a
+     redirect, and every new connection goes to an address that was just checked to be public
+     (`clusters/public_only.py`). The scanners KubeiQ starts go out through a gate that allows
+     public HTTPS only (`core/egress_gate.py`). Webhooks and OpenID Connect calls are sent to
+     the address that was checked.
+   - A connection to an AI provider without a key of its own never uses a key from the
+     server's environment.
 4. **The network refuses what the app might miss.** A check before a call is not the call (DNS can
    answer differently the second time), and the security scanners are separate programs. So the
    hosting network drops traffic from customers' instances to private, link-local and metadata
    addresses: `deploy/cloud/egress-firewall` on a Compose host, a NetworkPolicy on Kubernetes.
-   Hosting without it is not allowed, and the runbook says so.
+   Hosting without it is not possible: the commands that start a customer's KubeiQ ask from
+   inside its container whether a private address can be reached, and stop it when it can. On a
+   Compose host a systemd unit applies the rules before Docker starts.
 5. **The master key is ours.** The customer's first admin is an ordinary admin user, created when
    the instance is made. We use the master key for support and incidents only, with a reason
    written to `access.log`; the customer sees the sign-in in their activity log. A workspace reset

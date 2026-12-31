@@ -42,7 +42,13 @@ email alerts, webhooks. A private address is refused with a message that says so
 - **AI model:** any provider with a public endpoint, with your own key. A model inside your
   network (Ollama on a private address) cannot be used, and AWS Bedrock is not offered. If you
   need either, run KubeiQ on your own server.
-- **Alerts:** Slack, Teams, Discord, PagerDuty and public webhooks work as usual.
+- **Alerts:** Slack, Teams, Discord, PagerDuty and public webhooks work as usual. A webhook
+  address must be `https://`.
+- **Clusters by command or token:** the API server needs a certificate that matches its address
+  (give the cluster's CA). `insecure-skip-tls-verify`, `tls-server-name` and plain `http://` are
+  refused. The Agent needs none of this.
+- **Security scans** read images from public registries over HTTPS on port 443. Images in a
+  registry on a private address or another port are listed as not scanned.
 
 ## Your plan
 
