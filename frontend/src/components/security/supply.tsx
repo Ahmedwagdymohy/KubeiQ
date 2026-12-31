@@ -10,6 +10,7 @@ import { type RunningImage, type SignatureState, type SignerIn, supplyApi } from
 const STATES: Record<SignatureState, { label: string; tone: string }> = {
   verified: { label: "Signed", tone: "text-healthy" },
   unsigned: { label: "Not signed", tone: "text-danger" },
+  other_digest: { label: "Tag signed, not what runs", tone: "text-warning" },
   untrusted: { label: "Signed by someone else", tone: "text-danger" },
   no_signer: { label: "No signer saved", tone: "text-subtle" },
   unreadable: { label: "Could not be checked", tone: "text-warning" },
@@ -24,9 +25,9 @@ function Signature({ image }: { image: RunningImage }) {
     <span className="flex flex-col">
       <span className={`font-medium ${state.tone}`}>
         {state.label}
-        {image.check.signer ? ` by ${image.check.signer}` : ""}
+        {image.check.state === "verified" && image.check.signer ? ` by ${image.check.signer}` : ""}
       </span>
-      {image.check.state === "unreadable" && image.check.detail && <span className="break-words text-xs text-subtle">{image.check.detail}</span>}
+      {(image.check.state === "unreadable" || image.check.state === "other_digest") && image.check.detail && <span className="break-words text-xs text-subtle">{image.check.detail}</span>}
     </span>
   );
 }
@@ -212,7 +213,7 @@ export function SupplyView({ cluster }: { cluster: string }) {
     () =>
       (data.data?.images ?? []).filter((i) => {
         if (q && !`${i.image} ${i.namespaces.join(" ")}`.toLowerCase().includes(q)) return false;
-        if (only === "problems") return i.check?.state === "unsigned" || i.check?.state === "untrusted";
+        if (only === "problems") return i.check?.state === "unsigned" || i.check?.state === "untrusted" || i.check?.state === "other_digest";
         if (only === "tags") return !i.pinned;
         return true;
       }),
@@ -243,7 +244,7 @@ export function SupplyView({ cluster }: { cluster: string }) {
                 <span className="font-semibold tabular-nums text-healthy">{count("verified")}</span> <span className="text-muted">signed</span>
               </span>
               <span>
-                <span className={`font-semibold tabular-nums ${count("unsigned") + count("untrusted") ? "text-danger" : ""}`}>{count("unsigned") + count("untrusted")}</span>{" "}
+                <span className={`font-semibold tabular-nums ${count("unsigned") + count("untrusted") ? "text-danger" : ""}`}>{count("unsigned") + count("untrusted") + count("other_digest")}</span>{" "}
                 <span className="text-muted">not signed by a trusted signer</span>
               </span>
             </>

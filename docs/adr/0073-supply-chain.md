@@ -20,6 +20,9 @@ take a maker's statement that a CVE does not affect their image.
 3. **Cosign verifies, on demand.** The pinned Cosign (ADR 0072) runs once per image against the
    pulled digest, not the tag, with a throwaway home and the saved registry logins scoped to their
    own hosts (ADR 0032). Answers: signed, not signed, signed by someone else, could not be checked.
+   When the digest that runs has no signature but the tag does, the answer is "the tag is signed,
+   not what runs", never "signed": the signature is for other bytes (an image loaded onto the
+   node, or a tag that moved). Found on a kind cluster, whose preloaded images have their own digests.
    The last answer per image is kept. Verifying is for people who may investigate the whole
    cluster, like a scan, and is recorded.
 4. **KubeiQ reports; it does not block.** Refusing unsigned images is an admission policy's job

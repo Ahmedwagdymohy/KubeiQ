@@ -103,6 +103,7 @@ An image counts as signed only when someone you trust signed it. An admin adds t
 |--------|---------|
 | Signed by *name* | That signer's signature is valid for these bytes |
 | Not signed | The image has no signature |
+| Tag signed, not what runs | The tag has a valid signature in the registry, but the pod runs a different digest: the image was loaded onto the node (as kind does), or the tag has moved since the pod started |
 | Signed by someone else | It has a signature, but not from a signer saved for its repository |
 | No signer saved | Nobody is trusted for this repository, so nothing was checked |
 | Could not be checked | The registry could not be read. Private registries need the logins under **Scan Private Images** |

@@ -42,7 +42,8 @@ PARALLEL = 3
 _IMAGE = re.compile(r"[a-z0-9][a-zA-Z0-9._:/@-]{0,499}")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SbomFormat = Literal["cyclonedx", "spdx-json"]
-State = Literal["verified", "unsigned", "untrusted", "no_signer", "unreadable"]
+# other_digest: the tag is signed, the digest that runs is not (ADR 0073, point 3).
+State = Literal["verified", "unsigned", "other_digest", "untrusted", "no_signer", "unreadable"]
 VexStatus = Literal["not_affected", "fixed", "under_investigation", "affected"]
 # The statuses that say "this needs nothing from you here".
 SETTLED: frozenset[str] = frozenset({"not_affected", "fixed"})
@@ -264,7 +265,36 @@ async def verify_one(
         refusal = read_refusal(registry_access.scrub(stderr, list(logins)))
         if order.index(refusal[0]) >= order.index(worst[0]):
             worst = refusal
+    if worst[0] == "unsigned" and image.digest and "@" not in image.image:
+        name = await _tag_signer(binary, image.image, mine, env, work)
+        if name:
+            return Check(
+                **base,
+                state="other_digest",
+                signer=name,
+                detail="The tag is signed, but the pod runs a different digest: the image was "
+                "loaded onto the node, or the tag has moved",
+            )
     return Check(**base, state=worst[0], detail=worst[1])
+
+
+async def _tag_signer(
+    binary: Path, tagged: str, mine: Sequence[SupplySigner], env: dict[str, str], work: Path
+) -> str | None:
+    """Who signed what the tag names today, asked only when the running digest has no signature.
+    It never makes an image "verified": the signature is for other bytes than the ones running."""
+    for signer in mine:
+        try:
+            code, _ = await runner.run_process(
+                verify_command(binary, signer, tagged, work / f"{signer.id}.pub"),
+                env,
+                VERIFY_SECONDS,
+            )
+        except TimeoutError:
+            continue
+        if code == 0:
+            return signer.name
+    return None
 
 
 async def verify(
