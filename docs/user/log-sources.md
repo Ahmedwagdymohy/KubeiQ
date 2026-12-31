@@ -18,7 +18,8 @@ under **Settings › Log Sources**.
    `https://es.example.com:9200`. An address inside your network is fine. A path is kept, so
    `https://gateway.example.com/loki` works.
 3. Choose how to **Sign in**: none, a username and password, or a token.
-4. Choose the **Clusters** it holds logs of, or leave **Every cluster**.
+4. Choose the **Clusters** it holds logs of. For more than one cluster, or **Every cluster**, also
+   enter the **Cluster label** (see [One Store for Several Clusters](#one-store-for-several-clusters)).
 5. Select **Test**, then **Add Source**.
 
 | Field | For | What to enter |
@@ -26,10 +27,33 @@ under **Settings › Log Sources**.
 | Tenant ID | Loki with tenants | Sent as `X-Scope-OrgID` |
 | Index | Elasticsearch, OpenSearch | An index or pattern, such as `logstash-*` or `logs-app-*,logs-web-*` |
 | CA certificate | HTTPS with a private certificate authority | The CA's certificate in PEM form. There is no switch to skip the check |
-| Cluster label and value | A store that holds several clusters | The label that tells them apart and its value for this cluster, for example `cluster` and `prod`. Add one source per cluster |
+| Cluster label (Loki) or Cluster field | A store that holds several clusters | The label that tells the clusters apart, for example `cluster` or `kubernetes.cluster_name`, and its value for each cluster |
 
 The password or token is encrypted and never shown again. Changing the address or the way to sign in
 asks for it again.
+
+## One Store for Several Clusters
+
+Two clusters often have the same namespace and pod names. When their logs are in one store, only the
+cluster's label tells them apart, so KubeiQ adds it to every read and drops any line in the answer
+that carries another value.
+
+- A source for **more than one cluster**, or for **Every cluster**, cannot be saved without the
+  **Cluster label**.
+- Each cluster has its own **value** of that label. Leave a value empty and KubeiQ uses the cluster's
+  ID as shown in the field. Two clusters cannot share a value.
+- A cluster whose value matches nothing in the store gets no earlier logs. It never gets another
+  cluster's.
+- A source that names **one cluster** needs no label, as long as the store holds that cluster only.
+  **Test** warns when it finds logs of several clusters there (it looks at the usual names, such as
+  `cluster` and `kubernetes.cluster_name`), and when a value you entered is not in the store.
+- With Elasticsearch and OpenSearch the cluster field must be part of the stored document, like the
+  namespace and pod fields.
+
+**Sources added before this rule.** A source that covers several clusters and has no cluster label,
+or one value for all of them, is no longer used: the log view offers no range and diagnoses go on
+without earlier lines. **Settings › Log Sources** marks it and says what to fill in. Edit it, enter the
+label and each cluster's value, and save. A source that names one cluster works as before.
 
 ## How Pods Are Named in the Store
 
@@ -63,7 +87,10 @@ When the node still has the earlier run, KubeiQ uses that and does not ask the s
 ## What Is Protected
 
 - **Who may read.** Reading a pod's earlier logs needs the **Read logs** permission in its namespace,
-  as live logs do. KubeiQ checks it before asking the store.
+  as live logs do. KubeiQ checks it before asking the store. In the Logs tab the lines are shown as
+  they were written, also like live logs, and reading them is not listed in Activity.
+- **One cluster at a time.** A read never includes another cluster's lines
+  (see [One Store for Several Clusters](#one-store-for-several-clusters)).
 - **The query.** KubeiQ writes it from the namespace, pod, container and time range. Nobody, and no AI
   model, can pass a query of their own.
 - **Before an AI model.** Earlier lines get the same redaction of passwords, tokens and keys, and the
@@ -89,6 +116,9 @@ without the earlier lines.
 | The address redirects elsewhere | Enter the final address |
 | The answer is not one Loki gives | The address belongs to something else, such as Grafana. Use the store's own address |
 | It has no label `pod` | Set the labels to the ones your logs carry; Test lists them |
+| This store holds logs of several clusters | Set the cluster label to the one named, and give each cluster its value |
+| No logs of the last 24 hours have `cluster` = ... | The value is not one the store has. Test lists the ones it has; enter the right one for that cluster |
+| It covers more than one cluster and has no label that tells them apart | Edit the source and set the cluster label, or name one cluster only |
 | The index has no documents from the last 24 hours | Check the index pattern and the time field |
 
 Tried with Loki 3.3. Not tried on a real Elasticsearch or OpenSearch yet: KubeiQ's tests ask a stand-in

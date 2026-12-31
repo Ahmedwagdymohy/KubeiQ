@@ -78,7 +78,8 @@ def elastic() -> Iterator[LogStore]:
 
 def body(store: LogStore, **more: Any) -> dict[str, Any]:
     kind = "loki" if store.kind == "loki" else "elasticsearch"
-    return {"name": "main", "kind": kind, "url": store.url} | more
+    # One named cluster: the only source that needs no cluster label.
+    return {"name": "main", "kind": kind, "url": store.url, "clusters": [CLUSTER]} | more
 
 
 def add(client: TestClient, store: LogStore, **more: Any) -> dict[str, Any]:
@@ -116,7 +117,7 @@ def test_a_source_is_saved_with_its_secret_encrypted_and_never_given_back(
     saved = add(client, loki, auth="bearer", secret="s3cr3t-token-value", tenant="team-a")  # noqa: S106
     assert saved["secret_set"] is True and "secret" not in saved
     assert saved["fields"] == DEFAULT_FIELDS["loki"].model_dump()
-    assert saved["clusters"] == [] and saved["tenant"] == "team-a"
+    assert saved["clusters"] == [CLUSTER] and saved["tenant"] == "team-a"
 
     listed = client.get(SOURCES).json()
     assert [s["name"] for s in listed] == ["main"]
@@ -189,11 +190,14 @@ def test_a_saved_secret_stays_with_the_host_it_was_saved_for(
 def test_an_address_no_log_store_can_be_at_is_refused(
     client: TestClient, url: str, says: str
 ) -> None:
-    response = client.post(SOURCES, json={"name": "main", "kind": "loki", "url": url})
+    response = client.post(
+        SOURCES, json={"name": "main", "kind": "loki", "url": url, "clusters": [CLUSTER]}
+    )
     assert response.status_code == 422, response.text
     assert says in response.json()["detail"]
     tested = client.post(
-        f"{SOURCES}/test", json={"source": {"name": "x", "kind": "loki", "url": url}}
+        f"{SOURCES}/test",
+        json={"source": {"name": "x", "kind": "loki", "url": url, "clusters": [CLUSTER]}},
     )
     assert tested.json()["ok"] is False and says in tested.json()["message"]
 
@@ -211,8 +215,10 @@ def test_a_name_that_leads_to_a_metadata_address_is_refused_before_any_request(
     [
         {"fields": {"namespace": "namespace", "pod": 'pod"} or {x="', "container": "c"}},
         {"fields": {"namespace": "kubernetes.namespace", "pod": "pod", "container": "c"}},
-        {"cluster_field": "cluster", "cluster_value": ""},
         {"cluster_field": 'c"}', "cluster_value": "prod"},
+        {"cluster_value": "prod"},  # a value with no label
+        {"cluster_values": {CLUSTER: "prod"}},
+        {"cluster_field": "cluster", "cluster_values": {CLUSTER: "pr\nod"}},
         {"tenant": "a\r\nX-Injected: 1"},
         {"auth": "basic", "secret": "x"},  # no username
         {"auth": "basic", "username": "a:b", "secret": "x"},
@@ -260,7 +266,12 @@ def test_the_test_button_says_plainly_what_failed(client: TestClient, loki: LogS
     fits = try_out(
         client, loki, fields={"namespace": "namespace", "pod": "instance", "container": "app"}
     )
-    assert fits == {"ok": True, "message": "Loki answered and has these labels", "detail": None}
+    assert fits == {
+        "ok": True,
+        "message": "Loki answered and has these labels",
+        "detail": None,
+        "warning": None,
+    }
 
     loki.authorization = "Bearer right"
     wrong = try_out(client, loki, auth="bearer", secret="wrong")  # noqa: S106
@@ -282,12 +293,14 @@ def test_the_test_button_on_a_port_nobody_listens_on(client: TestClient) -> None
     with serve(LogStore()) as gone:
         url = gone.url
     result = client.post(
-        f"{SOURCES}/test", json={"source": {"name": "x", "kind": "loki", "url": url}}
+        f"{SOURCES}/test",
+        json={"source": {"name": "x", "kind": "loki", "url": url, "clusters": [CLUSTER]}},
     ).json()
     assert result == {
         "ok": False,
         "message": "It could not be reached. Check the address and the port",
         "detail": None,
+        "warning": None,
     }
 
 
@@ -409,6 +422,29 @@ def test_history_needs_the_logs_permission_and_is_checked_before_the_store_is_as
     assert other.status_code == 403
 
 
+def test_history_is_read_on_the_same_terms_as_a_live_log(
+    client: TestClient, loki: LogStore
+) -> None:
+    """Like ``GET /manager/logs``: the ``logs`` permission, the lines as they were written
+    (redaction is for what goes to a model), and no record in Activity, which lists changes
+    and sign-ins and not what was read."""
+    add(client, loki)
+    loki.add(ns(NOW) - 5 * SECOND, "connecting with password=hunter2secret", **loki_labels())
+    vera = member(client)
+
+    def activity() -> list[Any]:
+        listed = client.get("/api/v1/audit").json()
+        return listed["items"] if isinstance(listed, dict) else listed
+
+    before = activity()
+    shop = history(vera)
+    assert [line.split(" ", 1)[1] for line in shop.json()["lines"]] == [
+        "connecting with password=hunter2secret"
+    ]
+    assert history(vera, namespace="bank").status_code == 403
+    assert [r["action"] for r in activity()] == [r["action"] for r in before]
+
+
 def test_lines_are_never_missing_between_the_ones_shown(client: TestClient, loki: LogStore) -> None:
     # Loki over its limit: every warning of the hour, and only the last of the lines between.
     add(client, loki)
@@ -498,7 +534,7 @@ def test_a_store_that_holds_several_clusters_is_asked_for_one(
 def test_the_source_that_names_a_cluster_wins_over_the_one_for_all(
     client: TestClient, loki: LogStore
 ) -> None:
-    add(client, loki, name="everything")
+    add(client, loki, name="everything", clusters=[], cluster_field="cluster")
     with serve(LogStore()) as own:
         add(client, own, name="staging only", clusters=[CLUSTER])
         own.add(ns(NOW) - SECOND, "from its own store", **loki_labels())

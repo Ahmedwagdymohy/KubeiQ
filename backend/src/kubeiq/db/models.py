@@ -1079,7 +1079,9 @@ class LogSource(Base):
     clusters: Mapped[list[str]] = mapped_column(JSON, default=list)  # empty: every cluster
     fields: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     cluster_field: Mapped[str | None] = mapped_column(String(255))
-    cluster_value: Mapped[str | None] = mapped_column(String(253))
+    cluster_value: Mapped[str | None] = mapped_column(String(253))  # rows from before the map
+    # The cluster label's value per cluster id. NULL: saved before values were kept per cluster.
+    cluster_values: Mapped[dict[str, str] | None] = mapped_column(JSON, default=None)
     ca_cert: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(String(254))
     created_at: Mapped[datetime] = mapped_column(default=_now)

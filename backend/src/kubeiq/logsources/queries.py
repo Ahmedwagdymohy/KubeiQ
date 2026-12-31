@@ -33,8 +33,19 @@ class Source:
     kind: str
     fields: Fields
     index: str | None = None
+    # The label that tells clusters apart, and its value for the cluster that is asked about.
     cluster_field: str | None = None
     cluster_value: str | None = None
+
+    def cluster(self) -> tuple[str, str] | None:
+        """(label, value) every read is narrowed to, or None for a store of one cluster.
+        ``ValueError`` for a label with no usable value: such a source is never asked."""
+        if not self.cluster_field:
+            return None
+        value = self.cluster_value
+        if not value or not isinstance(value, str) or not value.isprintable():
+            raise ValueError("no value for the cluster's label")
+        return self.cluster_field, value
 
 
 def nanos(moment: datetime) -> int:
@@ -67,8 +78,9 @@ def loki_selector(source: Source, query: HistoryQuery) -> str:
         parts.append(f"{fields.pod}={logql_string(query.pod)}")
     if query.container:
         parts.append(f"{fields.container}={logql_string(query.container)}")
-    if source.cluster_field and source.cluster_value:
-        parts.append(f"{source.cluster_field}={logql_string(source.cluster_value)}")
+    cluster = source.cluster()
+    if cluster:
+        parts.append(f"{cluster[0]}={logql_string(cluster[1])}")
     return "{" + ", ".join(parts) + "}"
 
 
@@ -101,8 +113,11 @@ def loki_streams(body: bytes, source: Source, query: HistoryQuery) -> list[list[
     if data["data"].get("resultType") != "streams" or not isinstance(result, list):
         raise ValueError("not log lines")
     streams: list[list[HistoryLine]] = []
+    cluster = source.cluster()
     for stream in result:
         labels = stream.get("stream") or {}
+        if cluster and labels.get(cluster[0]) != cluster[1]:
+            continue  # never another cluster's lines, whatever the store answered
         pod = str(labels.get(source.fields.pod) or query.pod)
         container = str(labels.get(source.fields.container) or query.container or "")
         lines = [
@@ -117,6 +132,14 @@ def loki_streams(body: bytes, source: Source, query: HistoryQuery) -> list[list[
 def loki_labels_request(start: datetime, end: datetime) -> Request:
     params = {"start": str(nanos(start)), "end": str(nanos(end))}
     return Request("GET", "/loki/api/v1/labels?" + urlencode(params))
+
+
+def loki_values_request(label: str, start: datetime, end: datetime) -> Request:
+    """The values one label has. The label goes into the path, so it must be a plain one."""
+    if not _LOKI_LABEL.match(label):
+        raise ValueError("not a Loki label")
+    params = {"start": str(nanos(start)), "end": str(nanos(end))}
+    return Request("GET", f"/loki/api/v1/label/{label}/values?" + urlencode(params))
 
 
 # ---------- Elasticsearch and OpenSearch ----------
@@ -151,14 +174,27 @@ def search_body(source: Source, query: HistoryQuery) -> dict[str, Any]:
     ]
     if query.container:
         filters.append(_exactly(fields.container, query.container))
-    if source.cluster_field and source.cluster_value:
-        filters.append(_exactly(source.cluster_field, source.cluster_value))
     wanted = [fields.timestamp, fields.message, fields.namespace, fields.pod, fields.container]
+    cluster = source.cluster()
+    if cluster:
+        filters.append(_exactly(*cluster))
+        wanted.append(cluster[0])
     return {
         "size": query.limit + 1,
         "sort": [{fields.timestamp: {"order": "desc"}}],
         "_source": wanted + (["log"] if fields.message != "log" else []),
         "query": {"bool": {"filter": filters}},
+        "track_total_hits": False,
+        "timeout": f"{SERVER_SECONDS}s",
+    }
+
+
+def values_body(field: str, timestamp: str, most: int) -> dict[str, Any]:
+    """Which values a field had in the last 24 hours, the most common first."""
+    return {
+        "size": 0,
+        "query": {"range": {timestamp: {"gte": "now-24h"}}},
+        "aggs": {"values": {"terms": {"field": field, "size": most}}},
         "track_total_hits": False,
         "timeout": f"{SERVER_SECONDS}s",
     }
@@ -207,9 +243,12 @@ def search_lines(body: bytes, source: Source, query: HistoryQuery) -> list[Histo
     if not isinstance(hits, list):
         raise ValueError("not search hits")
     fields = source.fields
+    cluster = source.cluster()
     lines: list[HistoryLine] = []
     for hit in hits:
         document = hit.get("_source") or {}
+        if cluster and dig(document, cluster[0]) != cluster[1]:
+            continue  # analysed text matches loosely: "prod" also finds "prod-eu"
         pod = dig(document, fields.pod)
         namespace = dig(document, fields.namespace)
         container = dig(document, fields.container)

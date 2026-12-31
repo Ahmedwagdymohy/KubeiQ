@@ -146,7 +146,8 @@ async def add_earlier_logs(bundle: EvidenceBundle) -> Outcome | None:
 
     async def one(want: Wanted) -> list[LogExcerpt] | str:
         try:
-            return excerpts(want, await service.history(source, want.query), origin)
+            history = await service.history(source, want.query, bundle.scope.cluster_id)
+            return excerpts(want, history, origin)
         except SourceError as exc:
             return str(exc)
         except Exception as exc:
