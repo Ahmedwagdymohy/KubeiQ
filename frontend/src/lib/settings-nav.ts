@@ -12,6 +12,7 @@ export const SETTINGS_AREAS = [
   { id: "ai", label: "AI Model", admin: true, group: "Intelligence" },
   { id: "notifications", label: "Notifications", admin: true, group: "Operations" },
   { id: "alerts", label: "Alert Intake", admin: true, group: "Operations" },
+  { id: "chat", label: "Chat Bot", admin: true, group: "Operations" },
   { id: "memory", label: "Team Memory", admin: true, group: "Operations" },
   { id: "registries", label: "Image Registries", admin: true, group: "Operations" },
   { id: "changes", label: "Cluster Changes", admin: true, group: "Operations" },
