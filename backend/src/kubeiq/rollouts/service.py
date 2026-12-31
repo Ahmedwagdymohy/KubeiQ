@@ -20,7 +20,7 @@ from typing import Any
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
 from loguru import logger
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
@@ -121,18 +121,26 @@ async def begin(
         )
     )
     known = {(r.workload, _aware(r.at)) for r in rows.all()}
-    failing = {
-        i.workload: _aware(i.first_seen)
-        for i in (
-            await session.scalars(
-                select(WatchIncident).where(
-                    WatchIncident.org_id == DEFAULT_ORG,
-                    WatchIncident.cluster_id == cluster_id,
-                    WatchIncident.status == "open",
-                )
+    # Incidents that were open when a rollout happened: still open, or ended since (a rollout
+    # that fixes a workload is often first seen by the scan that also sees it healthy).
+    incidents = (
+        await session.scalars(
+            select(WatchIncident).where(
+                WatchIncident.org_id == DEFAULT_ORG,
+                WatchIncident.cluster_id == cluster_id,
+                or_(WatchIncident.status == "open", WatchIncident.resolved_at >= now - LOOK_BACK),
             )
-        ).all()
-    }
+        )
+    ).all()
+
+    def failing_at(ref: str, when: datetime) -> bool:
+        return any(
+            i.workload == ref
+            and _aware(i.first_seen) <= when
+            and (i.resolved_at is None or _aware(i.resolved_at) >= when)
+            for i in incidents
+        )
+
     opened: list[RolloutCheck] = []
     # Oldest first, so that a newer rollout of the same workload replaces the older check.
     for change in sorted(rollouts, key=lambda c: c.at)[-MAX_NEW:]:
@@ -141,7 +149,6 @@ async def begin(
             continue
         known.add((change.ref, at))
         await _delivered(session, api, cluster_id, change)
-        began = failing.get(change.ref)
         row = RolloutCheck(
             cluster_id=cluster_id,
             namespace=change.namespace,
@@ -149,7 +156,7 @@ async def begin(
             at=at,
             verdict="watching",
             change=change.model_dump(mode="json"),
-            failing_before=bool(began and began <= at),
+            failing_before=failing_at(change.ref, at),
         )
         session.add(row)
         opened.append(row)
