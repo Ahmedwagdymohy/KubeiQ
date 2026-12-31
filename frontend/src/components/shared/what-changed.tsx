@@ -107,7 +107,7 @@ export function WhatChanged({
             return (
               <li key={`${change.ref}:${change.at}:${i}`} className="flex flex-col gap-1.5">
                 <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-subtle">
+                  <span className="text-sm font-medium text-muted">
                     {KIND_LABEL[change.kind]}
                   </span>
                   <span className="min-w-0 break-words text-fg">{change.title}</span>
@@ -128,7 +128,7 @@ export function WhatChanged({
                 )}
                 {!resolved && change.rollback.length > 0 && (
                   <div className="mt-1 flex flex-col gap-1.5">
-                    <h5 className="text-xs font-semibold uppercase tracking-wide text-subtle">
+                    <h5 className="text-sm font-medium text-muted">
                       Undo This Change
                     </h5>
                     <Terminal commands={change.rollback} />

@@ -84,7 +84,7 @@ export function Evidence({ diagnosis, clusterId }: { diagnosis: Diagnosis; clust
               return (
                 <li key={`${item.kind}:${item.ref}:${i}`} className="flex flex-col gap-1.5">
                   <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                    <span className="text-xs font-semibold uppercase tracking-wide text-subtle">
+                    <span className="text-sm font-medium text-muted">
                       {KIND_LABEL[item.kind]}
                     </span>
                     <span className="text-fg">
@@ -106,7 +106,7 @@ export function Evidence({ diagnosis, clusterId }: { diagnosis: Diagnosis; clust
         )}
         {steps.length > 0 && (
           <div className="flex flex-col gap-1.5">
-            <h5 className="text-xs font-semibold uppercase tracking-wide text-subtle">Looked At</h5>
+            <h5 className="text-sm font-medium text-muted">Looked At</h5>
             <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
               {steps.map((step, i) => (
                 <li key={`${step.tool}:${i}`}>{describeStep(step)}</li>
