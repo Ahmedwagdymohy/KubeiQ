@@ -54,6 +54,13 @@ def _client(registry: ClusterRegistry, cluster_id: str) -> ApiClient:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+# A cluster connected by an older KubeiQ has a role without the kinds added since.
+NEEDS_ROLE = (
+    "KubeiQ's access to this cluster does not include this. If the cluster was connected "
+    "with an older KubeiQ, apply the read-only access again from Settings, Clusters"
+)
+
+
 async def _call[T](fn: Callable[..., T], *args: Any) -> T:
     try:
         return await asyncio.to_thread(fn, *args)
@@ -62,6 +69,8 @@ async def _call[T](fn: Callable[..., T], *args: Any) -> T:
     except ApiException as exc:
         if exc.status == 404:
             raise HTTPException(status_code=404, detail="Not found in the cluster") from exc
+        if exc.status == 403:
+            raise HTTPException(status_code=502, detail=NEEDS_ROLE) from exc
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc

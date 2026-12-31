@@ -89,6 +89,9 @@ It does not look at latency or error rates.
 
 ## Connect GitHub or GitLab
 
+> **Preview.** Git connections, pull requests with a fix and rollout verdicts are tested against a
+> stand-in Git host, not yet against GitHub or GitLab themselves. Tell us what you find.
+
 Admins only. Open **Settings › Git** and select **Add a Connection**.
 
 1. **Name** it, and choose **GitHub** or **GitLab**.
