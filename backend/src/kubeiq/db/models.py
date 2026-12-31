@@ -973,3 +973,22 @@ class SecurityItem(Base):
     namespace: Mapped[str | None] = mapped_column(String(253))
     severity: Mapped[str] = mapped_column(String(16))
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class Runbook(Base):
+    """A team's own steps for a kind of problem (ADR 0058). ``match_kind`` says what
+    ``match_value`` is: the kind of problem the rules name (``problem``, as in
+    "CrashLoopBackOff"), or an alert label (``label``, as in "alertname=HighLatency")."""
+
+    __tablename__ = "runbooks"
+    __table_args__ = (Index("ix_runbooks_match", "org_id", "match_kind", "match_value"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    title: Mapped[str] = mapped_column(String(120))
+    match_kind: Mapped[str] = mapped_column(String(16))  # problem|label
+    match_value: Mapped[str] = mapped_column(String(320))  # lower case for a problem
+    body: Mapped[str] = mapped_column(Text)  # Markdown, bounded (runbooks/models.py)
+    updated_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)

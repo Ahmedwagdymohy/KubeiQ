@@ -12,6 +12,7 @@ from kubeiq.investigations import report, repository
 from kubeiq.investigations.models import InvestigationDetail
 from kubeiq.memory import service as memory
 from kubeiq.memory.models import Recall
+from kubeiq.runbooks import service as runbooks
 
 
 def visible(user: Principal, investigation: Investigation) -> bool:
@@ -34,6 +35,11 @@ async def detail(
     found = InvestigationDetail.model_validate(investigation)
     if found.report:
         found.memory = await earlier(session, user.access, investigation, found.report.diagnoses)
+        found.runbooks = await runbooks.matching(
+            session,
+            {d.incident_id: d.problem for d in found.report.diagnoses},
+            await runbooks.alert_labels(session, investigation.id) if investigation.origin else (),
+        )
     return found
 
 

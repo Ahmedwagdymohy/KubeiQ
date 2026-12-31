@@ -26,6 +26,7 @@ from kubeiq.db.session import get_sessionmaker
 from kubeiq.memory import service as memory
 from kubeiq.memory.conclusions import Concluded
 from kubeiq.memory.conclusions import record as record_conclusions
+from kubeiq.runbooks.service import for_incidents
 from kubeiq.settings.ai import effective_settings
 from kubeiq.watch import service
 
@@ -64,6 +65,7 @@ async def scan_cluster(
             skip_ai=known,
             changes=finder,
             memory=True,
+            runbooks=lambda problems: for_incidents(problems, None),
         ),
         SCAN_TIMEOUT,
     )

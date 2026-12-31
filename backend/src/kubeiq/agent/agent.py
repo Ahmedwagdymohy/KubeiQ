@@ -68,6 +68,7 @@ async def investigate(
     changes: list[Change] | None = None,
     alerts: list[dict[str, str]] | None = None,
     earlier: dict[str, Any] | None = None,
+    runbooks: list[dict[str, Any]] | None = None,
 ) -> tuple[AgentAnswer, list[ToolStep]]:
     async def emit(detail: str) -> None:
         if on_progress:
@@ -79,7 +80,7 @@ async def investigate(
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": build_incident_context(incident, bundle, changes, alerts, earlier),
+            "content": build_incident_context(incident, bundle, changes, alerts, earlier, runbooks),
         },
     ]
     steps: list[ToolStep] = []
