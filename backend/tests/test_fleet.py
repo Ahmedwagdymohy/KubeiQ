@@ -1,13 +1,17 @@
 """Fleet search, inventory and compare: within each caller's access, bounded, never a Secret's
 value, and one broken cluster does not break the answer."""
 
+import asyncio
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from urllib3.exceptions import ConnectTimeoutError
 
+from kubeiq.api.v1 import fleet as fleet_api
 from kubeiq.clusters.base import ClusterStatus
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.fleet import clusters as fleet_clusters
@@ -17,6 +21,12 @@ from tests.test_settings import KUBECONFIG
 
 STAGING, PRODUCTION = "upload:staging/staging", "upload:production/production"
 PASSWORD = "postgres://shop:hunter2hunter2@db.internal/shop"  # noqa: S105 - what must not show
+
+
+@pytest.fixture(autouse=True)
+def _unthrottled() -> None:
+    fleet_api.fresh_reads._failures.clear()
+    fleet_clusters._lines.clear()
 
 
 def secret(name: str, namespace: str = "shop") -> dict[str, Any]:
@@ -655,3 +665,86 @@ def test_searches_at_the_same_moment_read_each_list_once(
     assert find(client, q="web")["clusters"][0]["state"] == "partial"
     find(client, q="web")
     assert [p for p, _ in fleet["staging"].asked].count("/api/v1/pods") == 1
+
+
+# --- Nobody keeps the fleet busy alone (review B, L9) --------------------------------------------
+
+
+def test_reading_again_on_demand_is_limited_per_person(
+    client: TestClient, fleet: dict[str, FakeCluster]
+) -> None:
+    def reads(params: dict[str, Any]) -> int:
+        before = len(fleet["staging"].asked)
+        assert client.get("/api/v1/fleet/inventory", params=params).status_code == 200
+        return len(fleet["staging"].asked) - before
+
+    for _ in range(fleet_api.fresh_reads.limit):
+        assert reads({"fresh": True}) > 0
+    assert reads({"fresh": True}) == 0  # the answer from a moment ago, not another read
+    # The same count holds for a cluster's health, and each person has their own.
+    assert fleet_api._fresh("someone-else", True)
+    assert not fleet_api._fresh("someone-else", False)
+
+
+def test_one_persons_questions_take_turns_and_only_a_few_wait() -> None:
+    most = fleet_clusters.PER_USER + fleet_clusters.WAITING
+
+    async def run() -> tuple[int, int, bool]:
+        running = 0
+        seen = 0
+        release = asyncio.Event()
+
+        async def ask(user: str) -> None:
+            nonlocal running, seen
+            async with fleet_clusters.turn(user):
+                running += 1
+                seen = max(seen, running)
+                await release.wait()
+                running -= 1
+
+        asked = [asyncio.create_task(ask("dev")) for _ in range(most)]
+        await asyncio.sleep(0.01)
+        with pytest.raises(fleet_clusters.BusyError):
+            async with fleet_clusters.turn("dev"):
+                pass
+        async with fleet_clusters.turn("someone-else"):  # not held up by them
+            pass
+        at_once = running
+        release.set()
+        await asyncio.gather(*asked)
+        return at_once, seen, "dev" in fleet_clusters._lines
+
+    assert asyncio.run(run()) == (fleet_clusters.PER_USER, fleet_clusters.PER_USER, False)
+
+
+def test_a_person_past_their_turns_is_told_to_wait(
+    client: TestClient, fleet: dict[str, FakeCluster], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fleet_clusters, "PER_USER", 1)
+    monkeypatch.setattr(fleet_clusters, "WAITING", 0)
+    fleet["staging"].delay = fleet["production"].delay = 0.3
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        codes = sorted(
+            pool.map(
+                lambda q: client.get("/api/v1/fleet/search", params={"q": q}).status_code,
+                ["web", "check", "only"],
+            )
+        )
+    assert codes[0] == 200 and codes[-1] == 429
+    assert find(client, q="web")["clusters"]  # and it is over when they are done
+
+
+def test_fleet_questions_wait_in_their_own_threads() -> None:
+    names: list[str] = []
+
+    def work(cluster: Any, api: Any, deadline: fleet_clusters.Deadline) -> str:
+        names.append(threading.current_thread().name)
+        return str(cluster.id)
+
+    registry: Any = SimpleNamespace(api_client=lambda cluster_id: None)
+    clusters: Any = [SimpleNamespace(id=str(n), info=SimpleNamespace(login=None)) for n in range(3)]
+    answers = asyncio.run(
+        fleet_clusters.ask_each(registry, clusters, 5, work, lambda cluster, error: error)
+    )
+    assert answers == ["0", "1", "2"]
+    assert len(names) == 3 and all(name.startswith("fleet") for name in names)

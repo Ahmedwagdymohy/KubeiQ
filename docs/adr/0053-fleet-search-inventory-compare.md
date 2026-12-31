@@ -98,3 +98,19 @@ from a copy: Karpor indexes clusters into its own store, the EKS Dashboard refre
 - Roll-up reports across clusters (the Pro part of the plan) are not built.
 - `changes/spec.diff` takes a `limit`, because a comparison lists every difference where a change
   shows the first twelve.
+
+## Amended 2026-12-31
+After a security review, so that one person cannot keep the fleet pages, or every other read of a
+cluster, waiting:
+
+- **Fleet questions wait in 16 threads of their own**, not in the pool every other cluster read
+  uses. A cluster's time limit counts from when it was asked, a wait for a thread included.
+- **Two questions per person run at a time, six more wait, the next is refused** (429). Search,
+  inventory and compare count together.
+- **`fresh=true` reads again six times a minute per person** (inventory and a cluster's health).
+  Past that the cached answer is given, which is at most a minute old for inventory and 20 seconds
+  for health.
+- Compare shows a short ConfigMap value that does not look secret to anyone who may read the
+  namespace. That was checked against Cluster Manager, which shows such a person the whole
+  ConfigMap, so compare shows them nothing they could not open there.
+
