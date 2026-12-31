@@ -230,8 +230,8 @@ function UserRow({ user, onChanged, companyName }: { user: User; onChanged: (use
                     text: (
                       <span className="flex flex-col gap-3">
                         <span>
-                          The person who signs in to this account at your provider gets full access. Nobody confirmed who took
-                          this invitation, so check that it is them.
+                          The person who signs in to this account at your provider gets full access.
+                          {user.identity.matched_by && " Nobody confirmed who took this invitation, so check that it is them."}
                         </span>
                         <IdentityFacts identity={user.identity} />
                       </span>
