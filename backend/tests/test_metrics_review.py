@@ -116,6 +116,32 @@ def test_text_that_is_not_a_name_still_cannot_leave_its_string() -> None:
     assert re.fullmatch(matcher(written, "pod"), hostile)
 
 
+HOSTILE = ['a"} or up{x=~".*', "a\\b", 'a\\"} or up{x="', "a\nb", "a+b(c)[d]{e}|f^g$h?i*"]
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+@pytest.mark.parametrize("what", sorted(QUESTIONS))
+@pytest.mark.parametrize("owner", [None, "pod", "workload"])
+def test_a_query_is_never_built_from_text_that_closes_its_own_string(
+    text: str, what: str, owner: str | None
+) -> None:
+    """Found by sending the built queries to a real Prometheus (v3.5.0 on kind): an exact pod
+    matcher and the namespace were written as given. Callers check names first; the builder
+    must hold without them."""
+    for query in (build_query(what, "shop", text, owner), build_query(what, text, "api", owner)):
+        strings = list(promql_strings(query))  # raises where a string ends early or escapes badly
+        outside = query
+        for string in re.findall(r'"(?:[^"\\]|\\.)*"', query):
+            outside = outside.replace(string, '""')
+        # Outside its strings the query is the template's own text: nothing of ``text`` got out.
+        assert " or " not in outside and "up{" not in outside, query
+        assert outside.count("{") == outside.count("}"), query
+        if owner == "pod" or query.startswith(build_query(what, text, "api", owner)[:1]):
+            assert strings
+    exact = build_query(what, "shop", text, "pod")
+    assert text in list(promql_strings(exact))  # and it still means exactly that text
+
+
 # --- Addresses -----------------------------------------------------------------------------------
 
 

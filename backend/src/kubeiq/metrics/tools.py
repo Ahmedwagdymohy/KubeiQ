@@ -91,7 +91,11 @@ def regex_literal(text: str) -> str:
     needs, while a lone ``\.`` or ``\-`` is an unknown escape and the whole query is refused."""
     out = []
     for char in text:
-        if char in _REGEX_SPECIAL:
+        if char == "\\":
+            out.append("\\" * 4)  # the regex needs two, and each is written as two
+        elif char == "\n":
+            out.append("\\n")
+        elif char in _REGEX_SPECIAL:
             out.append("\\\\" + char)
         elif char == '"':
             out.append('\\"')
@@ -100,19 +104,27 @@ def regex_literal(text: str) -> str:
     return "".join(out)
 
 
+def string_literal(text: str) -> str:
+    """``text`` as it must be written inside a double-quoted PromQL string to be itself, for an
+    exact matcher. Callers pass Kubernetes names, which need none of it; a query is still never
+    built from text that could close its own string."""
+    return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
 def build_query(what: str, namespace: str, pod_prefix: str, owner: str | None = None) -> str:
     """``owner``: "pod" for exactly that pod, "workload" for the pods a workload of that name
     makes (``name-...``). Without it, every pod whose name starts with the prefix."""
     _, template = QUESTIONS[what]
     name = regex_literal(pod_prefix)
     pods = {
-        "pod": f'pod="{pod_prefix}"',
+        "pod": f'pod="{string_literal(pod_prefix)}"',
         "workload": f'pod=~"{name}-.*"',
     }.get(owner or "", f'pod=~"{name}.*"')
+    inside = f'namespace="{string_literal(namespace)}"'
     return template.format(
-        sel=f'namespace="{namespace}",{pods},container!="",container!="POD"',
-        sel_ksm=f'namespace="{namespace}",{pods}',
-        sel_pod=f'namespace="{namespace}",{pods}',
+        sel=f'{inside},{pods},container!="",container!="POD"',
+        sel_ksm=f"{inside},{pods}",
+        sel_pod=f"{inside},{pods}",
     )
 
 

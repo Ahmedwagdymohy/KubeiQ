@@ -416,7 +416,7 @@ def _page(board: dict[str, Any]) -> str:
         "There are two sets, and they are counted apart:",
         "",
         "- **Open set**: scenarios written for this page. Their patterns were written from what",
-        "  is broken, before KubeiQ was run on them. This is the number that can go down.",
+        "  is broken and ask for the thing itself. This is the number that can go down.",
         "- **Release gate**: the workloads every release must pass. Their patterns are the rule",
         "  engine's own sentences, so the rules find all of them by construction. It shows that",
         "  nothing regressed, and says nothing about how good the rules are.",

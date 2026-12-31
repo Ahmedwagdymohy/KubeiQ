@@ -3,6 +3,7 @@
 import json
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -30,6 +31,7 @@ Minor = tuple[int, int]
 MAX_OBJECTS_PER_KIND = 5000
 MAX_WORKLOADS = 5000  # Deployments, and DaemonSets, read for their images
 PAGE = 500
+READERS = 6  # kinds listed at the same time
 MAX_FINDINGS = 300
 APPLIED = "kubectl apply (last applied)"
 MAX_METRICS_BYTES = 32 * 1024 * 1024
@@ -119,20 +121,28 @@ def api_findings(
     unknown: list[Unknown] = []
     scanned = 0
     preferred: dict[str, str] = {}  # for this check only: a cluster's versions change
-    for kind, removals in by_kind.items():
+
+    def fetch(kind: str) -> tuple[list[dict[str, Any]], bool] | Exception:
+        group, resource, _ = data.KIND_HOME[kind]
+        try:
+            return _list_metadata(api, group, _preferred(api, group, preferred), resource)
+        except Exception as exc:
+            return exc
+
+    # Some thirty kinds, each a list or more: read a few at a time, or a far cluster times out.
+    with ThreadPoolExecutor(max_workers=READERS) as pool:
+        answers = list(pool.map(fetch, by_kind))
+    for (kind, removals), answer in zip(by_kind.items(), answers, strict=True):
         group, resource, namespaced = data.KIND_HOME[kind]
         going = {r.api_version: r for r in removals}
-        try:
-            version = _preferred(api, group, preferred)
-            items, more = _list_metadata(api, group, version, resource)
-        except ApiException as exc:
-            if exc.status == 404:
-                continue  # the cluster does not have this kind at all
-            unknown.append(Unknown(what=f"{kind} objects", why=_why(exc)))
+        if isinstance(answer, ApiException):
+            if answer.status != 404:  # 404: the cluster does not have this kind at all
+                unknown.append(Unknown(what=f"{kind} objects", why=_why(answer)))
             continue
-        except Exception as exc:
-            unknown.append(Unknown(what=f"{kind} objects", why=type(exc).__name__))
+        if isinstance(answer, Exception):
+            unknown.append(Unknown(what=f"{kind} objects", why=type(answer).__name__))
             continue
+        items, more = answer
         scanned += len(items)
         if more:
             unknown.append(_cut(kind, len(items)))
