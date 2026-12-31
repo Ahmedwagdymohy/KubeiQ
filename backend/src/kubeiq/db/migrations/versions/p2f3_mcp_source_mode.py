@@ -4,7 +4,7 @@ Sources that exist get "identifiers", the careful side: names, namespaces, kinds
 no text read in a cluster. An admin can change it per source.
 
 Revision ID: p2f3_mcp_source_mode
-Revises: p2d_runbooks
+Revises: p2f1_oauth
 Create Date: 2026-12-31 20:00:00
 """
 
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "p2f3_mcp_source_mode"
-down_revision: str | None = "p2d_runbooks"
+down_revision: str | None = "p2f1_oauth"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
