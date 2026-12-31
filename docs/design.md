@@ -97,7 +97,7 @@ main information the word is shown.
   16px radius, no shadow. Active nav item: a neutral grey pill. On a phone the frame disappears: a
   48px top bar with a menu button that opens the navigation as a full-screen sheet.
 - **Sidebar** (`components/shell/sidebar.tsx`): Pinned (up to 5), Products, Insights (Timeline,
-  Pod Distribution), then Settings, Activity, Docs and the user row. Resource kinds are not repeated
+  Pod Distribution, Fleet), then Settings, Activity, Docs and the user row. Resource kinds are not repeated
   here: they live in Cluster Manager's kind list, where any kind (custom resources too) can be pinned
   to the sidebar. Pins show on hover. The collapse button beside the logo folds it to a 60px icon rail
   with tooltips. Pins and the rail are saved per user (`use-preferences`).
@@ -137,6 +137,13 @@ main information the word is shown.
   the same way: their order adds "My order" to the sort, their widths are kept per size. Below 1280px
   the order stays and the widths do not apply; phones have one column. A new card is added to `CARDS`
   in `overview.tsx` and shows up in saved layouts after the card above it.
+- **Fleet** (`/fleet`, `components/fleet/`): the one page about all clusters, so it has no cluster
+  status bar. Three underline tabs, and the view with its inputs is in the address. Inventory: a
+  table of clusters, then add-ons as a matrix (add-on by cluster) where a row that disagrees says
+  "Differs". Search: one filter row, a table of hits, slow or failed clusters in an amber notice
+  above it. Compare: four pickers in a row, a one-line summary, then a card per object with a
+  three-column table (setting, left, right). Cluster names and values are mono; "Not found",
+  "Not known", "Not set" and "Differs, value hidden" are words, never an empty cell.
 - **Settings groups**: the area list has small group labels (Workspace, People, Intelligence,
   Operations, System); Danger Zone is last, in red. Its actions are red-bordered cards with the
   phrase to type in mono and a filled red button that stays disabled until the phrase matches.

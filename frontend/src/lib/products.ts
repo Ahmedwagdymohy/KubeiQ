@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-import { DistributionIcon, ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon, TimelineIcon } from "@/components/icons";
+import { DistributionIcon, FleetIcon, ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon, TimelineIcon } from "@/components/icons";
 import type { ProductId } from "@/lib/api";
 
 export const GITHUB_URL = "https://github.com/Ahmedwagdymohy/KubeiQ";
@@ -65,5 +65,11 @@ export const INSIGHTS: Page[] = [
     name: "Pod Distribution",
     description: "How pods spread across nodes, and nodes you could remove",
     icon: DistributionIcon,
+  },
+  {
+    href: "/fleet",
+    name: "Fleet",
+    description: "Search every cluster, list what each runs and compare two of them",
+    icon: FleetIcon,
   },
 ];
