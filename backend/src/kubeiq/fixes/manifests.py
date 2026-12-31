@@ -42,15 +42,30 @@ MAX_FILE = 512 * 1024
 # under it; a few lines of nested aliases ("a: &a [x, x]", "b: &b [*a, *a]", ...) do not.
 MAX_NODES = 200_000
 MAX_SECONDS = 10.0  # for one edit, all files together
-YAML_FILE = re.compile(r".+\.ya?ml$", re.IGNORECASE)
 KUSTOMIZATIONS = ("kustomization.yaml", "kustomization.yml", "Kustomization")
-_TEMPLATE = re.compile(r"\{\{.*?\}\}")
 # How lists are indented under their key: the two styles people and tools write.
 _STYLES = ((2, 2, 0), (2, 4, 2), (4, 4, 0), (4, 6, 2))
 
 
 class ManifestError(Exception):
     """The fix cannot be written into this repository. The text is for the person asking."""
+
+
+def _is_yaml(path: str) -> bool:
+    lower = path.lower()
+    return "\n" not in path and any(
+        lower.endswith(end) and len(lower) > len(end) for end in (".yaml", ".yml")
+    )
+
+
+def _is_template(text: str) -> bool:
+    """Whether a line holds ``{{ ... }}``. Two finds per line: a pattern (``{{.*?}}``) takes
+    minutes on one long line of ``{{``, and nothing can stop a pattern that is running."""
+    for line in text.split("\n"):
+        start = line.find("{{")
+        if start >= 0 and line.find("}}", start + 2) >= 0:
+            return True
+    return False
 
 
 # When the edit that is running has to be done (``time.monotonic``). Set by ``edit``.
@@ -192,7 +207,7 @@ def order(paths: list[str], target: Target) -> list[str]:
         first = 0 if name in base else 1 if kind in base else 2
         return first, path.count("/"), path
 
-    return sorted((p for p in paths if YAML_FILE.fullmatch(p)), key=rank)
+    return sorted((p for p in paths if _is_yaml(p)), key=rank)
 
 
 def _token(value: Any, quote: str) -> str:
@@ -390,7 +405,7 @@ def _shared_at(nodes: list[pyyaml.Node], index: int, at: list[str]) -> int | Non
 def _rewrite(path: str, text: str, index: int, edits: list[plan.Edit]) -> tuple[str, list[str]]:
     """``text`` with ``edits`` made in its document ``index``, and what to say about it. The
     result is read back and has to hold exactly the edits and nothing else."""
-    if _TEMPLATE.search(text):
+    if _is_template(text):
         raise ManifestError(f"{path} is a template, not plain YAML")
     before = _parsed(text, path)
     nodes = _nodes(text, path)
@@ -469,9 +484,7 @@ def _edit(files: dict[str, str], folder: str, change: Change, value: str | None)
     for path, text in files.items():
         if path.rsplit("/", 1)[-1] in KUSTOMIZATIONS or f"kind: {target.kind}" not in text:
             continue
-        docs = (
-            None if _TEMPLATE.search(text) or len(text.encode()) > MAX_FILE else _parsed(text, path)
-        )
+        docs = None if len(text.encode()) > MAX_FILE or _is_template(text) else _parsed(text, path)
         if docs is None or len(docs) > MAX_DOCS:
             unreadable.append(path)
             continue

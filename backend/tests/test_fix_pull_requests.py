@@ -180,7 +180,7 @@ def git(monkeypatch: pytest.MonkeyPatch) -> FakeGit:
 def delivered(monkeypatch: pytest.MonkeyPatch) -> list[App]:
     apps = [app()]
 
-    async def state_of(cluster_id: str, api: Any, fresh: bool = False) -> State:
+    async def state_of(cluster_id: str, api: Any, fresh: bool = False, **_: Any) -> State:
         return State(tools=["argocd"], apps=apps)
 
     monkeypatch.setattr(pulls.gitops, "state_of", state_of)
@@ -370,6 +370,77 @@ def test_gitlab_merge_requests_and_what_became_of_them(
     assert in_db(count).merged == 1
 
 
+def test_a_connection_that_no_longer_covers_the_workload_is_not_asked(
+    client: TestClient, editor: TestClient, git: FakeGit, delivered: list[App]
+) -> None:
+    """What became of a pull request was asked with the connection that opened it, by its id,
+    whatever an admin had changed on it since."""
+    connect(client)
+    made = client.get("/api/v1/settings/git").json()[0]
+    investigation = investigated()
+    proposal = preview(editor, investigation).json()
+    assert open_pull(editor, investigation, proposal["digest"]).status_code == 201
+    git.repo().pulls[0]["state"] = "merged"
+    body = {"name": "Deploy", "provider": "github", "pull_requests": True, "owners": ["acme"]}
+
+    def state() -> str:
+        async def stale(session: Any) -> None:
+            from sqlalchemy import update
+
+            from kubeiq.db.models import FixPullRequest
+
+            await session.execute(update(FixPullRequest).values(checked_at=None))
+            await session.commit()
+
+        in_db(stale)
+        found = editor.get(url(investigation), params={"incident_id": REF}).json()["pulls"]
+        return str(found[0]["state"])
+
+    asked = len(git.asked)
+    for scope in (
+        {"clusters": []},
+        {"clusters": ["upload:other/other"]},
+        {"clusters": [CLUSTER], "namespaces": ["bank"]},
+        {"clusters": [CLUSTER], "owners": ["acme/other"]},
+    ):
+        assert (
+            client.put(f"/api/v1/settings/git/{made['id']}", json=body | scope).status_code == 200
+        )
+        assert state() == "open", scope
+    assert len(git.asked) == asked  # and the token went nowhere
+    # Another connection that covers the workload now is asked in its place.
+    connect(client, name="Read only", pull_requests=False)
+    assert state() == "merged"
+
+
+def test_a_title_holds_nothing_the_host_acts_on(
+    client: TestClient, git: FakeGit, delivered: list[App]
+) -> None:
+    """An image name is any text, and the title is also the commit's message."""
+    member(client, "dev", ["shop"])  # also connects the cluster
+    connect(client)
+    hostile = "nginx:1 fixes #12 [skip ci] closes OPS-42 @all"
+    git.repo().commit(
+        "main", "Tidy", {"apps/shop/web.yaml": WEB_YAML.replace("nginx:bad", hostile)}
+    )
+    change = SetImage(target=WEB, container="app", was=hostile, image="nginx:1.27")
+    request = pulls.Request(
+        cluster_id=CLUSTER, change=change, value=None, title="web", why="bad tag", actor="ed"
+    )
+
+    async def run(session: Any) -> pulls.Proposal:
+        from kubeiq.clusters.registry import get_registry
+
+        return await pulls.prepare(session, get_registry(), request)
+
+    proposal = in_db(run)
+    assert proposal.title == (
+        "Fix web: Set the image of container app from nginx:1 fixes 12 skip ci closes OPS 42 "
+        "at all to nginx:1.27"
+    )
+    assert f'-        image: "{hostile}"' in proposal.diff  # the exact value is in the diff
+
+
 def test_secrets_in_the_evidence_never_reach_the_pull_request(
     client: TestClient, git: FakeGit, delivered: list[App]
 ) -> None:
@@ -524,6 +595,39 @@ def test_a_hostile_file_in_the_repository_is_refused_fast(
     answer = preview(editor, investigation)
     assert answer.status_code == 504 and "took too long" in answer.json()["detail"]
     assert not git.repo().pulls
+
+
+def test_a_long_line_of_braces_does_not_freeze_the_edit(
+    client: TestClient, editor: TestClient, git: FakeGit, delivered: list[App]
+) -> None:
+    """A pattern for ``{{ ... }}`` took minutes on one such line, and nothing can stop a
+    pattern that is running. The check is two finds per line now."""
+    import time
+
+    braces = "{{" * 250_000  # 500 KB on one line, never closed
+    began = time.monotonic()
+    assert not manifests._is_template(braces)
+    assert manifests._is_template(braces + " }}")
+    assert not manifests._is_template("a: {{\nb: }}\n")  # a template stands on one line
+    assert manifests._is_template("a: 1\nname: {{ .Values.name }}\n")
+    for hostile in (braces, braces + "}}", "\n".join(["{{" * 500] * 500)):
+        files = dict(FILES) | {"apps/shop/odd.yaml": "kind: Deployment\nx: " + hostile + "\n"}
+        assert manifests.edit(files, "apps/shop", IMAGE, None).path == "apps/shop/web.yaml"
+    # In the file that is changed, too.
+    noted = {"apps/shop/web.yaml": WEB_YAML + "# " + braces}
+    assert len(changed_lines(manifests.edit(dict(noted), "apps/shop", MEMORY, None))) == 2
+    with pytest.raises(ManifestError, match="templates or could not be read"):
+        closed = {"apps/shop/web.yaml": WEB_YAML + "# " + braces + "}}"}
+        manifests.edit(closed, "apps/shop", MEMORY, None)
+    assert time.monotonic() - began < 5
+    # And through the preview of a pull request.
+    connect(client)
+    investigation = investigated()
+    git.repo().commit("main", "Notes", {"apps/shop/odd.yaml": "kind: Deployment\nx: " + braces})
+    began = time.monotonic()
+    answer = preview(editor, investigation)
+    assert time.monotonic() - began < 5
+    assert answer.status_code == 200 and answer.json()["path"] == "apps/shop/web.yaml"
 
 
 def test_what_is_shown_is_what_is_posted(

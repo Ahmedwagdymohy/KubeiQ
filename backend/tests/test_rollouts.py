@@ -75,13 +75,14 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         found: Rollout | None = seen["status"].get(target.name, DONE)
         return found
 
-    async def state_of(cluster_id: str, api: Any, fresh: bool = False) -> State:
+    async def state_of(cluster_id: str, api: Any, fresh: bool = False, **_: Any) -> State:
         return State(tools=["argocd"], apps=seen["apps"])
 
     async def dispatch(session: Any, alert: Alert, now: datetime | None = None) -> int:
         seen["alerts"].append(alert)
         return 1
 
+    service._waiting.clear()
     monkeypatch.setattr(service, "_status", status)
     monkeypatch.setattr(service.gitops, "state_of", state_of)
     monkeypatch.setattr(service.notifications, "dispatch", dispatch)
@@ -377,6 +378,37 @@ def test_more_rollouts_than_one_scan_takes_are_checked_by_the_next(
     assert {c.verdict for c in checks()} == {"watching"}
 
 
+def test_a_rollout_that_waited_for_its_turn_was_watched(
+    client: TestClient, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With more rollouts than one scan takes, the last ones are opened long after they
+    happened. A scan saw them in time, so they are not "KubeiQ was not watching"."""
+    monkeypatch.setattr(service, "MAX_NEW", 2)
+    for index in range(6):
+        rolled_out(f"Deployment/shop/w{index}", minutes=-3 + index / 10)
+    scan(0)
+    scan(6)
+    assert [c.verdict for c in checks()] == ["watching"] * 4
+    # One that no scan saw in time: the journal learns of it now, 15 minutes after.
+    rolled_out("Deployment/shop/late", minutes=-3.5)
+    scan(12, diagnosis("Deployment/shop/w5"))
+    found = {c.workload.rsplit("/", 1)[1]: (c.verdict, c.detail) for c in checks()}
+    assert found["late"] == ("inconclusive", service.NOT_WATCHING)
+    assert found["w4"] == ("watching", None)  # 15 minutes old, watched since this scan
+    assert found["w5"][0] == "regressed"  # and judged like any other
+    assert found["w0"][0] == "healthy" and not service._waiting
+    scan(22)
+    assert {c.workload[-2:]: c.verdict for c in checks()}["w4"] == "healthy"
+    # What another process, or this one before a restart, left waiting is not known here.
+    for index in range(3):
+        rolled_out(f"Deployment/shop/x{index}", minutes=30 + index / 10)
+    scan(31)
+    assert len(service._waiting) == 1
+    service._waiting.clear()
+    scan(45)
+    assert {c.workload[-2:]: c.detail for c in checks()}["x2"] == service.NOT_WATCHING
+
+
 def test_one_failed_alert_does_not_lose_the_others(
     client: TestClient, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -423,7 +455,7 @@ def test_where_a_rollout_came_from_is_looked_up_within_a_time_limit(
 ) -> None:
     looked: list[str] = []
 
-    async def slow(session: Any, api: Any, cluster_id: str, change: Change) -> None:
+    async def slow(session: Any, api: Any, cluster_id: str, change: Change, org: str) -> None:
         looked.append(change.ref)
         await asyncio.sleep(0.2)
 

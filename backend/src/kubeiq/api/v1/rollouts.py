@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth.deps import CurrentUser, check
+from kubeiq.auth.deps import CurrentUser, check, org_of
 from kubeiq.db.session import get_session
 from kubeiq.rollouts import service
 from kubeiq.rollouts.models import RolloutOut
@@ -34,5 +34,7 @@ async def list_rollouts(
     elif not user.access.namespaces(cluster_id) and user.access.namespaces(cluster_id) is not None:
         raise HTTPException(status_code=403, detail="Your projects do not include this cluster")
     readable = None if namespace else user.access.namespaces(cluster_id)
-    rows = await service.recent(session, cluster_id, namespace, workload, limit, readable)
+    rows = await service.recent(
+        session, cluster_id, namespace, workload, limit, readable, org_of(user)
+    )
     return service.kept(rows, lambda ns: user.access.can("read", cluster_id, ns))

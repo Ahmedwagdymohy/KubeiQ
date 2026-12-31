@@ -7,7 +7,8 @@ lists, and for the clusters it lists.
 ``for_app`` (with ``for_source`` and ``for_owner``, the same rule for what was recorded of an
 app) is the one place that decides whether something in a cluster may use a connection. Whoever
 may write a GitOps object decides which repository it names, so nothing else may pick a
-connection from a repository's address alone.
+connection from a repository's address alone. ``for_opened`` is the same rule for a pull request
+KubeiQ opened itself, whose repository was decided then.
 """
 
 import asyncio
@@ -181,6 +182,11 @@ async def save(
         raise InvalidConnectionError(
             "List the organisations, groups or repositories this connection is for"
         )
+    deepest = repos.DEPTH.get(body.provider)
+    if deepest and any(owner.count("/") >= deepest for owner in body.owners):
+        raise InvalidConnectionError(
+            "On GitHub, list an organisation (acme) or one repository (acme/deploy)"
+        )
     if body.all_repositories and body.pull_requests:
         raise InvalidConnectionError(
             "A connection for all repositories only reads. To open pull requests, list the "
@@ -248,7 +254,7 @@ def covers(row: GitConnection, repo: Repo) -> int:
     """How closely a connection fits a repository: 0 when it is not for it, 1 when it is only
     for it as one of "all repositories", more for a listed owner or repository (the narrower,
     the more)."""
-    if row.host != repo.host:
+    if row.host != repo.host or not repos.valid_path(repo.path, row.provider):
         return 0
     path = repo.path.lower()
     fits = [
@@ -284,6 +290,18 @@ async def _choose(
     trusted = await trust.namespaces(session, cluster_id, org_id)
     if any(p not in trusted for p in placed if p is not None):
         return None
+    return await _closest(session, cluster_id, repo, namespace, write, org_id)
+
+
+async def _closest(
+    session: AsyncSession,
+    cluster_id: str,
+    repo: Repo,
+    namespace: str | None,
+    write: bool,
+    org_id: str,
+) -> GitConnection | None:
+    """Steps 2 to 4 of ``for_app``: the connection for a repository, as it is set up now."""
     found = [
         (covers(r, repo), r)
         for r in await rows(session, org_id)
@@ -355,6 +373,24 @@ async def for_owner(
         return None
     placed = (owner.namespace, owner.source_namespace)
     return await _choose(session, cluster_id, placed, owner.repo, namespace, write, org_id)
+
+
+async def for_opened(
+    session: AsyncSession,
+    cluster_id: str,
+    host: str,
+    path: str,
+    *,
+    namespace: str | None = None,
+    org_id: str = DEFAULT_ORG,
+) -> GitConnection | None:
+    """The connection to ask what became of a pull request KubeiQ opened for a workload of
+    ``namespace``. The repository was decided when it was opened (``for_app``); the connection
+    is decided again each time, by steps 2 and 3, so one that no longer lists the cluster, the
+    namespace or the repository is no longer used, whichever opened the pull request."""
+    if not repos.valid_path(path):
+        return None
+    return await _closest(session, cluster_id, Repo(host, path), namespace, False, org_id)
 
 
 async def test(session: AsyncSession, row: GitConnection) -> TestResult:

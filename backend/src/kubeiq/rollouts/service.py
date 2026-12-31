@@ -56,6 +56,12 @@ NOT_WATCHING = "KubeiQ was not watching when this rolled out"
 LOOKUP_SECONDS = 20.0  # per scan, for the commits and pull requests behind all its rollouts
 COMMENT = "git.comment"
 _ESSENTIAL = {"pods", "workloads", "events"}
+# Rollouts a scan saw in time and left for a later one (``MAX_NEW``), by organisation, cluster,
+# workload and time. Those were watched: only a rollout no scan saw in time is "not watching".
+# Kept in this process, so a restart or a second KubeiQ process does not know them.
+_waiting: set[tuple[str, str, str, datetime]] = set()
+MAX_WAITING = 5000
+MAX_MASKED = 8192  # of one text: masking takes long on a very long one, and cannot be stopped
 
 
 def _aware(value: datetime) -> datetime:
@@ -88,19 +94,19 @@ def _target(ref: str) -> Target | None:
 
 
 async def _delivered(
-    session: AsyncSession, api: ApiClient, cluster_id: str, change: Change
+    session: AsyncSession, api: ApiClient, cluster_id: str, change: Change, org_id: str
 ) -> None:
     """Add the GitOps app, commit and pull request behind a rollout. Best effort."""
     target = _target(change.ref)
     if target is None:
         return
     try:
-        state = await gitops.state_of(cluster_id, api)
+        state = await gitops.state_of(cluster_id, api, org_id=org_id)
         app = gitops.delivering(state, target.kind, target.namespace, target.name)
         if app is None:
             return
         correlate.attach(app, [change])
-        await git.enrich(session, cluster_id, app, [change])
+        await git.enrich(session, cluster_id, app, [change], org_id=org_id)
     except Exception as exc:
         logger.debug("Rollout {}: source not found: {}", change.ref, type(exc).__name__)
 
@@ -125,6 +131,8 @@ async def begin(
     """Open a check for every rollout the journal holds that has none yet. No call leaves
     KubeiQ here: where a rollout came from is looked up afterwards (``fill``)."""
     found = await journal.entries(session, cluster_id, now - LOOK_BACK)
+    for old in [key for key in _waiting if now - key[3] > LOOK_BACK]:
+        _waiting.discard(old)
     rollouts = []
     for entry in found:
         if entry.change.kind == "rollout" and _target(entry.change.ref):
@@ -171,11 +179,16 @@ async def begin(
             continue
         # A new cluster, Watch just turned on, or KubeiQ was down: what happened to the workload
         # between the rollout and now was not seen, so nothing is concluded from how it is now.
-        missed = now - at > late
+        # A rollout that an earlier scan saw in time and left waiting was seen.
+        waited = (org_id, cluster_id, change.ref, at)
+        missed = now - at > late and waited not in _waiting
         if not missed:
             if watching >= MAX_NEW:
+                if len(_waiting) < MAX_WAITING:
+                    _waiting.add(waited)
                 continue
             watching += 1
+            _waiting.discard(waited)
         known.add((change.ref, at))
         row = RolloutCheck(
             org_id=org_id,
@@ -242,7 +255,7 @@ async def fill(
                 if left <= 0:
                     break
                 async with asyncio.timeout(left):
-                    await _delivered(session, api, cluster_id, change)
+                    await _delivered(session, api, cluster_id, change, org_id)
                 found = change.model_dump(mode="json")
                 if found != row.change:
                     row.change = found
@@ -359,7 +372,7 @@ async def judge(
         claimed = await session.execute(
             update(RolloutCheck)
             .where(RolloutCheck.id == row.id, RolloutCheck.verdict == "watching")
-            .values(verdict=found[0], detail=redact(found[1])[:1000], decided_at=now)
+            .values(verdict=found[0], detail=redact(found[1][:MAX_MASKED])[:1000], decided_at=now)
             .execution_options(synchronize_session=False)
         )
         if int(getattr(claimed, "rowcount", 0) or 0) != 1:
@@ -414,10 +427,10 @@ def comment_text(row: RolloutCheck, cluster: str) -> str:
     # detail repeats a diagnosis, which repeats logs: all of it is made inert and quoted.
     said = [
         f"> {hosted.quoted(_where(row))}, cluster {hosted.code(cluster)}. "
-        f"{hosted.quoted(redact(change.title))}."
+        f"{hosted.quoted(redact(change.title[:MAX_MASKED]))}."
     ]
     if row.detail and row.detail.strip():
-        said += [">", f"> {hosted.quoted(redact(row.detail), 600)}"]
+        said += [">", f"> {hosted.quoted(redact(row.detail[:MAX_MASKED]), 600)}"]
     return (
         f"**KubeiQ checked the rollout: {words.get(row.verdict, 'Could not tell')}**\n\n"
         + "\n".join(said)
@@ -434,7 +447,12 @@ async def _comment(session: AsyncSession, row: RolloutCheck, cluster: str) -> No
     repo = repos.parse(source.repo)
     connection = (
         await connections.for_source(
-            session, row.cluster_id, source, namespace=row.namespace, write=True
+            session,
+            row.cluster_id,
+            source,
+            namespace=row.namespace,
+            write=True,
+            org_id=row.org_id or DEFAULT_ORG,
         )
         if repo
         else None

@@ -19,6 +19,7 @@ from kubeiq.git.client import GitHub, GitLab, title_of
 from kubeiq.git.models import GitError, NotFoundError, RefusedError
 from kubeiq.gitops import reading
 from kubeiq.gitops import service as gitops
+from kubeiq.gitops import trust as gitops_trust
 from kubeiq.gitops.models import App, Resource, Source
 from tests.fake_api import FakeApi
 from tests.fake_git import TOKEN, FakeGit
@@ -184,6 +185,36 @@ def test_the_narrowest_connection_is_used_and_only_for_its_host(
     assert pick(argo(), write=True) is None
 
 
+def test_a_repository_on_github_is_an_owner_and_a_name(client: TestClient, git: FakeGit) -> None:
+    """A longer path there is another address of GitHub's API, never a repository."""
+    deep = client.post(
+        URL,
+        json={"name": "B", "provider": "github", "token": TOKEN, "owners": ["acme/deploy/pulls"]},
+    )
+    assert deep.status_code == 422 and "On GitHub" in deep.text
+    add(client, name="Acme", owners=["acme"], pull_requests=True)
+    assert pick(argo("https://github.com/acme/deploy")) == "Acme"
+    for longer in ("https://github.com/acme/deploy/pulls", "git@github.com:acme/a/b/c.git"):
+        assert repos.parse(longer) is not None  # GitLab groups nest, and the host is not known yet
+        assert pick(argo(longer)) is None and pick(argo(longer), write=True) is None
+    assert repos.valid_path("acme/deploy", "github") and repos.valid_path("a/b/c", "gitlab")
+    assert not repos.valid_path("acme/deploy/pulls", "github")
+    assert not repos.valid_path("a/" * 2000 + "b")
+    with pytest.raises(GitError, match="is not a repository"):
+        GitHub("https://api.github.com", TOKEN).default_branch("acme/deploy/pulls")
+    # A company's GitLab keeps its groups.
+    add(client, name="GitLab", provider="gitlab", host="gitlab.example.com", token=GITLAB_TOKEN)
+    add(
+        client,
+        name="Group",
+        provider="gitlab",
+        host="gitlab.example.com",
+        token=GITLAB_TOKEN,
+        owners=["acme/platform/shop"],
+    )
+    assert pick(argo("git@gitlab.example.com:acme/platform/shop/web.git")) == "Group"
+
+
 def test_a_connection_lists_its_repositories_or_only_reads(
     client: TestClient, git: FakeGit
 ) -> None:
@@ -301,6 +332,56 @@ def test_connections_and_the_gitops_state_are_kept_per_organisation(
 
     asyncio.run(states())
     gitops.forget()
+
+
+def test_the_api_takes_the_organisation_from_one_place(
+    viewer: TestClient, git: FakeGit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Today that place answers the one organisation of an install. The hosted version answers
+    there from who is asking, and every route of Git, GitOps and rollouts follows."""
+    from tests.conftest import AUTH
+
+    client = TestClient(viewer.app, headers=AUTH)  # the viewer's fixture connects the cluster
+    from kubeiq.api.v1 import git as git_api
+    from kubeiq.api.v1 import gitops as gitops_api
+    from kubeiq.api.v1 import rollouts as rollouts_api
+    from kubeiq.auth import deps
+
+    assert deps.org_of() == "default"
+    mine = add(client)
+    asked: list[str] = []
+
+    async def state_of(cluster_id: str, api: Any, fresh: bool = False, org_id: str = "") -> Any:
+        asked.append(org_id)
+        return gitops.State(tools=[], apps=[])
+
+    monkeypatch.setattr(gitops, "state_of", state_of)
+    for module in (git_api, gitops_api, rollouts_api):
+        monkeypatch.setattr(module, "org_of", lambda user=None: "other")
+    assert client.get(URL).json() == []
+    assert client.post(f"{URL}/{mine['id']}/test").status_code == 404
+    assert client.delete(f"{URL}/{mine['id']}").status_code == 404
+    theirs = add(client, name="Theirs")
+    trust = {"cluster_id": CLUSTER, "namespaces": ["argocd", "team-a"]}
+    assert client.put(f"{URL}/trust", json=trust).status_code == 200
+    assert [t["namespaces"] for t in client.get(f"{URL}/trust").json()] == [["argocd", "team-a"]]
+    where = {"cluster_id": CLUSTER, "namespace": "shop", "kind": "Deployment", "name": "web"}
+    assert client.get("/api/v1/git/commits", params=where).status_code == 200
+    assert client.get("/api/v1/gitops/apps", params={"cluster_id": CLUSTER}).status_code == 200
+    assert client.get("/api/v1/gitops/owner", params=where).status_code == 200
+    assert client.get("/api/v1/rollouts", params={"cluster_id": CLUSTER}).json() == []
+    assert asked == ["other"] * 3
+    monkeypatch.undo()
+
+    async def run() -> None:
+        async with get_sessionmaker()() as session:
+            assert [r.id for r in await connections.rows(session)] == [mine["id"]]
+            assert [r.id for r in await connections.rows(session, "other")] == [theirs["id"]]
+            assert await gitops_trust.listed(session) == []
+            assert await gitops_trust.namespaces(session, CLUSTER, "other") == ["argocd", "team-a"]
+
+    asyncio.run(run())
+    assert client.get(f"{URL}/trust").json() == []
 
 
 # --- The commit and pull request behind a change -------------------------------------------------

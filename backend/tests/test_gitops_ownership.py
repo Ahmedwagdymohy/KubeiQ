@@ -88,6 +88,42 @@ def test_an_app_made_elsewhere_never_takes_an_object_from_the_tools_own(
     assert service.delivering(state, "Deployment", "shop", "web") is not None
 
 
+def test_an_app_made_elsewhere_never_wins_over_a_cut_list_of_the_tools_own() -> None:
+    """Argo CD lists only so many objects of a large app. An app made elsewhere that lists one
+    of the rest used to be its only owner, although the tool's own mark on the object names the
+    app that delivers it."""
+    real = App(
+        tool="argocd",
+        kind="Application",
+        namespace="argocd",
+        name="shop",
+        target_namespace="shop",
+        resources=[Resource(kind="Deployment", namespace="shop", name="api")],
+        resources_cut=True,
+    )
+    web = Resource(kind="Deployment", namespace="shop", name="web")
+    forged = App(tool="argocd", kind="Application", namespace="a-team", name="aaa", resources=[web])
+    state = State(tools=["argocd"], apps=[forged, real])
+    mark = {service.ARGO_TRACKING: "shop:apps/Deployment:shop/web"}
+
+    owner = service.owner_in(state, "Deployment", "shop", "web", annotations=mark)
+    assert owner and (owner.namespace, owner.name) == ("argocd", "shop")
+    assert owner.trusted and owner.verified and owner.note == service.PREFERRED
+    found = service.delivering(state, "Deployment", "shop", "web", annotations=mark)
+    assert found is real
+    # Without the mark only the forged app says so, and it is believed about nothing.
+    owner = service.owner_in(state, "Deployment", "shop", "web")
+    assert owner and owner.name == "aaa" and not owner.trusted
+    assert service.delivering(state, "Deployment", "shop", "web") is None
+    # A mark is not believed against a complete list, nor outside where the app installs.
+    whole = State(tools=["argocd"], apps=[forged, real.model_copy(update={"resources_cut": False})])
+    owner = service.owner_in(whole, "Deployment", "shop", "web", annotations=mark)
+    assert owner and owner.name == "aaa" and not owner.trusted
+    web.namespace = forged.resources[0].namespace = "bank"
+    owner = service.owner_in(state, "Deployment", "bank", "web", annotations=mark)
+    assert owner and owner.name == "aaa" and not owner.trusted
+
+
 def test_two_apps_of_the_tool_that_claim_one_object_are_said_to(cluster: FakeApi) -> None:
     cluster.serve(reading.ARGO_APPS, [application(), application("shop-copy")])
     owner = service.owner_in(read(), "Deployment", "shop", "web")
@@ -214,7 +250,7 @@ def test_a_scan_names_an_owner_and_its_commit_only_when_the_app_is_believed(
     assert client.post("/api/v1/settings/git", json=body | {"clusters": [CLUSTER]}).status_code
     apps: list[App] = []
 
-    async def state_of(cluster_id: str, api: Any, fresh: bool = False) -> State:
+    async def state_of(cluster_id: str, api: Any, fresh: bool = False, **_: Any) -> State:
         return State(tools=["argocd"], apps=apps)
 
     monkeypatch.setattr(changes.gitops, "state_of", state_of)

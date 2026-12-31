@@ -133,10 +133,9 @@ class GitClient:
     def _call(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
         return http.call(method, f"{self.api}{path}", self._headers(), body)
 
-    @staticmethod
-    def _repo(repo: str) -> str:
-        if not valid_path(repo):
-            raise GitError(f"{repo!r} is not a repository")
+    def _repo(self, repo: str) -> str:
+        if not valid_path(repo, self.provider):
+            raise GitError(f"{repo[:200]!r} is not a repository")
         return repo
 
     @staticmethod
