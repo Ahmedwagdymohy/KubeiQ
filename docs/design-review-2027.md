@@ -146,3 +146,27 @@ layer, so the fixes are few and reach every page.
   nothing clipped, long names truncate.
 - Tab through the page once. Check a loading, an empty and a failed state by hand.
 - `corepack pnpm lint && corepack pnpm build` in `frontend/`.
+
+## Second Pass: Cluster Security With Results (2026-12-31)
+
+The first pass saw Cluster Security only before and during its first scan. This pass reviewed it
+after a finished scan of the demo cluster (478 findings, 1,017 vulnerabilities in 11 images), on the
+Overview and Findings tabs and an open finding, in both themes at 1280, 1024 and 768.
+
+| Finding | Fix |
+|---|---|
+| Card titles and section labels were small tracked capitals ("SCORE", "WHY IT RANKS HERE"), which `docs/design.md` rules out. The same style was in Evidence, What Changed and Seen Before | All eleven use the label style (`text-sm font-medium text-muted`) |
+| "Highest risk", "Quick wins", "All findings" and the finding panel's headings were sentence case next to Title Case headings | Title Case |
+| The reason under every finding was in the warning colour, so a full list read as one long warning | Muted text; the severity badge carries the status |
+
+Left as it is:
+- The explanation in an open finding is the scanner's own text ("Container 'engine' of Deployment
+  'analytics' should set ..."). It is accurate, but it is not in KubeiQ's voice.
+- On the Overview tab, "Highest Risk" repeats the same three checks for each workload. Grouping by
+  check would show more variety in the first screen. That changes what the list means, so it needs
+  a product decision.
+- The Vulnerabilities and Compliance tabs were opened and screenshotted, not reviewed line by line.
+
+After-shots now exist at 1024 and 768 for Overview, Cluster Doctor, Cluster Map, Cluster Manager
+(list and object), Cluster Security, Timeline, Pod Distribution and Settings. No sideways scroll at
+either width.
