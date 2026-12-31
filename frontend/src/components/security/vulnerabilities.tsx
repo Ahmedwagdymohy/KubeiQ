@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
+import { InUseLine, LoadedTag } from "@/components/security/in-use";
 import { NewTag, SEVERITIES, SeverityCounts, SeverityPill, targetLabel } from "@/components/security/shared";
 import { useMe } from "@/hooks/use-me";
 import { api, type SecuritySeverity, type SecurityVulnerability } from "@/lib/api";
@@ -61,6 +62,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
   const [min, setMin] = useState<SecuritySeverity>(onlyNew ? "low" : "high");
   const [fresh, setFresh] = useState(onlyNew);
   const [fixable, setFixable] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [text, setText] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set());
   const q = text.trim().toLowerCase();
@@ -70,6 +72,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
       if (SEVERITIES.indexOf(v.severity) > SEVERITIES.indexOf(min)) continue;
       if (fixable && !v.fixed) continue;
       if (fresh && !v.new) continue;
+      if (loaded && !v.loaded) continue;
       if (q && !`${v.image} ${v.id} ${v.package} ${v.title}`.toLowerCase().includes(q)) continue;
       const row = by.get(v.image) ?? { image: v.image, vulns: [], counts: { critical: 0, high: 0, medium: 0, low: 0 }, fixable: 0, workloads: [] };
       row.vulns.push(v);
@@ -82,7 +85,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
       by.set(v.image, row);
     }
     return [...by.values()].sort((a, b) => b.counts.critical - a.counts.critical || b.counts.high - a.counts.high || b.vulns.length - a.vulns.length);
-  }, [data.data, min, fixable, fresh, q]);
+  }, [data.data, min, fixable, fresh, loaded, q]);
   const toggle = (image: string) => {
     const next = new Set(open);
     if (next.has(image)) next.delete(image);
@@ -103,6 +106,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
   return (
     <div className="flex flex-col gap-4">
       <NotScanned cluster={cluster} />
+      <InUseLine cluster={cluster} />
       <div className="flex flex-wrap items-center gap-2">
         <select
           aria-label="Lowest severity"
@@ -123,6 +127,12 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
           <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} className="accent-accent" />
           Only new
         </label>
+        {(data.data ?? []).some((v) => v.loaded != null) && (
+          <label className="flex items-center gap-2 text-sm text-muted">
+            <input type="checkbox" checked={loaded} onChange={(e) => setLoaded(e.target.checked)} className="accent-accent" />
+            Only loaded at runtime
+          </label>
+        )}
         <input
           type="search"
           value={text}
@@ -162,6 +172,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
                           {v.title || v.package}
                         </span>
                         {v.new && <NewTag />}
+                        <LoadedTag loaded={v.loaded} />
                       </span>
                       <span className="col-start-2 font-mono text-xs text-subtle sm:col-start-auto">
                         {v.package} {v.installed}
