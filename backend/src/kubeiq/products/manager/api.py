@@ -21,7 +21,7 @@ from kubeiq.clusters.kube import InvalidPathError, resource_path
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.core import manifest_checks
 from kubeiq.db.session import get_session
-from kubeiq.products.manager import actions, edit, helm, impact, resources, shell, watch
+from kubeiq.products.manager import actions, edit, helm, impact, resources, shell, tail, watch
 from kubeiq.products.manager import namespace as namespaces
 from kubeiq.products.manager.discovery import discover
 from kubeiq.products.manager.models import (
@@ -257,6 +257,46 @@ async def logs(
     check(user, "logs", cluster_id, namespace)
     api = _client(registry, cluster_id)
     return await _call(resources.pod_logs, api, namespace, pod, container, tail, previous, since)
+
+
+@router.get("/logs/follow")
+async def follow_logs(
+    request: Request,
+    registry: Registry,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    namespace: Annotated[str, Query(min_length=1)],
+    version: str = "v1",
+    resource: str = "",
+    name: str = "",
+    group: str = "",
+    selector: Annotated[str | None, Query(pattern=tail.SELECTOR)] = None,
+    container: Annotated[str | None, Query(max_length=253)] = None,
+    lines: Annotated[int, Query(ge=0, le=tail.MAX_TAIL)] = 50,
+) -> EventSourceResponse:
+    """Server-sent events: the logs of every pod of a workload, or of a label selector, as one
+    stream in time order. Name a workload (group, version, resource, name) or give `selector`."""
+    check(user, "logs", cluster_id, namespace)
+    api = _client(registry, cluster_id)
+    target = tail.Target(
+        namespace=namespace,
+        group=group,
+        version=version,
+        resource=resource,
+        name=name,
+        selector=(selector or "").strip(),
+        container=container or None,
+    )
+    try:
+        resource_path("", "v1", "pods", namespace)
+        if not target.selector:
+            if (group, resource) not in resources.SELECTS_PODS or not name:
+                raise InvalidPathError("Name a workload that runs pods, or give a label selector")
+            resource_path(group, version, resource, namespace, name)
+    except InvalidPathError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    stream = tail.follow(api, target, lines, user.user_id, request.is_disconnected)
+    return EventSourceResponse(stream, ping=15)
 
 
 @router.get("/pods", response_model=list[WorkloadPod])
