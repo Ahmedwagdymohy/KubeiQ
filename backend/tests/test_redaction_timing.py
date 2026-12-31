@@ -41,6 +41,25 @@ HOSTILE: dict[str, str] = {
     "pem: END without its last dash": "-----BEGIN PRIVATE KEY-----"
     + fill("-----END PRIVATE KEY----"),
     "pem: many whole blocks": fill("-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n"),
+    # a key cut short: the lines of the key after a BEGIN line, or before an END line
+    "pem: BEGIN and lines of a key": fill(
+        "-----BEGIN PRIVATE KEY-----\n" + ("aB3/" * 16 + "\n") * 3
+    ),
+    "pem: BEGIN and one line without end": "-----BEGIN PRIVATE KEY-----\n" + fill("aB3/"),
+    "pem: BEGIN and short words": "-----BEGIN PRIVATE KEY-----" + fill(" ab"),
+    "pem: BEGIN and spaces": fill("-----BEGIN PRIVATE KEY-----" + " " * 300 + "x "),
+    "pem: BEGIN and written line ends": fill("-----BEGIN PRIVATE KEY-----" + "\\n" * 99 + "x"),
+    "pem: END and lines of a key": fill(("aB3/" * 16 + "\n") * 3 + "-----END PRIVATE KEY-----\n"),
+    "pem: END again and again": fill("x -----END PRIVATE KEY-----\n"),
+    "pem: END after short words": fill("ab ") + "-----END PRIVATE KEY-----",
+    "pem: END after one line without end": fill("aB3/") + "\n-----END PRIVATE KEY-----",
+    "pem: END after spaces": fill("x" + " " * 300 + "-----END PRIVATE KEY-----"),
+    "pem: END after backslashes": fill("a\\" * 50 + "-----END PRIVATE KEY-----"),
+    "pem: whole, then END, then BEGIN": fill(
+        "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\nab\n-----END PRIVATE KEY-----\n"
+    )
+    + "-----BEGIN PRIVATE KEY-----\n"
+    + "aB3/" * 16,
     # scheme://user:password@: a run of scheme characters was read again from each word in it
     "url: scheme characters, no ://": fill("a."),
     "url: scheme characters, then no user": fill("a.") + "://" + fill("b"),

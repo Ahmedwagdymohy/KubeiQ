@@ -1,0 +1,126 @@
+"""Secrets the frozen patterns let through, and that are masked now.
+
+Each was found while the patterns were made linear, and each is masked on top of what the
+patterns mask (``_MORE`` in the module), so nothing they hide can come back:
+``tests/test_redaction_equivalence.py`` checks that on every text it has.
+"""
+
+import pytest
+
+from kubeiq.security.redaction import MASK, redact, redact_object
+from kubeiq.security.text import clean
+from tests import redaction_frozen as old
+
+# --- A private key cut short --------------------------------------------------------------------
+
+LINE = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC/KcwggSjAgEAAoIB+QC7" + "VJTUt9Us8cKj"  # 64 characters
+BODY = [LINE, LINE[::-1], LINE[7:] + LINE[:7], "Xy8Zq1w="]
+KINDS = ["", "RSA ", "EC ", "OPENSSH ", "ENCRYPTED "]
+
+
+def key(kind: str = "RSA ", end: str = "\n") -> str:
+    lines = [f"-----BEGIN {kind}PRIVATE KEY-----", *BODY, f"-----END {kind}PRIVATE KEY-----"]
+    return end.join(lines)
+
+
+def shows_key(text: str) -> bool:
+    """Eight characters in a row of any line of the key are too many."""
+    return any(line[at : at + 8] in text for line in BODY[:3] for at in range(len(line) - 7))
+
+
+def test_the_frozen_patterns_showed_a_key_cut_short() -> None:
+    assert shows_key(old.redact(key()[:150])) and shows_key(old.redact(key()[150:]))
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\\n", "\\r\\n", "\\\\n", " ", "\n    ", ""])
+def test_a_key_cut_anywhere(kind: str, end: str) -> None:
+    """Cut after any character, at the end (the END line is gone) or at the start (the BEGIN
+    line is gone): nothing of the key is shown, and the text around it stays."""
+    whole = key(kind, end)
+    first = len(f"-----BEGIN {kind}PRIVATE KEY-----")
+    for cut in range(first + len(end) + 1, len(whole) + 1):
+        masked = redact(f"before the key\n{whole[:cut]}")
+        assert masked.startswith(f"before the key\n{MASK}") and not shows_key(masked), (cut, masked)
+        rest = masked.removeprefix(f"before the key\n{MASK}").lstrip("\r\n\\nr ")
+        assert rest in f"-----END {kind}PRIVATE KEY-----", rest  # what is left of the END line
+    if end == "":
+        return  # without a break the first line of the key and the dashes are one run
+    last = len(whole) - len(f"-----END {kind}PRIVATE KEY-----")
+    for cut in range(last - len(end)):
+        masked = redact(f"{whole[cut:]}\nafter the key")
+        assert not shows_key(masked), (cut, masked)
+        if not any(char.isalnum() for char in whole[cut:last].replace(end, "")):
+            continue  # nothing of the key is left but its padding
+        assert masked.endswith(f"{MASK}\nafter the key"), (cut, masked)
+        head = masked.removesuffix(f"{MASK}\nafter the key")
+        assert head.strip("\r\n\\nr ") == "" or cut < first, (cut, masked)  # or the rest of BEGIN
+
+
+def test_a_key_cut_at_both_ends_of_a_log() -> None:
+    text = f"{key()[100:]}\n2027-01-04 INFO started\nloading key\n{key('EC ')[:200]}"
+    assert redact(text) == f"{MASK}\n2027-01-04 INFO started\nloading key\n{MASK}"
+
+
+def test_a_whole_key_then_one_cut_short() -> None:
+    assert redact(f"a\n{key()}\nb\n{key()[:99]}") == f"a\n{MASK}\nb\n{MASK}"
+    assert redact(f"{key()[99:]}\nb\n{key()}\nc") == f"{MASK}\nb\n{MASK}\nc"
+
+
+def test_an_encrypted_key_cut_short() -> None:
+    head = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n"
+    head += "DEK-Info: AES-256-CBC,3F17F5316E2BAC89\n\n"
+    for cut in (len(head) - 2, len(head) + 5, len(head) + 100):
+        assert redact("x\n" + (head + "\n".join(BODY))[:cut]) == f"x\n{MASK}"
+
+
+def test_a_key_in_a_yaml_block_or_a_json_string_cut_short() -> None:
+    block = "data:\n  tls.key: |\n" + "\n".join(f"    {line}" for line in key().split("\n")[:3])
+    assert redact(block) == f"data:\n  tls.key: {MASK}\n    {MASK}"  # "|" as before
+    account = '{"type": "service_account", "private_key": "' + key("").replace("\n", "\\n")
+    masked = redact(account[:200])
+    assert masked == f'{{"type": "service_account", "private_key": "{MASK}'
+    assert not shows_key(str(redact_object({"note": account[:200]})))
+
+
+def test_a_key_cut_by_the_callers_that_cut_text() -> None:
+    """``clean`` folds the text onto one line and cuts it: the END line is the first to go."""
+    long = key().replace(LINE, "\n".join([LINE] * 8))  # about 700 characters
+    for limit in (100, 300):
+        masked = clean(f"could not load {long} from the mount", limit)
+        assert masked == f"could not load {MASK}", masked
+    assert not shows_key(redact(key()[:8192][:150])) and not shows_key(redact(key()[-150:]))
+
+
+def test_a_key_that_an_older_version_masked_in_part() -> None:
+    """Text stored by the frozen patterns has masks in the lines of the key."""
+    stored = key()[:200].replace(LINE[:32], MASK).replace(LINE[::-1][34:], MASK)
+    assert stored.count(MASK) == 2 and shows_key(stored)
+    assert redact(f"x\n{stored}") == f"x\n{MASK}"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'expected "-----BEGIN RSA PRIVATE KEY-----" in the first line of the file',
+        "error: no -----END PRIVATE KEY----- line found",
+        "the file must start with -----BEGIN PRIVATE KEY----- and hold one key",
+        "-----BEGIN PRIVATE KEY----- is missing: check the secret tls-cert in shop",
+        "-----BEGIN CERTIFICATE-----\n" + LINE + "\n-----END CERTIFICATE-----",
+        "-----BEGIN PUBLIC KEY-----\n" + LINE,
+        "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY",
+    ],
+)
+def test_a_mention_of_a_key_is_not_a_key(line: str) -> None:
+    assert redact(line) == line
+
+
+def test_what_ends_a_key_cut_short() -> None:
+    """The first word that is not a line of the key. One short word next to the lines goes
+    with them (the last line of a key is short), and so does a word that ends the text."""
+    start = f"-----BEGIN PRIVATE KEY-----\n{LINE}\n{LINE}"
+    assert redact(f"{start}\n2027-01-04 INFO next line") == f"{MASK}-01-04 INFO next line"
+    assert redact(f"{start}\nlevel=info next line") == f"{MASK}info next line"
+    assert redact(f"{start}\n\nnext line here") == f"{MASK} line here"
+    assert redact(f"{start}\n[info] next line") == f"{MASK}\n[info] next line"
+    assert redact("see -----BEGIN PRIVATE KEY----- above") == f"see {MASK}"

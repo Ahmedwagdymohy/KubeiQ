@@ -208,9 +208,71 @@ _STEPS: list[_Finder] = [
     _find(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{40}(?![A-Za-z0-9+/=])", _random),
 ]
 
-# What the patterns above miss, found in the text as it came and masked on top of what they
-# mask: the result shows nothing that they hide. See ``_redact``.
-_MORE: list[_Finder] = []
+# --- What the patterns above miss ---------------------------------------------------------------
+#
+# Found in the text as it came and masked on top of what the patterns mask, so that the result
+# shows nothing that they hide (see ``_redact``).
+
+# A private key cut short. Callers cut text (to about 8,000 characters, a pod's log to 64 KB),
+# so the END line is often gone, or the BEGIN line when the text starts inside the key. What is
+# masked is the key as far as it goes: lines of base64 and the two header lines of an encrypted
+# key, apart by line ends, spaces (a key folded onto one line) or a written "\n" (a key inside
+# a JSON string). A line counts when it is 20 characters or more, and so does one shorter piece
+# next to such lines or at the cut: the first other word ends the key. A BEGIN or END line with
+# no such line next to it is a mention of one and stays.
+_KEY_GAP = r"(?:\s|\\+[nrt])*+"
+_KEY_LINE = (
+    r"(?=[A-Za-z0-9+/]{20}|[A-Za-z0-9+/]{0,19}+\[REDACTED\])"
+    r"(?:[A-Za-z0-9+/]++|\[REDACTED\])++={0,2}+"
+)
+_KEY_HEADER = r"(?:Proc-Type|DEK-Info):[ \t]*+[A-Za-z0-9,-]++"
+_KEY_PIECE = r"[A-Za-z0-9+/]++={0,2}+"
+_KEY_AFTER_BEGIN = re.compile(
+    rf"(?:{_KEY_GAP}(?:{_KEY_HEADER}|{_KEY_LINE}))++(?:{_KEY_GAP}{_KEY_PIECE})?+"
+    rf"|{_KEY_GAP}{_KEY_PIECE}(?={_KEY_GAP}\Z)"
+)
+# The same read from the END line back to the start of the text, on the text reversed. There
+# the letter of a written "\n" comes first: a character with a backslash after it is not the
+# key's.
+_BACK_GAP = r"(?:\s|[nrt]\\+)*+"
+_BACK_CHAR = r"[A-Za-z0-9+/](?!\\)"
+_BACK_LINE = (
+    rf"={{0,2}}+(?=(?:{_BACK_CHAR}){{20}}|(?:{_BACK_CHAR}){{0,19}}+\]DETCADER\[)"
+    rf"(?:(?:{_BACK_CHAR})++|\]DETCADER\[)++"
+)
+_BACK_LAST = rf"={{0,2}}+(?:{_BACK_CHAR}){{1,19}}+(?!{_BACK_CHAR}|\])"  # a key's short last line
+_BACK_PIECE = rf"={{0,2}}+(?:{_BACK_CHAR})++"
+_KEY_BEFORE_END = re.compile(
+    rf"(?:{_BACK_GAP}{_BACK_LAST})?+(?:{_BACK_GAP}{_BACK_LINE})++"
+    rf"(?:{_BACK_GAP}{_BACK_PIECE}(?={_BACK_GAP}\Z))?+"
+    rf"|(?:{_BACK_GAP}{_BACK_LAST})?{_BACK_GAP}{_BACK_PIECE}(?={_BACK_GAP}\Z)"
+)
+
+
+def _cut_private_keys(text: str) -> Iterator[_Span]:
+    if "PRIVATE KEY-----" not in text:
+        return
+    backwards = ""
+    done = 0
+    while True:
+        begin = _PEM_BEGIN.search(text, done)
+        end = _PEM_END.search(text, begin.end()) if begin else None
+        # END lines that no BEGIN line opens: the text starts inside the key
+        for last in _PEM_END.finditer(text, done, begin.start() if begin else len(text)):
+            backwards = backwards or text[::-1]
+            if key := _KEY_BEFORE_END.match(backwards, len(text) - last.start()):
+                yield len(text) - key.end(), last.end()
+        if end is None:
+            break
+        done = end.end()
+    while begin:  # BEGIN lines that no END line closes: the text ends inside the key
+        key = _KEY_AFTER_BEGIN.match(text, begin.end())
+        if key:
+            yield begin.start(), key.end()
+        begin = _PEM_BEGIN.search(text, key.end() if key else begin.end())
+
+
+_MORE: list[_Finder] = [_cut_private_keys]
 
 _SENSITIVE_NAME = re.compile(rf"(?i)^(?:{_SENSITIVE_KEY})$")
 

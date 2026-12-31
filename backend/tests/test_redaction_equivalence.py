@@ -562,7 +562,9 @@ POOLS["pem"] += ["-----BEGIN ", "-----END ", "PRIVATE KEY-----", "PRIVATE KEY", 
 POOLS["pem"] += ["-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----", "----", "-", "EC "]
 POOLS["pem"] += ["-----BEGIN RSA PRIVATE KEY-----", "-----END EC PRIVATE KEY-----", "\n", "rsa "]
 POOLS["pem"] += ["PUBLIC KEY-----", "BEGIN ", "END ", "PRIVATE ", "\n", "x", "MIIEow", "A", " "]
-POOLS["pem"] += ["KEY", "é"]
+POOLS["pem"] += ["KEY", "é", PEM_BODY[:64], PEM_BODY[:31] + "/" + PEM_BODY[:32], "\\n", "\r\n"]
+POOLS["pem"] += ["Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-256-CBC,0123456789ABCDEF", MASK, "Xy8="]
+POOLS["pem"] += ["\n", " ", "abcd", "-----BEGIN EC PRIVATE KEY-----", "-----END PRIVATE KEY-----"]
 POOLS["url"] += ["http", "https", "postgres", "jdbc:", "redis", "://", "://", "://", ":", ":", "@"]
 POOLS["url"] += ["@", "/", "//", "user", "p4ss", "host", "a.b", "git+", "+ssh", "1", "_", "?", "#"]
 POOLS["url"] += [".", "-", "+", "é", " ", "\n", "A", "z9", LONG_S, KELVIN, "\t", "=", '"', "中"]
@@ -685,7 +687,7 @@ def test_every_character_next_to_a_secret() -> None:
 
 # What the additions change in the known texts: how many outputs are no longer what they were,
 # by which additions found something in the text. A count that moves means masking changed.
-DIFFERS: dict[str, int] = {}
+DIFFERS: dict[str, int] = {"cut_private_keys": 50}
 
 
 def test_what_differs_from_before() -> None:
