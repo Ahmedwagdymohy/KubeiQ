@@ -24,8 +24,12 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$name" ] || fail "Give the customer a name: provision-tenant acme --email admin@acme.com"
 check_name "$name"
+[ -z "$host" ] || check_host "$host"
+[ -z "$version" ] || check_version "$version"
 load_cloud
 t_requirements
+# A customer without a backup we can make is a customer we can lose.
+backups_sealed || fail "Not creating a customer whose backups could not be made"
 started=$(date +%s)
 dir="$(tenant_dir "$name")"
 env="$(tenant_env "$name")"
@@ -37,7 +41,7 @@ if exists "$name"; then
   say "Continuing to set up $name"
   email="${email:-$(tenant "$name" TENANT_ADMIN)}"
 else
-  printf '%s' "$email" | grep -Eq '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' ||
+  [[ "$email" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] ||
     fail "Give the first admin's email: --email admin@example.com"
   case "$plan" in free | pro | enterprise) ;; *) fail "--plan is free, pro or enterprise" ;; esac
   [ -z "$license" ] || [ -r "$license" ] || fail "Cannot read the license key file $license"
@@ -71,7 +75,7 @@ else
   t_allocate "$name"
 fi
 finished=""
-trap '[ -n "$finished" ] || warn "Setting up $name stopped. Fix the cause and run the same command again, or remove it: delete-tenant $name"' EXIT
+at_exit '[ -n "$finished" ] || [ "$(tenant "$name" TENANT_STATUS)" != provisioning ] || warn "Setting up $name stopped. Fix the cause and run the same command again, or remove it: delete-tenant $name"'
 
 say "Starting KubeiQ $(tenant "$name" TENANT_VERSION) for $name"
 t_images "$name"
@@ -83,17 +87,10 @@ until t_ready "$name"; do
   sleep 2
 done
 
-# Never hand over a KubeiQ that can reach into this network: the image must know hosted mode.
-about="$(t_python "$name" "$ABOUT_PY")" || fail "KubeiQ runs but does not answer its own API: $(t_logs_hint "$name")"
-running="${about%% *}"
-if [ "${about##* }" != true ]; then
-  if [ "$(cloud KUBEIQ_CLOUD_ALLOW_UNHARDENED)" = true ]; then
-    warn "KubeiQ $running has no hosted mode. Allowed by KUBEIQ_CLOUD_ALLOW_UNHARDENED: for tests only, never a customer"
-  else
-    t_suspend "$name" || true
-    fail "KubeiQ $running has no hosted mode (KUBEIQ_HOSTED), so it is not safe to host. It was stopped. Use a version that has it, then run this again"
-  fi
-fi
+# Never hand over a KubeiQ that can reach into this network: the image must know hosted mode,
+# and the network around it must refuse private addresses. Otherwise it is stopped here.
+guard "$name"
+running="$ABOUT_VERSION"
 
 if [ -z "$(tenant "$name" TENANT_ADMIN_CREATED)" ]; then
   say "Creating the first admin"

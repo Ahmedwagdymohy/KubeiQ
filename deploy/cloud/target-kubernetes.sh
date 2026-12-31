@@ -54,9 +54,10 @@ t_setup_host() {
   note "A NetworkPolicy only works when the cluster's network enforces it (Calico, Cilium, GKE Dataplane V2, ...)."
 }
 
+t_remember_host() { :; }
 t_allocate() { :; }
 t_images() { :; }
-t_expose() { :; }
+t_expose() { t_up "$1"; }
 t_forget() { :; }
 
 # The namespace with its guard rails. Applied at every start, so a changed limit takes effect.
@@ -124,8 +125,9 @@ cluster:
 persistence:
   size: $(tenant "$name" TENANT_DISK)
   storageClass: "$storage"
+# No address until the customer passed its checks (hosted mode, closed network).
 ingress:
-  enabled: true
+  enabled: $([ "$(tenant "$name" TENANT_STATUS)" = active ] && printf true || printf false)
   className: "$class"
   host: $(tenant "$name" TENANT_HOST)
   tlsSecret: kubeiq-tls
@@ -174,26 +176,37 @@ _pg() { _k -n "$(_ns "$1")" exec -i "$RELEASE-0" -c postgres -- "${@:2}"; }
 t_dump() { _pg "$1" pg_dump -U kubeiq -d kubeiq -Fc --no-owner </dev/null >"$2"; }
 t_dump_ok() { _pg "$2" pg_restore --list <"$1" >/dev/null; }
 
-# The database and the API share one pod, so the API cannot be stopped alone. The dump is loaded
-# beside the live database and the two are swapped in one moment; then the pod starts again.
-t_load() {
+_psql() { _pg "$1" psql -v ON_ERROR_STOP=1 -q -U kubeiq -d postgres "${@:2}"; }
+
+# t_load_beside NAME FILE: read a dump into a database next to the live one. Nothing the
+# customer has is touched; a dump that does not load ends here.
+t_load_beside() {
+  _psql "$1" -c "DROP DATABASE IF EXISTS kubeiq_restore WITH (FORCE)" -c "CREATE DATABASE kubeiq_restore OWNER kubeiq" </dev/null >/dev/null &&
+    _pg "$1" pg_restore -U kubeiq -d kubeiq_restore --no-owner --exit-on-error <"$2" && return 0
+  _psql "$1" -c "DROP DATABASE IF EXISTS kubeiq_restore WITH (FORCE)" </dev/null >/dev/null 2>&1 || true
+  return 1
+}
+
+# t_switch NAME: the database and the API share one pod, so the API cannot be stopped alone.
+# The keys from the backup go in first, the two databases are swapped in one moment, and the pod
+# starts again on the restored data.
+t_switch() {
   local name="$1"
-  _pg "$name" psql -v ON_ERROR_STOP=1 -q -U kubeiq -d postgres \
-    -c "DROP DATABASE IF EXISTS kubeiq_restore WITH (FORCE)" -c "CREATE DATABASE kubeiq_restore OWNER kubeiq" </dev/null
-  _pg "$name" pg_restore -U kubeiq -d kubeiq_restore --no-owner --exit-on-error <"$2"
-  _pg "$name" psql -v ON_ERROR_STOP=1 -q -U kubeiq -d postgres \
+  t_up "$name"
+  _psql "$name" \
     -c "ALTER DATABASE kubeiq WITH ALLOW_CONNECTIONS false" \
     -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'kubeiq'" \
     -c "DROP DATABASE IF EXISTS kubeiq_before_restore WITH (FORCE)" \
     -c "ALTER DATABASE kubeiq RENAME TO kubeiq_before_restore" \
-    -c "ALTER DATABASE kubeiq_restore RENAME TO kubeiq" </dev/null >/dev/null
-  # A fresh start on the restored data: KubeiQ brings it up to date and loads its clusters.
+    -c "ALTER DATABASE kubeiq_restore RENAME TO kubeiq" \
+    -c "ALTER DATABASE kubeiq WITH ALLOW_CONNECTIONS true" </dev/null >/dev/null
   _k -n "$(_ns "$name")" rollout restart "statefulset/$RELEASE" >/dev/null
   _k -n "$(_ns "$name")" rollout status "statefulset/$RELEASE" --timeout=300s >/dev/null
-  _pg "$name" psql -q -U kubeiq -d postgres -c "DROP DATABASE IF EXISTS kubeiq_before_restore WITH (FORCE)" </dev/null
 }
 
-t_stop_app() { :; }
+t_switch_done() {
+  _psql "$1" -c "DROP DATABASE IF EXISTS kubeiq_before_restore WITH (FORCE)" </dev/null >/dev/null 2>&1 || true
+}
 
 # The database runs in the pod, so the pod must run. A customer that does not exist yet (a
 # restore onto a fresh cluster) is installed first.
@@ -239,6 +252,32 @@ t_health() {
   code="$(t_python "$name" "$HEALTH_PY" 2>/dev/null | tail -n 1)"
   [ "$code" = 200 ] || { printf 'KubeiQ answers %s inside the pod' "${code:-nothing}"; return 0; }
   printf ok
+}
+
+# From inside the customer's pod, an address inside the cluster that is known to answer: the
+# Kubernetes API's own service. With the NetworkPolicy of isolation.yaml enforced, the attempt
+# goes nowhere. If it connects, this cluster's network does not enforce policies.
+EGRESS_PY='
+import os, socket
+host, port = os.environ.get("KUBERNETES_SERVICE_HOST"), int(os.environ.get("KUBERNETES_SERVICE_PORT", "443"))
+if not host:
+    print("the pod does not know the address of the Kubernetes API, so the check could not run")
+else:
+    s = socket.socket()
+    s.settimeout(4)
+    code = s.connect_ex((host, port))
+    s.close()
+    print("closed" if code != 0 else "not blocked: %s:%s connected" % (host, port))
+'
+
+t_egress() {
+  local found
+  found="$(t_python "$1" "$EGRESS_PY" 2>/dev/null | tail -n 1)"
+  printf '%s' "${found:-the check could not run in the pod}"
+}
+
+t_egress_fix() {
+  printf 'The NetworkPolicy "public-internet-only" is not enforced: this cluster needs a network that enforces policies (Calico, Cilium, GKE Dataplane V2)'
 }
 
 t_usage() {
