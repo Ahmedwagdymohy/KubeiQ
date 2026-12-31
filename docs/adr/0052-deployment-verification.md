@@ -47,6 +47,10 @@ and the change journal records each rollout. Nothing joined them into an answer.
 10. **Kept 30 days.** It is platform code (`rollouts/`), called by Watch after each scan, and a
     failure in it never fails a scan.
 
+11. **A verdict is said through the outbox**, so quiet hours delay it and a slow channel does not hold
+   up Watch. A rollout made by an automatic fix or by right-sizing is judged once that has ended its
+   own check. The reason of a verdict can quote logs: it is shown to people who may investigate.
+
 ## Consequences
 - With Watch off there are no verdicts. A rollout that happened while KubeiQ was down is picked up
   if it is less than two hours old.
