@@ -170,6 +170,8 @@ class Fix(Base):
     checked_at: Mapped[datetime | None] = mapped_column()
     undone_at: Mapped[datetime | None] = mapped_column()
     undone_by: Mapped[str | None] = mapped_column(String(254))
+    # The proposal of an AI tool this review was made from (ADR 0054), if any.
+    proposal_id: Mapped[str | None] = mapped_column(String(36), index=True)
 
 
 class ConnectCode(Base):
@@ -1171,11 +1173,15 @@ class OAuthGrant(Base):
     client_id: Mapped[str] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"))
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     client_name: Mapped[str] = mapped_column(String(64))  # as the person saw it when agreeing
+    returns_to: Mapped[str | None] = mapped_column(String(300))  # "this computer", "claude.ai"
     access_hash: Mapped[str] = mapped_column(String(64))
     access_expires_at: Mapped[datetime] = mapped_column()
     refresh_hash: Mapped[str] = mapped_column(String(64))
     # The refresh token before the last renewal: seeing it again means a copy was stolen.
     previous_refresh_hash: Mapped[str | None] = mapped_column(String(64))
+    # Hash of the part every refresh token of this connection starts with: any older one that
+    # comes back is recognised by it, however many renewals ago it was replaced.
+    family_hash: Mapped[str | None] = mapped_column(String(64), index=True)
     created_at: Mapped[datetime] = mapped_column(default=_now)
     expires_at: Mapped[datetime] = mapped_column()  # the connection ends then, renewals too
     last_used_at: Mapped[datetime | None] = mapped_column()

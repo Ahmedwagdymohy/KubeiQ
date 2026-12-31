@@ -64,8 +64,9 @@ class Settings(BaseSettings):
     registry_lookup: bool = False
 
     # OAuth on the MCP endpoint (ADR 0054): AI tools register themselves and a signed-in person
-    # agrees. False leaves personal API tokens as the only way in.
-    mcp_oauth: bool = True
+    # agrees. Off unless an admin turns it on: personal API tokens are then the only way in, and
+    # tokens given while it was on stop working.
+    mcp_oauth: bool = False
 
     # Headlamp's desktop app sends the origin "null" (ADR 0059). True answers it for the four
     # reads its plugin makes with an API token, never with a cookie. Off by default.

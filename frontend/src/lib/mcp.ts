@@ -5,10 +5,22 @@ import { json, query, request, type Fix, type FixReview } from "@/lib/api";
 export type Connection = {
   id: string;
   client_name: string;
+  /** Where the tool took the person back to: "this computer", "claude.ai". Null for old ones. */
+  returns_to: string | null;
   created_at: string;
   last_used_at: string | null;
   expires_at: string;
 };
+
+/** For admins: every person's connected tools, and the websites tools may return to. */
+export type ConnectedTools = {
+  enabled: boolean;
+  hosts: string[];
+  connections: (Connection & { username: string })[];
+};
+
+/** What an admin gives with a yes, so that a link someone sent is not one click away. */
+export type Proof = "none" | "password" | "code" | "master_key" | "sign_in";
 
 export type ContextKind = "claude" | "claude-skill" | "cursor";
 
@@ -29,9 +41,12 @@ export type OAuthAsk = {
 export type Consent = {
   client_name: string;
   returns_to: string;
+  /** The tool runs on this person's own machine, not on a website. */
+  stays_here: boolean;
   username: string;
   registered_at: string;
   connected_days: number;
+  proof: Proof;
 };
 
 /** A change an AI tool proposed for a person to review. `reason` is the tool's own text. */
@@ -60,8 +75,17 @@ export const mcp = {
   removeConnection: (id: string) => request<void>(`/api/v1/me/connections/${id}`, json("DELETE")),
   contextFiles: () => request<ContextFile[]>("/api/v1/mcp/context"),
   consent: (ask: OAuthAsk) => request<Consent>(`/api/v1/oauth/authorize?${query(ask)}`),
-  decide: (ask: OAuthAsk, allow: boolean) =>
-    request<{ redirect_to: string }>("/api/v1/oauth/authorize", json("POST", { ...ask, allow })),
+  decide: (ask: OAuthAsk, allow: boolean, proof?: { password?: string; code?: string }) =>
+    request<{ redirect_to: string | null }>("/api/v1/oauth/authorize", json("POST", { ...ask, allow, ...proof })),
+  /** Whether tools can sign in here at all: the same question a tool asks first. */
+  signInOn: () =>
+    request<unknown>("/api/v1/oauth/resource").then(
+      () => true,
+      () => false,
+    ),
+  everyonesTools: () => request<ConnectedTools>("/api/v1/settings/connected-tools"),
+  saveHosts: (hosts: string[]) => request<ConnectedTools>("/api/v1/settings/connected-tools/hosts", json("PUT", { hosts })),
+  removeAnyones: (id: string) => request<void>(`/api/v1/settings/connected-tools/${id}`, json("DELETE")),
   proposals: (filters: { status?: Proposal["status"]; investigation_id?: string; incident_id?: string }) =>
     request<Proposal[]>(`/api/v1/proposals?${query(filters)}`),
   openProposals: () => request<{ open: number }>("/api/v1/proposals/count"),
