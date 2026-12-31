@@ -225,10 +225,12 @@ def test_a_map_of_5000_objects_is_built_quickly(namespaces: int) -> None:
     about 0.2 s on a laptop; the bound leaves room for a slow CI machine and still fails if
     relations go back to comparing every pair."""
     bundle, extras, configmaps = scale.cluster(5000, namespaces)
-    started = time.perf_counter()
-    result = build_map(bundle, extras, configmaps, correlate(run_detectors(bundle)))
-    body = result.model_dump_json()
-    seconds = time.perf_counter() - started
+    seconds = float("inf")
+    for _ in range(3):  # the best of three: a busy machine is not a slow map
+        started = time.perf_counter()
+        result = build_map(bundle, extras, configmaps, correlate(run_detectors(bundle)))
+        body = result.model_dump_json()
+        seconds = min(seconds, time.perf_counter() - started)
     assert 4900 < len(result.nodes) <= 5000 and len(result.edges) > 10_000
     assert result.workloads is not None and result.workloads.failing == 20
     assert len(body) < 5_000_000

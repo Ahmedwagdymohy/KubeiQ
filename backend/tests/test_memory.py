@@ -111,8 +111,9 @@ def failing(*found: Any) -> None:
     run(lambda s: watch.sync(s, report(*found), now()))
 
 
-def on(day: datetime) -> str:
-    year = "" if day.year == now().year else f" {day.year}"
+def on(day: datetime, seen: datetime | None = None) -> str:
+    """As a reader sees it at ``seen``: the year only when it is another one."""
+    year = "" if day.year == (seen or now()).year else f" {day.year}"
     return f"on {day.day} {day:%b}{year}"
 
 
@@ -335,7 +336,7 @@ def test_an_alert_tells_only_what_its_namespace_may_know(client: TestClient) -> 
     names = {CLUSTER: "staging"}
     (alert,) = run(lambda s: alerts.incident_alerts(s, names, Rules(), later))
     line = next(x for x in alert.text.splitlines() if x.startswith("Seen"))
-    first, second = (on(now() - timedelta(days=d)) for d in (2, 3))
+    first, second = (on(now() - timedelta(days=d), later) for d in (2, 3))
     assert line == (
         f"Seen 2 times before. Last resolved {first}. "
         f"Fixed {second} by raising the memory limit to 512Mi. There is a note from sara"
