@@ -10,14 +10,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from tests.conftest import MASTER_KEY
+from tests.fake_oidc import FakeOidc
 from tests.test_google_signin import enable as enable_google
 from tests.test_google_signin import sign_in as google_sign_in
 
 from conftest import Clock, Start, Vendor
-from fake_oidc import FakeOidc
-from kubeiq.auth import two_factor
+from kubeiq.auth import plan, two_factor
+from kubeiq.auth.oidc import protocol as oidc
 from kubeiq.db.models import AuthSession, ExternalIdentity, GroupMembership, User
-from kubeiq_ee.sso import oidc
 from office import (
     CALLBACK,
     LOGIN,
@@ -336,9 +336,11 @@ async def _run(session: Any, statement: Any) -> None:
 
 
 def test_new_accounts_stay_within_the_plan(
-    start: Start, vendor: Vendor, clock: Clock, idp: FakeOidc
+    start: Start, vendor: Vendor, clock: Clock, idp: FakeOidc, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    office = Office(start, vendor, clock, users=4)
+    office = Office(start, vendor, clock)
+    # No license limits users since Free stopped doing so (ADR 0038); a plan source still can.
+    monkeypatch.setattr(plan, "max_users", lambda: 4)
     office.turn_on("oidc", **oidc_settings(idp))
     for i in range(3):
         idp.claims = {"sub": f"p{i}", "email": f"p{i}@acme.io"}
@@ -422,9 +424,9 @@ def test_removing_a_user_and_a_reset_leave_nothing(on: Office, idp: FakeOidc) ->
 
 
 def test_two_first_sign_ins_at_once_make_one_account(on: Office, idp: FakeOidc) -> None:
+    from kubeiq.auth.oidc.person import Person
     from kubeiq.db.session import get_sessionmaker
     from kubeiq_ee.sso import accounts, config
-    from kubeiq_ee.sso.person import Person
 
     person = Person("oidc", f"oidc:{idp.issuer}", "p", ("x@acme.io",), frozenset({"kubeiq-admins"}))
 
@@ -447,3 +449,66 @@ def test_reasons_are_recorded_for_admins(on: Office, idp: FakeOidc) -> None:
     idp.without, idp.claims = set(), {"groups": ["others"]}
     sign_in(on, idp)
     assert reason(on) == "In none of the groups that may use KubeiQ"
+
+
+# ---------- Without groups: by invitation (ADR 0039) ----------
+
+
+def test_with_no_groups_people_are_allowed_by_email(office: Office, idp: FakeOidc) -> None:
+    office.turn_on("oidc", **oidc_settings(idp), rules=[])
+    assert error(sign_in(office, idp)[1]) == "not_invited"  # their groups mean nothing here
+    body = {"email": "alice@acme.io", "role": "viewer", "project_id": office.projects["Shop"]}
+    assert office.admin.post("/api/v1/users/invite", json=body).status_code == 201
+    assert access(sign_in(office, idp)[0]) == ("user", {"Shop": "viewer"})
+
+    _, dev = office.local_user("dev")
+    refused = dev.post(CONNECT, json={"password": "dev-password"})
+    assert refused.status_code == 409 and "allowed by email" in refused.json()["detail"]
+    assert me(dev) is not None  # and nothing of theirs ended
+
+
+def test_removing_the_groups_keeps_everyone_and_what_they_have(on: Office, idp: FakeOidc) -> None:
+    idp.claims["groups"] = ["kubeiq-editors"]
+    assert access(sign_in(on, idp)[0]) == ("user", {"Shop": "editor"})
+    on.end_the_license()
+    free = oidc_settings(idp, enabled=True, address="http://testserver", client_secret=None)
+    cleared = on.admin.put("/api/v1/settings/oidc", json=free | {"rules": []})
+    assert cleared.status_code == 200 and cleared.json()["by_groups"] is False
+
+    idp.claims["groups"] = ["others"]  # their groups no longer change anything
+    assert access(sign_in(on, idp)[0]) == ("user", {"Shop": "editor"})
+    idp.claims = {"sub": "person-2", "email": "bob@acme.io"}
+    assert error(sign_in(on, idp)[1]) == "not_invited"
+
+
+def test_an_admin_by_group_can_be_demoted_once_the_groups_are_gone(
+    on: Office, idp: FakeOidc
+) -> None:
+    idp.claims["groups"] = ["kubeiq-admins"]
+    assert access(sign_in(on, idp)[0])[0] == "admin"
+    users = on.admin.get("/api/v1/users").json()["users"]
+    alice = next(u for u in users if u["group_admin"])
+    demote = {"role": "user"}
+    assert on.admin.patch(f"/api/v1/users/{alice['id']}", json=demote).status_code == 409
+
+    cleared = on.put("oidc", **oidc_settings(idp, rules=[]))  # with a license, through ee's form
+    assert cleared.status_code == 200, cleared.text
+    users = on.admin.get("/api/v1/users").json()["users"]
+    now = next(u for u in users if u["id"] == alice["id"])
+    assert (now["role"], now["group_admin"]) == ("admin", False)  # theirs, as if set by hand
+    assert on.admin.patch(f"/api/v1/users/{alice['id']}", json=demote).status_code == 200
+    assert access(sign_in(on, idp)[0])[0] == "user"
+
+
+def test_a_first_sign_in_that_waits_is_nobody_where_groups_decide(
+    office: Office, idp: FakeOidc
+) -> None:
+    """Taking an admin invitation and then being put in a group must not get around the admin
+    who has to confirm it."""
+    office.turn_on("oidc", **oidc_settings(idp), rules=[])
+    body = {"email": "alice@acme.io", "role": "admin"}
+    assert office.admin.post("/api/v1/users/invite", json=body).status_code == 201
+    assert error(sign_in(office, idp)[1]) == "pending"
+    office.turn_on("oidc", **oidc_settings(idp))  # groups decide from now on
+    idp.claims["groups"] = ["kubeiq-admins"]
+    assert error(sign_in(office, idp)[1]) == "pending"

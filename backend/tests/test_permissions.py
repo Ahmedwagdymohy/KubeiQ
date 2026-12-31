@@ -93,7 +93,7 @@ class Person:
     def __init__(self, client: TestClient, name: str = "olga") -> None:
         self.client, self.name = client, name
 
-        async def add(session: Any) -> str:  # past the free plan's three users
+        async def add(session: Any) -> str:
             row = User(username=name, password_hash=hash_password(f"{name}-password"))
             session.add(row)
             await session.flush()

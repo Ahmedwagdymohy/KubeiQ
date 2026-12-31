@@ -16,8 +16,8 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 from kubeiq.auth.oauth import SignInError
+from kubeiq.auth.oidc.config import LOCAL, tls_context
 from kubeiq.core import addresses
-from kubeiq_ee.sso.config import LOCAL, tls_context
 
 TIMEOUT = 10
 MAX_BYTES = 1_000_000

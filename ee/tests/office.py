@@ -8,9 +8,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.fake_oidc import CLIENT_ID, CLIENT_SECRET, FakeOidc
 
 from conftest import Clock, Start, Vendor
-from fake_oidc import CLIENT_ID, CLIENT_SECRET, FakeOidc
 from kubeiq.db.session import get_sessionmaker
 
 ADDRESS = "http://testserver"
@@ -29,12 +29,12 @@ def db[T](work: Callable[[AsyncSession], Awaitable[T]]) -> T:
 
 
 class Office:
-    def __init__(self, start: Start, vendor: Vendor, clock: Clock, users: int | None = 10) -> None:
+    def __init__(self, start: Start, vendor: Vendor, clock: Clock) -> None:
         self.admin, self.clock = start(), clock
         key = vendor.license(
             plan="enterprise",
             features=["sso", "custom-roles"],
-            limits={"users": users, "projects": None, "clusters": None},
+            limits={"users": None, "projects": None, "clusters": None},
         )
         assert self.admin.put("/api/v1/settings/license", json={"key": key}).status_code == 200
         self.projects = {

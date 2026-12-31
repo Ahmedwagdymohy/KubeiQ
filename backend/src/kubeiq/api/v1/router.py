@@ -23,6 +23,7 @@ from kubeiq.api.v1 import (
     mcp,
     me,
     memory,
+    oidc,
     projects,
     registries,
     settings,
@@ -48,6 +49,8 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     router.include_router(alerts.public)
     # The copy behind a public link to a report: authorized by the link's own token (ADR 0029).
     router.include_router(shares.public)
+    # The company's OpenID Connect provider sends the browser back here (ADR 0039).
+    router.include_router(oidc.public)
     for product in products:
         for open_router in product.open_routers:
             router.include_router(open_router)
@@ -72,6 +75,7 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(alerts.admin)
     protected.include_router(memory.router)
     protected.include_router(insights_api.router)
+    protected.include_router(oidc.admin)
     for product in products:
         for product_router in product.routers:
             protected.include_router(product_router)

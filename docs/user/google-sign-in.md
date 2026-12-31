@@ -52,8 +52,7 @@ sign-in. Use **Copy Sign-In Link** on their row to send them the address.
 
 With Google sign-in off, KubeiQ creates a password instead and shows it once, for you to share.
 
-Each allowed person counts toward the plan's user limit. See
-[Users and Projects](users-and-projects.md).
+The free plan has no limit on users. See [Users and Projects](users-and-projects.md).
 
 ## How It Works
 

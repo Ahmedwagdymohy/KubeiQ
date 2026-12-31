@@ -711,11 +711,17 @@ export type Plan = {
   users: Usage;
   projects: Usage;
   clusters: Usage;
-  waitlist_url: string;
+  /** Where plans are compared and bought. Empty once there is a license. */
+  pricing_url: string;
   features: string[];
   license: License | null;
   accepts_keys: boolean;
 };
+export type PlanLimits = { users: number | null; projects: number | null; clusters: number | null };
+export type PlanFeature = { id: string; name: string; plan: string; area: string; flag: string | null; planned: boolean };
+/** One plan and what it adds to the one before it (`auth/plans.py` on the server). */
+export type PlanInfo = { id: string; name: string; price: string; billing: string; limits: PlanLimits; summary: string; features: PlanFeature[] };
+export type PlanMatrix = { plans: PlanInfo[]; pricing_url: string };
 /** Whether the plan has no room for one more. */
 export const atLimit = ({ used, max }: Usage) => max !== null && used >= max;
 
@@ -804,6 +810,8 @@ export type SsoProvider = {
 };
 export type SsoSettings = { licensed: boolean; providers: Record<SsoKind, SsoProvider> };
 export type SsoTest = { ok: boolean; message: string; member_of: string[] };
+/** The OpenID Connect provider every plan has. `by_groups`: groups decide who signs in (a paid feature), not invitations. */
+export type OidcSettings = { provider: SsoProvider; by_groups: boolean };
 /** Proof that it is the account's owner; for LDAP also who they are in the directory. */
 export type SsoConnect = { password?: string; code?: string; directory_username?: string; directory_password?: string };
 
@@ -830,7 +838,11 @@ export type User = {
   created_at: string;
   projects: ProjectAccess[];
   password?: string | null; // only right after it was generated
-  status?: "invited" | "active";
+  /** waiting: someone took this admin invitation at the provider; an admin confirms it was them */
+  status?: "invited" | "waiting" | "active";
+  waiting_as?: string | null;
+  /** who at the identity provider the account belongs to; matched_by: how the invitation's address counted */
+  identity?: { subject: string; matched_by: "verified" | "unstated" | "username" | null; since: string } | null;
   last_sign_in?: string | null;
   two_factor: boolean;
 };
@@ -848,7 +860,9 @@ export type ApiToken = {
   token?: string;
 };
 
-export type Users = { users: User[]; max_users: number | null; plan: string };
+/** `invite_with`: how an allowed email signs in without a password, the default first. Empty: they get a password. */
+export type InviteWay = "google" | "oidc";
+export type Users = { users: User[]; max_users: number | null; plan: string; invite_with: InviteWay[] };
 
 export type ProjectScope = { cluster_id: string; namespaces: string[] };
 export type ProjectMember = { user_id: string; role: ProjectRole; username?: string };
@@ -1422,6 +1436,10 @@ export const api = {
     request<Me | { two_factor_required: true }>("/api/v1/auth/sso/ldap/login", json("POST", { username, password })),
   connectSso: (kind: SsoKind, proof: SsoConnect) =>
     request<{ url: string | null }>(`/api/v1/me/sso/${kind}/connect`, json("POST", proof)),
+  oidcSettings: () => request<OidcSettings>("/api/v1/settings/oidc"),
+  saveOidc: (body: Record<string, unknown>) => request<OidcSettings>("/api/v1/settings/oidc", json("PUT", body)),
+  testOidc: (settings: Record<string, unknown>) =>
+    request<{ ok: boolean; message: string }>("/api/v1/settings/oidc/test", json("POST", { settings })),
   ssoSettings: () => request<SsoSettings>("/api/v1/settings/sso"),
   saveSso: (kind: SsoKind, body: Record<string, unknown>) =>
     request<SsoSettings>(`/api/v1/settings/sso/${kind}`, json("PUT", body)),
@@ -1444,17 +1462,19 @@ export const api = {
   twoFactorPolicy: () => request<TwoFactorPolicy>("/api/v1/settings/two-factor"),
   saveTwoFactorPolicy: (required: boolean) =>
     request<TwoFactorPolicy>("/api/v1/settings/two-factor", json("PUT", { required })),
+  confirmFirstSignIn: (userId: string) => request<void>(`/api/v1/users/${userId}/first-sign-in`, json("POST", {})),
+  refuseFirstSignIn: (userId: string) => request<void>(`/api/v1/users/${userId}/first-sign-in`, json("DELETE")),
   resetTwoFactor: (userId: string) => request<void>(`/api/v1/users/${userId}/two-factor`, json("DELETE")),
   apiTokens: () => request<ApiToken[]>("/api/v1/me/tokens"),
   createApiToken: (name: string, expires_days: number | null) =>
     request<ApiToken>("/api/v1/me/tokens", json("POST", { name, expires_days })),
   revokeApiToken: (id: string) => request<void>(`/api/v1/me/tokens/${id}`, json("DELETE")),
   users: () => request<Users>("/api/v1/users"),
-  inviteUser: (body: { email: string; role: InviteRole; project_id?: string }) =>
+  inviteUser: (body: { email: string; role: InviteRole; project_id?: string; sign_in?: InviteWay }) =>
     request<User>("/api/v1/users/invite", json("POST", body)),
   createUser: (body: { username: string; role: Role; password?: string }) =>
     request<User>("/api/v1/users", json("POST", body)),
-  updateUser: (id: string, body: { role?: Role; reset_password?: boolean }) =>
+  updateUser: (id: string, body: { role?: Role; reset_password?: boolean; company_sign_in?: boolean }) =>
     request<User>(`/api/v1/users/${id}`, json("PATCH", body)),
   deleteUser: (id: string) => request<void>(`/api/v1/users/${id}`, json("DELETE")),
   roles: () => request<Roles>("/api/v1/roles"),
@@ -1473,6 +1493,7 @@ export const api = {
   /** Admins: every connected cluster, also those not in a project yet. */
   allClusters: () => request<Cluster[]>("/api/v1/clusters?all=true"),
   plan: () => request<Plan>("/api/v1/plan"),
+  plans: () => request<PlanMatrix>("/api/v1/plans"),
   saveLicense: (key: string) => request<License>("/api/v1/settings/license", json("PUT", { key })),
   removeLicense: () => request<void>("/api/v1/settings/license", json("DELETE")),
   /** Open incidents and the ones resolved in the last `hours`, within the caller's access. */

@@ -3,16 +3,19 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.api.v1.connect import base_url
-from kubeiq.auth import plan, repository, roles
+from kubeiq.auth import plan, plans, repository, roles
 from kubeiq.auth.access import BUILT_IN
 from kubeiq.auth.deps import AdminUser, require_admin
 from kubeiq.auth.oauth import SignInError
+from kubeiq.auth.oidc import accounts as core_accounts
+from kubeiq.auth.oidc import outbound, protocol
+from kubeiq.auth.oidc.config import InvalidError, parse
 from kubeiq.db.session import get_session
-from kubeiq_ee.sso import accounts, config, directory, oidc, outbound, saml
+from kubeiq_ee.sso import accounts, config, directory, saml
 from kubeiq_ee.sso.config import MODELS, NAMES, Kind, Ldap, Oidc, Provider, Saml
 
 router = APIRouter(prefix="/settings/sso", tags=["settings"], dependencies=[Depends(require_admin)])
@@ -52,22 +55,16 @@ def _unprocessable(message: str) -> HTTPException:
 
 def _parse(kind: Kind, values: dict[str, Any]) -> Provider:
     try:
-        return MODELS[kind].model_validate(values)
-    except ValidationError as exc:
-        first = exc.errors()[0]
-        where = next((str(p) for p in first["loc"] if isinstance(p, str)), "")
-        message = first["msg"].removeprefix("Value error, ")
-        # Never the value: it can be the secret.
-        raise _unprocessable(
-            message if first["type"] == "value_error" else f"{where}: {message}"
-        ) from None
+        return parse(MODELS[kind], values)
+    except InvalidError as exc:
+        raise _unprocessable(str(exc)) from None
 
 
 def _need_license() -> None:
     if not plan.has_feature(config.FEATURE):
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
-            f"The {plan.plan_name()} plan does not include company sign-in. {plan.upgrade_hint()}",
+            f"{plans.needs(config.FEATURE, 'Company sign-in')}. {plan.upgrade_hint()}",
         )
 
 
@@ -125,6 +122,9 @@ async def put_sso(
         if new.enabled and (why := new.missing()):
             raise _unprocessable(why)
     detail = await _changes(session, saved, new)
+    if isinstance(new, Oidc) and saved.rules and not new.rules:
+        # From groups to invitations (ADR 0039): what groups gave people becomes hand-set.
+        await core_accounts.groups_removed(session)  # committed with the settings
     await config.save(session, new)
     await repository.record(
         session, admin.username, "settings.sso", target=NAMES[kind], detail=detail
@@ -144,7 +144,7 @@ async def test_sso(kind: Kind, body: TestIn, session: SessionDep, admin: AdminUs
     member_of: tuple[str, ...] = ()
     try:
         if isinstance(provider, Oidc):
-            message = await outbound.in_thread(oidc.test, provider)
+            message = await outbound.in_thread(protocol.test, provider)
         elif isinstance(provider, Saml):
             message = await outbound.in_thread(saml.test, provider)
         else:

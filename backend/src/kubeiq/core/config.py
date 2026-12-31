@@ -4,7 +4,7 @@ import json
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from kubeiq.core.products import IDS, ProductId, parse
@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     master_key: SecretStr | None = None
     admin_username: str = "admin"
     session_days: int = 7
+    # Answers to a company sign-in that fail, or that make KubeiQ call the identity provider,
+    # from one client address in a minute. Anyone can send them. 0: no limit.
+    sso_answers_per_minute: int = Field(default=60, ge=0)
     # Where the browser app lives when it is not on the API's origin (local development:
     # http://localhost:3000). Sign-in with Google returns there. Empty: the API's own origin.
     app_url: str | None = None

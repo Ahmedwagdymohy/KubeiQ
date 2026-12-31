@@ -555,6 +555,29 @@ class ExternalIdentity(Base):
     issuer: Mapped[str] = mapped_column(String(512))  # "oidc:https://login.example.com"
     subject: Mapped[str] = mapped_column(String(256))
     created_at: Mapped[datetime] = mapped_column(default=_now)
+    # Set while an admin has not yet confirmed that this person is the one an admin invitation
+    # was meant for (ADR 0039): what the provider calls them. Nobody signs in through it until
+    # then. None: nothing to confirm.
+    pending: Mapped[str | None] = mapped_column(String(512))
+    # How the address of the invitation was matched at the first sign-in: "verified" by the
+    # provider, or through one of the two switches an admin turned on, "unstated" or "username".
+    # None: not by invitation (groups, or an account its owner connected).
+    matched_by: Mapped[str | None] = mapped_column(String(16))
+
+
+class RefusedIdentity(Base):
+    """Someone at the identity provider who took an invitation and of whom an admin said "not
+    them". They do not get this invitation again. Gone with the invitation."""
+
+    __tablename__ = "refused_identities"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    issuer: Mapped[str] = mapped_column(String(512), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(256), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
 
 
 class SignInTicket(Base):

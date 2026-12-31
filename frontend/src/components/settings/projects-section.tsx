@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 
 import { useConfirm } from "@/components/dialog";
 import { dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Section, textAction } from "@/components/settings/fields";
-import { PlanUsage, Waitlist } from "@/components/settings/plan-usage";
+import { MoreRoom, PlanUsage } from "@/components/settings/plan-usage";
 import { useToast } from "@/components/toast";
 import { useClusterName } from "@/hooks/use-cluster-name";
 import { useRoles } from "@/hooks/use-roles";
@@ -80,7 +80,7 @@ export function ProjectsSection() {
             <p className="text-sm text-muted">
               The {plan.data?.plan} plan includes {plan.data?.projects.max} {plan.data?.projects.max === 1 ? "project" : "projects"}. Add clusters to {plan.data?.projects.max === 1 ? "it" : "them"}.
             </p>
-            {plan.data && <Waitlist url={plan.data.waitlist_url} emphasis />}
+            {plan.data && <MoreRoom url={plan.data.pricing_url} />}
           </div>
         ) : (
           <div>
