@@ -376,9 +376,15 @@ Dressed as a chart room. Every page opens on a cyan poster field with a large
   (an archival engraving on the home page, the product's screenshot on product pages). Home: the
   **bearing finder** (steer the wheel to one of nine broken workloads from a real scan and read its log
   entry: position, observed root cause, action, check), how a scan runs as a dark-to-light accordion,
-  one incident as a plate with margin notes, the three products pinned on an 1894 Admiralty chart, the
-  failures band, two-field pricing, the one-word Install band and a footer with the name cropped by the
-  edge. Archival pictures are public domain, live in `website/public/found/` (credits in
+  one incident as a plate with margin notes, the four products pinned on an 1894 Admiralty chart, the
+  failures band, pricing as colour fields (Free on the inverse ground, Pro on cyan because it is the
+  plan on sale, Enterprise and KubeiQ Cloud in a quiet column), the one-word Install band and a footer
+  with the name cropped by the edge. The home hero's picture is a close crop of one Cluster Doctor
+  result, so the answer can be read in the first screen; the sentence, the proof line and the button
+  stay above the fold on a laptop and a phone. Pages without a picture (KubeiQ Cloud, Contact,
+  Changelog, the comparisons) use `PlainHero`: the same field and wheel with the text on it. Forms
+  draw in the field's ink with 2px square inputs (`LeadForm`). Product screenshots are WebP, 1600 by
+  1000, from the demo cluster; each page's share picture is its own poster (`public/og`). Archival pictures are public domain, live in `website/public/found/` (credits in
   `credits.json`) and are credited in the footer; they show the helmsman's world, never the product.
   No eyebrows, gradients, glows, mono outside commands, or thin rules outside interface fragments.
 

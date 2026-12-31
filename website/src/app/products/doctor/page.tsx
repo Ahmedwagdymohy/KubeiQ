@@ -114,8 +114,8 @@ export default function DoctorPage() {
         sentence="Pick a cluster and a namespace. Cluster Doctor finds what is broken, names the root cause in one line and gives you the commands to fix it"
         figure={
           <Screen
-            dark="/screens/doctor-incident-dark.jpg"
-            light="/screens/doctor-incident-light.jpg"
+            dark="/screens/doctor-incident-dark.webp"
+            light="/screens/doctor-incident-light.webp"
             alt="Cluster Doctor showing a failing workload with its root cause and the fix command"
             priority
           />

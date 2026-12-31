@@ -30,8 +30,8 @@ export function FieldHero({
 }) {
   const arch = shape === "arch";
   return (
-    <section data-reveal className="relative overflow-hidden">
-      <div className="relative min-h-[calc(78svh_-_64px)] bg-field text-field-ink md:min-h-[calc(82svh_-_64px)]">
+    <section data-reveal="now" className="relative overflow-hidden">
+      <div className="relative min-h-[calc(64svh_-_64px)] bg-field text-field-ink md:min-h-[calc(74svh_-_64px)]">
         <div
           aria-hidden
           className={`pointer-events-none absolute aspect-square ${

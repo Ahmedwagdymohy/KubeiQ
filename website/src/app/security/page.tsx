@@ -134,7 +134,7 @@ export default function SecurityPage() {
         sentence="KubeiQ runs on your servers, reads your clusters with a role you can inspect, and changes nothing until an admin allows it"
         figure={
           <Screen
-            dark="/screens/activity.jpg"
+            dark="/screens/activity.webp"
             alt="Settings, Activity: sign-ins and every cluster change with who and when"
             priority
             sizes="(min-width: 768px) 44vw, 86vw"
@@ -242,7 +242,7 @@ export default function SecurityPage() {
           </p>
           <p data-rise style={rise(2)} className="max-w-[44ch] text-lg leading-relaxed">
             Viewing and searching the log is part of the free core. Exporting it and setting how long it
-            is kept belong to the Enterprise plan, which is not on sale yet
+            is kept belong to the Enterprise plan
           </p>
         </div>
       </section>

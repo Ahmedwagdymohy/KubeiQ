@@ -18,8 +18,8 @@ const PINNED: Pinned[] = [
     slug: "map",
     name: "Cluster Map",
     line: "The chart of your namespace: every resource, how it connects, and what is broken",
-    dark: "/screens/map-overview-dark.jpg",
-    light: "/screens/map-expanded-light.jpg",
+    dark: "/screens/map-overview-dark.webp",
+    light: "/screens/map-expanded-light.webp",
     alt: "Cluster Map showing each app and its resources, broken ones in red",
     place: "lg:left-[3%] lg:top-[9%] lg:w-[52%] lg:-rotate-2",
   },
@@ -27,8 +27,8 @@ const PINNED: Pinned[] = [
     slug: "doctor",
     name: "Cluster Doctor",
     line: "Finds why workloads fail and hands you the commands to fix them",
-    dark: "/screens/doctor-incident-dark.jpg",
-    light: "/screens/doctor-incident-light.jpg",
+    dark: "/screens/doctor-incident-dark.webp",
+    light: "/screens/doctor-incident-light.webp",
     alt: "Cluster Doctor showing a failing workload with its root cause and fix command",
     place: "lg:right-[3%] lg:top-[5%] lg:w-[38%] lg:rotate-[2.5deg]",
   },
@@ -36,20 +36,29 @@ const PINNED: Pinned[] = [
     slug: "manager",
     name: "Cluster Manager",
     line: "Every resource with its YAML, events, logs and a terminal, read-only by default",
-    dark: "/screens/manager-dark.jpg",
-    light: "/screens/manager-light.jpg",
+    dark: "/screens/manager-dark.webp",
+    light: "/screens/manager-light.webp",
     alt: "Cluster Manager listing deployments with one open",
     place: "lg:right-[8%] lg:top-[53%] lg:w-[37%] lg:-rotate-[1.5deg]",
   },
+  {
+    slug: "security",
+    name: "Cluster Security",
+    line: "Risky settings, vulnerable images and compliance in one ranked list, with fixes",
+    dark: "/screens/security-dark.webp",
+    light: "/screens/security-light.webp",
+    alt: "Cluster Security listing findings by severity for a cluster",
+    place: "lg:left-[10%] lg:top-[65%] lg:w-[28%] lg:rotate-[1.5deg]",
+  },
 ];
 
-/** The three products laid on a chart table: real screenshots pinned over an 1894 Admiralty chart. */
+/** The four products laid on a chart table: real screenshots pinned over an 1894 Admiralty chart. */
 export function ChartTable() {
   return (
     <section data-reveal className="flex flex-col gap-14 pt-[clamp(96px,12vw,200px)]">
       <div className="frame grid gap-6 md:grid-cols-12">
         <h2 data-rise className="text-[clamp(34px,4vw,60px)] font-extrabold leading-[0.98] tracking-[-0.035em] md:col-span-6">
-          Three Products, One Install
+          Four Products, One Install
         </h2>
         <p data-rise style={rise(1)} className="max-w-[46ch] text-lg leading-relaxed md:col-span-5 md:col-start-8 md:self-end">
           Every product ships in the same install and shares your clusters, users and AI settings. Each
@@ -70,7 +79,7 @@ export function ChartTable() {
               key={p.slug}
               data-rise
               style={rise(i)}
-              className={`relative bg-bg p-2 max-lg:odd:rotate-[-1.2deg] max-lg:even:rotate-[1.2deg] md:first:col-span-2 lg:absolute ${p.place}`}
+              className={`relative bg-bg p-2 max-lg:odd:rotate-[-1.2deg] max-lg:even:rotate-[1.2deg] lg:absolute ${p.place}`}
             >
               <Image src={p.dark} alt={p.alt} width={1600} height={1000} className="show-in-dark h-auto w-full" />
               <Image src={p.light} alt={p.alt} width={1600} height={1000} className="show-in-light h-auto w-full" />
