@@ -117,3 +117,33 @@ below 1024 get a local port you may use without being an administrator: 80 becom
 
 It uses your own access to the cluster, which needs permission to forward ports. KubeiQ does not open the
 app itself: an app served through KubeiQ's address could act with your KubeiQ session.
+
+## Logs of Several Pods
+
+The **Logs** tab of a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service opens on **All
+pods**: the logs of every pod as one stream, in time order. Each line starts with its pod, in that
+pod's colour. Choose one pod in the first menu to read it alone, with **Before last restart** and
+**Analyze**.
+
+- **Following** keeps up with a rollout. New pods join when their containers start, from their first
+  line. Pods that are gone leave the list, and the lines they wrote stay.
+- **Filter lines** shows only the lines that contain the text, or that come from a pod with that name.
+  Click a pod under the tools to hide it or show it again.
+- **Following** pauses and resumes. While paused, new lines wait and are counted.
+- **Change**, next to the selector, follows any label selector in the same namespace instead, for
+  example `app in (web, api)` or `tier=front,!canary`. Leave it empty to go back to the workload.
+- **Copy** and **Download** take what is shown, with the pod's name on each line.
+
+It needs the **Read logs** permission in that namespace.
+
+| Limit | Value |
+|-------|-------|
+| Pods followed at once | 20 (and 40 containers). The page says "Following 20 of 57 pods"; a narrower selector chooses which |
+| Earlier lines per container | 10, 50, 100 or 500 |
+| Lines kept in the page | 5,000; the oldest go first |
+| A pod that writes faster than a page can show | Its oldest lines are left out, and a note in the stream says how many. The other pods are not held up |
+| One line | 4,000 characters |
+| Views open at once | 4 per person, 16 for everyone |
+
+Closing the tab or the panel closes the streams to the cluster. Lines of the same instant from
+different pods can come in either order: each node stamps its own lines.
