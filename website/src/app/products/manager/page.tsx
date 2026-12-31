@@ -63,8 +63,8 @@ export default function ManagerProductPage() {
         sentence="Everything in your cluster in one place. Find any resource, read or edit its YAML, follow its logs, open a terminal, and jump to the map or an investigation"
         figure={
           <Screen
-            dark="/screens/manager-dark.jpg"
-            light="/screens/manager-light.jpg"
+            dark="/screens/manager-dark.webp"
+            light="/screens/manager-light.webp"
             alt="Cluster Manager listing deployments with one deployment open"
             priority
           />
@@ -79,7 +79,7 @@ export default function ManagerProductPage() {
 
       <Split
         title="Logs That Keep Up"
-        picture={<Screen dark="/screens/manager-logs-dark.jpg" alt="Live logs of a pod in Cluster Manager" />}
+        picture={<Screen dark="/screens/manager-logs-dark.webp" alt="Live logs of a pod in Cluster Manager" />}
       >
         <p>
           Follow a pod&apos;s logs live: new lines are added at the end and the view never reloads. Pause,
@@ -102,7 +102,7 @@ export default function ManagerProductPage() {
             with who, what and when. Search it by action, user, cluster or text
           </p>
           <figure data-rise style={rise(2)} className="flex flex-col gap-3">
-            <Screen dark="/screens/activity.jpg" alt="Settings, Activity: sign-ins and every cluster change with who and when" />
+            <Screen dark="/screens/activity.webp" alt="Settings, Activity: sign-ins and every cluster change with who and when" />
             <figcaption className="text-base text-muted">Activity in Settings, from a demo install</figcaption>
           </figure>
         </div>

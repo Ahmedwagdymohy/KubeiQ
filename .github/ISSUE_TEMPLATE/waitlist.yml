@@ -1,13 +1,13 @@
 name: Join the Waitlist
-description: Hear when KubeiQ Pro or Enterprise goes on sale, and tell us what you need
+description: Ask for KubeiQ Pro or Enterprise, or hear when KubeiQ Cloud opens
 title: "Waitlist: "
 labels: ["waitlist"]
 body:
   - type: markdown
     attributes:
       value: |
-        Pro and Enterprise are not on sale yet and have no prices. We will answer on this issue when
-        the plan you pick is ready.
+        Tell us which plan you are interested in and we will answer on this issue. KubeiQ Cloud is
+        not open yet: we will write here when the private beta starts.
 
         Issues are public. Do not write anything private here: no email addresses, company secrets
         or cluster names.
@@ -16,8 +16,9 @@ body:
     attributes:
       label: Which Plan
       options:
-        - Pro (more users, projects and clusters, custom roles)
-        - Enterprise (SSO, audit export and retention, AI keys per team, managed hosting)
+        - Pro (more projects and clusters, custom roles, SAML and LDAP sign-in)
+        - Enterprise (activity export, retention and live stream, an agreement)
+        - KubeiQ Cloud (KubeiQ run for you)
         - Not sure yet
     validations:
       required: true

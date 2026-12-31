@@ -2,6 +2,18 @@ import { rise } from "@/components/ui";
 
 const ABOARD = [
   {
+    name: "Agent for Private Clusters",
+    text: "New in 0.6. A small agent in the cluster connects out to KubeiQ, so the cluster opens no port and KubeiQ stores no credentials for it. Read-only, with no access to Secrets",
+  },
+  {
+    name: "Apply Fix, With Undo",
+    text: "For fixes KubeiQ knows exactly: review the change, apply it, check it, and undo it within 24 hours. Off until an admin turns cluster changes on",
+  },
+  {
+    name: "MCP Server",
+    text: "Claude Code, Cursor and other AI tools read KubeiQ's diagnosis, what changed and how it ended last time, inside your own access. They can never change anything",
+  },
+  {
     name: "Assistant",
     text: "Ask about the cluster in plain words: why is checkout failing, which pods restarted today. It checks the cluster live, read-only, inside the namespaces you may read. Needs an AI model",
   },
@@ -37,7 +49,7 @@ export function Aboard() {
             What Else Is Aboard
           </h2>
           <p data-rise style={rise(1)} className="max-w-[46ch] text-lg leading-relaxed md:col-span-5 md:col-start-8 md:self-end">
-            The same install carries more than the three products. All of it is in the free core
+            The same install carries more than the four products. All of it is in the free core
           </p>
         </div>
         <ul className="grid gap-x-6 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">

@@ -40,9 +40,15 @@ export function SiteFooter() {
             <Link href="/pricing" className={link}>
               Pricing
             </Link>
+            <Link href="/cloud" className={link}>
+              KubeiQ Cloud
+            </Link>
             <a href={DOCS_URL} className={link}>
               Docs
             </a>
+            <Link href="/contact" className={link}>
+              Contact
+            </Link>
           </div>
           <div className="flex flex-col gap-2.5">
             <p className="text-inverse-muted">Check for Yourself</p>
@@ -53,7 +59,10 @@ export function SiteFooter() {
               Scorecard
             </Link>
             <Link href="/compare" className={link}>
-              What It Does
+              Compare
+            </Link>
+            <Link href="/changelog" className={link}>
+              Changelog
             </Link>
             <a href={LICENSE_URL} className={link}>
               Apache-2.0 License

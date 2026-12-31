@@ -8,6 +8,7 @@ import { pageMeta } from "@/lib/meta";
 import {
   CONNECT_SCRIPT_URL,
   DOCS_URL,
+  FREE_LIMITS,
   GITHUB_URL,
   INSTALL_COMMAND,
   READONLY_ROLE_URL,
@@ -50,8 +51,8 @@ export default function InstallPage() {
         sentence="One command installs every KubeiQ product on your laptop or server"
         figure={
           <Screen
-            dark="/screens/doctor-incident-dark.jpg"
-            light="/screens/doctor-incident-light.jpg"
+            dark="/screens/doctor-incident-dark.webp"
+            light="/screens/doctor-incident-light.webp"
             alt="Cluster Doctor with a root cause and the commands to fix it"
             priority
             sizes="(min-width: 768px) 44vw, 86vw"
@@ -66,7 +67,7 @@ export default function InstallPage() {
       <section data-reveal className="frame grid gap-12 pt-[clamp(96px,12vw,200px)] md:grid-cols-12 md:gap-6">
         <div className="md:col-span-5">
           <div className="flex flex-col gap-4 md:sticky md:top-8">
-            <Screen dark="/screens/fact-open.jpg" alt="The KubeiQ Overview with the cluster ledger and the failing workloads" />
+            <Screen dark="/screens/overview-dark.webp" light="/screens/overview-light.webp" alt="The KubeiQ Overview with the cluster ledger and the failing workloads" />
             <p className="text-base text-muted">Five steps to the Overview, the same on a laptop or a server</p>
           </div>
         </div>
@@ -81,6 +82,10 @@ export default function InstallPage() {
                 can also connect clusters after the install
               </li>
             </ul>
+            <p className="text-muted">
+              Want to run KubeiQ inside a cluster? A Helm chart is coming. Today the installer uses Docker
+              Compose
+            </p>
           </Step>
 
           <Step i={1} title="Run the Installer">
@@ -103,7 +108,7 @@ export default function InstallPage() {
             </p>
             <p>
               The first sign-in opens Welcome, where you create your project and add its clusters. The free
-              plan includes 3 users, 1 project and 3 clusters
+              plan includes any number of users, {FREE_LIMITS.projects} project and {FREE_LIMITS.clusters} clusters
             </p>
           </Step>
 

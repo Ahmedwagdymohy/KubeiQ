@@ -10,8 +10,23 @@ export const SHARE_IMAGE = {
   alt: "Know why it broke: KubeiQ showing a failing workload with its root cause and the fix command",
 };
 
-/** Metadata for one page: title, description, its address and the preview shared links show. */
-export function pageMeta({ title, description, path }: { title: string; description: string; path: string }): Metadata {
+/**
+ * Metadata for one page: title, description, its address and the preview shared links show.
+ * `share` names the page's own picture in public/og (its poster hero, 1200 by 630); without it the
+ * site's picture is used.
+ */
+export function pageMeta({
+  title,
+  description,
+  path,
+  share,
+}: {
+  title: string;
+  description: string;
+  path: string;
+  share?: string;
+}): Metadata {
+  const image = share ? { url: `/og/${share}.jpg`, width: 1200, height: 630, alt: `${title} | ${SITE_NAME}` } : SHARE_IMAGE;
   return {
     title,
     description,
@@ -22,13 +37,13 @@ export function pageMeta({ title, description, path }: { title: string; descript
       title: `${title} | ${SITE_NAME}`,
       description,
       url: path,
-      images: [SHARE_IMAGE],
+      images: [image],
     },
     twitter: {
       card: "summary_large_image",
       title: `${title} | ${SITE_NAME}`,
       description,
-      images: [SHARE_IMAGE.url],
+      images: [image.url],
     },
   };
 }

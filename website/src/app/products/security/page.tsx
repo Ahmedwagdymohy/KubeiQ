@@ -55,8 +55,8 @@ export default function SecurityProductPage() {
         sentence="Know how exposed your cluster is and what to fix first. Misconfigurations, vulnerable images and compliance in one list, with fixes you can run"
         figure={
           <Screen
-            dark="/screens/security-dark.jpg"
-            light="/screens/security-light.jpg"
+            dark="/screens/security-dark.webp"
+            light="/screens/security-light.webp"
             alt="Cluster Security overview with the score, findings by severity, framework scores and the highest risks"
             priority
           />
@@ -71,7 +71,7 @@ export default function SecurityProductPage() {
 
       <Split
         title="Every Finding Explained"
-        picture={<Screen dark="/screens/security-finding-dark.jpg" alt="A finding open in Cluster Security with its fields to change and the checks that reported it" />}
+        picture={<Screen dark="/screens/security-finding-dark.webp" alt="A finding open in Cluster Security with its fields to change and the checks that reported it" />}
       >
         <p>
           Open a finding to see why it ranks where it does, what it means, the exact fields to change and every check that

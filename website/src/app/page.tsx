@@ -8,10 +8,10 @@ import { FailureBand } from "@/components/failure-band";
 import { FieldHero } from "@/components/field-hero";
 import { IncidentPlate } from "@/components/incident-plate";
 import { InstallBand } from "@/components/install-band";
+import { JsonLd } from "@/components/json-ld";
 import { Plans } from "@/components/plans";
 import { ScanStages } from "@/components/scan-stages";
-import { TextLink } from "@/components/ui";
-import { EXAMPLE_COUNT, GITHUB_URL, LICENSE_URL, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
+import { EXAMPLE_COUNT, GITHUB_URL, LICENSE_URL, RELEASE_TAG, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 
 const inline = "font-semibold underline decoration-2 underline-offset-4";
 
@@ -64,39 +64,52 @@ const JSON_LD = {
   operatingSystem: "Docker",
   license: LICENSE_URL,
   sameAs: GITHUB_URL,
-  image: `${SITE_URL}/screens/doctor-incident-dark.jpg`,
+  image: `${SITE_URL}/screens/doctor-incident-dark.webp`,
+  softwareVersion: RELEASE_TAG.replace(/^v/, ""),
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+};
+
+/** Who publishes the site, with the one profile that exists: the repository. */
+const ORGANIZATION = {
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  name: SITE_NAME,
+  url: SITE_URL,
+  logo: `${SITE_URL}/logo.png`,
+  sameAs: [GITHUB_URL],
 };
 
 export default function Home() {
   return (
     <>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD).replace(/</g, "\\u003c") }}
-      />
+      <JsonLd data={JSON_LD} />
+      <JsonLd data={ORGANIZATION} />
       <FieldHero
         lines={["Know Why", "It Broke"]}
         shape="screen"
-        sentence="KubeiQ finds why your Kubernetes workloads fail and hands you the commands to fix them. Self-hosted, read-only by default, and it works without an AI model"
+        sentence={
+          <>
+            KubeiQ finds why your Kubernetes workloads fail and hands you the commands to fix them.
+            Self-hosted, read-only by default, and it works without an AI model
+            <Link href="/scorecard" className={`mt-3 block text-base ${inline}`}>
+              It named the cause of {EXAMPLE_COUNT} of {EXAMPLE_COUNT} test failures with no model
+            </Link>
+          </>
+        }
         figure={
           <Screen
-            dark="/screens/hero-overview-dark.jpg"
-            light="/screens/hero-overview-light.jpg"
-            alt="KubeiQ Overview: 9 failing of 25 workloads, with workload health for every namespace"
+            dark="/screens/home-hero-dark.webp"
+            light="/screens/home-hero-light.webp"
+            alt="Cluster Doctor on the demo cluster: payment is failing because the environment variable DATABASE_URL is missing, with the command that fixes it"
             priority
             sizes="(min-width: 768px) 44vw, 86vw"
           />
         }
-      >
-        <TextLink href="#bearing" className="relative text-lg font-bold">
-          See a Real Scan
-        </TextLink>
-      </FieldHero>
+      />
 
       <FeatureRows
         title="Why KubeiQ"
-        intro="Four things you can check for yourself after the install"
+        intro="Four things you can check for yourself after the install. Or start with a real scan, right below"
         rows={WHY}
       />
 

@@ -54,8 +54,8 @@ export default function MapProductPage() {
         sentence="A chart of your namespace. Every app and the resources behind it, how they connect and which ones are broken, with the reason"
         figure={
           <Screen
-            dark="/screens/map-overview-dark.jpg"
-            light="/screens/map-expanded-light.jpg"
+            dark="/screens/map-overview-dark.webp"
+            light="/screens/map-expanded-light.webp"
             alt="Cluster Map with each app and its resources, broken ones in red"
             priority
           />
@@ -76,7 +76,7 @@ export default function MapProductPage() {
           <figure data-rise style={rise(2)} className="flex flex-col gap-3">
             <div className="relative aspect-[4/3] overflow-hidden bg-surface">
               <Image
-                src="/screens/map-overview-dark.jpg"
+                src="/screens/map-overview-dark.webp"
                 alt="Cluster Map of kubeiq-demo: each app as a card, broken ones in red"
                 fill
                 sizes="(min-width: 768px) 50vw, 100vw"
@@ -88,7 +88,7 @@ export default function MapProductPage() {
           <figure data-rise style={rise(3)} className="flex flex-col gap-3">
             <div className="relative aspect-[4/3] overflow-hidden bg-surface">
               <Image
-                src="/screens/doctor-incident-dark.jpg"
+                src="/screens/doctor-incident-dark.webp"
                 alt="Cluster Doctor opened from a broken node, with the root cause and the fix"
                 fill
                 sizes="(min-width: 768px) 50vw, 100vw"
@@ -110,7 +110,7 @@ export default function MapProductPage() {
         title="From Red Node to Fix"
         picture={
           <Screen
-            dark="/screens/map-expanded-light.jpg"
+            dark="/screens/map-expanded-light.webp"
             alt="A broken pod selected on the map, showing the missing environment variable and the Investigate button"
           />
         }
