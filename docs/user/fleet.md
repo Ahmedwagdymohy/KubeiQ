@@ -126,4 +126,5 @@ A comparison is an address: copy it from the browser to share it.
 | "Could not compare" | One of the two clusters does not answer at all |
 | "Your projects do not allow you to view namespace …" | Compare needs read access to the namespace in both clusters |
 | "Too many fleet questions at once" | Two of your searches, inventories or comparisons run at a time and six more wait. Wait for the ones that are running |
+| A cluster shows "Did not answer in time" when others are slow | One person's questions read at most 6 clusters at the same moment, so that nobody keeps the others waiting. A cluster that waited behind slow ones can run out of time. Ask again |
 | An add-on you know is installed shows **Not found** | It runs outside the cluster, or from an image under another name. See Inventory above |

@@ -795,3 +795,68 @@ def test_fleet_questions_wait_in_their_own_threads() -> None:
     )
     assert answers == ["0", "1", "2"]
     assert len(names) == 3 and all(name.startswith("fleet") for name in names)
+
+
+def test_one_person_cannot_hold_every_fleet_thread() -> None:
+    """Third review, N11: two questions of eight clusters each were all sixteen threads."""
+    each = fleet_clusters.THREADS_EACH
+    assert each * 2 < fleet_clusters.THREADS
+    release = threading.Event()
+    lock = threading.Lock()
+    running: dict[str, int] = {"dev": 0, "ops": 0}
+    most: dict[str, int] = {"dev": 0, "ops": 0}
+
+    def work(who: str) -> str:
+        with lock:
+            running[who] += 1
+            most[who] = max(most[who], running[who])
+        release.wait(5)
+        with lock:
+            running[who] -= 1
+        return who
+
+    async def question(who: str, clusters: int) -> list[str]:
+        async with fleet_clusters.turn(who):
+            return list(
+                await asyncio.gather(
+                    *(fleet_clusters.in_thread(lambda: work(who)) for _ in range(clusters))
+                )
+            )
+
+    async def run() -> tuple[dict[str, int], int, bool]:
+        asked = [asyncio.create_task(question("dev", 8)) for _ in range(2)]
+        await asyncio.sleep(0.2)
+        held = dict(running)
+        # Somebody else still gets threads while dev's sixteen reads are open.
+        other = asyncio.create_task(question("ops", 2))
+        await asyncio.sleep(0.2)
+        held["ops"] = running["ops"]
+        # A question that stops waiting does not free its threads: they are still at work.
+        gone = asyncio.create_task(question("dev", 1))
+        await asyncio.sleep(0.05)
+        gone.cancel()
+        still = fleet_clusters._lines["dev"].working
+        release.set()
+        answers = await asyncio.gather(*asked, other)
+        await asyncio.sleep(0.05)  # the places are given back on the loop
+        return held, still, "dev" in fleet_clusters._lines or len(answers[0]) != 8
+
+    held, still, left = asyncio.run(run())
+    assert held == {"dev": each, "ops": 2} and still == each
+    assert most == {"dev": each, "ops": 2} and left is False
+
+
+def test_a_fleet_question_over_the_api_counts_against_its_asker(
+    client: TestClient, fleet: dict[str, FakeCluster], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[Any] = []
+    real = fleet_clusters.in_thread
+
+    async def watched(work: Any) -> Any:
+        seen.append(fleet_clusters._asking.get())
+        return await real(work)
+
+    monkeypatch.setattr(fleet_clusters, "in_thread", watched)
+    assert find(client, q="web")["clusters"]
+    assert len(seen) >= 2 and all(line is not None and line.user_id for line in seen)
+    assert len({line.user_id for line in seen}) == 1

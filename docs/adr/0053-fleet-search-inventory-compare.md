@@ -114,3 +114,11 @@ cluster, waiting:
   namespace. That was checked against Cluster Manager, which shows such a person the whole
   ConfigMap, so compare shows them nothing they could not open there.
 
+## Amended 2026-12-31 (third review round)
+- **One person holds at most 6 of the 16 fleet threads.** Two questions of eight clusters each
+  were all sixteen, so one person could still keep everyone else waiting. `fleet.clusters.turn`
+  marks whose question a task answers and `in_thread` counts against that person's share
+  (`THREADS_EACH`). A place is given back when the thread ends, not when the question gave up
+  on it. Reads past the share wait, and the wait counts in the cluster's time limit, so with
+  slow clusters the seventh and eighth of one question can be reported as "Did not answer in
+  time". Three people asking at once can still fill the threads: a known limit.
