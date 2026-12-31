@@ -50,6 +50,9 @@ that carries another value.
 - A source that names **one cluster** needs no label, as long as the store holds that cluster only.
   **Test** warns when it finds logs of several clusters there (it looks at the usual names, such as
   `cluster` and `kubernetes.cluster_name`), and when a value you entered is not in the store.
+  Without a label KubeiQ cannot tell clusters apart: if the store also holds another cluster, that
+  cluster's lines for a pod of the same name and namespace are shown as this cluster's. The form
+  says so under the label.
 - With Elasticsearch and OpenSearch the cluster field must be part of the stored document, like the
   namespace and pod fields.
 
@@ -94,6 +97,8 @@ When the node still has the earlier run, KubeiQ uses that and does not ask the s
   they were written, also like live logs, and reading them is not listed in Activity.
 - **One cluster at a time.** A read never includes another cluster's lines
   (see [One Store for Several Clusters](#one-store-for-several-clusters)).
+- **Only the pod that was asked about.** Whatever a store answers, KubeiQ keeps only the lines
+  whose namespace, pod and container are the ones it asked for.
 - **The query.** KubeiQ writes it from the namespace, pod, container and time range. Nobody, and no AI
   model, can pass a query of their own.
 - **Before an AI model.** Earlier lines get the same redaction of passwords, tokens and keys, and the
@@ -102,7 +107,8 @@ When the node still has the earlier run, KubeiQ uses that and does not ask the s
   metadata addresses are refused. A request takes at most 10 seconds.
 - **Public addresses only.** With `KUBEIQ_ALLOW_PRIVATE_SOURCES=false` in `~/kubeiq/backend/.env`,
   KubeiQ refuses log stores inside a private network or on its own machine, and **Test** no longer
-  repeats what a store answered when it refuses. The default is `true`: a store inside your
+  repeats what a store answered when it refuses. A name that cannot be found and an address
+  inside a private network get the same message, `... is not a public address`. The default is `true`: a store inside your
   network is fine.
 - **What is stored.** The source and its encrypted secret. Log lines are not kept, except the few
   quoted in a diagnosis.

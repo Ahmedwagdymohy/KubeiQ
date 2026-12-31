@@ -115,11 +115,20 @@ def loki_streams(body: bytes, source: Source, query: HistoryQuery) -> list[list[
     streams: list[list[HistoryLine]] = []
     cluster = source.cluster()
     for stream in result:
-        labels = stream.get("stream") or {}
+        labels = stream.get("stream")
+        if not isinstance(labels, dict):
+            continue
         if cluster and labels.get(cluster[0]) != cluster[1]:
             continue  # never another cluster's lines, whatever the store answered
-        pod = str(labels.get(source.fields.pod) or query.pod)
-        container = str(labels.get(source.fields.container) or query.container or "")
+        # Nor another namespace's or pod's: the labels of the answer are checked, not trusted.
+        pod = labels.get(source.fields.pod)
+        if labels.get(source.fields.namespace) != query.namespace or not isinstance(pod, str):
+            continue
+        if pod != query.pod and not (query.prefix and pod.startswith(query.pod)):
+            continue
+        container = str(labels.get(source.fields.container) or "")
+        if query.container and container != query.container:
+            continue
         lines = [
             _line(int(value[0]), pod, container, str(value[1]))
             for value in stream.get("values") or []
@@ -220,7 +229,7 @@ def dig(document: Any, field: str) -> Any:
 def _when(value: Any) -> int | None:
     if isinstance(value, int | float) and not isinstance(value, bool):
         return int(value * 1_000_000)  # epoch milliseconds
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) > 64:  # the store's text: short, or not a time
         return None
     found = re.match(
         r"^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)(?:[.,](\d{1,9}))?(Z|[+-]\d\d:?\d\d)?$", value

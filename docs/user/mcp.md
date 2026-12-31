@@ -57,7 +57,8 @@ says what it can and cannot do. Select **Allow** and the tool is connected.
   message brought you to the page.
 - **Admins confirm who they are** before **Allow** works: the password, a code from the
   authenticator app when two-factor is on, or the master key for the built-in admin. An admin who
-  signs in with Google or a company account must have signed in within the last 10 minutes.
+  signs in with Google or a company account has no password in KubeiQ and cannot allow a tool:
+  the page says so. An admin with a password does it, or you sign in with the master key.
 - **Cancel** connects nothing. A tool on your computer is told; a website is not.
 - The tool appears under **Connected tools**. **Remove** stops it right away.
 - KubeiQ asks you again after 90 days. You can connect up to 20 tools; the oldest makes room.
@@ -77,6 +78,11 @@ identify themselves with a metadata address in place of registering.
   `claude.ai`. Add only sites you trust: the person is sent there with the access. Names are
   exact, with no wildcards; `host:port` allows another port than 443. Removing a host stops new
   connections through it; remove the tools already connected in the list below.
+- **Desktop apps tools may return to.** A desktop tool is opened through a link of its own, such
+  as `cursor://`. The list starts with `claude`, `cursor`, `jetbrains`, `vscode`,
+  `vscode-insiders`, `windsurf` and `zed`. Add the scheme of another app you trust, or remove the
+  ones nobody uses. A scheme that is not listed is refused, whatever it looks like. A tool that
+  returns to `localhost` (Claude Code) needs no entry.
 - **Connected by people** lists every person's tools: who, the tool's name, where it returns to,
   when it was connected and last used. **Remove** ends one right away and is recorded in Activity.
 - `KUBEIQ_MCP_OAUTH=false` (the default) turns signing in from a tool off. Tokens still work. Tools
@@ -210,7 +216,9 @@ hour, cluster and namespace. Refused attempts are recorded once an hour.
 | The tool says it cannot find how to sign in | `KUBEIQ_MCP_OAUTH` is not `true` (it is off by default), or your proxy does not send `/.well-known/oauth-*` to the KubeiQ API |
 | `This KubeiQ does not let tools return to <host>` | The tool runs on a website no admin allowed. An admin adds the host under **Everyone's AI Tools** |
 | `Enter your password to allow this`, or the master key or a code | Admins confirm who they are before a tool can read as them |
-| `Sign out and in again, then allow this within 10 minutes` | You are an admin who signs in with Google or a company account. Sign in again and repeat the step from the tool |
+| `Admins who sign in with Google or a company account cannot allow a tool` | You have no password in KubeiQ to confirm with. Ask an admin who has one, or sign in with the master key and repeat the step from the tool |
+| `This KubeiQ does not let tools return to the scheme <name>` | The tool is a desktop app no admin listed. An admin adds its scheme under **Everyone's AI Tools** |
+| `Too many tools are being connected. Try again in a few minutes` | 500 tools are registered and none is older than 10 minutes. Wait, then connect again |
 | `The return address is not the one this tool registered` | The tool changed its return address. Remove the server from the tool and add it again |
 | `A fix never changes the image's repository` | A tool proposed another image. Only the tag or digest can change |
 | `A proposal must be about the incident's workload or an object it names as affected` | Propose the change on the workload the diagnosis is about |

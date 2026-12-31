@@ -28,7 +28,7 @@ from kubeiq.api.v1 import oauth
 from kubeiq.auth import mcp_oauth, tokens, two_factor
 from kubeiq.auth.deps import password_checks
 from kubeiq.core import config
-from kubeiq.db.models import AuthSession, OAuthClient, OAuthCode, OAuthGrant, User
+from kubeiq.db.models import OAuthClient, OAuthCode, OAuthGrant, User
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.security.redaction import MASK, redact
 from tests.conftest import MASTER_KEY
@@ -130,10 +130,12 @@ def test_an_mcp_client_finds_its_way_in(client: TestClient) -> None:
     assert refused.status_code == 401
     where = f'Bearer resource_metadata="{BASE}/api/v1/oauth/resource"'
     assert refused.headers["www-authenticate"] == where
+    assert refused.headers["cache-control"] == "no-store"
     bad = with_token(stranger(client), "kiqoat_" + "x" * 43).post(
         "/api/v1/mcp", json=HELLO, headers=ACCEPT
     )
     assert bad.status_code == 401 and 'error="invalid_token"' in bad.headers["www-authenticate"]
+    assert bad.headers["cache-control"] == "no-store"
 
     outside = stranger(client)
     for path in (
@@ -210,6 +212,9 @@ def test_it_is_off_until_an_admin_turns_it_on() -> None:
         "https://localhost%2f.evil.example/cb",
         "file:///etc/passwd",
         "ftp://ok.example/cb",
+        "com.example.app:/oauth",  # looks like an app's own scheme, and is on no list
+        "com.evil.vscode://cb",
+        "myapp://cb",
         "https://ok.example/cb\nLocation: x",
         "https://\u043e\u043a.example/cb",
         "//ok.example/cb",
@@ -231,7 +236,6 @@ def test_registration_is_bounded_and_names_are_only_text(client: TestClient) -> 
         BACK,
         "https://localhost:8443/callback",
         "cursor://anysphere.cursor-retrieval/oauth/callback",
-        "com.example.app:/oauth",
         name="<img src=x onerror=alert(1)>\x1b[31m " + "A" * 300,
     )
     assert ok.status_code == 422  # a name that long is refused whole
@@ -558,6 +562,12 @@ def test_a_full_list_makes_room_instead_of_locking_tools_out(
     monkeypatch.setattr(mcp_oauth, "MAX_CLIENTS", 3)
     kept, _ = connected(client, dev)  # in use: never the one that makes room
     waiting = [register(client, name=f"Spam {i}").json()["client_id"] for i in range(2)]
+    # Just registered: somebody may be on their consent page. Nothing makes room yet.
+    early = register(client, name="A real tool")
+    assert early.status_code == 429 and "few minutes" in early.json()["error_description"]
+    assert {row.id for row in in_db(select(OAuthClient))} == {kept, *waiting}
+    old = datetime.now(UTC) - mcp_oauth.KEPT_FOR - timedelta(minutes=1)
+    in_db(update(OAuthClient).where(OAuthClient.id == waiting[0]).values(created_at=old))
     newest = register(client, name="A real tool")
     assert newest.status_code == 201, newest.text
     ids = {row.id for row in in_db(select(OAuthClient))}
@@ -635,6 +645,44 @@ def test_a_website_needs_an_admin_before_a_tool_may_return_to_it(
     assert dev.get(url, params=ask(client_id, redirect_uri=web)).status_code == 400
     late = dev.post(url, json=ask(client_id, redirect_uri=web) | {"allow": True})
     assert late.status_code == 400 and "redirect_to" not in late.text
+
+
+def schemes(client: TestClient, *names: str) -> Any:
+    return client.put("/api/v1/settings/connected-tools/schemes", json={"schemes": list(names)})
+
+
+def test_a_desktop_app_is_one_an_admin_named(client: TestClient, dev: TestClient) -> None:
+    seen = client.get("/api/v1/settings/connected-tools").json()
+    assert seen["schemes"] == sorted(mcp_oauth.DEFAULT_APP_SCHEMES)
+    refused = register(client, "com.example.app:/oauth")
+    assert refused.status_code == 400 and "com.example.app" in refused.json()["error_description"]
+    assert (
+        dev.put("/api/v1/settings/connected-tools/schemes", json={"schemes": []}).status_code == 403
+    )
+    for bad in ("https", "javascript", "data", "file", "a b", "1app", "x", "app/path", "a" * 40):
+        assert schemes(client, bad).status_code == 400, bad
+    saved = schemes(client, "Cursor://", "com.example.app:", "cursor")
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["schemes"] == ["com.example.app", "cursor"]
+    assert saved.json()["hosts"] == []
+    assert "Desktop tools may return to: cursor, com.example.app" in [
+        e["detail"] for e in client.get("/api/v1/audit").json()
+    ]
+    # Saving the websites keeps the apps, and the other way round.
+    assert hosts(client, "claude.ai").json()["schemes"] == ["com.example.app", "cursor"]
+    assert schemes(client, "cursor", "com.example.app").json()["hosts"] == ["claude.ai"]
+
+    app = "com.example.app:/oauth"
+    client_id = register(client, app, name="Example").json()["client_id"]
+    assert register(client, "vscode://cb").status_code == 400  # taken off the list
+    url = f"{BASE}/api/v1/oauth/authorize"
+    assert dev.get(url, params=ask(client_id, redirect_uri=app)).status_code == 200
+    # Taken off the list: the registered tool can no longer ask.
+    assert schemes(client).json()["schemes"] == []
+    assert dev.get(url, params=ask(client_id, redirect_uri=app)).status_code == 400
+    late = dev.post(url, json=ask(client_id, redirect_uri=app) | {"allow": True})
+    assert late.status_code == 400 and "redirect_to" not in late.text
+    assert register(client).status_code == 201  # this computer always may
 
 
 def admin_browser(client: TestClient, name: str = "boss") -> TestClient:
@@ -716,7 +764,7 @@ def test_an_admin_with_two_factor_gives_a_code(
     assert yes(boss, client_id, code=code).status_code == 400  # each code works once
 
 
-def test_an_admin_without_a_password_here_signs_in_again(client: TestClient) -> None:
+def test_an_admin_without_a_password_here_cannot_allow_a_tool(client: TestClient) -> None:
     boss = admin_browser(client)
     in_db(
         update(User)
@@ -724,11 +772,18 @@ def test_an_admin_without_a_password_here_signs_in_again(client: TestClient) -> 
         .values(password_hash=None, auth_provider="google")
     )
     client_id = register(client).json()["client_id"]
-    assert shown_proof(boss, client_id) == "sign_in"
-    assert yes(boss, client_id).status_code == 200  # signed in a moment ago
-    in_db(update(AuthSession).values(created_at=datetime.now(UTC) - timedelta(minutes=11)))
-    late = yes(boss, client_id)
-    assert late.status_code == 400 and "Sign out and in again" in late.json()["detail"]
+    assert shown_proof(boss, client_id) == "refused"
+    # Signed in a moment ago, with or without something typed: there is nothing to prove with.
+    for typed in (None, "boss-password", MASTER_KEY):
+        answer = yes(boss, client_id, typed) if typed else yes(boss, client_id)
+        assert answer.status_code == 403, answer.text
+        assert "An admin with a password, or the master key, can" in answer.json()["detail"]
+    assert in_db(select(OAuthCode)) == []
+    # No is still theirs to say, and somebody who is not an admin is asked for nothing.
+    url = f"{BASE}/api/v1/oauth/authorize"
+    assert boss.post(url, json=ask(client_id) | {"allow": False}).status_code == 200
+    in_db(update(User).where(User.username == "boss").values(role="user"))
+    assert shown_proof(boss, client_id) == "none"
 
 
 def test_admins_see_and_remove_everyones_connected_tools(

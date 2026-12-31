@@ -113,3 +113,14 @@ After a security review, two limits on what a detector pack can say (decision 17
   and the text, with backticks turned into quotes so no part of it is set as code. It has no
   commands, so nothing of it gets a copy button; those are only on commands KubeiQ built.
 
+## Amended 2026-12-31 (third review round)
+- **A pack never takes the root cause from a built-in finding** (replaces "a rule with a type
+  of its own can still be the root cause"). `detectors/correlate.py` ranks every pack finding
+  behind every built-in finding of the same workload, whatever its type, severity or
+  certainty. A pack finding is the root only where the built-in rules found nothing. The cost:
+  a team's sure rule no longer replaces a vague built-in cause; it shows as related, and the
+  model sees it there.
+- **Pack text holds nothing invisible.** Every text of a pack (conditions, summary, cause, fix,
+  description, version) loses its control characters and the characters that reorder or hide
+  text when the pack is read; a line break or tab becomes a space (`packs._plain`). Text that
+  is empty afterwards is refused like any empty text.

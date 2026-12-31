@@ -152,7 +152,9 @@ def for_model(shown: list[RunbookShown]) -> list[dict[str, Any]]:
         {
             "title": redact(item.title),
             "for": item.matched,
-            "steps": redact(item.body)[:MAX_MODEL_CHARS],
+            # Cut before it is redacted, with some text after the cut so that a secret cut in
+            # half is still seen: the patterns are not meant for long input.
+            "steps": redact(item.body[: MAX_MODEL_CHARS + 200])[:MAX_MODEL_CHARS],
         }
         for item in shown[:MAX_FOR_MODEL]
     ]

@@ -59,9 +59,23 @@ Each server has one of two settings:
 | Names and times only (the default) | Names of workloads, namespaces, kinds, images and nodes, times, durations and numbers. One word each |
 | Any text (**The AI may send any text to this server** is on) | Also log lines, messages and anything else an investigation read, for tools that take a query or a question. Passwords, tokens and keys are still never sent |
 
-With names and times only, KubeiQ checks every argument before it leaves. A call that holds a
-sentence, a log line or a query is not made, and the AI is told to send identifiers. The check
-does not depend on the AI doing as it was asked.
+With names and times only, KubeiQ checks every argument before it leaves, whatever the AI was
+asked to do. A call is not made when:
+
+- it has an argument the tool's reviewed description does not name, or a list or an object where
+  the description has none;
+- a value is not one word, or is longer than 128 characters;
+- a list has more than 8 values, or all arguments together are longer than 512 characters;
+- an argument for a cluster, namespace, workload, pod, container, image or node holds a name
+  that is not one of the investigation's own. KubeiQ knows such an argument by its name, for
+  example `namespace`, `podName` or `node_names`.
+
+This limits what can leave. It does not guarantee that no text from a log leaves: other
+arguments, such as `service` or `query`, still take any single word, so a few words read in a
+cluster can reach the server. Tick only tools of systems you trust with that.
+
+A tool whose description points to its arguments from elsewhere (`$ref`) can only be called with
+plain values in this setting, not with lists or objects.
 
 Servers added before this setting existed have names and times only. If one of them has a tool
 that takes a query, such as a PromQL or a search text, turn the switch on for that server.
@@ -114,7 +128,7 @@ KubeiQ runs in a network that is not yours to explore.
 | `It answered with a redirect, which KubeiQ does not follow` | Enter the address the redirect leads to |
 | `It did not answer like an MCP server` | The address is not an MCP endpoint. Many servers use `/mcp` |
 | `Plain http is only allowed inside your network. Use https` | The address is public and not encrypted |
-| `... is inside a private network, and this KubeiQ calls only public addresses` | `KUBEIQ_ALLOW_PRIVATE_SOURCES=false` is set. See [Public Addresses Only](#public-addresses-only) |
+| `... is not a public address, and this KubeiQ calls only public addresses` | `KUBEIQ_ALLOW_PRIVATE_SOURCES=false` is set, and the address is inside a private network or its name could not be found. KubeiQ does not say which. See [Public Addresses Only](#public-addresses-only) |
 | `Its answer is too large` | The server sent more than 256 KB in one answer, or packed it. Ask the tool for less |
 | `this system is given names, namespaces, kinds, times and numbers only` (in an investigation's steps) | The AI tried to send text to a server set to names and times only. If the tool needs a query, turn on **The AI may send any text to this server** |
 | `Enter the headers again: they were saved for another address` | You changed the address. Enter the header value again |

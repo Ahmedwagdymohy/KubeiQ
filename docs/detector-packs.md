@@ -87,12 +87,16 @@ refused.
 ## How Rules Join a Diagnosis
 
 A rule that matches adds one finding for the pod. It is grouped with the built-in findings of the
-same workload, and the most certain one becomes the root cause. So a rule with `certainty: high` can
-replace a vaguer built-in cause, and the built-in findings stay beside it as related.
+same workload.
 
-Use a `type` of your own (`JavaHeapExhausted`). A rule whose `type` is one KubeiQ already finds on
-that workload, such as `CrashLoopBackOff`, never becomes the root cause there, however sure it says
-it is. Its finding is listed beside KubeiQ's own, as related.
+**KubeiQ's own finding stays the root cause.** Where a built-in rule found anything on the
+workload, the pack's finding is listed beside it as related, whatever its `type`, `severity` and
+`certainty`. It does not change the title or the fix commands, and the AI model, when one is
+connected, is told about it like any other finding. A pack's finding is the root cause only on a
+workload where the built-in rules found nothing.
+
+Control characters and invisible characters that reorder or hide text are removed from every text
+of a pack when it is read. A line break becomes a space.
 
 The diagnosis points at the evidence: the log line that matched, or the events.
 

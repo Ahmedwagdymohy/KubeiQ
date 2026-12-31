@@ -4,7 +4,14 @@ the read-only tools let the model check the live cluster."""
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from kubeiq.agent.agent import AgentFailedError, Outside, Tools, describe_call, with_outside
+from kubeiq.agent.agent import (
+    AgentFailedError,
+    Outside,
+    Tools,
+    describe_call,
+    own_names,
+    with_outside,
+)
 from kubeiq.agent.diagnosis import Diagnosis
 from kubeiq.agent.llm import LLMClient
 from kubeiq.agent.prompts import CHAT_SYSTEM_PROMPT, build_chat_context
@@ -34,6 +41,8 @@ async def answer(
     Without ``tools`` (cluster unreachable) the model answers from the diagnosis alone.
     ``outside``: read-only tools of other systems an admin allowed (ADR 0055)."""
     outside = outside if tools is not None else None
+    if outside:
+        outside.know(own_names(cluster_id, [diagnosis.workload, *diagnosis.affected]))
     return await converse(
         with_outside(CHAT_SYSTEM_PROMPT, outside),
         build_chat_context(diagnosis, cluster_id, earlier),

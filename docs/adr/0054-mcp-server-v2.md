@@ -138,6 +138,24 @@ link. What changed:
 - Migration `p2f1_oauth`: `oauth_grants.family_hash`, `oauth_grants.returns_to`,
   `fixes.proposal_id`.
 
+### Amended 2026-12-31, third review round
+- **An admin without a password in KubeiQ cannot say yes** (replaces "must have signed in within
+  10 minutes"). A fresh session proved nothing about who is at the keyboard. Google and
+  single sign-on admins get `proof: "refused"` and a 403 on Allow; an admin with a password, or
+  the master key, allows the tool. Sending the admin back through the provider was the other
+  choice; refusing is simpler and has no flow of its own to get wrong.
+- **App schemes are a named list** (replaces "app schemes always"). The list starts with
+  claude, cursor, jetbrains, vscode, vscode-insiders, windsurf and zed, and an admin edits it
+  next to the hosts (`app_settings` key `mcp_oauth`, `app_schemes`;
+  `PUT /settings/connected-tools/schemes`, audited as `settings.mcp_oauth`). A scheme that only
+  looks like a reversed domain is refused: any app on the machine could have claimed it.
+  Browser and system schemes cannot be added. Checked at registration and again at consent.
+- **A registration younger than 10 minutes never makes room.** Otherwise 500 registrations
+  could remove the tool a person is just agreeing to. When the list is full and nothing older
+  can go, registering answers 429. So a flood can delay new tools by up to 10 minutes, with
+  10 registrations an hour per address: a known limit.
+- **The 401 of `/mcp` carries `Cache-Control: no-store`**, like the metadata it points to.
+
 ## Not done
 - **Tools that run in a web page** cannot use the OAuth routes: they answer without CORS headers.
 - **Client ID Metadata Documents** are not read; a tool registers itself.

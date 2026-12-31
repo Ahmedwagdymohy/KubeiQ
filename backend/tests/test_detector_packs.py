@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+import yaml
 
 from kubeiq.agent.diagnosis import from_rules
 from kubeiq.collectors.models import LogExcerpt
@@ -149,10 +150,13 @@ def test_packs_run_beside_the_built_in_rules(
         monkeypatch.delenv("KUBEIQ_DETECTOR_PACKS_DIR")
         config.get_settings.cache_clear()
         packs._cached.cache_clear()
-    # A sure rule of a pack is the root cause; what the built-in rules saw stays beside it.
-    assert incident.root.detector == "pack:team/heap"
-    assert incident.root.type == "JavaHeapExhausted"
-    assert signature_of(incident).type == "JavaHeapExhausted"
+    # However sure a pack's rule is, the root cause stays the built-in one on a workload KubeiQ
+    # found something on itself. The pack's finding is beside it.
+    assert incident.root.detector == before[0].root.detector
+    assert incident.title == before[0].title and signature_of(incident) == signature_of(before[0])
+    assert [f.type for f in incident.related if f.detector == "pack:team/heap"] == [
+        "JavaHeapExhausted"
+    ]
     # Without packs nothing changed: the same incident as before, so its memory is found again.
     (after,) = correlate(run_detectors(b))  # type: ignore[arg-type]
     assert signature_of(after) == signature_of(before[0])
@@ -187,6 +191,51 @@ def test_a_pack_never_speaks_for_a_problem_kubeiq_found_itself() -> None:
     # Alone, with no built-in finding of that name, it is the pack's to say.
     (alone,) = correlate(theirs)
     assert alone.root.detector == "pack:team/heap"
+
+
+def test_a_pack_with_a_name_of_its_own_never_takes_the_root_cause_either() -> None:
+    """Third review, N9: any type, any certainty, any severity."""
+    b = crashing("java.lang.OutOfMemoryError: Java heap space")
+    own = run_detectors(b)  # type: ignore[arg-type]
+    (before,) = correlate(own)
+    theirs = packs.findings(b, [packs.parse(PACK)])  # type: ignore[arg-type]
+    assert [(f.type, f.certainty, f.severity) for f in theirs] == [
+        ("JavaHeapExhausted", Certainty.HIGH, Severity.CRITICAL)
+    ]
+    weakest = [f.model_copy(update={"certainty": Certainty.NONE, "cause": None}) for f in own]
+    for group in (own + theirs, theirs + own, theirs + weakest):
+        (incident,) = correlate(group)
+        assert incident.root.detector == before.root.detector
+        assert "JavaHeapExhausted" not in incident.title
+        assert "pack:team/heap" in [f.detector for f in incident.related]
+    (alone,) = correlate(theirs)  # nothing built-in on the workload: the pack's to say
+    assert alone.root.detector == "pack:team/heap"
+
+
+def test_pack_text_holds_nothing_invisible() -> None:
+    """Third review, N10: control and direction-changing characters never reach a reader."""
+    hidden = PACK.replace(
+        "fix: Raise -Xmx and the memory limit",
+        r'fix: "Raise\u202e -Xmx\x07\x1b[31m and\u200b the\nmemory\u2066 limit\x9b"',
+    )
+    assert hidden != PACK
+    (rule,) = packs.parse(hidden).rules
+    assert rule.fix == "Raise -Xmx[31m and the memory limit"
+    for field in ("cause", "summary"):
+        pack = yaml.safe_load(PACK)
+        pack["rules"][0][field] = "The heap\u202e is\x00 full\u2029"
+        pack["description"] = "Rules\u202d of the team"
+        pack["version"] = "1\u202e"
+        parsed = packs.parse(yaml.safe_dump(pack, allow_unicode=True))
+        assert getattr(parsed.rules[0], field) == "The heap is full"
+        assert (parsed.description, parsed.version) == ("Rules of the team", "1")
+    # A condition too, and text that is nothing but hidden characters is no text.
+    pack = yaml.safe_load(PACK)
+    pack["rules"][0]["match"] = {"log_contains": ["Out\u200bOfMemory"]}
+    assert packs.parse(yaml.safe_dump(pack)).rules[0].match.log_contains == ["OutOfMemory"]
+    pack["rules"][0]["cause"] = "\u202e\u200b"
+    with pytest.raises(ValueError, match=r"rules\.0\.cause"):
+        packs.parse(yaml.safe_dump(pack))
 
 
 def test_a_packs_fix_is_words_with_its_origin_never_a_command() -> None:

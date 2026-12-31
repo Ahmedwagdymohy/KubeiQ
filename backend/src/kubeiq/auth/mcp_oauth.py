@@ -35,6 +35,8 @@ CONNECTED_FOR = timedelta(days=90)  # then the person agrees again
 MAX_CLIENTS = 500
 MAX_PER_USER = 20
 UNUSED_CLIENT_FOR = timedelta(days=1)  # a tool nobody connected is forgotten after this
+# A registration this young never makes room: a person is on the consent page with it.
+KEPT_FOR = timedelta(minutes=10)
 MAX_HOSTS = 20
 MAX_REDIRECTS = 5
 MAX_URI = 2048
@@ -44,10 +46,25 @@ _LENGTH = 43  # base62: 256 bits
 _FAMILY = 22  # base62: 130 bits. The part every refresh token of one connection starts with
 _TOUCH_EVERY = timedelta(minutes=1)
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
-# Private schemes of desktop tools. Anything else that is not https must look like a reversed
-# domain (RFC 8252, 7.1), which no browser gives a meaning of its own.
-_APP_SCHEMES = {"cursor", "vscode", "vscode-insiders", "windsurf", "zed", "claude", "jetbrains"}
-_REVERSED_DOMAIN = re.compile(r"[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+")
+# Private schemes of desktop tools: the list a new install starts with. An admin edits it in
+# Settings. A scheme that is not on the list is refused: one that merely looks like a reversed
+# domain could belong to any app installed on the person's machine.
+DEFAULT_APP_SCHEMES = (
+    "claude",
+    "cursor",
+    "jetbrains",
+    "vscode",
+    "vscode-insiders",
+    "windsurf",
+    "zed",
+)
+MAX_SCHEMES = 30
+_SCHEME = re.compile(r"[a-z][a-z0-9+.-]{1,31}")
+# Never an app's own: a browser, or the system, gives these a meaning.
+_NOT_AN_APP = frozenset(
+    "http https javascript data file blob about vbscript ftp ws wss view-source chrome edge "
+    "mailto tel sms intent ms-settings resource filesystem".split()
+)
 # What a browser and Python agree is a host: no backslash, no "@", no odd characters.
 _NETLOC = re.compile(r"([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::(\d{1,5}))?")
 _ALLOWED_HOST = re.compile(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:\d{1,5})?")
@@ -129,19 +146,58 @@ def clean_hosts(raw: list[str]) -> list[str]:
     return hosts
 
 
+def clean_schemes(raw: list[str]) -> list[str]:
+    """Schemes of desktop tools an admin allows, or ValueError: ``cursor``, not ``cursor://``."""
+    schemes: list[str] = []
+    for value in raw:
+        scheme = value.strip().lower().removesuffix("//").removesuffix(":")
+        if not _SCHEME.fullmatch(scheme) or scheme in _NOT_AN_APP:
+            raise ValueError(f"{clean(value, 40) or 'This'} is not the scheme of a desktop app")
+        if scheme not in schemes:
+            schemes.append(scheme)
+    if len(schemes) > MAX_SCHEMES:
+        raise ValueError(f"At most {MAX_SCHEMES} schemes")
+    return schemes
+
+
+async def _saved(session: AsyncSession) -> dict[str, list[str]]:
+    """What an admin chose: the hosts, and the schemes (the usual tools until they are edited)."""
+    value = await settings.get_value(session, settings.MCP_OAUTH_KEY) or {}
+    schemes = value.get("app_schemes")
+    return {
+        "redirect_hosts": [str(host) for host in value.get("redirect_hosts") or []],
+        "app_schemes": [str(s) for s in schemes]
+        if isinstance(schemes, list)
+        else list(DEFAULT_APP_SCHEMES),
+    }
+
+
 async def allowed_hosts(session: AsyncSession) -> frozenset[str]:
-    value = await settings.get_value(session, settings.MCP_OAUTH_KEY)
-    return frozenset(str(host) for host in (value or {}).get("redirect_hosts") or [])
+    return frozenset((await _saved(session))["redirect_hosts"])
+
+
+async def allowed_schemes(session: AsyncSession) -> frozenset[str]:
+    return frozenset((await _saved(session))["app_schemes"]) - _NOT_AN_APP
 
 
 async def save_hosts(session: AsyncSession, hosts: list[str]) -> None:
-    await settings.put_value(session, settings.MCP_OAUTH_KEY, {"redirect_hosts": hosts})
+    saved = await _saved(session)
+    await settings.put_value(session, settings.MCP_OAUTH_KEY, saved | {"redirect_hosts": hosts})
 
 
-def check_redirect(uri: str, hosts: frozenset[str] = frozenset()) -> str:
+async def save_schemes(session: AsyncSession, schemes: list[str]) -> None:
+    saved = await _saved(session)
+    await settings.put_value(session, settings.MCP_OAUTH_KEY, saved | {"app_schemes": schemes})
+
+
+def check_redirect(
+    uri: str,
+    hosts: frozenset[str] = frozenset(),
+    schemes: frozenset[str] = frozenset(DEFAULT_APP_SCHEMES),
+) -> str:
     """The address as it will be compared, or ValueError. This machine (http or https to
-    localhost) and the private schemes of desktop tools always; https elsewhere only to a host an
-    admin allowed in Settings. Never a scheme a browser would run."""
+    localhost) always; the scheme of a desktop tool only when it is on the admin's list; https
+    elsewhere only to a host an admin allowed in Settings. Never a scheme a browser would run."""
     if len(uri) > MAX_URI or not uri.isascii() or any(not 0x20 < ord(c) < 0x7F for c in uri):
         raise ValueError("A redirect address must be plain ASCII, at most 2048 characters")
     if "\\" in uri:  # browsers read it as a slash, Python does not
@@ -163,8 +219,11 @@ def check_redirect(uri: str, hosts: frozenset[str] = frozenset()) -> str:
                 f"This KubeiQ does not let tools return to {host}. "
                 "An admin can allow it in Settings, API Tokens"
             )
-    elif not (scheme in _APP_SCHEMES or _REVERSED_DOMAIN.fullmatch(scheme)):
-        raise ValueError(f"The scheme {scheme or '(none)'} is not allowed for a redirect address")
+    elif scheme not in schemes or scheme in _NOT_AN_APP:
+        raise ValueError(
+            f"This KubeiQ does not let tools return to the scheme {clean(scheme, 40) or '(none)'}. "
+            "An admin can allow a desktop app in Settings, API Tokens"
+        )
     return uri
 
 
@@ -198,11 +257,13 @@ async def register(
 ) -> OAuthClient:
     """Anyone may register: it gives nothing until a signed-in person agrees. Bounded in number;
     tools nobody connected are forgotten after a day, and make room first when the list is full,
-    so that registering many cannot keep a real tool out."""
+    so that registering many cannot keep a real tool out for long. One registered in the last
+    ``KEPT_FOR`` never makes room: somebody may be reading its consent page. ``OverflowError``
+    when nothing older can go."""
     if not 1 <= len(redirect_uris) <= MAX_REDIRECTS:
         raise ValueError(f"Give 1 to {MAX_REDIRECTS} redirect addresses")
-    hosts = await allowed_hosts(session)
-    uris = [check_redirect(uri, hosts) for uri in redirect_uris]
+    hosts, schemes = await allowed_hosts(session), await allowed_schemes(session)
+    uris = [check_redirect(uri, hosts, schemes) for uri in redirect_uris]
     now = datetime.now(UTC)
     connected = select(OAuthGrant.client_id)
     never = (OAuthClient.last_used_at.is_(None), OAuthClient.id.not_in(connected))
@@ -226,14 +287,14 @@ async def register(
         oldest = (
             await session.scalars(
                 select(OAuthClient.id)
-                .where(*never)
+                .where(*never, OAuthClient.created_at < now - KEPT_FOR)
                 .order_by(OAuthClient.created_at, OAuthClient.id)
                 .limit(count - MAX_CLIENTS + 1)
             )
         ).all()
         if len(oldest) <= count - MAX_CLIENTS:
             await session.commit()
-            raise OverflowError("Too many tools are connected. Remove some in Settings")
+            raise OverflowError("Too many tools are being connected. Try again in a few minutes")
         await session.execute(delete(OAuthCode).where(OAuthCode.client_id.in_(oldest)))
         await session.execute(delete(OAuthClient).where(OAuthClient.id.in_(oldest)))
     row = OAuthClient(name=clean(name or "", 64) or "An MCP client", redirect_uris=uris)
@@ -251,8 +312,10 @@ async def client_for(session: AsyncSession, ask: Ask, resource_url: str) -> OAut
     # Exact, as text: no prefix, no pattern, no "same host".
     if ask.redirect_uri not in client.redirect_uris:
         raise RequestError("The return address is not the one this tool registered")
-    try:  # again: the allowed hosts may have changed since it registered
-        check_redirect(ask.redirect_uri, await allowed_hosts(session))
+    try:  # again: the allowed hosts and schemes may have changed since it registered
+        check_redirect(
+            ask.redirect_uri, await allowed_hosts(session), await allowed_schemes(session)
+        )
     except ValueError as exc:
         raise RequestError(str(exc)) from None
     if ask.response_type != "code":

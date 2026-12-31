@@ -66,16 +66,25 @@ def check_source_address(address: str, what: str) -> list[IPAddress]:
         found = resolve(address) if host else []
     except (OSError, UnicodeError, ValueError):
         found = []
+    # With public addresses only, one answer for a name that is not there, one that is inside
+    # and one that is never called: the difference would describe the network around KubeiQ.
+    closed = (
+        None
+        if private_sources_allowed()
+        else AddressError(
+            f"{host or 'This'} is not a public address, and this KubeiQ calls only public addresses"
+        )
+    )
     if not found:
-        raise AddressError(f"The name {host} could not be found" if host else "No such address")
+        raise closed or AddressError(
+            f"The name {host} could not be found" if host else "No such address"
+        )
     if any(is_metadata(a) or a.is_multicast or a.is_unspecified for a in found):
-        raise AddressError(f"{host} is not an address {a_source} can be at")
+        raise closed or AddressError(f"{host} is not an address {a_source} can be at")
     # hosted mode: call kubeiq.core.hosted.check_public(address, what) here
-    if not private_sources_allowed():
+    if closed:
         from kubeiq.core.public_https import is_public  # it imports this module
 
         if not all(is_public(a) for a in found):
-            raise AddressError(
-                f"{host} is inside a private network, and this KubeiQ calls only public addresses"
-            )
+            raise closed
     return found

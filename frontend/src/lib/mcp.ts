@@ -12,15 +12,16 @@ export type Connection = {
   expires_at: string;
 };
 
-/** For admins: every person's connected tools, and the websites tools may return to. */
+/** For admins: every person's connected tools, and the websites and desktop apps tools may return to. */
 export type ConnectedTools = {
   enabled: boolean;
   hosts: string[];
+  schemes: string[];
   connections: (Connection & { username: string })[];
 };
 
 /** What an admin gives with a yes, so that a link someone sent is not one click away. */
-export type Proof = "none" | "password" | "code" | "master_key" | "sign_in";
+export type Proof = "none" | "password" | "code" | "master_key" | "refused";
 
 export type ContextKind = "claude" | "claude-skill" | "cursor";
 
@@ -85,6 +86,8 @@ export const mcp = {
     ),
   everyonesTools: () => request<ConnectedTools>("/api/v1/settings/connected-tools"),
   saveHosts: (hosts: string[]) => request<ConnectedTools>("/api/v1/settings/connected-tools/hosts", json("PUT", { hosts })),
+  saveSchemes: (schemes: string[]) =>
+    request<ConnectedTools>("/api/v1/settings/connected-tools/schemes", json("PUT", { schemes })),
   removeAnyones: (id: string) => request<void>(`/api/v1/settings/connected-tools/${id}`, json("DELETE")),
   proposals: (filters: { status?: Proposal["status"]; investigation_id?: string; incident_id?: string }) =>
     request<Proposal[]>(`/api/v1/proposals?${query(filters)}`),

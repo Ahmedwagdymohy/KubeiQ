@@ -4,10 +4,10 @@ signed-in person, tokens, and a person's connected tools.
 Four doors without a sign-in: metadata (public facts), registration (gives nothing until someone
 agrees), the token endpoint (needs a one-time code and its PKCE secret, or a refresh token) and
 revocation (needs the token itself). Agreeing needs a person's session: never a token. An admin
-also proves again who they are, because their yes gives the most.
+also proves again who they are, because their yes gives the most; one who cannot (no password
+in KubeiQ) is refused.
 """
 
-from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
@@ -20,7 +20,6 @@ from kubeiq.api.v1.connect import base_url
 from kubeiq.api.v1.two_factor import confirm_password, use_code
 from kubeiq.auth import mcp_oauth, repository, two_factor
 from kubeiq.auth.deps import (
-    COOKIE,
     AdminUser,
     LoginThrottle,
     Principal,
@@ -49,8 +48,12 @@ well_known = APIRouter(prefix="/.well-known", include_in_schema=False)
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 registrations = LoginThrottle(limit=10, window=3600)  # per address
 exchanges = LoginThrottle(limit=60, window=60)  # per address
-# An admin who types no password into KubeiQ (Google, single sign-on) signs in again instead.
-FRESH_SIGN_IN = timedelta(minutes=10)
+# An admin who types no password into KubeiQ (Google, single sign-on) has nothing to prove
+# with here: their yes is refused.
+NO_PROOF = (
+    "Admins who sign in with Google or a company account cannot allow a tool. "
+    "An admin with a password, or the master key, can"
+)
 
 
 def enabled() -> None:
@@ -253,7 +256,7 @@ class Decision(AskIn):
 
 
 # What the person has to give with a yes. Admins only: their yes gives a tool the most.
-Proof = Literal["none", "password", "code", "master_key", "sign_in"]
+Proof = Literal["none", "password", "code", "master_key", "refused"]
 
 
 class ConsentOut(BaseModel):
@@ -279,10 +282,10 @@ async def _proof(session: AsyncSession, user: Principal) -> tuple[Proof, User | 
     if row.types_password:
         on = await two_factor.enabled_at(session, row.id) is not None
         return ("code" if on else "password"), row
-    return ("master_key" if row.auth_provider == "password" else "sign_in"), row
+    return ("master_key" if row.auth_provider == "password" else "refused"), row
 
 
-async def _prove(session: AsyncSession, request: Request, user: Principal, body: Decision) -> None:
+async def _prove(session: AsyncSession, user: Principal, body: Decision) -> None:
     """Refuse an admin's yes that does not come with proof of who is at the keyboard: a link
     someone sent them must not be one click away from a tool that reads as them."""
     proof, row = await _proof(session, user)
@@ -310,15 +313,7 @@ async def _prove(session: AsyncSession, request: Request, user: Principal, body:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "The master key is wrong")
         password_checks.reset(row.id)
     else:
-        cookie = request.cookies.get(COOKIE)
-        found = await repository.session_for_token(session, cookie) if cookie else None
-        since = mcp_oauth.aware(found[0].created_at) if found else None
-        if since is None or datetime.now(UTC) - since > FRESH_SIGN_IN:
-            minutes = int(FRESH_SIGN_IN.total_seconds() // 60)
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                f"Sign out and in again, then allow this within {minutes} minutes",
-            )
+        raise HTTPException(status.HTTP_403_FORBIDDEN, NO_PROOF)
 
 
 @consent.get("/authorize", response_model=ConsentOut, dependencies=[Depends(enabled)])
@@ -355,7 +350,7 @@ async def decide(
     if not body.allow:
         to = mcp_oauth.denied(ask, issuer(request))
     else:
-        await _prove(session, request, user, body)
+        await _prove(session, user, body)
         owner = await repository.user_row(session, user.user_id, user.username)
         to = await mcp_oauth.approve(session, client, owner, ask, issuer(request))
     return JSONResponse({"redirect_to": to}, headers=_NO_STORE)
@@ -400,9 +395,14 @@ class HostsIn(BaseModel):
     hosts: list[str] = Field(max_length=100)
 
 
+class SchemesIn(BaseModel):
+    schemes: list[str] = Field(max_length=100)
+
+
 class ConnectedToolsOut(BaseModel):
     enabled: bool  # KUBEIQ_MCP_OAUTH: tools can sign in at all
     hosts: list[str]  # web addresses a tool may return to; this machine always may
+    schemes: list[str]  # desktop apps a tool may return to, by the scheme of their links
     connections: list[EveryoneOut]
 
 
@@ -411,6 +411,7 @@ async def _everything(session: AsyncSession) -> ConnectedToolsOut:
     return ConnectedToolsOut(
         enabled=get_settings().mcp_oauth,
         hosts=sorted(await mcp_oauth.allowed_hosts(session)),
+        schemes=sorted(await mcp_oauth.allowed_schemes(session)),
         connections=[
             EveryoneOut(**_connection(grant).model_dump(), username=username)
             for grant, username in rows
@@ -436,6 +437,22 @@ async def put_hosts(body: HostsIn, user: AdminUser, session: SessionDep) -> Conn
         user.username,
         "settings.mcp_oauth",
         detail=f"Web tools may return to: {', '.join(hosts) or 'nowhere but this computer'}",
+    )
+    return await _everything(session)
+
+
+@admin.put("/schemes", response_model=ConnectedToolsOut)
+async def put_schemes(body: SchemesIn, user: AdminUser, session: SessionDep) -> ConnectedToolsOut:
+    try:
+        schemes = mcp_oauth.clean_schemes(body.schemes)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    await mcp_oauth.save_schemes(session, schemes)
+    await repository.record(
+        session,
+        user.username,
+        "settings.mcp_oauth",
+        detail=f"Desktop tools may return to: {', '.join(schemes) or 'this computer only'}"[:500],
     )
     return await _everything(session)
 

@@ -120,8 +120,9 @@ export function ConnectedTools() {
 }
 
 /**
- * For admins: every person's connected tools, and the websites a tool may return to. A tool on a
- * person's own computer needs no entry; a web tool does, because its name proves nothing.
+ * For admins: every person's connected tools, and the websites and desktop apps a tool may return
+ * to. A tool that returns to localhost needs no entry; a web tool does, because its name proves
+ * nothing, and a desktop app must be one of the named ones.
  */
 export function EveryonesTools() {
   const tools = useQuery({ queryKey: EVERYONE, queryFn: mcp.everyonesTools });
@@ -136,6 +137,7 @@ export function EveryonesTools() {
         </p>
       )}
       <AllowedHosts tools={tools.data} />
+      <AllowedApps tools={tools.data} />
       <div className="flex flex-col gap-3">
         <h3 className="text-sm font-semibold">Connected by people</h3>
         {connections.length === 0 ? (
@@ -173,7 +175,7 @@ function AllowedHosts({ tools }: { tools: Everyone }) {
       <div className="flex flex-col gap-1">
         <h3 className="text-sm font-semibold">Websites tools may return to</h3>
         <p className="text-[13px] text-subtle">
-          A tool on a person&apos;s own computer always may. A web tool sends the person to its website with the access, so allow only
+          A tool that returns to the person&apos;s own computer always may. A web tool sends the person to its website with the access, so allow only
           sites you trust. Anyone can give a tool any name
         </p>
       </div>
@@ -202,6 +204,65 @@ function AllowedHosts({ tools }: { tools: Everyone }) {
           </Field>
         </div>
         <button type="submit" className={secondaryButton} disabled={save.isPending || !host.trim()}>
+          Add
+        </button>
+      </form>
+      {save.error && <p className="text-sm text-danger">{save.error.message}</p>}
+    </div>
+  );
+}
+
+function AllowedApps({ tools }: { tools: Everyone }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [scheme, setScheme] = useState("");
+  const save = useMutation({
+    mutationFn: mcp.saveSchemes,
+    onSuccess: (saved) => {
+      queryClient.setQueryData(EVERYONE, saved);
+      setScheme("");
+      toast("Saved");
+    },
+  });
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    if (scheme.trim()) save.mutate([...tools.schemes, scheme.trim()]);
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h3 className="text-sm font-semibold">Desktop apps tools may return to</h3>
+        <p className="text-[13px] text-subtle">
+          A desktop tool is opened through a link of its own, such as <span className="font-mono text-xs">cursor://</span>. Only the
+          apps listed here may be opened with the access. A tool that returns to an address on the person&apos;s computer needs no
+          entry
+        </p>
+      </div>
+      {tools.schemes.length > 0 && (
+        <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-bg">
+          {tools.schemes.map((name) => (
+            <li key={name} className="flex items-center gap-4 px-4 py-2.5">
+              <code className="min-w-0 flex-1 truncate font-mono text-xs">{name}</code>
+              <button
+                type="button"
+                className={dangerAction}
+                aria-label={`Remove ${name}`}
+                disabled={save.isPending}
+                onClick={() => save.mutate(tools.schemes.filter((other) => other !== name))}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={add} className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 max-w-xs flex-1">
+          <Field label="Add a desktop app">
+            <input className={`${input} font-mono`} value={scheme} onChange={(e) => setScheme(e.target.value)} placeholder="cursor" maxLength={32} />
+          </Field>
+        </div>
+        <button type="submit" className={secondaryButton} disabled={save.isPending || !scheme.trim()}>
           Add
         </button>
       </form>

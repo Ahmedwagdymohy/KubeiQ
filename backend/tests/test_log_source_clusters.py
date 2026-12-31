@@ -289,6 +289,30 @@ def test_a_loki_stream_of_another_cluster_is_dropped() -> None:
     assert [[line.text for line in lines] for lines in found] == [["prod"]]
 
 
+def test_a_loki_stream_of_another_namespace_or_pod_is_dropped() -> None:
+    def stream(text: str, **labels: str) -> dict[str, Any]:
+        return {"stream": loki_labels(**labels), "values": [[str(ns(NOW)), text]]}
+
+    result = [
+        stream("ours"),
+        stream("other namespace", namespace="kube-system"),
+        stream("other pod", pod="db-0"),
+        stream("other container", container="sidecar"),
+        {"stream": {"pod": "web-1", "container": "app"}, "values": [[str(ns(NOW)), "unnamed"]]},
+        {"stream": "web-1", "values": [[str(ns(NOW)), "no labels"]]},
+        stream("same start", pod="web-10"),
+    ]
+    body = queries.json.dumps({"data": {"resultType": "streams", "result": result}}).encode()
+
+    def read(**more: Any) -> list[str]:
+        found = queries.loki_streams(body, shape("loki", None, ""), a_query(**more))
+        return [line.text for lines in found for line in lines]
+
+    assert read() == ["ours"]
+    assert read(prefix=True) == ["ours", "same start"]
+    assert read(container=None) == ["ours", "other container"]
+
+
 # ---------- Test ----------
 
 

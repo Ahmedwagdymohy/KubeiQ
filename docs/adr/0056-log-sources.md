@@ -160,3 +160,20 @@ may still read the namespace's logs, with the session or token looked up again, 
   cut cleanly.
 - Tried against Loki 3.3 (single binary, Promtail) in a kind cluster.
 - Not tried against a real Elasticsearch or OpenSearch. Their API is exercised by a stand-in server.
+
+## Amended 2026-12-31 (third review round)
+- **A Loki answer is filtered like a document answer.** `queries.loki_streams` keeps a stream
+  only when its labels carry the namespace, the pod (or the prefix) and, when one was asked for,
+  the container of the query. A stream without those labels is dropped.
+- **A single-cluster source with no cluster label is trusted, and the form says so.** KubeiQ
+  cannot tell clusters apart without the label; Settings tells the admin to leave it empty only
+  when the store holds that cluster alone. A known limit, also in the user guide.
+- **One refusal with public addresses only.** With `KUBEIQ_ALLOW_PRIVATE_SOURCES=false`,
+  `core.addresses.check_source_address` answers a name that cannot be found, a private address
+  and a metadata address with the same message, so the form cannot be used to learn which names
+  exist inside the network. The time a lookup takes is not hidden.
+- **Manager's live lists follow the same rule as a followed log.** The watch behind a list
+  (`products/manager/watch.changes`) asks every 30 seconds whether its reader may still read
+  the kind and ends with a `denied` event when not; 12 may be open per person and 96 for
+  everyone, a `busy` event says when there is no place. The page closes the stream on either
+  event and goes on polling, so it does not ask again in a loop.

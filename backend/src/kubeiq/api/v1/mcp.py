@@ -61,9 +61,9 @@ async def caller(
             raise
         sent = "authorization" in request.headers
         hint = oauth.challenge(request, "invalid_token" if sent else None)
-        raise HTTPException(
-            exc.status_code, exc.detail, headers={"WWW-Authenticate": hint}
-        ) from None
+        # The hint names KubeiQ by the address of the request: a cache must not keep it.
+        headers = {"WWW-Authenticate": hint, "Cache-Control": "no-store"}
+        raise HTTPException(exc.status_code, exc.detail, headers=headers) from None
 
 
 class ContextOut(BaseModel):

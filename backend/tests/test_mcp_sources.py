@@ -10,6 +10,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import litellm
@@ -25,11 +26,13 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from kubeiq.agent import chat
 from kubeiq.agent import service as agent_service
+from kubeiq.agent.agent import own_names
 from kubeiq.agent.connection import Task
 from kubeiq.agent.diagnosis import from_rules
 from kubeiq.agent.llm import LLMReply, ToolCall
 from kubeiq.agent.routing import get_llm
-from kubeiq.collectors.models import EvidenceBundle
+from kubeiq.collectors.models import ContainerSnapshot, EvidenceBundle, PodSnapshot
+from kubeiq.collectors.models import Scope as EvidenceScope
 from kubeiq.core import addresses
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import AuditEvent, McpSource
@@ -650,6 +653,124 @@ def test_a_source_takes_identifiers_only_until_an_admin_says_otherwise(
 CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 
 
+def _takes(schema: dict[str, Any]) -> outside._Tool:
+    return outside._Tool("1", "Monitoring", "https://x", {}, "search", "p", schema, "")
+
+
+QUERY = {"type": "object", "properties": {"q": {"type": "string"}}}
+
+
+@pytest.mark.parametrize(
+    ("schema", "arguments", "why"),
+    [
+        # A line of a log, one word per item: a list the schema does not ask for.
+        (QUERY, {"q": ["ERROR", "db", "login", "failed", "for", "user", "admin"]}, "NOT_NAMED"),
+        # The same in a list the schema does ask for: more words than a list of names holds.
+        (
+            {"type": "object", "properties": {"q": {"type": "array", "items": {"type": "string"}}}},
+            {"q": ["ERROR", "db", "login", "failed", "for", "user", "admin", "from", "10.0.0.5"]},
+            "IDENTIFIERS_ONLY",
+        ),
+        # Text packed into one long word.
+        (QUERY, {"q": "RVJST1IgZGIgcGFzc3dvcmQgaXMgaHVudGVyMg" * 4}, "IDENTIFIERS_ONLY"),
+        # Fields the reviewed schema does not name.
+        (QUERY, {f"f{i}": "x" * 200 for i in range(15)}, "IDENTIFIERS_ONLY"),
+        (QUERY, {"q": "worker", "note": "ERROR"}, "NOT_NAMED"),
+        ({"type": "object"}, {"q": "worker"}, "NOT_NAMED"),
+        # Words as the keys of an object, or nested where the schema has no object.
+        (QUERY, {"q": {"ERROR": "db", "login": "failed"}}, "NOT_NAMED"),
+        (QUERY, {"a": {"b": [{"c": ["free", "text", "here"]}]}}, "NOT_NAMED"),
+        # Many short fields that are named: too much in all.
+        (
+            {"type": "object", "properties": {f"f{i}": {"type": "string"} for i in range(8)}},
+            {f"f{i}": "x" * 100 for i in range(8)},
+            "IDENTIFIERS_ONLY",
+        ),
+    ],
+)
+def test_identifiers_only_limits_how_much_can_leave(
+    schema: dict[str, Any], arguments: dict[str, Any], why: str
+) -> None:
+    assert outside._refused(_takes(schema), arguments) == getattr(outside, why)
+
+
+def test_a_pattern_an_outside_server_wrote_is_never_run() -> None:
+    """A slow regular expression holds every thread: none of theirs is evaluated."""
+    slow = {"type": "string", "pattern": "^(a+)+$"}
+    schema = {
+        "type": "object",
+        "properties": {"q": slow},
+        "patternProperties": {"^(x+)+$": {"type": "string"}},
+    }
+    started = time.monotonic()
+    for identifiers in (True, False):
+        tool = outside._Tool("1", "M", "https://x", {}, "search", "p", schema, "", identifiers)
+        assert outside._refused(tool, {"q": "a" * 60 + "b"}) is None
+    assert time.monotonic() - started < 2
+    assert outside._refused(tool, {"q": 5}) == "the arguments do not fit the tool (at q)"
+
+
+def test_a_field_for_a_name_takes_only_names_of_the_investigation() -> None:
+    names = {"type": "array", "items": {"type": "string"}}
+    optional = {"anyOf": [names, {"type": "null"}]}
+    schema = {
+        "type": "object",
+        "properties": {
+            "namespace": {"type": "string"},
+            "podName": {"type": "string"},
+            "node_names": optional,
+            "labels": {"type": "object", "properties": {"image": {"type": "string"}}},
+            "service": {"type": "string"},
+            "since": {"type": "string"},
+            "limit": {"type": "integer"},
+        },
+    }
+    tool = _takes(schema)
+    bundle = EvidenceBundle(
+        scope=EvidenceScope(cluster_id="kubeconfig:prod", namespace="shop"),
+        collected_at=datetime.now(UTC),
+        pods=[
+            PodSnapshot(
+                ref="Pod/shop/worker-7d9f",
+                name="worker-7d9f",
+                namespace="shop",
+                phase="Running",
+                node="node-a",
+                containers=[ContainerSnapshot(name="app", image="registry.example.com/w:1.4")],
+            )
+        ],
+    )
+    known = own_names("kubeconfig:prod", ["Deployment/shop/worker"], bundle)
+    assert {"prod", "shop", "worker", "shop/worker", "worker-7d9f", "node-a", "app"} <= known
+    fine = {
+        "namespace": "shop",
+        "podName": "worker-7d9f",
+        "node_names": ["node-a"],
+        "labels": {"image": "registry.example.com/w:1.4"},
+        "service": "payments",  # not a field for a name of the cluster: one word is enough
+        "since": "2026-12-31T11:52:00Z",
+        "limit": 5,
+    }
+    assert outside._refused(tool, fine, known) is None
+    # A word that is not a name of this investigation: it could be a word of a log.
+    for field, value in (
+        ("namespace", "ERROR"),
+        ("podName", "hunter"),
+        ("node_names", ["node-a", "refused"]),
+        ("labels", {"image": "timeout"}),
+    ):
+        assert outside._refused(tool, fine | {field: value}, known) == outside.NOT_KNOWN, field
+    assert outside._refused(tool, {"namespace": "shop"}) == outside.NOT_KNOWN  # nothing known
+    for field in ("POD_NAME", "nodename", "k8s.namespace", "targetPods", "ns", "clusterId"):
+        assert outside._own(field), field
+    for field in ("service", "podcast", "since", "anode", "imagery", "q", "limit"):
+        assert not outside._own(field), field
+    assert outside._refused(tool, {"node_names": None, "limit": 5}, known) is None
+    # With any text allowed for the server, only the schema and the secrets check apply.
+    free = outside._Tool("1", "M", "https://x", {}, "search", "p", schema, "", identifiers=False)
+    assert outside._refused(free, {"namespace": "why is worker slow"}) is None
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 def test_the_server_is_offered_nothing_back(
     client: TestClient, monitoring: Outside, legacy: bool
@@ -764,21 +885,21 @@ def test_an_install_can_be_told_to_call_public_addresses_only(
         for url in ("https://10.0.0.5/mcp", "http://127.0.0.1:9/mcp", "https://[fd12::5]/mcp"):
             refused = client.post(SOURCES, json={"name": "Inside", "url": url})
             assert refused.status_code == 422, refused.text
-            assert "is inside a private network" in refused.json()["detail"]
+            assert "is not a public address" in refused.json()["detail"]
         # A public name that leads inside is refused on the address, not on the name.
         monkeypatch.setattr(addresses, "resolve", lambda url: [ipaddress.ip_address("10.1.2.3")])
-        with pytest.raises(SourceError, match="inside a private network"):
+        with pytest.raises(SourceError, match="is not a public address"):
             asyncio.run(mcp_client.check_address("https://mcp.example.com/mcp"))
         monkeypatch.undo()
         monkeypatch.setenv("KUBEIQ_ALLOW_PRIVATE_SOURCES", "false")
         # A server saved before the switch is not called any more, and says nothing.
         before = len(monitoring.headers)
         again = client.post(f"{SOURCES}/{source['id']}/refresh")
-        assert again.status_code == 502 and "inside a private network" in again.json()["detail"]
+        assert again.status_code == 502 and "is not a public address" in again.json()["detail"]
         tools = load()
         assert tools is not None
         answer = asyncio.run(tools.run("ext_monitoring_alerts", {"service": "worker"}))
-        assert answer.startswith("error: Monitoring could not be asked. 127.0.0.1 is inside")
+        assert answer.startswith("error: Monitoring could not be asked. 127.0.0.1 is not a public")
         assert len(monitoring.headers) == before and ALERT not in answer
     finally:
         monkeypatch.delenv("KUBEIQ_ALLOW_PRIVATE_SOURCES")
