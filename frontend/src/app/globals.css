@@ -25,6 +25,12 @@
   --warning-soft: #fdf3e2;
   --danger: #c4242a;
   --danger-soft: #fdecea;
+  /* The same hues as text. On white the fills above are 4.7, 3.8 and 5.1 to 1 and drop under
+     4.5 on --surface, --frame and their own tints; these stay at 4.5 or more on all of them. */
+  --accent-text: #0a7389;
+  --healthy-text: #0a7389;
+  --warning-text: #9c5309;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%235f6a75' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   --overlay: rgba(11, 17, 21, 0.4);
   --overlay-shadow: rgba(11, 17, 21, 0.3);
   --terminal: #0f1418;
@@ -66,15 +72,19 @@
     --warning-soft: #241b0b;
     --danger: #f2706d;
     --danger-soft: #2a1414;
+    --accent-text: #39c1db;
+    --healthy-text: #39c1db;
+    --warning-text: #f0b43c;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%238b9298' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
     --overlay: rgba(0, 0, 0, 0.62);
     --overlay-shadow: rgba(0, 0, 0, 0.6);
     --terminal: #0b0e11;
     --terminal-text: #e3e9ee;
     --terminal-warn: #fbbf24;
-  --terminal-error: #f2706d;
-  --terminal-key: #7fd4e6;
-  --terminal-string: #9fd8a8;
-  --terminal-number: #f0c46c;
+    --terminal-error: #f2706d;
+    --terminal-key: #7fd4e6;
+    --terminal-string: #9fd8a8;
+    --terminal-number: #f0c46c;
     --label-red: #f2706d;
     --label-amber: #f0b43c;
     --label-blue: #79a8f5;
@@ -107,6 +117,10 @@
   --warning-soft: #241b0b;
   --danger: #f2706d;
   --danger-soft: #2a1414;
+  --accent-text: #39c1db;
+  --healthy-text: #39c1db;
+  --warning-text: #f0b43c;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%238b9298' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   --overlay: rgba(0, 0, 0, 0.62);
   --overlay-shadow: rgba(0, 0, 0, 0.6);
   --terminal: #0b0e11;
@@ -145,6 +159,11 @@
   --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  /* `text-accent`, `text-healthy` and `text-warning` take the text-safe values; fills, borders
+     and dots (`bg-*`, `border-*`) keep the brand hues. */
+  --text-color-accent: var(--accent-text);
+  --text-color-healthy: var(--healthy-text);
+  --text-color-warning: var(--warning-text);
   --color-overlay: var(--overlay);
   --shadow-overlay: 0 24px 48px -12px var(--overlay-shadow);
   --color-terminal: var(--terminal);
@@ -182,19 +201,75 @@ body {
   :root:not([data-theme="light"]) .show-in-light { display: none; }
 }
 
-/* One focus ring for every control, shown for keyboard use only. Components must not remove
-   it (no `outline-none` on anything a user can reach); the dialog panel itself is the one
-   exception, because focus lands on it only to be moved on. */
+/* Command blocks are dark in both themes, so status colours used as text inside them take the
+   dark theme's values. */
+.bg-terminal {
+  --accent-text: #39c1db;
+  --healthy-text: #39c1db;
+  --warning-text: #f0b43c;
+}
+
+/* The parts of the page the browser draws: selection, caret, native checkboxes and radios,
+   scrollbars. */
+::selection {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+:root {
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+  scrollbar-color: var(--control) transparent;
+}
+
+/* Figures line up digit for digit in every table. */
+table {
+  font-variant-numeric: tabular-nums;
+}
+
+/* One focus ring for every control, shown for keyboard use only. It follows the control's own
+   corners. Components must not remove it (no `outline-none` on anything a user can reach). Two
+   exceptions: the dialog panel, because focus lands on it only to be moved on, and the command
+   palette's search field, which shows focus as an accent line under its row. The colour is set
+   at rest too, so a control with `transition-colors` does not fade the ring in from its text
+   colour. */
+*,
+::before,
+::after {
+  outline-color: var(--accent);
+}
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 4px;
 }
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline-offset: 0;
-  border-radius: inherit;
+  outline-offset: -1px;
+}
+
+/* A search row that is a dialog's only field (the command palette) shows focus as an accent
+   line under the row; a ring would be a box inside the card. */
+.focus-line:has(input:focus-visible) {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.focus-line input:focus-visible {
+  outline: none;
+}
+
+/* Every select has the app's chevron in place of the system arrow, with room beside it. */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  background-image: var(--chevron);
+  background-repeat: no-repeat;
+  background-position: right 0.625rem center;
+  background-size: 1rem;
+  padding-right: 2.125rem;
+  text-overflow: ellipsis;
+}
+
+/* The disclosure triangle of a plain <summary> is quiet, like the chevrons. */
+summary::marker {
+  color: var(--text-subtle);
+  font-size: 0.8em;
 }
 
 /* Loading placeholders and toasts */
@@ -210,6 +285,12 @@ textarea:focus-visible {
 .toast-in { animation: toast-in 160ms ease-out; }
 @media (prefers-reduced-motion: reduce) {
   .skeleton, .toast-in { animation: none; }
+}
+
+/* With reduced motion nothing pulses or slides; colour and opacity changes stay. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse { animation: none; }
+  .transition-transform, .transition-all, .transition-\[flex-grow\] { transition-duration: 0s; }
 }
 
 /* Indeterminate scanning bar shown while an investigation runs */

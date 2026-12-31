@@ -108,7 +108,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
           aria-label="Lowest severity"
           value={min}
           onChange={(e) => setMin(e.target.value as SecuritySeverity)}
-          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm outline-none focus:border-accent"
+          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm transition-colors placeholder:text-subtle focus:border-accent"
         >
           <option value="critical">Critical only</option>
           <option value="high">High and above</option>
@@ -129,7 +129,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
           onChange={(e) => setText(e.target.value)}
           placeholder="Find an image, CVE or package"
           aria-label="Find an image, CVE or package"
-          className="h-8 w-60 rounded-lg border border-control bg-bg px-2.5 text-sm outline-none focus:border-accent"
+          className="h-8 w-60 rounded-lg border border-control bg-bg px-2.5 text-sm transition-colors placeholder:text-subtle focus:border-accent"
         />
       </div>
 

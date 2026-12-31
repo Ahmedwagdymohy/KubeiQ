@@ -480,7 +480,7 @@ function Row({ group, cluster, active, onOpen }: { group: Group; cluster: string
           )}
         </span>
         <span className="line-clamp-2 text-sm text-muted">{group.message}</span>
-        <span className="flex flex-wrap gap-x-1.5 text-xs text-subtle">
+        <span className="flex flex-wrap gap-x-1 text-xs text-subtle">
           {[
             group.count > 1 ? `${group.count.toLocaleString()} times` : null,
             pods,

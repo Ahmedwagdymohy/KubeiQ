@@ -103,7 +103,7 @@ export function ClusterSecurity() {
             disabled={running || start.isPending}
             className="flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-strong disabled:opacity-60"
           >
-            {running ? "Scanning" : done ? "Scan again" : "Scan cluster"}
+            {running ? "Scanning" : done ? "Scan Again" : "Scan Cluster"}
           </button>
         )}
       </div>

@@ -143,6 +143,11 @@ export function StatusBar() {
           </button>
         </span>
       )}
+      {!s && summary.isPending && connection === "connected" && (
+        <span role="status" aria-label="Reading cluster details" className="hidden md:block">
+          <Skeleton className="h-3 w-56" />
+        </span>
+      )}
       {s && (
         <div className="hidden min-w-0 items-center gap-4 text-muted md:flex">
           {s.version && <span className="shrink-0">Kubernetes {s.version}</span>}

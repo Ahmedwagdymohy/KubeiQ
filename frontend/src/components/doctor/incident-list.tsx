@@ -141,7 +141,7 @@ function IncidentRow({
       </button>
 
       {expanded && (
-        <div className="flex flex-col gap-6 px-6 pb-8 pl-[3.25rem] sm:px-8 sm:pl-[3.75rem]">
+        <div className="flex flex-col gap-6 px-6 pb-8 pl-12 sm:px-8 sm:pl-14">
           <SeenBefore memory={memory} />
 
           {diagnosis.fix_steps.length > 0 && (

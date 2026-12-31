@@ -139,7 +139,7 @@ export function buildColumns(
                   onNamespace(r.namespace!);
                 }}
                 title={`Show only ${r.namespace}`}
-                className="rounded px-1.5 py-0.5 text-left text-muted hover:bg-surface-2 hover:text-fg"
+                className="-mx-1.5 rounded px-1.5 py-0.5 text-left text-muted transition-colors hover:bg-surface-2 hover:text-fg"
               >
                 {r.namespace}
               </button>
