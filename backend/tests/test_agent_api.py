@@ -1,5 +1,6 @@
 """KubeiQ Agent routes: install codes, the served manifest, registration, the tunnel, revoke."""
 
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -145,7 +146,11 @@ def test_a_connected_agent_shows_live_and_revoke_cuts_it_off(client: TestClient)
     with connect(client, token) as ws:
         ws.send_text('{"type":"hello","version":"0.4.0","kubernetes":"v1.31.0"}')
         ws.send_bytes(b"\x05\x00\x00\x00\x09\x00\x00\x00\x01")  # a late frame: ignored
-        listed = client.get("/api/v1/agent/clusters").json()[0]
+        # The agent counts as connected a moment before its hello is read.
+        deadline = time.monotonic() + 5
+        while (listed := client.get("/api/v1/agent/clusters").json()[0])["agent_version"] is None:
+            assert time.monotonic() < deadline, "the hello was never read"
+            time.sleep(0.02)
         assert listed["state"] == "connected"
         assert listed["agent_version"] == "0.4.0"
         assert listed["kubernetes_version"] == "v1.31.0"
