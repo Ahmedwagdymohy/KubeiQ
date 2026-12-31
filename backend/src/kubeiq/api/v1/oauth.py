@@ -303,10 +303,11 @@ async def _prove(session: AsyncSession, request: Request, user: Principal, body:
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Try again in a few minutes."
             )
-        if not body.password or not is_master_key(body.password):
-            if body.password:
-                password_checks.failed(row.id)
+        if not body.password:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter the master key to allow this")
+        if not is_master_key(body.password):
+            password_checks.failed(row.id)
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The master key is wrong")
         password_checks.reset(row.id)
     else:
         cookie = request.cookies.get(COOKIE)

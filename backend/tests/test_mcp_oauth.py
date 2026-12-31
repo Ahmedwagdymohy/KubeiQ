@@ -574,6 +574,30 @@ def test_a_full_list_makes_room_instead_of_locking_tools_out(
     assert register(client).status_code == 429
 
 
+@pytest.mark.parametrize(
+    "uri",
+    ["https://claude.ai:abc/cb", "https://evil.example\\.localhost/cb", "https://claude.ai/cb"],
+)
+def test_an_address_registered_before_the_rules_is_refused_when_asked(
+    client: TestClient, dev: TestClient, uri: str
+) -> None:
+    """Rows from before the checks (or put there by hand) get an answer, not a crash."""
+
+    async def add() -> str:
+        async with get_sessionmaker()() as session:
+            row = OAuthClient(name="Claude", redirect_uris=[uri])
+            session.add(row)
+            await session.commit()
+            return row.id
+
+    client_id = asyncio.run(add())
+    url = f"{BASE}/api/v1/oauth/authorize"
+    assert dev.get(url, params=ask(client_id, redirect_uri=uri)).status_code == 400
+    for allow in (True, False):
+        answer = dev.post(url, json=ask(client_id, redirect_uri=uri) | {"allow": allow})
+        assert answer.status_code == 400 and "redirect_to" not in answer.text
+
+
 def hosts(client: TestClient, *names: str) -> Any:
     return client.put("/api/v1/settings/connected-tools/hosts", json={"hosts": list(names)})
 
