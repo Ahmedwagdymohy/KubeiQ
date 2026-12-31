@@ -1,4 +1,4 @@
-import { query, request } from "@/lib/api";
+import { API_BASE_URL, json, query, request } from "@/lib/api";
 
 /** Runtime-aware ranking: what Kubescape's node agent knew at the last scan. */
 export type RuntimeUse = {
@@ -15,4 +15,26 @@ export type InUse = { usage: RuntimeUse | null; command: string };
 
 export const securityApi = {
   inUse: (clusterId: string) => request<InUse>(`/api/v1/security/in-use?${query({ cluster_id: clusterId })}`),
+};
+
+/** Supply chain (ADR 0073): running images, their signatures, SBOMs and VEX. */
+export type SignatureState = "verified" | "unsigned" | "untrusted" | "no_signer" | "unreadable";
+export type SignatureCheck = { state: SignatureState; signer: string | null; detail: string | null; checked_at: string };
+export type RunningImage = { image: string; digest: string | null; pinned: boolean; namespaces: string[]; pods: number; check: SignatureCheck | null };
+export type Supply = { images: RunningImage[]; problem: string | null; signers: number; can_verify: boolean; cosign: string; statements: number };
+export type SignerIn = { name: string; images: string; public_key?: string | null; identity?: string | null; issuer?: string | null; transparency_log: boolean };
+export type Signer = SignerIn & { id: string; created_by: string; created_at: string };
+export type VexDocument = { document: string; name: string; author: string; statements: number; settled: number; uploaded_by: string; created_at: string };
+export type SbomFormat = "cyclonedx" | "spdx-json";
+
+export const supplyApi = {
+  get: (clusterId: string) => request<Supply>(`/api/v1/security/supply?${query({ cluster_id: clusterId })}`),
+  verify: (clusterId: string) => request<Supply>(`/api/v1/security/supply/verify?${query({ cluster_id: clusterId })}`, { method: "POST" }),
+  sbomUrl: (clusterId: string, image: string, format: SbomFormat) => `${API_BASE_URL}/api/v1/security/supply/sbom?${query({ cluster_id: clusterId, image, format })}`,
+  signers: () => request<Signer[]>("/api/v1/security/supply/signers"),
+  addSigner: (body: SignerIn) => request<Signer>("/api/v1/security/supply/signers", json("POST", body)),
+  removeSigner: (id: string) => request<void>(`/api/v1/security/supply/signers/${id}`, { method: "DELETE" }),
+  vex: () => request<VexDocument[]>("/api/v1/security/supply/vex"),
+  addVex: (text: string) => request<VexDocument>("/api/v1/security/supply/vex", { method: "POST", body: text }),
+  removeVex: (document: string) => request<void>(`/api/v1/security/supply/vex/${document}`, { method: "DELETE" }),
 };

@@ -92,6 +92,9 @@ class Vulnerability(BaseModel):
     new: bool = False  # not in at least one of these workloads before (compare.py)
     # Loaded at runtime in at least one of these workloads; False: in none; None: not known.
     loaded: bool | None = None
+    # What an uploaded VEX document says about it for this image (supply.py); None: nothing.
+    vex: str | None = None
+    vex_note: str | None = None
 
 
 class Control(BaseModel):

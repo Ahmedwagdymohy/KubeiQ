@@ -1,9 +1,14 @@
-"""The scanners Cluster Security runs (ADR 0016): pinned versions, checksum-verified installs.
+"""The programs Cluster Security runs (ADR 0016, 0072): pinned versions, checked installs.
 
-KubeiQ downloads each scanner once into ``<data_dir>/scanners`` the first time a scan needs it,
-checks the archive against the SHA-256 pinned here and keeps only the binary. An admin can point
-at preinstalled binaries instead (``KUBEIQ_TRIVY_PATH``, ``KUBEIQ_KUBESCAPE_PATH``), for
-air-gapped installs. A scanner on PATH is never used: its version and output format are unknown.
+KubeiQ downloads each one once into ``<data_dir>/scanners`` the first time it is needed, checks
+the download against the SHA-256 pinned here and keeps only the binary. An admin can point at
+preinstalled binaries instead (``KUBEIQ_TRIVY_PATH``, ``KUBEIQ_KUBESCAPE_PATH``,
+``KUBEIQ_COSIGN_PATH``), for air-gapped installs. A program on PATH is never used: its version
+and output format are unknown.
+
+A pin is changed in this file only, together with ``released`` and ``pinned``, after
+``python -m kubeiq.products.security.pins`` verified the publisher's signature on every download
+(ADR 0072). The digest here is what every install is held to afterwards.
 """
 
 import hashlib
@@ -13,6 +18,7 @@ import platform
 import sys
 import tarfile
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -20,8 +26,10 @@ import httpx
 
 from kubeiq.core.config import get_settings
 
-ToolName = Literal["trivy", "kubescape"]
+ToolName = Literal["trivy", "kubescape", "cosign"]
+# What a scan runs. Cosign is installed when signatures are first verified, not for a scan.
 TOOLS: tuple[ToolName, ...] = ("trivy", "kubescape")
+GITHUB_ACTIONS = "https://token.actions.githubusercontent.com"
 
 
 @dataclass(frozen=True)
@@ -31,15 +39,41 @@ class Asset:
 
 
 @dataclass(frozen=True)
+class Signed:
+    """How the publisher signs a release (Sigstore, keyless), for ``pins.py``.
+
+    ``identity`` is a pattern for the signer in the certificate: the publisher's own release
+    workflow at this version's tag, or its release account. A signature by anyone else fails."""
+
+    identity: str
+    issuer: str = GITHUB_ACTIONS
+    # Each download has a bundle beside it: its address plus this ending.
+    bundle: str | None = None
+    # Or one signed list of checksums: its address; ".sig" and ".pem" are beside it.
+    checksums: str | None = None
+
+
+@dataclass(frozen=True)
 class Tool:
     name: ToolName
     version: str
     binary: str
-    assets: dict[str, Asset]  # "<os>-<arch>" -> archive
+    assets: dict[str, Asset]  # "<os>-<arch>" -> archive, or the binary itself (``plain``)
+    signed: Signed
+    released: date  # by its publisher
+    pinned: date  # here: at least MIN_AGE later, so a bad release has time to be found
+    plain: bool = False  # the download is the binary, not an archive that holds it
+
+
+MIN_AGE_DAYS = 14
 
 
 _TRIVY = "https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_"
 _KUBESCAPE = "https://github.com/kubescape/kubescape/releases/download/v4.0.15/kubescape_4.0.15_"
+_KUBESCAPE_SUMS = (
+    "https://github.com/kubescape/kubescape/releases/download/v4.0.15/checksums.sha256"
+)
+_COSIGN = "https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-"
 
 REGISTRY: dict[ToolName, Tool] = {
     "trivy": Tool(
@@ -64,6 +98,12 @@ REGISTRY: dict[ToolName, Tool] = {
                 "4a77108cccf8e55c8d6823e1e759939a622277e66cd0daa3c1fc621ed69e4568",
             ),
         },
+        Signed(
+            r"^https://github\.com/aquasecurity/trivy/\.github/workflows/.+@refs/tags/v0\.75\.0$",
+            bundle=".sigstore.json",
+        ),
+        released=date(2026, 10, 1),
+        pinned=date(2026, 11, 1),
     ),
     "kubescape": Tool(
         "kubescape",
@@ -87,6 +127,43 @@ REGISTRY: dict[ToolName, Tool] = {
                 "73d7fa93c3071b7cb137e4e56f1be56290d1d83dc3fcb191214d670515aea499",
             ),
         },
+        Signed(
+            r"^https://github\.com/kubescape/kubescape/\.github/workflows/.+@refs/tags/v4\.0\.15$",
+            checksums=_KUBESCAPE_SUMS,
+        ),
+        released=date(2026, 9, 29),
+        pinned=date(2026, 11, 1),
+    ),
+    "cosign": Tool(
+        "cosign",
+        "3.1.7",
+        "cosign",
+        {
+            "linux-amd64": Asset(
+                _COSIGN + "linux-amd64",
+                "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe",
+            ),
+            "linux-arm64": Asset(
+                _COSIGN + "linux-arm64",
+                "c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977",
+            ),
+            "darwin-amd64": Asset(
+                _COSIGN + "darwin-amd64",
+                "95e7b4de8ede9874d7e3550e80ba792341490fa6ad33b8dd704dec9fa86943b6",
+            ),
+            "darwin-arm64": Asset(
+                _COSIGN + "darwin-arm64",
+                "b631fe3891235e5359c0564b789b958862b36cb16ef476954caac7e57c150522",
+            ),
+        },
+        Signed(
+            r"^keyless@projectsigstore\.iam\.gserviceaccount\.com$",
+            issuer="https://accounts.google.com",
+            bundle=".sigstore.json",
+        ),
+        released=date(2026, 12, 17),
+        pinned=date(2026, 12, 31),
+        plain=True,
     ),
 }
 
@@ -109,7 +186,12 @@ def home() -> Path:
 
 def override(name: ToolName) -> str | None:
     settings = get_settings()
-    return settings.trivy_path if name == "trivy" else settings.kubescape_path
+    paths: dict[ToolName, str | None] = {
+        "trivy": settings.trivy_path,
+        "kubescape": settings.kubescape_path,
+        "cosign": settings.cosign_path,
+    }
+    return paths[name]
 
 
 def kube_linter() -> Path | None:
@@ -141,10 +223,12 @@ def resolve(name: ToolName) -> Path | None:
 
 
 def extract(name: ToolName, archive: bytes, sha256: str) -> bytes:
-    """The scanner's binary from a downloaded archive, after checking the archive's digest."""
+    """The program's binary from a download, after checking the download's digest."""
     digest = hashlib.sha256(archive).hexdigest()
     if digest != sha256:
         raise ToolError(f"The {name} download does not match its pinned checksum")
+    if REGISTRY[name].plain:
+        return archive
     binary = REGISTRY[name].binary
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         for member in tar.getmembers():

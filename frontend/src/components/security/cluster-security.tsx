@@ -11,6 +11,7 @@ import { FindingsView } from "@/components/security/findings";
 import { ManifestsView } from "@/components/security/manifests";
 import { NetworkView } from "@/components/security/network";
 import { RuntimeView } from "@/components/security/runtime";
+import { SupplyView } from "@/components/security/supply";
 import { ScheduleLine } from "@/components/security/schedule";
 import { OverviewView } from "@/components/security/overview";
 import { VulnerabilitiesView } from "@/components/security/vulnerabilities";
@@ -20,7 +21,7 @@ import { useAccess } from "@/hooks/use-access";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
 
-type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network" | "runtime" | "manifests";
+type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network" | "runtime" | "supply" | "manifests";
 const TABS: [Tab, string][] = [
   ["overview", "Overview"],
   ["findings", "Findings"],
@@ -28,13 +29,14 @@ const TABS: [Tab, string][] = [
   ["compliance", "Compliance"],
   ["network", "Network"],
   ["runtime", "Runtime"],
+  ["supply", "Supply chain"],
   ["manifests", "Manifests"],
 ];
 
 // Links to what is new open a list that shows only that.
 const NEW: Record<string, Tab> = { new: "findings", "new-vulnerabilities": "vulnerabilities" };
 // These need no scan: files come from the user, runtime alerts from Falco.
-const ALWAYS: Tab[] = ["overview", "runtime", "manifests"];
+const ALWAYS: Tab[] = ["overview", "runtime", "supply", "manifests"];
 
 /**
  * Cluster Security: Trivy and Kubescape scan the cluster in scope through a read-only window
@@ -137,6 +139,7 @@ export function ClusterSecurity() {
 
       {tab === "manifests" && <ManifestsView />}
       {tab === "runtime" && cluster && <RuntimeView key={cluster} cluster={cluster} />}
+      {tab === "supply" && cluster && <SupplyView key={cluster} cluster={cluster} />}
 
       {tab === "overview" && status.data && !done && !running && (
         <section className="flex max-w-2xl flex-col gap-3 rounded-lg border border-border p-6">

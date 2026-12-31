@@ -17,6 +17,18 @@ export function LoadedTag({ loaded }: { loaded: boolean | null | undefined }) {
   );
 }
 
+const VEX = { not_affected: "Not affected", fixed: "Fixed", under_investigation: "Under investigation", affected: "Affected" };
+
+/** Next to a CVE: what the image's maker stated about it in a VEX document. */
+export function VexTag({ status, note }: { status: keyof typeof VEX | null | undefined; note?: string | null }) {
+  if (!status) return null;
+  return (
+    <span title={note ?? undefined} className="inline-flex h-5 w-fit shrink-0 items-center rounded px-1.5 text-xs text-subtle ring-1 ring-inset ring-border">
+      {VEX[status]} (VEX)
+    </span>
+  );
+}
+
 /**
  * Above the vulnerabilities: how many are in packages that are loaded at runtime, from the
  * Kubescape node agent when the cluster runs it. Without it, how to add it; KubeiQ installs nothing.
