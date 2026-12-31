@@ -85,7 +85,7 @@ def _order(group: FixGroup) -> tuple[int, int, int, str]:
 def images(vulnerabilities: Iterable[Vulnerability]) -> list[FixGroup]:
     by_image: dict[str, list[Vulnerability]] = defaultdict(list)
     for v in vulnerabilities:
-        if v.fixed and v.accepted is None:
+        if v.fixed and v.to_do:
             by_image[merge.image_name(v.image)].append(v)
     groups: list[FixGroup] = []
     for image, found in by_image.items():
