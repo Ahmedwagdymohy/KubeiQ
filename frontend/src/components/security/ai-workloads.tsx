@@ -113,7 +113,7 @@ export function AiWorkloadsView({ cluster }: { cluster: string }) {
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
             {ORDER.filter((r) => count(r) > 0).map((r) => (
               <span key={r}>
-                <span className="font-semibold tabular-nums">{count(r)}</span> <span className="text-muted">{ROLES[r].toLowerCase()}{count(r) === 1 ? "" : "s"}</span>
+                <span className="font-semibold tabular-nums">{count(r)}</span> <span className="text-muted">{ROLES[r]}{count(r) === 1 ? "" : "s"}</span>
               </span>
             ))}
             <select aria-label="Show" value={role} onChange={(e) => setRole(e.target.value as AiRole | "all")} className="ml-auto h-8 rounded-lg border border-control bg-bg px-2 text-sm outline-none focus:border-accent">
