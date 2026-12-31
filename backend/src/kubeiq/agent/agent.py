@@ -94,6 +94,7 @@ async def investigate(
     earlier: dict[str, Any] | None = None,
     managed_by: Owner | None = None,
     outside: Outside | None = None,
+    runbooks: list[dict[str, Any]] | None = None,
 ) -> tuple[AgentAnswer, list[ToolStep]]:
     async def emit(detail: str) -> None:
         if on_progress:
@@ -106,7 +107,7 @@ async def investigate(
         {
             "role": "user",
             "content": build_incident_context(
-                incident, bundle, changes, alerts, earlier, managed_by
+                incident, bundle, changes, alerts, earlier, managed_by, runbooks
             ),
         },
     ]

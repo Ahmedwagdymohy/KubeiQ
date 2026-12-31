@@ -19,6 +19,9 @@ How to read the tables:
 Every root cause has a **Show Evidence** fold with the log line, event or field it comes from, and
 [**What Changed**](watch-and-alerts.md#what-changed) when a change came just before it.
 
+You can add rules of your own, with no code, as a [detector pack](../detector-packs.md), and your
+team's steps for any of these failures as a [runbook](runbooks.md).
+
 Source: `backend/src/kubeiq/detectors/`. Each release must diagnose and fix the 18 workloads in
 [`examples/broken-workloads`](../../examples/broken-workloads/README.md) with no model; that test
 is the release gate.

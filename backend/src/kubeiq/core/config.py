@@ -106,6 +106,8 @@ class Settings(BaseSettings):
     # The same in US dollars. Only calls with a known price can be counted in money, so a call
     # without one runs under this cap only when the token cap above bounds it (ADR 0026).
     llm_daily_cost: float = 0
+    # A folder of detector packs: YAML rules, no code (docs/detector-packs.md). Read at start.
+    detector_packs_dir: str = ""
 
     @field_validator("products", mode="before")
     @classmethod

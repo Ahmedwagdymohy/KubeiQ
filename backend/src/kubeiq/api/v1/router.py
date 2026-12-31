@@ -30,6 +30,7 @@ from kubeiq.api.v1 import (
     projects,
     registries,
     rollouts,
+    runbooks,
     settings,
     shares,
     tokens,
@@ -90,6 +91,7 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(oauth.consent)
     protected.include_router(oauth.connections)
     protected.include_router(mcp_sources.router)
+    protected.include_router(runbooks.router)
     for product in products:
         for product_router in product.routers:
             protected.include_router(product_router)

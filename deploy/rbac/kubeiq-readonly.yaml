@@ -72,6 +72,20 @@ rules:
   - apiGroups: [gateway.networking.k8s.io]
     resources: [gateways, httproutes, grpcroutes, gatewayclasses]
     verbs: [get, list, watch]
+  # Cluster Manager's views for popular add-ons (ADR 0058): issuers, KEDA, Karpenter and Argo
+  # Rollouts. Read only; a group the cluster does not have is simply never asked for.
+  - apiGroups: [cert-manager.io]
+    resources: [issuers, clusterissuers]
+    verbs: [get, list, watch]
+  - apiGroups: [keda.sh]
+    resources: [scaledobjects]
+    verbs: [get, list, watch]
+  - apiGroups: [karpenter.sh]
+    resources: [nodepools, nodeclaims]
+    verbs: [get, list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [rollouts]
+    verbs: [get, list, watch]
   # Cluster Security and the Cluster Map's Network layer: what limits a workload's traffic when
   # Calico, Cilium, Istio or admin network policies are installed.
   - apiGroups: [crd.projectcalico.org, projectcalico.org]

@@ -25,8 +25,9 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | [GitOps and Git](gitops.md) | What Argo CD and Flux deliver, the commit behind an incident, connecting GitHub or GitLab, opening a fix as a pull request |
 | [Cluster Changes](cluster-changes.md) | The admin switch, the changes role, applying a fix from Cluster Doctor, confirmations, production clusters, the terminal and files |
 | [Activity Log](activity-log.md) | What is recorded, exporting it, how long it is kept, sending each event to your own collector |
-| [Overview, Map and Tables](map-and-manager.md) | Arranging the Overview, grouping the Cluster Map, large clusters, columns, the namespace overview, Helm releases, port-forward |
 | [Fleet](fleet.md) | Every cluster at once: the inventory with add-ons and versions, search by name, and how a namespace differs between two clusters |
+| [Overview, Map and Tables](map-and-manager.md) | Arranging the Overview, grouping the Cluster Map, large clusters, columns, views for cert-manager, KEDA, Karpenter, Gateway API and Argo Rollouts, the namespace overview, Helm releases, port-forward |
+| [Runbooks](runbooks.md) | Your team's own steps beside a diagnosis: adding one, what it is shown for, what the AI model does with it |
 | [Cluster Security](cluster-security.md) | Scans and findings, network coverage, Gatekeeper, checking manifests before they are applied, private image registries |
 | [Headlamp Plugin](headlamp-plugin.md) | KubeiQ's diagnosis inside Headlamp: install, the token, matching clusters, allowed origins |
 | [API Tokens and MCP](mcp.md) | Personal tokens, signing in from Claude Code, Cursor and other AI tools, what they can read, proposed changes, the context file |

@@ -19,6 +19,7 @@ import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
 import { RegistriesSection } from "@/components/settings/registries-section";
 import { RegistryLookupSection } from "@/components/settings/registry-lookup-section";
+import { RunbooksSection } from "@/components/settings/runbooks-section";
 import { RolesSection } from "@/components/settings/roles-section";
 import { SharingSection } from "@/components/settings/sharing-section";
 import { SignInSection } from "@/components/settings/signin-section";
@@ -44,6 +45,7 @@ const VIEWS: Record<SettingsArea, (has: (product: ProductId) => boolean) => Reac
   "mcp-sources": (has) => (has("doctor") ? <McpSourcesSection /> : <p className="text-sm text-muted">MCP sources are used by Cluster Doctor, which is not turned on.</p>),
   clusters: () => <ClustersSection />,
   memory: () => <MemorySection />,
+  runbooks: () => <RunbooksSection />,
   registries: (has) => (
     <>
       {has("security") && <RegistriesSection />}

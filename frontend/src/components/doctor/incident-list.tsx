@@ -9,13 +9,14 @@ import { Proposals } from "@/components/doctor/proposals";
 import { ShareReport } from "@/components/doctor/report";
 import { managerHref, mapHref, parseRef } from "@/components/doctor/resource-links";
 import { ProductLink } from "@/components/shared/product-link";
+import { TeamRunbooks } from "@/components/doctor/team-runbooks";
 import { SeenBefore } from "@/components/shared/seen-before";
 import { AnsweredBy } from "@/components/shared/answered-by";
 import { ManagedByNote } from "@/components/shared/managed-by";
 import { WhatChanged } from "@/components/shared/what-changed";
 import { ChevronIcon, SparkleIcon } from "@/components/icons";
 import { Dot, hasPlaceholder, RichText, Terminal } from "@/components/ui";
-import type { Diagnosis, Recall, Severity } from "@/lib/api";
+import type { Diagnosis, Recall, RunbookShown, Severity } from "@/lib/api";
 
 /** Severity as a word beside the dot, so it never rests on colour alone. */
 const SEVERITY: Record<Severity, { label: string; className: string }> = {
@@ -39,6 +40,7 @@ export function IncidentList({
   investigationId,
   diagnoses,
   memory,
+  runbooks = {},
   clusterId,
   focus = null,
   onOpen,
@@ -48,6 +50,8 @@ export function IncidentList({
   diagnoses: Diagnosis[];
   /** Earlier times of the same problems, by incident. */
   memory: Record<string, Recall>;
+  /** The team's runbooks that fit, by incident. */
+  runbooks?: Record<string, RunbookShown[]>;
   /** The cluster that was scanned; Affected Resources link to it in Cluster Manager and the Map. */
   clusterId: string;
   focus?: string | null;
@@ -64,6 +68,7 @@ export function IncidentList({
           investigationId={investigationId}
           diagnosis={diagnosis}
           memory={memory[diagnosis.incident_id]}
+          runbooks={runbooks[diagnosis.incident_id]}
           clusterId={clusterId}
           focused={diagnosis === focused}
           expanded={open === diagnosis.incident_id}
@@ -83,6 +88,7 @@ function IncidentRow({
   investigationId,
   diagnosis,
   memory,
+  runbooks,
   clusterId,
   focused,
   expanded,
@@ -92,6 +98,7 @@ function IncidentRow({
   investigationId: string;
   diagnosis: Diagnosis;
   memory?: Recall;
+  runbooks?: RunbookShown[];
   clusterId: string;
   focused: boolean;
   expanded: boolean;
@@ -146,6 +153,7 @@ function IncidentRow({
       {expanded && (
         <div className="flex flex-col gap-6 px-6 pb-8 pl-[3.25rem] sm:px-8 sm:pl-[3.75rem]">
           <SeenBefore memory={memory} />
+          <TeamRunbooks runbooks={runbooks} cluster={clusterId} />
 
           {diagnosis.fix_steps.length > 0 && (
             <Block title="How to Fix">

@@ -32,6 +32,7 @@ from kubeiq.investigations import repository
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import EventOut
 from kubeiq.mcp_sources import agent as outside
+from kubeiq.runbooks.service import for_incidents
 from kubeiq.settings.ai import effective_settings
 
 NOT_FOR_ALERTS = (
@@ -94,6 +95,7 @@ class InvestigationRunner:
             await repository.mark_running(session, investigation, llm.model if llm else None)
             try:
                 api = self.registry.api_client(investigation.cluster_id)
+                alerted = investigation_id if investigation.origin else None
                 scope = Scope(
                     cluster_id=investigation.cluster_id, namespace=investigation.namespace
                 )
@@ -114,6 +116,7 @@ class InvestigationRunner:
                     brief=brief,
                     memory=True,
                     external=external,
+                    runbooks=lambda problems: for_incidents(problems, alerted),
                 )
             except asyncio.CancelledError:
                 _count(investigation, llm)

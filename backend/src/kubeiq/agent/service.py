@@ -30,6 +30,8 @@ from kubeiq.logsources.evidence import add_earlier_logs
 from kubeiq.memory.service import seen_before
 from kubeiq.registries.lookup import look_up
 
+# Incident id -> the kind of problem; gives what a model may know of the team's runbooks.
+Runbooks = Callable[[dict[str, str | None]], Awaitable[dict[str, list[dict[str, Any]]]]]
 _Emit = Callable[[str, Literal["started", "completed", "failed"], str | None], Awaitable[None]]
 
 NO_LLM_NOTE = "Rules could not pin down the cause. Configure an LLM for a deeper AI investigation"
@@ -52,12 +54,14 @@ async def diagnose(
     brief: Brief | None = None,
     memory: bool = False,
     external: Outside | None = None,
+    runbooks: Runbooks | None = None,
 ) -> DiagnosisReport:
     """``skip_ai``: workloads the model has already looked at (Watch asks once per incident).
     ``changes``: finds what changed before each incident; None leaves that out.
     ``brief``: the alerts this scan is for. The model looks only at what they are about.
     ``memory``: tell the model how earlier times of an incident ended.
-    ``external``: read-only tools of other systems an admin allowed (ADR 0055), for the model."""
+    ``external``: read-only tools of other systems an admin allowed (ADR 0055), for the model.
+    ``runbooks``: finds the team's runbooks for the incidents a model looks at (ADR 0058)."""
     started = time.monotonic()
 
     async def emit(
@@ -120,6 +124,9 @@ async def diagnose(
             if memory
             else {}
         )
+        guides = (
+            await runbooks({i.id: i.root.type for _, i in ai_jobs}) if runbooks is not None else {}
+        )
         # Investigate unclear incidents concurrently; each is independent.
         results = await asyncio.gather(
             *(
@@ -136,6 +143,7 @@ async def diagnose(
                     earlier.get(incident.id),
                     external,
                     changes.owners.get(incident.id) if changes else None,
+                    guides.get(incident.id),
                 )
                 for _, incident in ai_jobs
             )
@@ -204,6 +212,7 @@ async def _investigate_one(
     earlier: dict[str, Any] | None,
     external: Outside | None,
     managed_by: Owner | None = None,
+    runbooks: list[dict[str, Any]] | None = None,
 ) -> Diagnosis:
     name = incident.workload.split("/")[-1]
     await emit("agent", "started", f"{name}: investigating")
@@ -221,6 +230,7 @@ async def _investigate_one(
             earlier,
             managed_by=managed_by,
             outside=external,
+            **({"runbooks": runbooks} if runbooks else {}),
         )
     except (LLMError, AgentFailedError) as exc:
         logger.warning("AI investigation failed for {}: {}", incident.id, exc)
