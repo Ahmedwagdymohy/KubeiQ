@@ -80,9 +80,11 @@ export type PullProposal = {
   summary: string;
   diff: string;
   warnings: string[];
+  /** The title and the text of the pull request, as they will be posted. */
   title: string;
+  body: string;
   app: string;
-  /** Sent back to open exactly what was shown. */
+  /** Of the file, the title and the text. Sent back to open exactly what was shown. */
   digest: string;
 };
 
