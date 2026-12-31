@@ -15,6 +15,8 @@ from kubeiq.clusters.registry import get_registry
 from kubeiq.core.config import Settings
 from kubeiq.core.products import Forget, ProductId
 from kubeiq.mcp.tools import Tool
+from kubeiq.products.cost import api as cost_api
+from kubeiq.products.cost import service as cost
 from kubeiq.products.doctor import diagnose, evidence, fixes, investigations, shares
 from kubeiq.products.doctor import mcp_tools as doctor_tools
 from kubeiq.products.manager import api as manager
@@ -50,6 +52,11 @@ def _security_loops(settings: Settings) -> list[Coroutine[Any, Any, None]]:
     return [schedule.run_forever(get_registry())] if settings.security_schedule else []
 
 
+def _cost_loops(settings: Settings) -> list[Coroutine[Any, Any, None]]:
+    seconds = settings.cost_sample_seconds
+    return [cost.sample_forever(get_registry(), seconds)] if seconds > 0 else []
+
+
 PRODUCTS: tuple[Product, ...] = (
     Product(
         id="doctor",
@@ -79,6 +86,13 @@ PRODUCTS: tuple[Product, ...] = (
         background=_security_loops,
         shutdown=security.shutdown,
         forget_clusters=security.forget_clusters,
+    ),
+    Product(
+        id="cost",
+        name="Cluster Cost",
+        routers=(cost_api.router,),
+        background=_cost_loops,
+        forget_clusters=cost.forget_clusters,
     ),
 )
 

@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     security_scan_minutes: int = 20  # a scan that takes longer is stopped
     # Starts the scans admins scheduled. False stops it whatever Settings say, like ``watch``.
     security_schedule: bool = True
+    # Cluster Cost (ADR 0060): how often every cluster is read for usage history and daily cost.
+    # 0 turns the sampling off; the pages still price a cluster when someone opens them.
+    cost_sample_seconds: int = 300
     # Where an admin installed kube-bench (deploy/kube-bench.yaml).
     node_checks_namespace: str = "kubeiq-node-checks"
 

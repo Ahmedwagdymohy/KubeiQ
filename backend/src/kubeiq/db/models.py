@@ -973,3 +973,46 @@ class SecurityItem(Base):
     namespace: Mapped[str | None] = mapped_column(String(253))
     severity: Mapped[str] = mapped_column(String(16))
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class CostUsage(Base):
+    """An hour of one container of a workload, measured by Cluster Cost (ADR 0060). ``series``
+    stands for the namespace, kind, name and container, so the row has one short unique key."""
+
+    __tablename__ = "cost_usage"
+    __table_args__ = (
+        UniqueConstraint("org_id", "cluster_id", "series", "hour", name="uq_cost_usage_hour"),
+        Index("ix_cost_usage_cluster_hour", "cluster_id", "hour"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512))
+    series: Mapped[str] = mapped_column(String(40))
+    namespace: Mapped[str] = mapped_column(String(253))
+    kind: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(253))
+    container: Mapped[str] = mapped_column(String(253))
+    hour: Mapped[datetime]
+    samples: Mapped[int] = mapped_column(Integer, default=0)
+    # Cores and bytes. A sample is the busiest pod of the workload (max) and their mean (sum).
+    cpu_sum: Mapped[float] = mapped_column(Float, default=0)
+    cpu_max: Mapped[float] = mapped_column(Float, default=0)
+    memory_sum: Mapped[float] = mapped_column(Float, default=0)
+    memory_max: Mapped[float] = mapped_column(Float, default=0)
+
+
+class CostDaily(Base):
+    """What a day cost, as far as KubeiQ saw it. ``scope`` is a namespace, or ``*`` for the whole
+    cluster and ``*idle`` for what no workload was charged. ``hours`` says how much of the day was
+    seen: a day KubeiQ was off for is short, never filled in."""
+
+    __tablename__ = "cost_daily"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD, UTC
+    scope: Mapped[str] = mapped_column(String(253), primary_key=True)
+    cost: Mapped[float] = mapped_column(Float, default=0)
+    hours: Mapped[float] = mapped_column(Float, default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")

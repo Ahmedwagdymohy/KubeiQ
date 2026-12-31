@@ -1,0 +1,177 @@
+"""Cluster Cost API (ADR 0060). Every number is an estimate, and says what it rests on."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from kubeiq.auth import membership
+from kubeiq.auth import repository as audit
+from kubeiq.auth.deps import AdminUser, CurrentUser, Principal, check
+from kubeiq.clusters.base import ClusterNotFoundError
+from kubeiq.clusters.errors import describe_error
+from kubeiq.clusters.registry import ClusterRegistry, get_registry
+from kubeiq.db.session import get_session
+from kubeiq.products.cost import prices, report, service, trend
+from kubeiq.products.cost.models import Fleet, Group, PricesOut, Report, Trend
+from kubeiq.products.cost.prices import MAX_TABLE_BYTES, PriceSheet, TableError
+
+router = APIRouter(prefix="/cost", tags=["cost"])
+
+Session = Annotated[AsyncSession, Depends(get_session)]
+Registry = Annotated[ClusterRegistry, Depends(get_registry)]
+ClusterId = Annotated[str, Query(min_length=1, max_length=512)]
+_LABEL = r"^[A-Za-z0-9]([A-Za-z0-9._/-]{0,251}[A-Za-z0-9])?$"
+
+
+def scope(user: Principal, cluster_id: str) -> set[str] | None:
+    """The namespaces this reader may see cost for; None is the whole cluster. 403 for nobody."""
+    namespaces = user.access.namespaces(cluster_id)
+    if namespaces is None:
+        check(user, "read", cluster_id, None)
+        return None
+    if not namespaces:
+        check(user, "read", cluster_id, None)  # raises: no access at all
+    return namespaces
+
+
+async def seen(session: AsyncSession, registry: ClusterRegistry, cluster_id: str) -> service.Seen:
+    try:
+        return await service.see(session, registry, cluster_id)
+    except ClusterNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except TimeoutError:
+        raise HTTPException(status_code=504, detail="The cluster did not answer in time") from None
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
+
+
+@router.get("/report", response_model=Report)
+async def get_report(
+    session: Session,
+    registry: Registry,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    group: Group = "namespace",
+    label: Annotated[str | None, Query(max_length=253, pattern=_LABEL)] = None,
+) -> Report:
+    """What the cluster costs a month as it runs now, by namespace, workload, label or node."""
+    namespaces = scope(user, cluster_id)
+    if group == "label" and not label:
+        raise HTTPException(status_code=422, detail="Choose a label to group by")
+    if group == "node" and namespaces is not None:
+        raise HTTPException(status_code=403, detail="Nodes are shown to people who see the cluster")
+    found = await seen(session, registry, cluster_id)
+    return report.build(
+        cluster_id,
+        found.priced,
+        group,
+        found.table.updated,
+        namespaces,
+        label,
+        found.storage_basis,
+    )
+
+
+@router.get("/labels", response_model=list[str])
+async def get_labels(
+    session: Session, registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> list[str]:
+    """Label keys on the pods in view, most used first: what the page offers to group by."""
+    namespaces = scope(user, cluster_id)
+    found = await seen(session, registry, cluster_id)
+    counts: dict[str, int] = {}
+    for pod in found.priced.pods:
+        if namespaces is None or pod.namespace in namespaces:
+            for key in pod.labels:
+                counts[key] = counts.get(key, 0) + 1
+    noise = ("pod-template-hash", "controller-revision-hash", "pod-template-generation")
+    keys = [k for k in counts if k not in noise and not k.startswith("batch.kubernetes.io/")]
+    return sorted(keys, key=lambda k: (-counts[k], k))[:50]
+
+
+@router.get("/fleet", response_model=Fleet)
+async def get_fleet(session: Session, registry: Registry, user: CurrentUser) -> Fleet:
+    """Every cluster the reader sees whole, with its monthly run-rate."""
+    allowed = user.access.clusters()
+    ids = [
+        c.id
+        for c in registry.list_clusters()
+        if (allowed is None or c.id in allowed)
+        and not c.login
+        and user.access.can("read", c.id, None)
+    ]
+    hidden = await membership.hidden(session)
+    return await service.fleet(session, registry, [i for i in ids if i not in hidden])
+
+
+@router.get("/trend", response_model=Trend)
+async def get_trend(
+    session: Session,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    days: Annotated[int, Query(ge=1, le=400)] = 30,
+) -> Trend:
+    """What each of the last days cost, from the samples KubeiQ took."""
+    namespaces = scope(user, cluster_id)
+    sheet = await prices.sheet(session)
+    return Trend(
+        currency=sheet.currency, points=await trend.points(session, cluster_id, days, namespaces)
+    )
+
+
+async def _prices(session: AsyncSession) -> PricesOut:
+    table = await prices.table(session)
+    return PricesOut(
+        sheet=await prices.sheet(session), table=table.info(), shipped=prices.shipped().info()
+    )
+
+
+@router.get("/prices", response_model=PricesOut)
+async def get_prices(session: Session, user: CurrentUser) -> PricesOut:
+    return await _prices(session)
+
+
+@router.put("/prices", response_model=PricesOut)
+async def put_prices(body: PriceSheet, session: Session, admin: AdminUser) -> PricesOut:
+    """Save the price sheet. Every number on every page follows it from now on."""
+    await prices.save_sheet(session, body)
+    service.forget_cache()
+    await audit.record(
+        session,
+        admin.username,
+        "cost.prices",
+        detail=f"Prices saved: {body.mode}, {body.currency}",
+    )
+    return await _prices(session)
+
+
+@router.post("/prices/table", response_model=PricesOut)
+async def load_table(request: Request, session: Session, admin: AdminUser) -> PricesOut:
+    """Load a newer public price table (made by ``tools/update_cost_prices.py``): the file is the
+    request's body."""
+    data = b""
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_TABLE_BYTES:
+            raise HTTPException(status_code=413, detail="This price table is too large")
+    try:
+        loaded = await prices.load_table(session, data)
+    except TableError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    service.forget_cache()
+    await audit.record(
+        session, admin.username, "cost.prices", detail=f"Price table of {loaded.updated} loaded"
+    )
+    return await _prices(session)
+
+
+@router.delete("/prices/table", response_model=PricesOut)
+async def forget_table(session: Session, admin: AdminUser) -> PricesOut:
+    """Back to the price table this version of KubeiQ shipped with."""
+    await prices.forget_table(session)
+    service.forget_cache()
+    await audit.record(
+        session, admin.username, "cost.prices", detail="Shipped price table restored"
+    )
+    return await _prices(session)
