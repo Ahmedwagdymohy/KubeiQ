@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Sheet } from "@/components/dialog";
 import { CloseIcon, RefreshIcon } from "@/components/icons";
 import { ActivityExport, ActivityRecords } from "@/components/settings/activity-records";
+import { EvidencePacks } from "@/components/settings/evidence-packs";
 import { control, QueryState, secondaryButton, Section } from "@/components/settings/fields";
 import { useMediaQuery } from "@/components/shared/use-media-query";
 import { EmptyState } from "@/components/states";
@@ -320,6 +321,7 @@ export function ActivitySection() {
           </span>
         </div>
         <ActivityRecords />
+        <EvidencePacks />
       </div>
     </Section>
   );

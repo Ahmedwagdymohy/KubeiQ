@@ -42,6 +42,7 @@ PLAN_FEATURES = {
         "audit-stream",
         "team-ai-keys",
         "managed-hosting",
+        "evidence-packs",
     ],
 }
 

@@ -44,3 +44,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0072](0072-pinned-and-signed-engines.md) | Embedded engines pinned by digest, signatures verified when pinned | Accepted |
 | [0073](0073-supply-chain.md) | Supply chain tab: signatures against named signers, SBOMs on request, VEX that never hides | Accepted |
 | [0074](0074-policy-management.md) | Policy Management reads Kyverno, Gatekeeper and ValidatingAdmissionPolicy; drafts CEL policies, applies none | Accepted |
+| [0075](0075-compliance-evidence-packs.md) | Compliance evidence packs (Enterprise): a mapping to evidence for NIS2, DORA and the CRA, never a verdict | Accepted |
