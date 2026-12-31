@@ -45,6 +45,39 @@ export function TimeAgo({ value, className = "" }: { value: string | number | Da
   );
 }
 
+/**
+ * The title row of a page: the title, one plain line under it that states the finding, and the
+ * page's actions on the right (one filled primary at most). The row wraps on narrow screens.
+ */
+export function PageHeader({ title, subline, children }: { title: string; subline?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      <div className="flex min-w-0 flex-col gap-1">
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        {subline && <p className="text-sm text-muted">{subline}</p>}
+      </div>
+      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+    </div>
+  );
+}
+
+const PILLS = {
+  neutral: "bg-surface-2 text-muted",
+  healthy: "bg-healthy/10 text-healthy",
+  warning: "bg-warning-soft text-warning",
+  danger: "bg-danger-soft text-danger",
+  accent: "bg-accent/10 text-accent",
+} as const;
+
+/** A state as a word in a pill, inside a row or beside a value. The word carries the meaning. */
+export function Pill({ tone = "neutral", title, children }: { tone?: keyof typeof PILLS; title?: string; children: ReactNode }) {
+  return (
+    <span title={title} className={`inline-flex h-5 max-w-full shrink-0 items-center truncate rounded-full px-2 text-xs font-medium ${PILLS[tone]}`}>
+      {children}
+    </span>
+  );
+}
+
 export function SectionLabel({ children }: { children: ReactNode }) {
   return <p className="text-sm font-medium text-muted">{children}</p>;
 }
