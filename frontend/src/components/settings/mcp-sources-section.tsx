@@ -23,7 +23,7 @@ export function McpSourcesSection() {
     <Section
       id="mcp-sources"
       title="MCP Sources"
-      description="Let investigations read from your other systems, such as monitoring or tickets, through their MCP servers. The AI can call only the tools you allow here, and only tools that read"
+      description="Let investigations read from your other systems, such as monitoring or tickets, through their MCP servers. The AI can call only the tools you allow here, and only tools that read. A tool you allow receives data about your clusters: what the AI sends when it calls it"
     >
       <div className="flex flex-col gap-6">
         <QueryState query={sources} rows={2} title="The MCP servers did not load" />
@@ -68,6 +68,7 @@ function SourceCard({ source, onEdit, onRemoved }: { source: McpSource; onEdit: 
           <p className="mt-0.5 flex flex-wrap gap-x-3 text-[13px] text-subtle">
             <span className="truncate font-mono text-xs">{source.url}</span>
             <span>{source.header_names.length ? `Sends ${source.header_names.join(", ")}` : "No sign-in header"}</span>
+            <span>{source.argument_mode === "text" ? "Receives any text from your clusters" : "Receives names and times only"}</span>
             {source.checked_at && (
               <span>
                 Checked <TimeAgo value={source.checked_at} />
@@ -127,6 +128,11 @@ function Tools({ source, allowedCount }: { source: McpSource; allowedCount: numb
     });
   return (
     <div className="flex flex-col border-t border-border">
+      <p className="border-b border-border px-4 py-3 text-[13px] text-muted">
+        {source.argument_mode === "text"
+          ? `Each tool you tick is sent data from your clusters when the AI calls it, and ${source.name} may keep it. That can be any text an investigation read: log lines, messages, names. Secrets are masked first.`
+          : `Each tool you tick is sent data from your clusters when the AI calls it, and ${source.name} may keep it: the names of workloads, namespaces and kinds, and times. Log lines and other text stay in KubeiQ.`}
+      </p>
       <ul className="flex flex-col divide-y divide-border">
         {source.tools.map((tool) => (
           <ToolRow key={tool.name} tool={tool} ticked={ticked.has(tool.name)} onToggle={() => toggle(tool.name)} />
@@ -170,12 +176,14 @@ function SourceForm({ source, onDone }: { source: McpSource | null; onDone: () =
   const [header, setHeader] = useState(source?.header_names[0] ?? "Authorization");
   const [value, setValue] = useState("");
   const [enabled, setEnabled] = useState(source?.enabled ?? true);
+  const [anyText, setAnyText] = useState(source?.argument_mode === "text");
   const saved = source !== null && source.header_names.length > 0;
   const keeps = saved && value === "" && header === source.header_names[0];
   const body = () => ({
     name,
     url: url.trim(),
     enabled,
+    argument_mode: anyText ? ("text" as const) : ("identifiers" as const),
     // Nothing typed: keep what is saved (or none, for a new server).
     headers: value ? { [header.trim() || "Authorization"]: value } : keeps ? undefined : source ? {} : undefined,
   });
@@ -188,6 +196,7 @@ function SourceForm({ source, onDone }: { source: McpSource | null; onDone: () =
       else {
         setName("");
         setUrl("");
+        setAnyText(false);
       }
       queryClient.invalidateQueries({ queryKey: KEY });
     },
@@ -218,6 +227,12 @@ function SourceForm({ source, onDone }: { source: McpSource | null; onDone: () =
       >
         <input type="password" className={input} value={value} onChange={(e) => setValue(e.target.value)} placeholder="Bearer ..." autoComplete="new-password" maxLength={4096} />
       </Field>
+      <div className="flex flex-col gap-1">
+        <Switch checked={anyText} onChange={setAnyText} label="The AI may send any text to this server" />
+        <p className="text-[13px] text-subtle">
+          Off: its tools get names of workloads, namespaces and kinds, times and numbers only. On: also log lines and other text read in your clusters, for tools that take a query or a question.
+        </p>
+      </div>
       {source && <Switch checked={enabled} onChange={setEnabled} label="Investigations may use this server" />}
       {save.error && (
         <p role="alert" className="text-sm text-danger">
