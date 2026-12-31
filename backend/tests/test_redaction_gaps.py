@@ -124,3 +124,47 @@ def test_what_ends_a_key_cut_short() -> None:
     assert redact(f"{start}\n\nnext line here") == f"{MASK} line here"
     assert redact(f"{start}\n[info] next line") == f"{MASK}\n[info] next line"
     assert redact("see -----BEGIN PRIVATE KEY----- above") == f"see {MASK}"
+
+
+# --- A URL with credentials, right after a word -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("url=_http://app:hunter2@db", f"url=_http://app:{MASK}@db"),
+        ("DB_http://app:hunter2@db:5432/x", f"DB_http://app:{MASK}@db:5432/x"),
+        ("连接到postgres://app:hunter2@db 失败", f"连接到postgres://app:{MASK}@db 失败"),
+        ("verbindeüberamqp://app:hunter2@mq", f"verbindeüberamqp://app:{MASK}@mq"),
+        (
+            "接続先はredis://cache:hunter2@redis:6379",
+            f"接続先はredis://cache:{MASK}@redis:6379",
+        ),
+        ("retry 3x1http://app:hunter2@db", f"retry 3x1http://app:{MASK}@db"),
+        ("see ://app:hunter2@db", f"see ://app:{MASK}@db"),
+        ("é://app:hunter2@db", f"é://app:{MASK}@db"),
+        ("9://app:hunter2@db", f"9://app:{MASK}@db"),
+        ("_a://u:p@h and _b://v:q@i", f"_a://u:{MASK}@h and _b://v:{MASK}@i"),
+        ("_http://app:p:w@db", f"_http://app:{MASK}@db"),
+    ],
+)
+def test_a_url_right_after_a_word(text: str, masked: str) -> None:
+    assert old.redact(text) == text  # shown before
+    assert redact(text) == masked
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "_http://db:5432/orders",
+        "_http://app@db/orders",
+        "_http://app:hunter2",
+        "_http:/app:pw@db",
+        "see _http://example.com/a:b@c",
+        "é://host:8080/path?user=a@b",
+        "git@github.com:org/repo.git",
+        "image: registry.example.com:5000/team/app:1.2@sha256:" + "0123456789abcdef" * 4,
+    ],
+)
+def test_a_url_without_a_password_stays(text: str) -> None:
+    assert redact(text) == text

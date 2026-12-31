@@ -272,7 +272,21 @@ def _cut_private_keys(text: str) -> Iterator[_Span]:
         begin = _PEM_BEGIN.search(text, key.end() if key else begin.end())
 
 
-_MORE: list[_Finder] = [_cut_private_keys]
+# scheme://user:password@host where no letter of the scheme starts a word, which the pattern
+# above asks for: "url=_http://app:pw@db", a scheme right after a letter that is not ASCII, or
+# no scheme at all. Whatever stands before "://", "user:password@" after it is a credential.
+_URL_PASSWORD = re.compile(
+    r"(?<![a-zA-Z0-9+.-])(?P<scheme>[a-zA-Z0-9+.-]*+)://[^\s:/@]++:(?P<password>[^\s@/]++)(?=@)"
+)
+
+
+def _url_passwords_after_a_word(text: str) -> Iterator[_Span]:
+    for match in _URL_PASSWORD.finditer(text):
+        if _SCHEME_START.search(text, *match.span("scheme")) is None:
+            yield match.span("password")
+
+
+_MORE: list[_Finder] = [_cut_private_keys, _url_passwords_after_a_word]
 
 _SENSITIVE_NAME = re.compile(rf"(?i)^(?:{_SENSITIVE_KEY})$")
 

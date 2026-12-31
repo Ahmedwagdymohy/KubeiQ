@@ -68,6 +68,10 @@ HOSTILE: dict[str, str] = {
     "url: many with @": fill("a://b:c@d "),
     "url: one long password": "a://b:" + fill("c"),
     "url: plus and minus": fill("aB3+-"),
+    "url: after a word, many": fill("_a://b:c@d "),
+    "url: after a word, no @": fill("_a://b:c "),
+    "url: no scheme, many": fill("://b:c@d"),
+    "url: colons and slashes": fill(":/"),
     "authorization: spaces after bearer": fill("bearer" + " " * 50),
     "authorization: one long space": "bearer" + fill(" "),
     # eyJ...: read to the end of the run from each "eyJ" in it

@@ -687,7 +687,7 @@ def test_every_character_next_to_a_secret() -> None:
 
 # What the additions change in the known texts: how many outputs are no longer what they were,
 # by which additions found something in the text. A count that moves means masking changed.
-DIFFERS: dict[str, int] = {"cut_private_keys": 50}
+DIFFERS: dict[str, int] = {"cut_private_keys": 50, "url_passwords_after_a_word": 164}
 
 
 def test_what_differs_from_before() -> None:
