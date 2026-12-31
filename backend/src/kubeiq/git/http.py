@@ -86,7 +86,9 @@ def call(
     if status == 409 or status == 422:
         raise GitError(f"{host} did not accept the change: {_reason(answer.body)}")
     if not 200 <= status < 300:
-        raise GitError(f"{host} answered with an error ({status})")
+        failed = GitError(f"{host} answered with an error ({status})")
+        failed.status = status
+        raise failed
     if not answer.body:
         return None
     try:

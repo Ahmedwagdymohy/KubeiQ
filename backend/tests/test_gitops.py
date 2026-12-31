@@ -216,7 +216,11 @@ def test_who_manages_an_object(cluster: FakeApi) -> None:
         "kustomize.toolkit.fluxcd.io/name": "shop",
         "kustomize.toolkit.fluxcd.io/namespace": "flux-system",
     }
-    assert service.owner_in(state, "Job", "shop", "migrate", flux).kind == "Kustomization"  # type: ignore[union-attr]
+    named = service.owner_in(state, "Job", "shop", "migrate", flux)
+    # The app lists what it applied and this is not in it: the label is shown, not believed.
+    assert named and named.kind == "Kustomization" and named.trusted and not named.verified
+    assert listed.trusted and listed.verified
+    assert service.delivering(state, "Job", "shop", "migrate", flux) is None
     # A label that names an app that does not exist proves nothing.
     forged = {"helm.toolkit.fluxcd.io/name": "x", "helm.toolkit.fluxcd.io/namespace": "y"}
     assert service.owner_in(state, "Job", "shop", "migrate", forged) is None

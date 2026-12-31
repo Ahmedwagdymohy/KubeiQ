@@ -57,7 +57,15 @@ export type GitOpsOwner = {
   revision: string | null;
   synced_at: string | null;
   drifted: boolean;
+  /** Missing on reports saved before these existed. False: KubeiQ reads no commits and opens no pull requests for this app. */
+  trusted?: boolean;
+  verified?: boolean;
+  /** More than one app claims the object: which one this is. */
+  note?: string | null;
 };
+
+/** Whether the app is believed about this object: it is in a trusted namespace and lists the object itself. */
+export const ownerBelieved = (owner: GitOpsOwner) => owner.trusted !== false && owner.verified !== false;
 
 export const gitopsApi = {
   apps: (clusterId: string, namespace: string | null) =>

@@ -29,7 +29,7 @@ from kubeiq.detectors.models import Incident
 from kubeiq.git import service as git
 from kubeiq.gitops import correlate
 from kubeiq.gitops import service as gitops
-from kubeiq.gitops.models import Owner
+from kubeiq.gitops.models import App, Owner
 
 MAX_INCIDENTS = 30  # looked into per scan
 PARALLEL = 4
@@ -229,6 +229,7 @@ class ChangeFinder:
             state = await gitops.state_of(self.cluster_id, api)
             if not state.apps:
                 return
+            delivered: list[tuple[App, list[Change]]] = []
             for incident in incidents:
                 workloads = targets[incident.id].workloads
                 if not workloads:
@@ -243,16 +244,25 @@ class ChangeFinder:
                     meta.get("labels") or {},
                     meta.get("annotations") or {},
                 )
+                # An app that is not believed about this workload is named only when it is in
+                # the workload's own namespace: whoever reads the incident may read that app.
+                owner = gitops.shown(owner, bool(owner and owner.namespace == first.namespace))
                 app = gitops.app_of(state, owner) if owner else None
                 if owner is None or app is None:
                     continue
                 self.owners[incident.id] = owner
                 managed = {r.ref for r in app.resources} | {first.ref}
-                correlate.attach(app, [c for c in found.get(incident.id, []) if c.ref in managed])
-            delivered = [c for changes in found.values() for c in changes if c.source]
-            if delivered:
-                async with get_sessionmaker()() as session:
-                    await git.enrich(session, delivered)
+                mine = [c for c in found.get(incident.id, []) if c.ref in managed]
+                correlate.attach(app, mine)
+                if owner.trusted and owner.verified:
+                    delivered.append((app, [c for c in mine if c.source]))
+            if any(changes for _, changes in delivered):
+                left = git.MAX_LOOKUPS
+                async with get_sessionmaker()() as session, asyncio.timeout(git.LOOKUP_SECONDS):
+                    for app, changes in delivered:
+                        left -= await git.enrich(session, self.cluster_id, app, changes, left)
+        except TimeoutError:
+            logger.debug("Git: commit lookups took too long for {}", self.cluster_id)
         except Exception as exc:
             logger.warning("GitOps state failed for {}: {}", self.cluster_id, type(exc).__name__)
 

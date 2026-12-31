@@ -32,6 +32,8 @@ class FakeRepo:
     commits: list[dict[str, Any]] = field(default_factory=list)  # newest first
     pulls: list[dict[str, Any]] = field(default_factory=list)
     comments: list[tuple[int, str]] = field(default_factory=list)
+    # A repository too large to list whole, as GitHub answers it: "refused" (502) or "cut".
+    large: str = ""
 
     def commit(self, branch: str, message: str, files: dict[str, str], author: str = "dev") -> str:
         tree = self.branches.setdefault(branch, {})
@@ -145,8 +147,7 @@ class FakeGit:
                 and (not want or any(p.startswith(want) for p in c["paths"]))
             ][: int(query.get("per_page", 30))]
         if found := re.fullmatch(r"/git/trees/(.+)", rest):
-            tree = self._tree(repo, unquote(found.group(1)))
-            return {"tree": [{"path": p, "type": "blob", "size": len(t)} for p, t in tree.items()]}
+            return self._trees(repo, unquote(found.group(1)), bool(query.get("recursive")))
         if found := re.fullmatch(r"/contents/(.+)", rest):
             file = unquote(found.group(1))
             if method == "PUT":
@@ -274,6 +275,33 @@ class FakeGit:
             repo.comments.append((int(found.group(1)), body["body"]))
             return {"id": len(repo.comments)}
         raise AssertionError(f"unexpected GitLab request: {method} {path}")
+
+    def _trees(self, repo: FakeRepo, ref: str, recursive: bool) -> dict[str, Any]:
+        """A tree by branch, or by the id this gave for a folder (``tree:<branch>:<folder>/``)."""
+        folder = ""
+        if ref.startswith("tree:"):
+            _, ref, folder = ref.split(":", 2)
+        inside = {
+            p[len(folder) :]: t for p, t in self._tree(repo, ref).items() if p.startswith(folder)
+        }
+        if recursive:
+            if repo.large == "refused" and not folder:
+                failed = GitError("github.com answered with an error (502)")
+                failed.status = 502
+                raise failed
+            entries = [{"path": p, "type": "blob", "size": len(t)} for p, t in inside.items()]
+            if repo.large == "cut" and not folder:
+                return {"tree": entries[:1], "truncated": True}
+            return {"tree": entries}
+        level: dict[str, dict[str, Any]] = {}
+        for path, text in inside.items():
+            head, _, rest = path.partition("/")
+            level[head] = (
+                {"path": head, "type": "tree", "sha": f"tree:{ref}:{folder}{head}/"}
+                if rest
+                else {"path": head, "type": "blob", "size": len(text)}
+            )
+        return {"tree": list(level.values())}
 
     # --- shared -------------------------------------------------------------------------------
 

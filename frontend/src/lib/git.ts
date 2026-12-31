@@ -11,6 +11,11 @@ export type GitConnection = {
   token_set: boolean;
   token_hint: string;
   owners: string[];
+  /** Every repository the token can see. Reading only. */
+  all_repositories: boolean;
+  /** The clusters whose GitOps apps may use it. Empty: none. */
+  clusters: string[];
+  namespaces: string[];
   pull_requests: boolean;
   login: string | null;
   created_by: string;
@@ -23,8 +28,15 @@ export type GitConnectionIn = {
   host: string;
   token?: string;
   owners: string[];
+  all_repositories: boolean;
+  clusters: string[];
+  namespaces: string[];
   pull_requests: boolean;
 };
+
+/** The namespaces of a cluster whose GitOps apps KubeiQ believes. */
+export type GitOpsTrust = { cluster_id: string; namespaces: string[]; changed: boolean };
+export const DEFAULT_TRUSTED = ["argocd", "flux-system"];
 
 export type GitTest = { ok: boolean; message: string; login: string | null };
 
@@ -45,6 +57,9 @@ export const gitApi = {
   editConnection: (id: string, body: GitConnectionIn) => request<GitConnection>(`/api/v1/settings/git/${encodeURIComponent(id)}`, json("PUT", body)),
   removeConnection: (id: string) => request<void>(`/api/v1/settings/git/${encodeURIComponent(id)}`, json("DELETE")),
   testConnection: (id: string) => request<GitTest>(`/api/v1/settings/git/${encodeURIComponent(id)}/test`, json("POST")),
+  trust: () => request<GitOpsTrust[]>("/api/v1/settings/git/trust"),
+  saveTrust: (clusterId: string, namespaces: string[]) =>
+    request<GitOpsTrust>("/api/v1/settings/git/trust", json("PUT", { cluster_id: clusterId, namespaces })),
   commits: (clusterId: string, namespace: string, kind: string, name: string) =>
     request<RecentCommits>(`/api/v1/git/commits?${query({ cluster_id: clusterId, namespace, kind, name })}`),
 };

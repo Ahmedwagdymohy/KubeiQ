@@ -21,7 +21,12 @@ objects that **differ from Git** (Argo CD reports these), and its last deliverie
 tool's own command to look at a difference and to sync; it runs neither.
 
 An object's page in Cluster Manager and its panel on the Cluster Map show **Delivered by** when a
-GitOps app manages it.
+GitOps app manages it. When two apps claim the same object, KubeiQ goes by the one in the GitOps
+tool's own namespace and says so.
+
+An app outside the cluster's [trusted GitOps namespaces](#trusted-gitops-namespaces), or one that
+only a label on the object names, is shown to people who may read the app's own namespace, and
+KubeiQ reads no commits and opens no pull requests for it.
 
 **Nothing is listed?**
 
@@ -90,9 +95,19 @@ Admins only. Open **Settings › Git** and select **Add a Connection**.
 2. For GitHub Enterprise Server or your own GitLab, enter its host name under **Your Own Server**.
    Leave it empty for github.com or gitlab.com.
 3. Paste an **Access Token** (see below). It is stored encrypted and never shown again.
-4. Optionally limit the connection under **Only For** to some organisations, groups or repositories.
-5. Leave **May open pull requests** off unless you want [fixes as pull requests](#open-a-fix-as-a-pull-request).
-6. Save, then select **Test**. It asks the host who the token is.
+4. Under **Only For**, list the organisations, groups or repositories the connection is for.
+   The other choice under **Repositories**, all the token can see, only reads: it never opens pull
+   requests or comments. Prefer the list. With "all", anyone who can create an app in a trusted
+   namespace can point it at any repository the token can see and read its commit titles.
+5. Under **Clusters That May Use It**, choose the clusters. With none chosen the connection is saved
+   and not used. Optionally limit it to workloads in some namespaces under **Only For Namespaces**.
+6. Leave **May open pull requests** off unless you want [fixes as pull requests](#open-a-fix-as-a-pull-request).
+7. Save, then select **Test**. It asks the host who the token is.
+
+**After an upgrade.** Connections saved before clusters could be chosen show "Not used yet. Choose
+the clusters that may use this connection". Edit each one and choose its clusters. A connection that
+listed nothing under **Only For** became "all the token can see" and no longer opens pull requests:
+list its repositories to allow them again.
 
 **Which token**
 
@@ -108,7 +123,18 @@ saved for, never follows a redirect with it, and never to a cloud metadata addre
 there: one commit, the pull requests of that commit, and the recent commits of the app's folder.
 Titles are cut to one line and masked like logs before any AI model sees them.
 
-When several connections fit a repository, the narrowest one is used.
+When several connections fit a repository, the narrowest one is used. If that one only reads, no
+pull request is opened with a broader one.
+
+### Trusted GitOps Namespaces
+
+An Argo CD or Flux app names its own repository, and whoever can create one can name any. So KubeiQ
+uses a Git connection only for apps in the GitOps tool's own namespaces: `argocd` and `flux-system`.
+A Flux app also needs its source (the GitRepository) to be in one of them.
+
+If your tools run elsewhere, or teams keep their own apps in their namespaces, an admin changes the
+list per cluster in **Settings › Git › Trusted GitOps Namespaces**. Add a namespace only when
+everyone who can create apps or sources in it may see the repositories your connections cover.
 
 ## Open a Fix as a Pull Request
 
@@ -117,7 +143,8 @@ Cluster Doctor has a fix it can write itself (an image tag, a probe port, a memo
 selector), it offers **Open Pull Request** under the diagnosis.
 
 **Before the first one**, an admin turns on **May open pull requests** on the Git connection, and
-its token needs write access (see the table above).
+its token needs write access (see the table above). The connection has to list the repository or its
+organisation, and the cluster.
 
 1. Open the issue in **Cluster Doctor** and select **Open Pull Request** (GitLab: **Open Merge
    Request**).
@@ -168,5 +195,8 @@ changes. Every attempt is in the [Activity Log](activity-log.md).
 | "refused the token" | Wrong or expired token, or it was made for another host |
 | "does not allow this token to do that" | The token lacks a permission from the table above |
 | "has no such repository or file, or the token may not see it" | The token does not cover that repository |
-| No commit title on a change | No connection covers the repository, or the app's source uses an address KubeiQ cannot match to a host and path |
+| No commit title on a change | No connection lists the repository and this cluster, the app is not in a [trusted GitOps namespace](#trusted-gitops-namespaces), or the app's source uses an address KubeiQ cannot match to a host and path |
+| "Not used yet" on a connection | It lists no cluster. Edit it and choose the clusters |
+| "No Git connection covers ..." though one exists | The connection does not list this cluster, this namespace, or this repository |
+| "That was many requests in a row" | Recent commits were asked for more than 30 times in a minute. Wait a minute |
 | "did not resolve to a public address" | DNS answered for github.com or gitlab.com with a private address. KubeiQ refuses to send a token there |
