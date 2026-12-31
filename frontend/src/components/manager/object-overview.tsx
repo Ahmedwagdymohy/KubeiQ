@@ -1,10 +1,13 @@
 import Link from "next/link";
 
+import { StatusPill } from "@/components/manager/columns";
 import { age } from "@/components/manager/kinds";
+import { useRollouts } from "@/components/manager/rollouts";
 import { ManagedByLine, useGitOpsOwner } from "@/components/shared/managed-by";
-import { hasPlaceholder, Terminal } from "@/components/ui";
+import { hasPlaceholder, Terminal, TimeAgo } from "@/components/ui";
 import type { KindInfo, KubeObject, PortForward } from "@/lib/api";
 import { releaseHref } from "@/lib/helm";
+import { VERDICT } from "@/lib/rollouts";
 
 type Condition = { type: string; status: string; reason?: string; message?: string };
 type Container = { name: string; image?: string };
@@ -103,6 +106,8 @@ export function ObjectOverview({ cluster, detail, kind }: { cluster: string; det
   const containers = containersOf(obj);
   const statuses = new Map((status.containerStatuses ?? []).map((s) => [s.name, s]));
   const owner = useGitOpsOwner(cluster, kind.kind, meta.namespace ?? null, meta.name ?? "", Boolean(meta.name));
+  const rolledOut = ["Deployment", "StatefulSet", "DaemonSet"].includes(kind.kind) && Boolean(meta.namespace && meta.name);
+  const lastRollout = useRollouts(cluster, meta.namespace ?? null, `${kind.kind}/${meta.namespace}/${meta.name}`, rolledOut).data?.[0];
 
   return (
     <div className="flex flex-col gap-6 p-6">
@@ -137,6 +142,17 @@ export function ObjectOverview({ cluster, detail, kind }: { cluster: string; det
         {owner.data && (
           <Row label="Delivered by">
             <ManagedByLine cluster={cluster} owner={owner.data} />
+          </Row>
+        )}
+        {lastRollout && (
+          <Row label="Last rollout">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <StatusPill text={VERDICT[lastRollout.verdict].label} tone={VERDICT[lastRollout.verdict].tone} />
+              <span className="text-muted">
+                <TimeAgo value={lastRollout.at} />
+              </span>
+              <span className="min-w-0 break-words text-muted">{lastRollout.detail ?? lastRollout.title}</span>
+            </span>
           </Row>
         )}
       </div>

@@ -23,7 +23,7 @@ import { useMe } from "@/hooks/use-me";
 import { usePreference, usePreferences } from "@/hooks/use-preferences";
 import { useProducts } from "@/hooks/use-products";
 import { api } from "@/lib/api";
-import { findResource, GITOPS_APPS, HELM_RELEASES, NAMESPACE_OVERVIEW } from "@/lib/navigation";
+import { findResource, GITOPS_APPS, HELM_RELEASES, NAMESPACE_OVERVIEW, ROLLOUTS } from "@/lib/navigation";
 import { INSIGHTS, PRODUCTS } from "@/lib/products";
 import { restoreClusterScope, setClusterScope, useClusterScope, resolveCluster } from "@/lib/scope";
 import { areaFromHash, SETTINGS_AREAS } from "@/lib/settings-nav";
@@ -217,7 +217,7 @@ function Breadcrumb({ pathname, location, kind }: { pathname: string; location: 
     const query = scope.toString();
     parts[0].href = query ? `/manager?${query}` : "/manager";
     scope.set("kind", kind);
-    const page = { [NAMESPACE_OVERVIEW]: "Namespace Overview", [HELM_RELEASES]: "Helm Releases", [GITOPS_APPS]: "GitOps" }[kind];
+    const page = { [NAMESPACE_OVERVIEW]: "Namespace Overview", [HELM_RELEASES]: "Helm Releases", [GITOPS_APPS]: "GitOps", [ROLLOUTS]: "Rollouts" }[kind];
     parts.push({ label: page ?? (findResource(kind)?.item.label ?? served?.label ?? r ?? kind), href: `/manager?${scope.toString()}` });
     if (location.name) leaf = { name: kind === GITOPS_APPS ? (location.name.split(":").at(-1) ?? location.name) : location.name, sub: location.namespace };
   }

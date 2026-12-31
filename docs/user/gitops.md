@@ -1,7 +1,7 @@
 # GitOps and Git
 
 KubeiQ reads what Argo CD and Flux deliver to your clusters, names the commit behind a change, and
-can open a pull request with a fix. It never syncs, merges or pushes to your branches.
+can open a pull request with a fix, and says after each rollout whether the workload stayed healthy. It never syncs, merges or pushes to your branches.
 
 ## See What Argo CD and Flux Deliver
 
@@ -48,6 +48,32 @@ follow from it:
 
 This needs no AI model and no Git connection. With a connection, you also get the commit's title and
 author and the pull request it came in with.
+
+## Did the Rollout Break Anything?
+
+After every rollout of a Deployment, StatefulSet or DaemonSet, KubeiQ checks whether the workload
+stays healthy and gives a verdict. There is nothing to set up: it needs **Watch** to be on
+(**Settings › Notifications**, on by default) and works without an AI model.
+
+Open **Cluster Manager › Rollouts**. A workload's own page shows its **Last rollout**.
+
+| Verdict | Meaning |
+|---------|---------|
+| **Watching** | Not decided yet |
+| **Healthy** | Every pod runs the new version and nothing failed for ten minutes |
+| **Regressed** | The workload has a problem now that it did not have before the rollout. The reason is shown, with a link to investigate |
+| **Could not tell** | KubeiQ says why: the rollout did not finish in 30 minutes, it is paused, a newer rollout replaced it, the cluster could not be read, or the workload was failing before and still is |
+
+Each rollout shows what changed and, for a workload that Git delivers, the commit and pull request.
+
+**Getting told.** In **Settings › Notifications** choose **A rollout made a workload worse** (on for
+new installs) and, if you want it, **A rollout finished and the workload stayed healthy**. When the
+Git connection has **May open pull requests** on, KubeiQ also posts the verdict as one comment on the
+pull request the rollout came from.
+
+**How fast.** Verdicts come from Watch's scans, every five minutes by default: a regression shows
+after one or two scans, "healthy" after two or three. The verdict is about pods, probes and restarts.
+It does not look at latency or error rates.
 
 ## Connect GitHub or GitLab
 

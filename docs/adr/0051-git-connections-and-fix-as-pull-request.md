@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-31
 - **Builds on:** ADR 0050 (GitOps awareness), ADR 0023 (Apply Fix), ADR 0009 (cluster changes),
-  ADR 0031 (registry credentials: the same rules for a stored token)
+  ADR 0030 (registry lookups: the same rules for a stored token and an outgoing request)
 
 ## Context
 ADR 0050 gives an incident the commit id its GitOps tool applied. People want the rest: what the

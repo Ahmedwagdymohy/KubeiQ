@@ -17,6 +17,8 @@ RuleId = Literal[
     "alert.diagnosed",
     "security.new",
     "runtime.alert",
+    "rollout.regressed",
+    "rollout.healthy",
 ]
 RULES: list[tuple[str, str]] = [
     ("cluster.unreachable", "A cluster becomes unreachable, and when it is back"),
@@ -29,6 +31,8 @@ RULES: list[tuple[str, str]] = [
     ("alert.diagnosed", "An alert from another tool was diagnosed (Alert Intake)"),
     ("security.new", "A security scan finds something new and critical, once per scan"),
     ("runtime.alert", "Falco reports something critical at runtime (Alert Intake)"),
+    ("rollout.regressed", "A rollout made a workload worse: what changed and the commit behind it"),
+    ("rollout.healthy", "A rollout finished and the workload stayed healthy"),
 ]
 # Fields that hold credentials, per channel type: stored encrypted, shown as "configured".
 SECRET_FIELDS: dict[str, set[str]] = {
@@ -76,6 +80,7 @@ DEFAULT_RULES: list[RuleId] = [
     "node.not_ready",
     "investigation.critical",
     "security.new",
+    "rollout.regressed",
 ]
 
 

@@ -249,6 +249,13 @@ const SHAPES: Record<string, ReactNode> = {
       <path d="M12 3v7.5M12 13.5V21M3 12h7.5M13.5 12H21M5.6 5.6l2.5 2.5M15.9 15.9l2.5 2.5M18.4 5.6l-2.5 2.5M8.1 15.9l-2.5 2.5" />
     </>
   ),
+  // A new version going out, checked.
+  rollouts: (
+    <>
+      <path d="M12 3.5 4.5 7.6v8.8L12 20.5l7.5-4.1V7.6L12 3.5Z" />
+      <path d="m8.8 12.2 2.3 2.3 4.2-4.6" />
+    </>
+  ),
   // A branch that is merged back: what Git says, delivered to the cluster.
   gitops: (
     <>

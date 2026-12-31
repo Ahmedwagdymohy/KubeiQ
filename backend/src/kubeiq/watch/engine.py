@@ -26,6 +26,7 @@ from kubeiq.db.session import get_sessionmaker
 from kubeiq.memory import service as memory
 from kubeiq.memory.conclusions import Concluded
 from kubeiq.memory.conclusions import record as record_conclusions
+from kubeiq.rollouts import service as rollouts
 from kubeiq.settings.ai import effective_settings
 from kubeiq.watch import service
 
@@ -70,6 +71,7 @@ async def scan_cluster(
     async with get_sessionmaker()() as session:
         opened, resolved = await service.sync(session, report, now)
     await _remember(report, opened, resolved, finder, now)
+    await rollouts.after_scan(api, report, cluster_id.split(":", 1)[-1], now)
     if opened or resolved:
         logger.info(
             "Watch {}: {} new, {} resolved, {} open",

@@ -1031,3 +1031,29 @@ class FixPullRequest(Base):
     created_at: Mapped[datetime] = mapped_column(default=_now)
     checked_at: Mapped[datetime | None] = mapped_column()
     merged_at: Mapped[datetime | None] = mapped_column()
+
+
+class RolloutCheck(Base):
+    """A rollout of a workload and what KubeiQ concluded about it (ADR 0052)."""
+
+    __tablename__ = "rollout_checks"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "cluster_id", "workload", "at", name="uq_rollout_checks_rollout"
+        ),
+        Index("ix_rollout_checks_cluster_at", "org_id", "cluster_id", "at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str] = mapped_column(String(255))
+    workload: Mapped[str] = mapped_column(String(512))  # "Deployment/shop/web"
+    at: Mapped[datetime]
+    verdict: Mapped[str] = mapped_column(String(16), default="watching")
+    detail: Mapped[str | None] = mapped_column(Text)
+    change: Mapped[dict[str, Any]]  # the journal's Change, with its source
+    failing_before: Mapped[bool] = mapped_column(Boolean, default=False)
+    commented: Mapped[bool] = mapped_column(Boolean, default=False)
+    decided_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(default=_now)
