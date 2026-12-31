@@ -160,6 +160,10 @@ class Checker:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
+    async def run(self, fix_id: str, registry: ClusterRegistry) -> None:
+        """The same check, for a caller that waits for the answer (ADR 0070)."""
+        await self._run(fix_id, registry)
+
     async def _run(self, fix_id: str, registry: ClusterRegistry) -> None:
         async with get_sessionmaker()() as session:
             fix = await get(session, fix_id)

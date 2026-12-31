@@ -15,6 +15,7 @@ from kubeiq.agent.routing import get_llm
 from kubeiq.agent.service import diagnose
 from kubeiq.auth import membership
 from kubeiq.auth import repository as auth_repository
+from kubeiq.autofix import engine as autofix
 from kubeiq.changes import journal
 from kubeiq.changes.models import problem
 from kubeiq.changes.service import ChangeFinder
@@ -70,6 +71,8 @@ async def scan_cluster(
     async with get_sessionmaker()() as session:
         opened, resolved = await service.sync(session, report, now)
     await _remember(report, opened, resolved, finder, now)
+    # Fixes an admin allowed to run on their own (ADR 0070). Off unless turned on.
+    autofix.runner.start(registry, await autofix.consider(report, now))
     if opened or resolved:
         logger.info(
             "Watch {}: {} new, {} resolved, {} open",

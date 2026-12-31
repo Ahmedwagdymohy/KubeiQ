@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     # Watch: scheduled scans that keep incidents. False stops the loop whatever Settings say
     # (tests, or a replica that should not scan).
     watch: bool = True
+    # Automatic fixes (ADR 0070). False forbids them whatever Settings say: the kill switch an
+    # operator has without signing in.
+    autofix: bool = True
     # What Changed (ADR 0019): days Watch keeps its journal of spec changes. 0 keeps none.
     change_journal_days: int = 14
     # Notification webhooks may point into private networks (10.x, 192.168.x, ...). Off by
