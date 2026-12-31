@@ -9,6 +9,7 @@ import { Choice, dangerAction, Field, input, primaryButton, secondaryButton } fr
 import { EmptyState } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { useMayAccept } from "@/hooks/use-may-accept";
+import { useMe } from "@/hooks/use-me";
 import type { SecurityAccepted, SecurityFinding, SecurityVulnerability } from "@/lib/api";
 import { decisions, RESULT_KEYS, type AcceptBody, type Acceptance } from "@/lib/security-decisions";
 
@@ -45,6 +46,8 @@ export type AcceptSubject = { finding: SecurityFinding } | { vulnerability: Secu
  */
 export function AcceptForm({ cluster, subject, onClose, onAccepted }: { cluster: string; subject: AcceptSubject; onClose: () => void; onAccepted?: () => void }) {
   const allowed = useMayAccept();
+  // Every object of a namespace, those created later too, is an admin's decision.
+  const admin = useMe().data?.role === "admin";
   const toast = useToast();
   const refresh = useRefresh(cluster);
   const finding = "finding" in subject ? subject.finding : null;
@@ -82,7 +85,7 @@ export function AcceptForm({ cluster, subject, onClose, onAccepted }: { cluster:
           It leaves the open count and the messages, and stays listed under Accepted with your name and reason. When the date passes it is open again. It comes back
           sooner if it gets more severe.
         </p>
-        {finding && finding.target.namespace && finding.target.kind !== "Namespace" && (
+        {admin && finding && finding.target.namespace && finding.target.kind !== "Namespace" && (
           <div className="flex flex-col gap-2">
             <span className="text-sm font-medium">Where</span>
             <div role="radiogroup" aria-label="Where" className="flex flex-wrap gap-2">

@@ -55,8 +55,9 @@ application KubeiQ does not control, next to other plugins.
 ### Reaching KubeiQ from another origin
 12. **The admin adds Headlamp's address to `KUBEIQ_CORS_ORIGINS`.** The default does not change and
     no wildcard is offered. This is the same list that guards the MCP endpoint.
-13. **The desktop app has the origin `null`.** We document what adding `null` admits and leave the
-    choice to the admin. We do not special-case it in KubeiQ.
+13. **The desktop app has the origin `null`.** ~~We document what adding `null` admits and leave the
+    choice to the admin. We do not special-case it in KubeiQ.~~ Changed, see
+    [Amended 2026-12-31](#amended-2026-12-31).
 14. **No proxy through the cluster.** Reaching KubeiQ through the Kubernetes API's service proxy
     would avoid CORS, but it works only when KubeiQ runs in that cluster, and it would send the
     user's cluster credentials to KubeiQ's address.
@@ -94,5 +95,22 @@ application KubeiQ does not control, next to other plugins.
   that, and only on the desktop.
 - Getting into Headlamp's default catalog view needs its maintainers to allow-list the plugin.
   Until then users see it after turning off "Only official plugins".
-- The desktop app works only with `null` in the allowed origins. If that proves a common need, a
-  later decision could answer `null` for token requests alone.
+- The desktop app works only with `KUBEIQ_HEADLAMP_DESKTOP=true` (see the amendment below).
+
+## Amended 2026-12-31
+A security review found that `null` in `KUBEIQ_CORS_ORIGINS` did more than decision 13 said. The
+list is answered with `Access-Control-Allow-Credentials`, and it is also the list the terminal and
+the MCP endpoint check. So every page without an address (a local file, a sandboxed frame on any
+site) became an allowed origin for all three.
+
+- **`KUBEIQ_CORS_ORIGINS` refuses `null` and any `*`.** KubeiQ does not start with either, and
+  says which entry is wrong. The terminal and the MCP endpoint refuse the origin `null` on their
+  own as well.
+- **The desktop app gets its own switch, `KUBEIQ_HEADLAMP_DESKTOP`, off by default.** With it on,
+  KubeiQ answers the origin `null` for the four GET requests the plugin makes (`/auth/me`,
+  `/clusters`, `/incidents`, `/fleet/health`), only when the request carries a personal API token
+  and no cookie, with `Access-Control-Allow-Origin: null` and never
+  `Access-Control-Allow-Credentials`. Other routes, other methods, the terminal and `/mcp` are not
+  answered. A page gets nothing it did not already hold a token for.
+- A change to what the plugin asks means a change to that list (`api/null_origin.py`).
+

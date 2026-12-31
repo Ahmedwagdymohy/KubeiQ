@@ -108,3 +108,17 @@ The plan also asks that scanner images are pinned by digest and their signatures
 - Not tried on the real thing: a real Trivy Operator, Kyverno and Kubescape operator install. The
   readers were tried on a kind cluster against report objects created by hand in the documented
   shapes. The Kubescape operator's vulnerability manifests are not read.
+
+## Amended 2026-12-31
+After a security review, three changes to accepting a result:
+
+- **A whole namespace needs an admin.** Decision 5 let anyone with `edit` in a namespace accept the
+  same checks on every object there, present and future, for up to a year. That hides more than
+  the person can see when they decide, so it is now for admins. One object, and a vulnerability in
+  one namespace, stay with `edit`. Ending one early stays with `edit` too: it only opens results
+  again.
+- **A finding is always named by its key.** A request without one is refused. It used to match the
+  first finding of the scan that had no key.
+- **Ending one and forgetting a cluster look only at this organization's rows**, like every other
+  read of the table.
+

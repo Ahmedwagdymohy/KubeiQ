@@ -125,4 +125,5 @@ A comparison is an address: copy it from the browser to share it.
 | "… could not be read in (cluster), so they are not compared" | KubeiQ's role in that cluster may not list that kind, or the list did not answer in time. Those objects are left out. They are not reported as missing |
 | "Could not compare" | One of the two clusters does not answer at all |
 | "Your projects do not allow you to view namespace …" | Compare needs read access to the namespace in both clusters |
+| "Too many fleet questions at once" | Two of your searches, inventories or comparisons run at a time and six more wait. Wait for the ones that are running |
 | An add-on you know is installed shows **Not found** | It runs outside the cluster, or from an image under another name. See Inventory above |

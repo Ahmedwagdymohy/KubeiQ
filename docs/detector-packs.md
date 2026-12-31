@@ -57,7 +57,10 @@ rules:
 | `cause` | What is wrong, at most 300 characters |
 | `fix` | What to do, at most 600 characters |
 
-The text of `cause` and `fix` is shown as written. There are no placeholders.
+The text of `cause` and `fix` is shown as written. There are no placeholders. The fix is shown as
+words that begin with `From the detector pack <name>:`. It never becomes a command to copy, and
+backticks in it are shown as plain quotes: the commands in a diagnosis are the ones KubeiQ builds
+itself.
 
 ## Conditions
 
@@ -86,6 +89,10 @@ refused.
 A rule that matches adds one finding for the pod. It is grouped with the built-in findings of the
 same workload, and the most certain one becomes the root cause. So a rule with `certainty: high` can
 replace a vaguer built-in cause, and the built-in findings stay beside it as related.
+
+Use a `type` of your own (`JavaHeapExhausted`). A rule whose `type` is one KubeiQ already finds on
+that workload, such as `CrashLoopBackOff`, never becomes the root cause there, however sure it says
+it is. Its finding is listed beside KubeiQ's own, as related.
 
 The diagnosis points at the evidence: the log line that matched, or the events.
 

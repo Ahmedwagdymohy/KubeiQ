@@ -3,8 +3,10 @@ time limit, so that one slow or broken cluster never holds up the others."""
 
 import asyncio
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 
 from kubernetes.client import ApiClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +23,48 @@ from kubeiq.clusters.registry import ClusterRegistry, needs_login
 REQUEST_TIMEOUT = (3.0, 8.0)
 AT_ONCE = 8  # clusters asked at the same time
 SLOW = "Did not answer in time"
+# Fleet questions wait in threads of their own. The shared pool serves every other read of a
+# cluster, and a few people asking the whole fleet at once must not keep those waiting.
+THREADS = 16
+PER_USER = 2  # questions of one person that run at the same time
+WAITING = 6  # and how many more of theirs may wait for a turn
+BUSY = "Too many fleet questions at once. Wait for the ones that are running"
+_pool = ThreadPoolExecutor(max_workers=THREADS, thread_name_prefix="fleet")
+
+
+class BusyError(RuntimeError):
+    pass
+
+
+@dataclass
+class _Line:
+    gate: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(PER_USER))
+    people: int = 0  # running and waiting
+
+
+_lines: dict[str, _Line] = {}
+
+
+@asynccontextmanager
+async def turn(user_id: str) -> AsyncIterator[None]:
+    """One person's fleet questions run two at a time and a few more wait. Raises ``BusyError``
+    past that, so nobody can fill the threads alone."""
+    line = _lines.setdefault(user_id, _Line())
+    if line.people >= PER_USER + WAITING:
+        raise BusyError(BUSY)
+    line.people += 1
+    try:
+        async with line.gate:
+            yield
+    finally:
+        line.people -= 1
+        if not line.people and _lines.get(user_id) is line:
+            del _lines[user_id]
+
+
+async def in_thread[T](work: Callable[[], T]) -> T:
+    """``work`` in one of the fleet's own threads."""
+    return await asyncio.get_running_loop().run_in_executor(_pool, work)
 
 
 @dataclass(frozen=True)
@@ -91,7 +135,8 @@ async def ask_each[T](
             try:
                 # ``work`` watches the deadline itself; the extra seconds are for a request that
                 # was already on its way when time ran out.
-                call = asyncio.to_thread(one, cluster, Deadline(seconds))
+                deadline = Deadline(seconds)  # counts from now: a wait for a thread is part of it
+                call = in_thread(lambda: one(cluster, deadline))
                 return await asyncio.wait_for(call, seconds + sum(REQUEST_TIMEOUT))
             except TimeoutError:
                 return failed(cluster, SLOW)

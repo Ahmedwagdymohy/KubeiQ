@@ -27,7 +27,7 @@ RESIZE_CHANNEL = 4
 
 
 def origin_allowed(origin: str | None, host: str | None) -> bool:
-    if not origin:
+    if not origin or origin == "null":  # a page without an address is never let in
         return False
     parsed = urlparse(origin)
     if host and parsed.netloc == host:

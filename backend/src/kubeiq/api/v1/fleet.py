@@ -2,14 +2,14 @@
 questions asked of every cluster at once: search, inventory and compare (ADR 0053)."""
 
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import AsyncIterator, Awaitable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from kubernetes.client import ApiClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth.deps import CurrentUser, check
+from kubeiq.auth.deps import CurrentUser, LoginThrottle, check
 from kubeiq.clusters.base import ClusterNotFoundError, ClusterStatus
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.kube import InvalidPathError, resource_path
@@ -22,6 +22,27 @@ from kubeiq.health import service
 from kubeiq.health.models import WorkloadHealth
 
 router = APIRouter(prefix="/fleet", tags=["fleet"])
+
+# ``fresh=true`` skips the short caches and reads the cluster again. Per person, so that asking
+# for it in a loop cannot keep the clusters and the threads busy: past this the cached answer,
+# at most some seconds old, is given.
+fresh_reads = LoginThrottle(limit=6, window=60)
+
+
+def _fresh(user_id: str, asked: bool) -> bool:
+    return asked and fresh_reads.allow(user_id)
+
+
+async def _turn(user: CurrentUser) -> AsyncIterator[None]:
+    """A question to the whole fleet: a few per person at a time (``fleet.clusters.turn``)."""
+    try:
+        async with fleet_clusters.turn(user.user_id):
+            yield
+    except fleet_clusters.BusyError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+
+Turn = Depends(_turn)
 
 
 @router.get("/health", response_model=WorkloadHealth)
@@ -36,6 +57,7 @@ async def cluster_health(
 
     Without ``namespace`` a member who may read only some namespaces gets those, as one answer.
     """
+    fresh = _fresh(user.user_id, fresh)
     allowed = user.access.namespaces(cluster_id)
     if namespace or allowed is None:
         check(user, "read", cluster_id, namespace or None)
@@ -78,7 +100,7 @@ def _namespace(value: str | None) -> str | None:
     return name
 
 
-@router.get("/search", response_model=search.SearchResult)
+@router.get("/search", dependencies=[Turn], response_model=search.SearchResult)
 async def fleet_search(
     registry: Annotated[ClusterRegistry, Depends(get_registry)],
     user: CurrentUser,
@@ -109,7 +131,7 @@ async def fleet_search(
     return await search.search(registry, user, clusters, wanted)
 
 
-@router.get("/inventory", response_model=inventory.Inventory)
+@router.get("/inventory", dependencies=[Turn], response_model=inventory.Inventory)
 async def fleet_inventory(
     registry: Annotated[ClusterRegistry, Depends(get_registry)],
     user: CurrentUser,
@@ -118,6 +140,7 @@ async def fleet_inventory(
 ) -> inventory.Inventory:
     """Version, nodes, where it runs and add-ons of every cluster in the caller's projects.
     Nodes and add-ons are cluster-wide: they need access to the whole cluster."""
+    fresh = _fresh(user.user_id, fresh)
     clusters = await fleet_clusters.readable(registry, user, session)
 
     async def probe(cluster: fleet_clusters.FleetCluster) -> ClusterStatus:
@@ -157,7 +180,7 @@ async def fleet_inventory(
     return inventory.Inventory(slots=inventory.SLOTS, clusters=[rows[c.id] for c in clusters])
 
 
-@router.get("/compare", response_model=compare.Comparison)
+@router.get("/compare", dependencies=[Turn], response_model=compare.Comparison)
 async def fleet_compare(
     registry: Annotated[ClusterRegistry, Depends(get_registry)],
     user: CurrentUser,
@@ -206,7 +229,7 @@ async def fleet_compare(
         return compare.read_namespaces(pair, spaces)
 
     try:
-        loaded = await asyncio.to_thread(read)
+        loaded = await fleet_clusters.in_thread(read)
     except compare.CompareError as exc:
         raise HTTPException(status_code=502, detail=f"Could not compare. {exc}") from exc
     objects, notes = compare.compare(*loaded, (sides[0].name, sides[1].name))

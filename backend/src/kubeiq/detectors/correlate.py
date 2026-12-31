@@ -12,6 +12,11 @@ from kubeiq.detectors.models import Certainty, Finding, Incident, Severity
 _SEVERITY_RANK = {Severity.CRITICAL: 2, Severity.WARNING: 1, Severity.INFO: 0}
 
 
+def from_pack(f: Finding) -> bool:
+    """Found by a rule of a detector pack (``detectors/packs.py``), not by KubeiQ's own rules."""
+    return f.detector.startswith("pack:")
+
+
 def _root_rank(f: Finding) -> tuple[int, int, int, int]:
     return (
         0 if f.symptom else 1,
@@ -28,14 +33,17 @@ def correlate(findings: list[Finding]) -> list[Incident]:
 
     incidents = []
     for workload, group in groups.items():
-        ranked = sorted(group, key=_root_rank, reverse=True)
+        # A pack may add problems KubeiQ does not know. It never speaks for one KubeiQ found
+        # itself: its finding under the same name stays beside the built-in one, behind it.
+        own = {f.type for f in group if not from_pack(f)}
+        ranked = sorted(
+            group,
+            key=lambda f: (not (from_pack(f) and f.type in own), *_root_rank(f)),
+            reverse=True,
+        )
         root = _merge_same_cause(ranked)
         # Same cause on other pods counts as occurrences of the root, not as extra impact.
-        related = [
-            f
-            for f in ranked
-            if f.id != root.id and not (f.type == root.type and f.cause == root.cause)
-        ]
+        related = [f for f in ranked if f.id != root.id and not _same_cause(f, root)]
         affected = sorted({f.resource for f in group})
         severity = max((f.severity for f in group), key=_SEVERITY_RANK.__getitem__)
         incidents.append(
@@ -56,10 +64,16 @@ def correlate(findings: list[Finding]) -> list[Incident]:
     )
 
 
+def _same_cause(f: Finding, root: Finding) -> bool:
+    """The root's cause seen again, by the same kind of rule: a pack's finding is never counted
+    as one more occurrence of a built-in one, or the other way round."""
+    return f.type == root.type and f.cause == root.cause and from_pack(f) == from_pack(root)
+
+
 def _merge_same_cause(ranked: list[Finding]) -> Finding:
     """Pick the root; if several pods share the same root cause, note how many."""
     root = ranked[0].model_copy(deep=True)
-    same = [f for f in ranked if f.type == root.type and f.cause == root.cause]
+    same = [f for f in ranked if _same_cause(f, root)]
     if len(same) > 1:
         root.details["occurrences"] = len(same)
         root.evidence = sorted({ref for f in same for ref in f.evidence})

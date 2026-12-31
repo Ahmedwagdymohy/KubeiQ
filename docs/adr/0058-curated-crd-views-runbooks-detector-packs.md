@@ -100,3 +100,16 @@ rules (`tests/test_detectors_pack2.py`): there was no format to load.
 - Tried on a kind cluster with the real cert-manager and Gateway API definitions and objects whose
   status was set by hand; no controller ran there. KEDA, Karpenter and Argo Rollouts were only
   tried in tests with objects shaped like the real ones.
+
+## Amended 2026-12-31
+After a security review, two limits on what a detector pack can say (decision 17):
+
+- **A pack never speaks for a problem KubeiQ found itself.** A pack rule whose `type` equals the
+  type of a built-in finding on the same workload is ranked behind every other finding there, so
+  it cannot become the root cause, change the title, or replace KubeiQ's fix commands. It is not
+  counted as another occurrence of the built-in finding either. It stays listed as related. A rule
+  with a type of its own can still be the root cause, as before.
+- **A pack's `fix` is words, with their origin.** It is shown as `From the detector pack <name>:`
+  and the text, with backticks turned into quotes so no part of it is set as code. It has no
+  commands, so nothing of it gets a copy button; those are only on commands KubeiQ built.
+

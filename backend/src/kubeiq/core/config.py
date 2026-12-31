@@ -67,6 +67,10 @@ class Settings(BaseSettings):
     # agrees. False leaves personal API tokens as the only way in.
     mcp_oauth: bool = True
 
+    # Headlamp's desktop app sends the origin "null" (ADR 0059). True answers it for the four
+    # reads its plugin makes with an API token, never with a cookie. Off by default.
+    headlamp_desktop: bool = False
+
     # Cluster Security scanners (ADR 0016). Unset: KubeiQ installs pinned, verified versions into
     # <data_dir>/scanners on first use. Set to use binaries you provide (air-gapped installs).
     trivy_path: str | None = None
@@ -122,6 +126,20 @@ class Settings(BaseSettings):
             if value.startswith("["):
                 return json.loads(value)
             return [origin.strip() for origin in value.split(",") if origin.strip()]
+        return value
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _named_origins(cls, value: list[str]) -> list[str]:
+        """Every entry is one page's address. ``null`` is what every page without an address of
+        its own sends (local files, sandboxed frames), and ``*`` is everyone: with either, any
+        such page could call KubeiQ with the signed-in person's cookie."""
+        for origin in value:
+            if origin.strip().lower() == "null" or "*" in origin:
+                raise ValueError(
+                    f"KUBEIQ_CORS_ORIGINS cannot hold {origin.strip()!r}: name each address, "
+                    "like https://headlamp.example.com"
+                )
         return value
 
 

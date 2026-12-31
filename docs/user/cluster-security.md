@@ -72,13 +72,14 @@ so that the list shows what is left to do.
 1. Open a finding and select **Accept**. For a vulnerability, open its image under **Vulnerabilities** and
    select **Accept** on its line.
 2. Choose where it holds:
-   - a finding: this object, or every object in its namespace;
+   - a finding: this object. Admins can also choose every object in its namespace;
    - a vulnerability: wherever the image runs in the cluster, or one namespace.
 3. Enter the reason. Others read it when they ask why it is still there.
 4. Choose until when: 30, 90 or 180 days, or a date at most a year away.
 
 You need the right to edit the object: its namespace, or the whole cluster for objects without a
-namespace and for an image "wherever it runs". Viewers and API tokens cannot accept. Accepting changes
+namespace and for an image "wherever it runs". Accepting for every object in a namespace covers objects
+created later too, so only admins can do that. Viewers and API tokens cannot accept. Accepting changes
 nothing in the cluster, so it works with **Cluster Changes** off.
 
 **What happens then**

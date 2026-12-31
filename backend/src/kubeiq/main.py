@@ -12,6 +12,7 @@ from loguru import logger
 
 from kubeiq import __version__
 from kubeiq.api import health
+from kubeiq.api.null_origin import NullOriginMiddleware
 from kubeiq.api.v1 import oauth
 from kubeiq.api.v1.router import create_router
 from kubeiq.auth import plan, providers
@@ -141,6 +142,8 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    if settings.headlamp_desktop:
+        app.add_middleware(NullOriginMiddleware)
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health.router)
     app.include_router(oauth.well_known)

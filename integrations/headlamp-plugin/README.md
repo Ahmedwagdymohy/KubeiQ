@@ -102,18 +102,20 @@ cd ~/kubeiq && docker compose up -d --force-recreate backend
 The value is the scheme, host and port of the page, with no path. Without it the section says
 `Could not reach KubeiQ`.
 
-**Headlamp's desktop app** loads its pages from files, so the browser sends the origin `null`.
-KubeiQ answers it only if `null` is in the list. That admits every page without an address of its
-own (local files, sandboxed frames), not just Headlamp. Such a page still needs a token to read
-anything, because KubeiQ's sign-in cookie is not sent across sites. Decide with that in mind; a
-Headlamp served from an address does not need it.
+**Headlamp's desktop app** loads its pages from files, so it has no address to put in the list
+(the browser sends the origin `null`, and KubeiQ refuses `null` and `*` in
+`KUBEIQ_CORS_ORIGINS`). A Headlamp served from an address does not need anything more. For the
+desktop app, set `KUBEIQ_HEADLAMP_DESKTOP=true` beside it and recreate the API container. KubeiQ
+then answers pages without an address for the four reads this plugin makes, only when the request
+carries an API token and no sign-in cookie, and for nothing else. Every local file and sandboxed
+frame is such a page, so one that holds a token can make those reads. It is off by default.
 
 ## What Can Go Wrong
 
 | The section says | Cause and fix |
 |------------------|---------------|
 | `Add KubeiQ's address and an API token` | Nothing is saved yet, or the saved token is not a personal API token |
-| `Could not reach KubeiQ at ...` | The address is wrong, KubeiQ is down, the address redirects, or Headlamp's address is not in `KUBEIQ_CORS_ORIGINS` |
+| `Could not reach KubeiQ at ...` | The address is wrong, KubeiQ is down, the address redirects, or Headlamp's address is not in `KUBEIQ_CORS_ORIGINS` (the desktop app needs `KUBEIQ_HEADLAMP_DESKTOP=true`) |
 | `KubeiQ took too long to answer` | KubeiQ is reading a large namespace. Open the page again |
 | `This API token does not work. It may have expired or been revoked` | Create a new token and save it |
 | `KubeiQ has no cluster named ...` | Choose the cluster in the settings. If it is not in the list, the token's user has no project with it |
