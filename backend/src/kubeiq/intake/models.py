@@ -161,6 +161,11 @@ class SourceIn(BaseModel):
             raise ValueError("Each cluster can be listed once")
         if any(r.cluster_id and r.cluster_id not in ids for r in self.mapping.rules):
             raise ValueError("A rule names a cluster this source does not cover")
+        if self.signing_secret and self.signing_secret.strip() and self.kind in SIGNING:
+            from kubeiq.intake import senders
+
+            if problem := senders.signing_secret_problem(self.kind, self.signing_secret):
+                raise ValueError(problem)
         if self.signing_secret and self.kind not in SIGNING:
             raise ValueError("This tool does not sign its requests")
         return self

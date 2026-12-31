@@ -52,6 +52,25 @@ REUSE = timedelta(minutes=10)  # a scan this recent answers for the same namespa
 # A storm: for this long, another alert about a workload whose diagnosed alert still fires takes
 # that answer. After it, KubeiQ looks again.
 SAME_PROBLEM = service.LOOK_AGAIN
+JOINED = (
+    "The same alert about a workload KubeiQ diagnosed within the last hour, and not more "
+    "severe: it shows that diagnosis. No new scan was started"
+)
+# How bad a sender says it is, across their vocabularies. Unknown words rank lowest, so an alert
+# that says "critical" never hides behind one that said something KubeiQ does not know.
+_RANKS = {
+    4: {"critical", "emergency", "alert", "fatal", "page", "p1", "sev1", "sev0", "p0", "disaster"},
+    3: {"error", "high", "major", "p2", "sev2"},
+    2: {"warning", "warn", "medium", "moderate", "p3", "sev3"},
+    1: {"info", "informational", "low", "notice", "minor", "p4", "p5", "sev4", "sev5", "debug"},
+}
+
+
+def severity_rank(severity: str | None) -> int:
+    word = (severity or "").strip().lower().replace("-", "").replace("_", "").replace(" ", "")
+    return next((rank for rank, words in _RANKS.items() if word in words), 0)
+
+
 OWN_WINDOW = timedelta(days=2)
 BATCH = 200
 LOOK_BACK = timedelta(hours=1)  # runtime alerts older than this are only shown
@@ -392,6 +411,10 @@ class Intake:
         the alert that led there still fires, joins it: same answer, no scan, no second message.
         Returns the alerts that still need a look.
 
+        It joins only when it says nothing new: the same title as an alert already in that
+        investigation, and no higher severity than those. A second kind of failure on the
+        workload, or the same one getting worse, is looked at.
+
         Only alerts KubeiQ has not looked at yet: one that went away and came back gets a look of
         its own, because something changed. And only alerts that name a workload: "something in
         this namespace" is not known to be the same problem."""
@@ -415,6 +438,7 @@ class Intake:
             .execution_options(populate_existing=True)
         )
         # Plain values: the rows are not to be read again after a commit.
+        rows = found.all()
         known: list[tuple[str, dict[str, object]]] = [
             (
                 k.workload or "",
@@ -427,16 +451,25 @@ class Intake:
                     "investigated_at": k.investigated_at,
                 },
             )
-            for k in found.all()
+            for k in rows
         ]
-        targets = [(a, service.target_of(a)) for a in fresh]
+        # What each investigation has heard so far: which alerts, and how bad at most.
+        heard: dict[str, tuple[set[str], int]] = {}
+        for k in rows:
+            titles, worst = heard.setdefault(k.investigation_id or "", (set(), 0))
+            titles.add(k.title)
+            heard[k.investigation_id or ""] = (titles, max(worst, severity_rank(k.severity)))
+        targets = [(a, service.target_of(a), a.title, severity_rank(a.severity)) for a in fresh]
         left = [a for a in alerts if a not in fresh]
-        for alert, target in targets:
+        for alert, target, title, rank in targets:
             first = next((v for w, v in known if target and about(target, w)), None)
-            if first is None:
+            titles, worst = (
+                heard.get(str(first["investigation_id"]), (set(), 0)) if first else (set(), 0)
+            )
+            if first is None or title not in titles or rank > worst:
                 left.append(alert)
             else:
-                await _set(session, [alert], state="diagnosed", reason=None, **first)
+                await _set(session, [alert], state="diagnosed", reason=JOINED, **first)
         return left
 
     async def _reuse(

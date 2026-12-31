@@ -259,7 +259,10 @@ function AlertRow({ alert }: { alert: SourceAlert }) {
         {WORKING.has(alert.state) ? (
           <span className="text-muted">Investigating</span>
         ) : alert.state === "diagnosed" ? (
-          <span className="break-words text-muted">{alert.root_cause}</span>
+          <>
+            <span className="break-words text-muted">{alert.root_cause}</span>
+            {alert.reason && <span className="break-words text-[13px] text-subtle">{alert.reason}</span>}
+          </>
         ) : (
           <span className={`break-words ${alert.state === "unmatched" ? "text-warning" : alert.state === "failed" ? "text-danger" : "text-muted"}`}>{alert.reason}</span>
         )}
