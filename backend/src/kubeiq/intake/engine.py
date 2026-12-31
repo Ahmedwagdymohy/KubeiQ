@@ -415,21 +415,24 @@ class Intake:
             .execution_options(populate_existing=True)
         )
         # Plain values: the rows are not to be read again after a commit.
-        known = [
-            {
-                "workload": k.workload or "",
-                "root_cause": k.root_cause,
-                "investigation_id": k.investigation_id,
-                "incident_id": k.incident_id,
-                # The first one's, so the hour does not start again with every alert.
-                "investigated_at": k.investigated_at,
-            }
+        known: list[tuple[str, dict[str, object]]] = [
+            (
+                k.workload or "",
+                {
+                    "workload": k.workload,
+                    "root_cause": k.root_cause,
+                    "investigation_id": k.investigation_id,
+                    "incident_id": k.incident_id,
+                    # The first one's, so the hour does not start again with every alert.
+                    "investigated_at": k.investigated_at,
+                },
+            )
             for k in found.all()
         ]
         targets = [(a, service.target_of(a)) for a in fresh]
         left = [a for a in alerts if a not in fresh]
         for alert, target in targets:
-            first = next((k for k in known if target and about(target, k["workload"])), None)
+            first = next((v for w, v in known if target and about(target, w)), None)
             if first is None:
                 left.append(alert)
             else:
