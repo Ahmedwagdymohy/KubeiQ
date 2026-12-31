@@ -1036,6 +1036,8 @@ class OAuthCode(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     redirect_uri: Mapped[str] = mapped_column(String(2048))
     challenge: Mapped[str] = mapped_column(String(128))  # S256
+    # Set when the code is used. Seeing the code again ends the connection it made.
+    used_grant_id: Mapped[str | None] = mapped_column(String(36))
     created_at: Mapped[datetime] = mapped_column(default=_now)
     expires_at: Mapped[datetime] = mapped_column()
 

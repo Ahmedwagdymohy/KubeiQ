@@ -123,7 +123,7 @@ def test_an_unknown_product_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> 
 # --- Routes ------------------------------------------------------------------------------------
 
 PATHS = {
-    "doctor": r"/api/v1/(investigations|diagnose|evidence|fixes)(/.*)?",
+    "doctor": r"/api/v1/(investigations|diagnose|evidence|fixes|proposals)(/.*)?",
     "map": r"/api/v1/map(/.*)?",
     "manager": r"/api/v1/manager/.*",
     "security": r"/api/v1/security/.*",
