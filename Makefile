@@ -1,9 +1,9 @@
 # The commercial package; skipped when the folder is not there (the core never needs it).
 EE := $(wildcard ee/src)
 
-.PHONY: check check-backend check-ee check-frontend check-website fmt sync-connect up down
+.PHONY: check check-backend check-ee check-frontend check-website check-agent fmt sync-connect up down
 
-check: check-backend check-ee check-frontend check-website ## Run every check CI runs
+check: check-backend check-ee check-frontend check-website check-agent ## Run every check CI runs
 
 check-backend:
 	cd backend && uv run ruff format --check . && uv run ruff check . && uv run mypy src && uv run pytest -q
@@ -20,6 +20,11 @@ check-frontend:
 
 check-website:
 	cd website && pnpm lint && pnpm build
+
+check-agent: ## The Go agent (skipped without Go; CI always runs it)
+	@if command -v go >/dev/null; then \
+		cd agent && test -z "$$(gofmt -l .)" && go vet ./... && go test ./...; \
+	else echo "Go is not installed: skipping the agent checks (CI runs them)"; fi
 
 sync-connect: ## Copy what the backend serves from deploy/: connect.sh, rbac and kube-bench.yaml
 	cp deploy/connect.sh backend/src/kubeiq/connect/assets/connect.sh

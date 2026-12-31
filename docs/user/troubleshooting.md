@@ -21,9 +21,10 @@ The reason names the address and what happened:
 
 | Reason | What to check |
 |--------|---------------|
-| `... does not answer. It may only be reachable from another network, such as a VPN, a private endpoint or a Docker network (minikube)` | The API server is not reachable from where KubeiQ runs. Private GKE, EKS or AKS endpoints need KubeiQ inside that network or an authorized address. For minikube or kind on the same machine, run the connect command there: it links the Docker networks |
+| `... does not answer. It may only be reachable from another network, such as a VPN, a private endpoint or a Docker network (minikube)` | The API server is not reachable from where KubeiQ runs. Private GKE, EKS or AKS endpoints need KubeiQ inside that network, an authorized address, or the [Agent](connect-clusters.md#private-clusters-through-the-agent). For minikube or kind on the same machine, run the connect command there: it links the Docker networks |
 | `... refused the connection. Nothing listens there` | Wrong address or port, or the cluster is stopped. A local cluster recreated on a new port needs to be connected again |
 | `... does not resolve from KubeiQ` | The API server's host name is not known to the DNS the KubeiQ server uses |
+| `The KubeiQ agent for this cluster is not connected ...` | The agent's pod is not running, or the cluster cannot reach KubeiQ. See its log: `kubectl logs -n kubeiq-agent deploy/kubeiq-agent` |
 | `Certificate check failed for ...` | The CA in the saved kubeconfig does not match the address. Usual after passing `--server` with an address the certificate does not cover. TLS is always verified; there is no switch to skip it |
 
 Check from the KubeiQ server itself, not from your laptop: the two may be on different networks.

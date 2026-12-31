@@ -557,6 +557,8 @@ def test_everything_else_needs_a_sign_in(client: TestClient) -> None:
         ("get", "/api/v1/auth/google/start"),
         ("get", "/api/v1/auth/google/callback"),
         ("get", "/api/v1/connect.sh"),
+        # What anyone may read: it only names what to delete, no address and no cluster.
+        ("get", "/api/v1/agent/uninstall.yaml"),
         # Company sign-in, added by ee/ (ADR 0031).
         ("get", "/api/v1/auth/sso/{kind}/start"),
         ("get", "/api/v1/auth/sso/oidc/callback"),

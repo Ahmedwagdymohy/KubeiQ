@@ -56,6 +56,12 @@ $ kubectl rollout status deployment/payment -n kubeiq-demo --timeout=120s
 > KubeiQ is in active development. The core is usable today; see the [roadmap](docs/ROADMAP.md)
 > for what is next and the [user guide](docs/user/README.md) for how to run it.
 
+## New in 0.6.0
+
+- **KubeiQ Agent.** For private clusters KubeiQ cannot reach. One command installs a small agent that
+  connects out to KubeiQ: no open port, read-only, no credentials stored. See
+  [Private Clusters Through the Agent](docs/user/connect-clusters.md#private-clusters-through-the-agent).
+
 ## New in 0.5.0
 
 - **Cluster Security.** A fourth product: Trivy and Kubescape results in one ranked list, image
@@ -109,7 +115,7 @@ The full walk-through is in [Install](docs/user/install.md).
 |------|---------|
 | Use another port | `export KUBEIQ_PORT=3001` before running the installer |
 | Serve over HTTPS | `export KUBEIQ_DOMAIN=kubeiq.example.com` (DNS pointing at the server, ports 80 and 443 open) |
-| Install a release | `export KUBEIQ_REF=v0.5.0` |
+| Install a release | `export KUBEIQ_REF=v0.6.0` |
 | Update | Run the installer again |
 | Logs | `cd ~/kubeiq && docker compose logs -f` |
 | Stop | `cd ~/kubeiq && docker compose down` |
@@ -388,7 +394,8 @@ Highlights from [docs/ROADMAP.md](docs/ROADMAP.md):
 - [x] Port-forward commands and Helm releases in Cluster Manager
 - [x] Apply Fix, What Changed, Team Memory and Alert Intake
 - [x] API tokens and a read-only MCP server
-- [ ] Helm chart and an in-cluster agent for private clusters
+- [x] KubeiQ Agent for private clusters
+- [ ] Helm chart
 - [x] Sign in with Google
 - [ ] Pro and Enterprise plans on sale (SSO, custom roles and audit export are built)
 - [x] Scheduled scans (Watch) and alerts

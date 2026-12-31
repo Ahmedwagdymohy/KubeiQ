@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from fastapi import APIRouter, Depends
 
 from kubeiq.api.v1 import (
+    agent,
     ai,
     alerts,
     auth,
@@ -41,6 +42,8 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     router.include_router(auth.router)
     # connect.sh and the kubeconfig it hands over: authorized by a one-time code, not a session.
     router.include_router(connect.public)
+    # The KubeiQ Agent: install manifest, registration and tunnel, authorized by a code or token.
+    router.include_router(agent.public)
     # Alerts from Alertmanager, PagerDuty and Opsgenie: authorized by the alert source's secret.
     router.include_router(alerts.public)
     # The copy behind a public link to a report: authorized by the link's own token (ADR 0029).
@@ -57,6 +60,7 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(two_factor.router)
     protected.include_router(mcp.router)
     protected.include_router(connect.admin)
+    protected.include_router(agent.admin)
     protected.include_router(fleet.router)
     protected.include_router(shares.router)
     protected.include_router(settings.router)

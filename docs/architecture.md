@@ -21,7 +21,7 @@ KubeiQ is **one platform with one install**; products are modules inside it.
   never import each other.
 - Cluster Doctor's engine (collectors, detectors, the agent) is platform code: Watch, the health
   verdict and the Cluster Map reuse it.
-- The planned in-cluster agent is another way to reach a cluster, not a separate product.
+- The KubeiQ Agent, which runs in the cluster, is another way to reach a cluster, not a separate product.
 
 ## Overview
 
@@ -42,7 +42,7 @@ KubeiQ is **one platform with one install**; products are modules inside it.
                                 └────────────┬───────────────────────────────┬───────────────────────┘
                                              │ ClusterSource                 │
                               ┌──────────────▼─────────┐        ┌────────────▼─────────────┐
-                              │ Kubeconfig source      │        │ Agent source (Phase 5)   │
+                              │ Kubeconfig source      │        │ Agent source (ADR 0017)  │
                               │ direct K8s API access  │        │ in-cluster agent dials   │
                               └──────────────┬─────────┘        │ out; no open ports       │
                                              ▼                  └────────────┬─────────────┘
