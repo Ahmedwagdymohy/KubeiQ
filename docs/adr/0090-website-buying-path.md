@@ -22,10 +22,11 @@ The site reads three optional values when it is built (`website/.env.example`, `
 - Only `https://` addresses are accepted; anything else is treated as unset.
 - The forms send: `form`, `email`, `topic`, `clusters`, `message`, `page`. Nothing else, no tracking.
   A hidden field catches simple bots. The endpoint must answer a cross-origin POST with a 2xx status.
-- Plan numbers live in one place (`FREE_LIMITS`, `PRO_PRICE` in `lib/site.ts`); the plans block, the
+- Plan numbers live in one place (`FREE_LIMITS`, `PRO_LIMITS`, `PRO_PRICE` in `lib/site.ts`, kept in step with
+  `docs/plans.md`); the plans block, the
   pricing table, the install page and the compare pages read them.
 - The site never claims that a purchase is instant unless a checkout address is set: without one the
-  pricing page says a person issues each license.
+  pricing page says a person issues each license and that the key arrives by email within one business day.
 - Comparison pages (`/compare/<tool>`) use only facts read on the other tool's own pages, dated, with
   the sources listed (`website/src/data/competitors.ts`). Not seeing a feature is never written as
   the tool lacking it.
