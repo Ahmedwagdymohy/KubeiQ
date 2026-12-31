@@ -686,3 +686,29 @@ def test_objects_and_messages(seed: int) -> None:
             {"role": "assistant", "content": None},
         ]
         assert new.redact_messages(messages) == old.redact_messages(messages), value
+
+
+# --- What the rewrite relies on -----------------------------------------------------------------
+
+ALL_CHARACTERS = "".join(map(chr, range(sys.maxunicode + 1)))
+
+
+def _matching(pattern: str) -> set[str]:
+    return set(re.findall(f"(?i){pattern}", ALL_CHARACTERS))
+
+
+def test_what_the_lookaheads_rely_on() -> None:
+    """The patterns ignore case, and to them some characters outside ASCII are ASCII letters
+    (U+017F is "s", U+212A is "k"). A lookahead on a first letter may only turn away what the
+    words behind it turn away, for every character there is; and the words a name is made of
+    must be made of the characters of a name, or the name could not be taken whole."""
+    words = new._SENSITIVE_KEY.split("(?=[acdpst])(?:")[1].split("))")[0].split("|")
+    assert {"passw(?:or)?d", "token", "dsn", "conn[_-]?str"} <= set(words)
+    assert _matching("[acdpst]") == _matching("|".join(sorted({word[0] for word in words})))
+    names = new._NOT_SECRET.split("(?=[acist])(?:")[1].split(")(?!")[0].split("|")
+    assert {"topologyKey", "authority"} <= set(names)
+    assert _matching("[acist]") == _matching("|".join(sorted({name[0].lower() for name in names})))
+    assert _matching("[ps]") == _matching("p|s")
+    name_characters = _matching(new._WORD)
+    letters = set(re.sub(r"[^a-z_-]", "", "".join(words))) | set("passpatkey")
+    assert _matching("|".join(re.escape(letter) for letter in sorted(letters))) <= name_characters
