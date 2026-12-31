@@ -7,7 +7,7 @@ import { InstallBand } from "@/components/install-band";
 import { DataTable } from "@/components/table";
 import { Action, rise } from "@/components/ui";
 import { pageMeta } from "@/lib/meta";
-import { CONNECT_SCRIPT_URL, GITHUB_URL, READONLY_ROLE_URL, SECURITY_POLICY_URL } from "@/lib/site";
+import { CONNECT_SCRIPT_URL, GITHUB_URL, guide, READONLY_ROLE_URL, SECURITY_POLICY_URL } from "@/lib/site";
 
 export const metadata = pageMeta({
   title: "Security",
@@ -40,7 +40,11 @@ const ROLE: { area: string; resources: string }[] = [
   },
   {
     area: "Access and Admission",
-    resources: "ServiceAccounts, Roles, RoleBindings, ClusterRoles, ClusterRoleBindings, admission webhook configurations, Gatekeeper results, cert-manager Certificates",
+    resources: "ServiceAccounts, Roles, RoleBindings, ClusterRoles, ClusterRoleBindings, admission webhooks and policies, Kyverno and Gatekeeper policies and their reports",
+  },
+  {
+    area: "Add-ons, if You Run Them",
+    resources: "Argo CD and Flux apps, Argo Rollouts, cert-manager certificates and issuers, KEDA, Karpenter, reports of Trivy Operator and Kubescape, kagent agents, KServe models",
   },
   {
     area: "Secrets",
@@ -85,6 +89,10 @@ const MODEL = [
     text: "Point KubeiQ at Ollama or another model on your own network and the excerpt stays there too",
   },
   {
+    title: "Cluster Text Is Data",
+    text: "Anyone who can write a log line can write to a model that reads it. Text from the cluster is marked as data first, and the commands in a model's answer are checked against a strict grammar. One that does not pass, or that would print a Secret, is taken out",
+  },
+  {
     title: "Inside Your Namespaces",
     text: "The assistant, the incident chat and AI investigations only look at the namespaces the signed-in user may read",
   },
@@ -97,7 +105,7 @@ const MODEL = [
 const HARDENING: { title: string; text: ReactNode }[] = [
   {
     title: "Private Clusters Open No Port",
-    text: "New in 0.6: the KubeiQ Agent connects out from the cluster and uses its own read-only account there. KubeiQ stores no credentials for that cluster, and you can cut the agent off at any time",
+    text: "The KubeiQ Agent connects out from the cluster and uses its own read-only account there. KubeiQ stores no credentials for that cluster, and you can cut the agent off at any time",
   },
   {
     title: "Kubeconfigs Cannot Run Programs",
@@ -116,8 +124,12 @@ const HARDENING: { title: string; text: ReactNode }[] = [
     text: "Codes from an authenticator app, with backup codes. An admin can require it for everyone who signs in with a password",
   },
   {
-    title: "AI Tools Can Only Read",
-    text: "API tokens and the MCP server see what their owner may see, with secrets masked, and can never change a cluster",
+    title: "AI Tools Can Only Propose",
+    text: "API tokens and the MCP server see what their owner may see, with secrets masked. A tool may propose a change; only a signed-in person can approve it in KubeiQ, and only where cluster changes are on",
+  },
+  {
+    title: "Scanners Are Pinned",
+    text: "Trivy and Kubescape are fixed to exact checksums in KubeiQ's code. They reach the cluster through a proxy that refuses every write and every Secret",
   },
   {
     title: "Access Per Project",
@@ -229,6 +241,14 @@ export default function SecurityPage() {
           <p data-rise style={rise(2)} className="max-w-[44ch] text-lg leading-relaxed">
             Then each change asks for a confirmation in the app, and a cluster labelled production asks
             for its name
+          </p>
+          <p data-rise style={rise(2)} className="max-w-[44ch] text-lg leading-relaxed">
+            One thing can run without a click: five kinds of fix that rules know exactly, if an admin allows
+            each kind for a project. They are in Preview, off by default, and nothing an AI model suggests runs
+            that way.{" "}
+            <a href={guide("automatic-fixes")} className={inline}>
+              Read the conditions
+            </a>
           </p>
         </div>
         <div className="flex flex-col gap-5 md:col-span-6 md:col-start-7">

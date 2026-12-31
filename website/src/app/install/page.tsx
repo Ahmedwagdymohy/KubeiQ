@@ -10,16 +10,19 @@ import {
   DOCS_URL,
   FREE_LIMITS,
   GITHUB_URL,
+  guide,
+  HELM_COMMAND,
   INSTALL_COMMAND,
   READONLY_ROLE_URL,
   RELEASE_TAG,
   UNINSTALL_COMMAND,
+  VERIFIED_URL,
 } from "@/lib/site";
 
 export const metadata = pageMeta({
   title: "Install",
   description:
-    "Install KubeiQ with one command on a laptop or a server, connect a cluster, and keep it backed up and up to date.",
+    "Install KubeiQ with one command on a laptop, a server or a Kubernetes cluster, connect a cluster, and keep it backed up and up to date.",
   path: "/install",
 });
 
@@ -48,7 +51,7 @@ export default function InstallPage() {
         stack
         shape="screen"
         action={null}
-        sentence="One command installs every KubeiQ product on your laptop or server"
+        sentence="One command installs every KubeiQ product on your laptop or server. A Helm chart does the same in a cluster"
         figure={
           <Screen
             dark="/screens/doctor-incident-dark.webp"
@@ -83,8 +86,10 @@ export default function InstallPage() {
               </li>
             </ul>
             <p className="text-muted">
-              Want to run KubeiQ inside a cluster? A Helm chart is coming. Today the installer uses Docker
-              Compose
+              No Docker, or want KubeiQ inside a cluster?{" "}
+              <a href="#helm" className="font-semibold text-ink underline decoration-2 underline-offset-4">
+                Install it with Helm
+              </a>
             </p>
           </Step>
 
@@ -134,7 +139,7 @@ export default function InstallPage() {
             </p>
             <CommandBlock commands={[`curl -fsSL ${CONNECT_SCRIPT_URL} | sh -s -- --name prod > kubeiq-prod.yaml`]} />
             <p>
-              For a private cluster that KubeiQ cannot reach, choose Agent in the same dialog (new in 0.6). One{" "}
+              For a private cluster that KubeiQ cannot reach, choose Agent in the same dialog. One{" "}
               <Code>kubectl apply</Code> installs a small agent that connects out to KubeiQ, with the same
               read-only role. The cluster opens no port, and KubeiQ stores no credentials for it
             </p>
@@ -172,13 +177,59 @@ export default function InstallPage() {
         </ol>
       </section>
 
+      <section id="helm" data-reveal className="mt-[clamp(96px,12vw,200px)] scroll-mt-0 bg-surface">
+        <div className="frame grid gap-12 py-[clamp(56px,8vw,120px)] md:grid-cols-12 md:gap-6">
+          <div className="flex flex-col gap-5 md:col-span-5">
+            <h2 data-rise className={h2}>
+              On Kubernetes, With Helm
+            </h2>
+            <p data-rise style={rise(1)} className="max-w-[44ch] text-lg leading-relaxed">
+              The same platform with every product, in one pod. The cluster it runs in is connected from the
+              start, read-only. It needs Kubernetes 1.29, Helm 3.8 and a StorageClass for one 10 GiB volume
+            </p>
+            <p data-rise style={rise(2)} className="max-w-[44ch] text-lg leading-relaxed">
+              The{" "}
+              <a href={guide("helm")} className="font-semibold underline decoration-2 underline-offset-4">
+                Helm guide
+              </a>{" "}
+              covers an Ingress or Gateway, your own Postgres, backups and upgrades
+            </p>
+            <p data-rise style={rise(2)} className="max-w-[44ch] text-base leading-relaxed text-muted">
+              The chart has run on kind. Nobody has recorded a run on GKE, EKS or AKS yet:{" "}
+              <a href={VERIFIED_URL} className="font-semibold text-ink underline decoration-2 underline-offset-4">
+                Verified Environments
+              </a>{" "}
+              keeps the list
+            </p>
+          </div>
+          <ol data-rise style={rise(1)} className="flex min-w-0 flex-col gap-8 text-lg leading-relaxed md:col-span-6 md:col-start-7">
+            <li className="flex min-w-0 flex-col gap-3">
+              <p>Install it in the cluster your kubectl points at</p>
+              <CommandBlock commands={[HELM_COMMAND]} />
+            </li>
+            <li className="flex min-w-0 flex-col gap-3">
+              <p>
+                Forward a port, then open <Code>http://localhost:3000</Code>
+              </p>
+              <CommandBlock commands={["kubectl -n kubeiq-system port-forward service/kubeiq 3000:80"]} />
+            </li>
+            <li className="flex min-w-0 flex-col gap-3">
+              <p>
+                Read the master key and sign in as <Code>admin</Code>
+              </p>
+              <CommandBlock commands={["kubectl -n kubeiq-system exec kubeiq-0 -c backend -- cat /data/.kubeiq-master-key"]} />
+            </li>
+          </ol>
+        </div>
+      </section>
+
       <section data-reveal className="frame flex flex-col gap-14 pt-[clamp(96px,12vw,200px)]">
         <div className="grid gap-5 md:grid-cols-12">
           <h2 data-rise className={`${h2} md:col-span-6`}>
             Running It for Real
           </h2>
           <p data-rise style={rise(1)} className="max-w-[46ch] text-lg leading-relaxed md:col-span-5 md:col-start-8 md:self-end">
-            The installer sets up the same stack on a laptop and on a server: one proxy in front of the app
+            With Docker, a laptop and a server get the same stack: one proxy in front of the app
             and the API, and Postgres with its own volume. The{" "}
             <a href={DOCS_URL} className="font-semibold underline decoration-2 underline-offset-4">
               docs
@@ -277,11 +328,15 @@ export default function InstallPage() {
         </div>
         <div className="frame flex flex-col gap-4 bg-surface-2 py-12 md:py-16">
           <h2 data-rise className={h3}>
-            Docker Compose Today
+            From the Command Line
           </h2>
           <p data-rise className="max-w-[44ch] text-lg leading-relaxed">
-            KubeiQ runs next to your clusters, on a laptop or a server with Docker, and reads them from
-            there. There is no Helm chart yet
+            <Code>kubeiq diagnose</Code> asks your KubeiQ from a terminal or a pipeline, and exits with 1 when
+            something is broken. It is a kubectl plugin too. The{" "}
+            <a href={guide("cli")} className="font-semibold underline decoration-2 underline-offset-4">
+              guide
+            </a>{" "}
+            says how to get it
           </p>
           <p data-rise className="max-w-[44ch] text-lg leading-relaxed">
             Stuck on a step? The{" "}

@@ -9,7 +9,7 @@ import { Plans, PRO_ACTION } from "@/components/plans";
 import { DataTable, Mark } from "@/components/table";
 import { Action, rise, TextLink } from "@/components/ui";
 import { pageMeta } from "@/lib/meta";
-import { CHECKOUT_URL, FREE_LIMITS, PRO_LIMITS, PRO_PRICE, SITE_NAME, SITE_URL } from "@/lib/site";
+import { FREE_LIMITS, ON_SALE, PRO_LIMITS, PRO_PRICE, SITE_NAME, SITE_URL } from "@/lib/site";
 
 export const metadata = pageMeta({
   title: "Pricing",
@@ -23,12 +23,16 @@ const no = <Mark tone="no" />;
 
 /** One row per thing a plan includes. Keep it in step with components/plans.tsx. */
 const COMPARISON: { name: string; free: ReactNode; pro: ReactNode; enterprise: ReactNode }[] = [
-  { name: "Cluster Doctor, Cluster Map, Cluster Manager and Cluster Security", free: yes, pro: yes, enterprise: yes },
+  { name: "Cluster Doctor, Map, Manager and Security", free: yes, pro: yes, enterprise: yes },
+  { name: "Cluster Cost and Upgrade Advisor (Preview)", free: yes, pro: yes, enterprise: yes },
   { name: "Root cause and fix command with no AI model", free: yes, pro: yes, enterprise: yes },
   { name: "The assistant and AI investigations, with your own model", free: yes, pro: yes, enterprise: yes },
   { name: "Watch: scheduled scans and alerts", free: yes, pro: yes, enterprise: yes },
+  { name: "Metrics, runbooks, log stores and Git as evidence (the last two in Preview)", free: yes, pro: yes, enterprise: yes },
+  { name: "Apply Fix with undo, and automatic fixes (Preview)", free: yes, pro: yes, enterprise: yes },
+  { name: "Fleet: search and compare every cluster", free: yes, pro: yes, enterprise: yes },
   { name: "The KubeiQ Agent for private clusters", free: yes, pro: yes, enterprise: yes },
-  { name: "API tokens and the MCP server", free: yes, pro: yes, enterprise: yes },
+  { name: "Command line, API tokens and the MCP server", free: yes, pro: yes, enterprise: yes },
   { name: "Activity log, with search", free: yes, pro: yes, enterprise: yes },
   { name: "Sign in with Google and two-factor sign-in", free: yes, pro: yes, enterprise: yes },
   { name: "One company sign-in provider (OIDC)", free: yes, pro: yes, enterprise: yes },
@@ -41,6 +45,9 @@ const COMPARISON: { name: string; free: ReactNode; pro: ReactNode; enterprise: R
   { name: "Groups at your identity provider decide roles", free: no, pro: yes, enterprise: yes },
   { name: "Support by email", free: no, pro: yes, enterprise: yes },
   { name: "Activity export, retention rules and a live activity stream", free: no, pro: no, enterprise: yes },
+  { name: "Record of every AI tool call, with who made it", free: no, pro: no, enterprise: yes },
+  { name: "Evidence packs: a mapping to NIS2, DORA and CRA requirements", free: no, pro: no, enterprise: yes },
+  { name: "AI keys per team", free: no, pro: no, enterprise: <Mark tone="planned" /> },
   { name: "A contract and an invoice", free: no, pro: no, enterprise: yes },
   { name: "Price", free: "$0", pro: `$${PRO_PRICE} a month, per installation`, enterprise: "By agreement" },
 ];
@@ -56,9 +63,13 @@ const FAQ = [
   },
   {
     title: "How Do I Get Pro?",
-    text: CHECKOUT_URL
+    text: ON_SALE
       ? "Buy it on this page. You receive a license key, paste it in Settings, License, and the Pro features switch on in the installation you already run. Nothing is reinstalled or migrated"
-      : "Ask for a license with the form. A person issues each key, and it arrives by email within one business day. Paste it in Settings, License, and the Pro features switch on in the installation you already run. Nothing is reinstalled or migrated",
+      : "Pro and Enterprise are not on sale yet, and KubeiQ accepts no license key today. Ask for a license with the form and a person writes to you when they are. Until then the free core has every product",
+  },
+  {
+    title: "Does an Evidence Pack Make Me Compliant?",
+    text: "No. It sorts what KubeiQ recorded by the requirement it may help with: a mapping to evidence that your auditor still judges. It is no certificate, and it says where KubeiQ has nothing to show",
   },
   {
     title: "What Happens if I Stop Paying?",
@@ -78,30 +89,34 @@ const FAQ = [
   },
 ];
 
-/** The two plans with a public price, for search engines. */
+/** What can be had today, for search engines: Pro is an offer only once it can be bought. */
 const OFFERS = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   name: SITE_NAME,
   url: `${SITE_URL}/pricing`,
   applicationCategory: "DeveloperApplication",
-  operatingSystem: "Docker",
+  operatingSystem: "Docker, Kubernetes",
   offers: [
     { "@type": "Offer", name: "Free", price: "0", priceCurrency: "USD" },
-    {
-      "@type": "Offer",
-      name: "Pro",
-      price: String(PRO_PRICE),
-      priceCurrency: "USD",
-      description: "Per month, for one installation",
-    },
+    ...(ON_SALE
+      ? [
+          {
+            "@type": "Offer",
+            name: "Pro",
+            price: String(PRO_PRICE),
+            priceCurrency: "USD",
+            description: "Per month, for one installation",
+          },
+        ]
+      : []),
   ],
 };
 
 const FACTS = [
   {
     title: "One Install for Every Plan",
-    text: "Paid features are switched on with a license key in the same installation. Nothing to migrate",
+    text: "A license key switches paid features on in KubeiQ itself. No second product, and nothing to migrate",
     picture: "/screens/fact-install.webp",
     alt: "Settings, About: the version, database and encrypted secrets of this installation",
   },
@@ -151,8 +166,8 @@ export default function PricingPage() {
             What Each Plan Includes
           </h2>
           <p data-rise style={rise(1)} className="max-w-[46ch] text-lg leading-relaxed md:col-span-5 md:col-start-8 md:self-end">
-            Paid plans add room and organization features. The tools themselves are the same in every
-            column
+            Paid plans add room and organization features. The tools themselves are the same in every column.
+            {!ON_SALE && " Pro and Enterprise are not on sale yet"}
           </p>
         </div>
         <div data-rise style={rise(2)}>
@@ -184,9 +199,9 @@ export default function PricingPage() {
               the team grows
             </p>
             <p className="max-w-[44ch] text-base leading-relaxed">
-              {CHECKOUT_URL
+              {ON_SALE
                 ? "You get a license key right after the purchase. Paste it in Settings, License"
-                : "A person issues each license. Ask with the form and the key arrives by email within one business day"}
+                : "Not on sale yet. Ask with the form and a person writes to you when it is"}
             </p>
             <Action href={PRO_ACTION.href} tone="ink" className="w-full sm:w-auto">
               {PRO_ACTION.label}

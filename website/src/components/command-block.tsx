@@ -54,6 +54,7 @@ export function CommandLines({ commands, wrap = true }: { commands: string[]; wr
         <li key={command} className="flex items-start gap-3 px-3.5 py-1">
           <code aria-hidden className="select-none font-mono text-[13px] leading-6 text-field">$</code>
           <code
+            tabIndex={wrap ? undefined : 0}
             className={`min-w-0 flex-1 font-mono text-[13px] leading-6 text-terminal-fg ${
               wrap ? "whitespace-pre-wrap break-all" : "overflow-x-auto whitespace-pre"
             }`}

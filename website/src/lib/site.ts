@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-import { ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon } from "@/components/icons";
+import { CoinIcon, ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon, UpgradeIcon } from "@/components/icons";
 
 /** Where the site is served. kubeiq.pages.dev shows the same site. */
 export const SITE_URL = "https://kubeiq.wagdy.tech";
@@ -13,6 +13,10 @@ export const DOCS_URL = `${GITHUB_URL}/tree/main/docs/user`;
 export const LICENSE_URL = `${GITHUB_URL}/blob/main/LICENSE`;
 export const SECURITY_POLICY_URL = `${GITHUB_URL}/blob/main/SECURITY.md`;
 export const EXAMPLES_URL = `${GITHUB_URL}/tree/main/examples/broken-workloads`;
+/** Where KubeiQ has actually run, and what nobody has tried on the real service yet. */
+export const VERIFIED_URL = `${GITHUB_URL}/blob/main/docs/user/verified-environments.md`;
+/** One page of the user guide, by file name. */
+export const guide = (page: string) => `${GITHUB_URL}/blob/main/docs/user/${page}.md`;
 export const READONLY_ROLE_URL = `${GITHUB_URL}/blob/main/deploy/rbac/kubeiq-readonly.yaml`;
 
 /**
@@ -32,6 +36,11 @@ const env = (value: string | undefined) => {
 const httpsOnly = (value: string | null) => (value && /^https:\/\//.test(value) ? value : null);
 
 export const CHECKOUT_URL = httpsOnly(env(process.env.NEXT_PUBLIC_KUBEIQ_CHECKOUT_URL));
+/**
+ * True once Pro can be bought. Until then no license key is accepted and the published images do not
+ * contain the paid features, so no page may say that they are in the release you install.
+ */
+export const ON_SALE = CHECKOUT_URL !== null;
 export const FORM_ENDPOINT = httpsOnly(env(process.env.NEXT_PUBLIC_KUBEIQ_FORM_ENDPOINT));
 const email = env(process.env.NEXT_PUBLIC_KUBEIQ_CONTACT_EMAIL);
 export const CONTACT_EMAIL = email && /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email) ? email : null;
@@ -55,6 +64,10 @@ export const RELEASE_TAG = "v0.6.0";
 export const INSTALL_COMMAND =
   "curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/install.sh | sh";
 
+/** The same platform inside a Kubernetes cluster (deploy/helm/kubeiq, docs/user/helm.md). */
+export const HELM_COMMAND =
+  "helm install kubeiq oci://ghcr.io/ahmedwagdymohy/charts/kubeiq --namespace kubeiq-system --create-namespace";
+
 /** Removes everything the installer set up, and nothing else (it asks first). */
 export const UNINSTALL_COMMAND =
   "curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/uninstall.sh | sh";
@@ -70,6 +83,8 @@ export type Product = {
   name: string;
   description: string;
   icon: ComponentType<{ width?: number; height?: number }>;
+  /** New and not yet tried on enough real clusters. The app marks it the same way. */
+  preview?: boolean;
 };
 
 /** Every product ships in the same install (ADR 0006). Add new products here and give them a page. */
@@ -97,6 +112,20 @@ export const PRODUCTS: Product[] = [
     name: "Cluster Security",
     description: "Misconfigurations, vulnerable images and compliance, with fixes",
     icon: ShieldIcon,
+  },
+  {
+    slug: "cost",
+    name: "Cluster Cost",
+    description: "What a cluster costs a month, who is charged and what is wasted",
+    icon: CoinIcon,
+    preview: true,
+  },
+  {
+    slug: "upgrades",
+    name: "Upgrade Advisor",
+    description: "What blocks the next Kubernetes version, before you upgrade",
+    icon: UpgradeIcon,
+    preview: true,
   },
 ];
 
