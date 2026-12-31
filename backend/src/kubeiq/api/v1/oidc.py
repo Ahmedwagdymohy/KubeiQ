@@ -39,6 +39,13 @@ COOKIE_PATH = "/api/v1/auth/sso"
 START_PATH = "/auth/sso/oidc/start"
 # Anyone can send answers to these routes, so refusals nobody started are not all recorded.
 stray = LoginThrottle(limit=20)
+# And anyone can make them call the provider, so one address gets this many tries at a time.
+callers = LoginThrottle(limit=60, window=60)
+
+
+def hurried(request: Request) -> bool:
+    """Whether this address has used up its sign-in tries for now."""
+    return not callers.allow(request.client.host if request.client else "")
 
 
 # ---------- What every sign-in at another site shares ----------
@@ -118,6 +125,8 @@ async def option(session: AsyncSession) -> list[SignInOption]:
 async def start(
     request: Request, session: SessionDep, base: SettingsDep, next: str | None = None
 ) -> RedirectResponse:
+    if hurried(request):
+        return see(base, "/login?error=slow_down")
     provider = await config.active(session, Oidc)
     if provider is None:
         return see(base, "/login?error=sso_off")
@@ -143,6 +152,10 @@ async def callback(
     error: str | None = None,
     iss: str | None = None,
 ) -> RedirectResponse:
+    if hurried(request):  # before anything is looked up, recorded or sent to the provider
+        response = see(base, "/login?error=slow_down")
+        response.delete_cookie(FLOW_COOKIE, path=COOKIE_PATH)
+        return response
     flow: dict[str, str] = {}
     try:
         flow = flow_of(oauth.unseal(request.cookies.get(FLOW_COOKIE), state), "oidc")
@@ -193,14 +206,23 @@ def _typed(values: dict[str, Any], saved: Oidc) -> Oidc:
     return config.with_saved_secret(typed.model_copy(update={"rules": rules}), saved)
 
 
+TRUSTS = {
+    "email_unstated": "an email the provider does not call verified opens an invitation",
+    "email_from_username": "the sign-in name opens an invitation",
+}
+
+
 def _changes(old: Oidc, new: Oidc) -> str:
     """For the activity log: what is different. No secret values."""
     fields = [
         name.replace("_", " ")
         for name in Oidc.model_fields
-        if name not in ("enabled", "rules") and getattr(old, name) != getattr(new, name)
+        if name not in ("enabled", "rules", *TRUSTS) and getattr(old, name) != getattr(new, name)
     ]
     parts = ["on" if new.enabled else "off"]
+    for name, what in TRUSTS.items():  # said in full: these decide whose invitation is whose
+        if getattr(old, name) != getattr(new, name):
+            parts.append(f"{what}: {'on' if getattr(new, name) else 'off'}")
     if fields:
         parts.append(f"changed {', '.join(fields)}")
     if old.rules and not new.rules:
@@ -227,6 +249,8 @@ async def put_oidc(
     new = _typed(body, saved)
     if new.enabled and (why := new.missing()):
         raise _unprocessable(why)
+    if saved.rules and not new.rules:
+        await accounts.groups_removed(session)  # committed with the settings
     await config.save(session, new)
     await repository.record(
         session, user.username, "settings.sso", target=NAMES["oidc"], detail=_changes(saved, new)

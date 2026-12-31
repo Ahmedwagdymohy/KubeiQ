@@ -148,6 +148,13 @@ class Oidc(Provider):
     scopes: Text = "openid email profile"
     groups_claim: Text = "groups"
     ca_certificate: Pem = ""  # when the provider's certificate comes from a private authority
+    # Whose invitation a person may take at their first sign-in (ADR 0039). By default only an
+    # ``email`` the provider says it verified. Both of these trust the provider further, so an
+    # admin turns them on knowing what people can change about themselves there.
+    # An ``email`` that comes with no ``email_verified`` at all counts.
+    email_unstated: bool = False
+    # The sign-in name (``preferred_username``) counts when it is an address (Entra ID).
+    email_from_username: bool = False
 
     @property
     def redirect_uri(self) -> str:

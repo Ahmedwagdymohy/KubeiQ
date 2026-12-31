@@ -479,3 +479,36 @@ def test_removing_the_groups_keeps_everyone_and_what_they_have(on: Office, idp: 
     assert access(sign_in(on, idp)[0]) == ("user", {"Shop": "editor"})
     idp.claims = {"sub": "person-2", "email": "bob@acme.io"}
     assert error(sign_in(on, idp)[1]) == "not_invited"
+
+
+def test_an_admin_by_group_can_be_demoted_once_the_groups_are_gone(
+    on: Office, idp: FakeOidc
+) -> None:
+    idp.claims["groups"] = ["kubeiq-admins"]
+    assert access(sign_in(on, idp)[0])[0] == "admin"
+    users = on.admin.get("/api/v1/users").json()["users"]
+    alice = next(u for u in users if u["group_admin"])
+    demote = {"role": "user"}
+    assert on.admin.patch(f"/api/v1/users/{alice['id']}", json=demote).status_code == 409
+
+    cleared = on.put("oidc", **oidc_settings(idp, rules=[]))  # with a license, through ee's form
+    assert cleared.status_code == 200, cleared.text
+    users = on.admin.get("/api/v1/users").json()["users"]
+    now = next(u for u in users if u["id"] == alice["id"])
+    assert (now["role"], now["group_admin"]) == ("admin", False)  # theirs, as if set by hand
+    assert on.admin.patch(f"/api/v1/users/{alice['id']}", json=demote).status_code == 200
+    assert access(sign_in(on, idp)[0])[0] == "user"
+
+
+def test_a_first_sign_in_that_waits_is_nobody_where_groups_decide(
+    office: Office, idp: FakeOidc
+) -> None:
+    """Taking an admin invitation and then being put in a group must not get around the admin
+    who has to confirm it."""
+    office.turn_on("oidc", **oidc_settings(idp), rules=[])
+    body = {"email": "alice@acme.io", "role": "admin"}
+    assert office.admin.post("/api/v1/users/invite", json=body).status_code == 201
+    assert error(sign_in(office, idp)[1]) == "pending"
+    office.turn_on("oidc", **oidc_settings(idp))  # groups decide from now on
+    idp.claims["groups"] = ["kubeiq-admins"]
+    assert error(sign_in(office, idp)[1]) == "pending"

@@ -72,7 +72,7 @@ class Clock:
 
 @pytest.fixture(autouse=True)
 def _no_attempts_yet() -> None:
-    for counter in (deps.throttle, deps.password_checks, oidc_api.stray):
+    for counter in (deps.throttle, deps.password_checks, oidc_api.stray, oidc_api.callers):
         counter._failures.clear()
     protocol._cache.clear()
 

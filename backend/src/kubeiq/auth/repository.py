@@ -198,17 +198,31 @@ async def make_local(session: AsyncSession, user: User) -> None:
     """Turn an identity provider's account into one of KubeiQ's own. It keeps the access it has
     now, from then on as if an admin had set it by hand. By hand there is one role per project: of
     several custom ones, the one that was set by hand stays, or else the first."""
+    await groups_to_hand_set(session, user)
+    await session.execute(delete(ExternalIdentity).where(ExternalIdentity.user_id == user.id))
+    user.access_until = None
+    user.auth_provider = "password"
+    await session.commit()
+
+
+async def groups_to_hand_set(session: AsyncSession, user: User) -> None:
+    """What the user's groups gave them becomes theirs as if an admin had set it by hand, so an
+    admin can change it. Not committed."""
     held: dict[str, str] = {}
     for member, project in await memberships(session, user.id):
         if project.id not in held or isinstance(member, ProjectMember):
             held[project.id] = member.role
-    for model in (ProjectMember, GroupMembership, ExternalIdentity):
+    for model in (ProjectMember, GroupMembership):
         await session.execute(delete(model).where(model.user_id == user.id))
     session.add_all(ProjectMember(project_id=p, user_id=user.id, role=r) for p, r in held.items())
     user.role = user.effective_role
-    user.group_role = user.access_until = None
-    user.auth_provider = "password"
-    await session.commit()
+    user.group_role = None
+
+
+async def drop_group_access(session: AsyncSession, user: User) -> None:
+    """End what the user's groups gave them. What an admin set by hand stays. Not committed."""
+    await session.execute(delete(GroupMembership).where(GroupMembership.user_id == user.id))
+    user.group_role = None
 
 
 async def set_members(

@@ -34,17 +34,38 @@ private window before you tell your team: only that checks the secret.
 
 How KubeiQ knows who is who:
 
-- **The first sign-in is matched by email.** The account goes to the person your provider names
-  with that address: its `email` claim, unless the provider says the address is not verified, or
-  a `preferred_username` that is an address (Entra ID).
+- **The first sign-in is matched by email.** The account goes to the person for whom your
+  provider says it **verified** that address (`email` with `email_verified: true`). An address
+  the provider does not call verified, and the sign-in name, are not used unless you choose so
+  below.
+- **An invitation to be an admin waits for you.** After their first sign-in the person cannot get
+  in yet. Under **Users** the row shows what the provider calls them, with **It Was Them** and
+  **Not Them**. Ask the person before you confirm: a display name can be chosen, and whoever you
+  confirm becomes an admin. **Not Them** opens the invitation again. The same happens when you
+  move an admin with **Use Company Sign-In**. Editors and viewers do not wait.
+- **Only plain addresses.** Letters a to z, digits and `. _ % + ' -`. Other alphabets have
+  characters that look the same, so such an address is never allowed and never matched.
 - **After that the email means nothing.** KubeiQ remembers your provider's own lasting ID for the
   person, so a changed or reused address opens no account.
 - **Only an invitation can be taken this way.** An account with a password, a Google account, or
   one somebody already signed in to is never opened because an email matches.
 - Nobody else gets in, and no account is made at sign-in.
 
-Your provider is trusted to say whose address is whose. If people can set their own email there
-without it being checked, allow admins only after you know the address is theirs.
+Your provider is trusted to say whose address is whose.
+
+#### Providers That Do Not Say "Verified"
+
+Under **More Options**, **Whose Invitation Is Whose**. Both are off at first. Turn one on only when
+people cannot change that value for themselves at your provider: whoever can set it to an allowed
+email takes that invitation (an admin's still waits for you).
+
+| Switch | For | Check first |
+|--------|-----|-------------|
+| **Use the sign-in name as the email** | Microsoft Entra ID. It sends the sign-in name (`preferred_username`) and no `email_verified` | Only your directory admins can change sign-in names, and the application is for accounts of your organization only, not personal Microsoft accounts or other tenants |
+| **Accept an email the provider does not call verified** | Providers that send `email` and leave `email_verified` out | People cannot edit their own email there, or the provider checks it |
+
+An email the provider calls unverified (`email_verified: false`) is never used. For Entra ID use
+the first switch, not the second: its `email` claim can be edited by users in some setups.
 
 To move someone who already has a KubeiQ password, select **Use Company Sign-In** on their row
 under **Users**. Their user name must be their email. The password stops working, they are signed
@@ -158,7 +179,12 @@ OpenID Connect with people allowed by email is in every plan and goes on as befo
 With SAML, LDAP or groups, people who have signed in before still can, with the access they have or
 less. New people cannot, and those settings can only be turned off. For OpenID Connect you can also
 select **Allow People by Email Instead**: the groups are removed, everyone keeps the account and
-access they have, and new people need their email allowed.
+access they have, and new people need their email allowed. What a group gave someone is theirs
+from then on as if you had set it by hand, so you can change it under **Users** and **Projects**,
+also for someone who was an admin through a group.
+
+If the commercial part of KubeiQ is not installed at all, groups that are still saved give
+nothing: what they gave ends at the person's next sign-in, and an admin can change it before.
 
 If the provider is gone too, open **Settings › Users** and select **Give a Password** on someone's row.
 Their account becomes a normal KubeiQ account with the access it has now.
@@ -170,7 +196,9 @@ sign-in.
 
 | Symptom | Cause and fix |
 |---------|---------------|
-| "This account is not allowed yet" | Their email is not under **Users**, it belongs to an account with a password (use **Use Company Sign-In**), the provider sends another address, or it says the address is not verified. Activity says which |
+| "This account is not allowed yet" | Their email is not under **Users**, it belongs to an account with a password (use **Use Company Sign-In**), the provider sends another address, or it does not say the address is verified (see **Providers That Do Not Say "Verified"**; Entra ID needs a switch there). Activity says which |
+| "An admin has to confirm your first sign-in" | The invitation makes them an admin. Open **Users** and select **It Was Them** |
+| "Too many sign-ins from here" | More than 30 sign-ins a minute came from one address. Wait a minute |
 | "You are in none of the groups" | The group is not listed, is written differently, or the provider sends no groups. Activity says which |
 | "The sign-in took too long" | It was started in another browser or more than 10 minutes ago, or the address in the form is not the one people use |
 | "This account could not be confirmed" | See Activity. Often the secret, the certificate, or a server clock that is off by more than a minute |

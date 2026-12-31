@@ -19,10 +19,10 @@ from kubeiq.api.v1 import oidc as oidc_api
 from kubeiq.auth import deps, providers
 from kubeiq.auth.oidc import config, protocol
 from kubeiq.auth.oidc.config import GroupRule, Oidc, Provider
-from kubeiq.auth.oidc.person import Person
+from kubeiq.auth.oidc.person import Person, address
 from kubeiq.auth.tokens import aware
 from kubeiq.core.extensions import Extensions
-from kubeiq.db.models import ExternalIdentity, User
+from kubeiq.db.models import ExternalIdentity, GroupMembership, User
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.main import create_app
 from tests.conftest import AUTH
@@ -38,7 +38,7 @@ ADDRESS = "http://testserver"
 
 @pytest.fixture(autouse=True)
 def _nothing_remembered() -> None:
-    for counter in (deps.throttle, oidc_api.stray):
+    for counter in (deps.throttle, oidc_api.stray, oidc_api.callers):
         counter._failures.clear()
     protocol._cache.clear()
 
@@ -102,6 +102,10 @@ def me(browser: TestClient) -> Any:
 def user(client: TestClient, name: str) -> dict[str, Any]:
     users = client.get("/api/v1/users").json()["users"]
     return next(u for u in users if u["username"] == name)
+
+
+async def identities(session: AsyncSession) -> int:
+    return len((await session.scalars(select(ExternalIdentity))).all())
 
 
 def refusals(client: TestClient) -> list[str]:
@@ -209,7 +213,7 @@ def test_nobody_else_gets_in_and_no_account_is_made(on: TestClient, idp: FakeOid
 
     idp.without |= {"email"}
     assert error(sign_in(on, idp)[1]) == "not_invited"
-    assert refusals(on)[0] == "The provider sent no email address for this person"
+    assert refusals(on)[0] == "The provider vouched for no email address of this person"
 
 
 def test_an_email_never_opens_an_account_that_has_another_way_in(
@@ -231,8 +235,8 @@ def test_an_email_never_opens_an_account_that_has_another_way_in(
 
 
 def test_an_invitation_is_taken_once(on: TestClient, idp: FakeOidc) -> None:
-    allow(on, "alice@acme.io", "admin")
-    assert me(sign_in(on, idp)[0])["role"] == "admin"
+    allow(on, "alice@acme.io", "editor")
+    assert me(sign_in(on, idp)[0])["role"] == "user"
     idp.claims = {"sub": "someone-else"}  # who was given the same address at the provider
     browser, back = sign_in(on, idp)
     assert error(back) == "not_invited" and me(browser) is None
@@ -241,14 +245,170 @@ def test_an_invitation_is_taken_once(on: TestClient, idp: FakeOidc) -> None:
 def test_an_address_the_provider_does_not_vouch_for_is_not_used(
     on: TestClient, idp: FakeOidc
 ) -> None:
+    """Only an address the provider says it verified opens an invitation. Anything else, people
+    may be able to set for themselves."""
     allow(on, "alice@acme.io")
-    for unverified in (False, "false"):  # some providers send text
-        idp.claims = {"email_verified": unverified}
-        assert error(sign_in(on, idp)[1]) == "not_invited"
-    # Entra ID says nothing about the address; its sign-in name is one.
+    for unverified in (False, "false", "FALSE", 0, "no", "", None, "yes", 1):
+        idp.claims = {"email_verified": unverified, "preferred_username": "alice@acme.io"}
+        assert error(sign_in(on, idp)[1]) == "not_invited", unverified
+    idp.without |= {"email_verified"}  # says nothing either way
+    idp.claims = {"preferred_username": "alice@acme.io"}
+    assert error(sign_in(on, idp)[1]) == "not_invited"
+    idp.without |= {"email"}  # only a sign-in name, which is the address (Entra ID)
+    assert error(sign_in(on, idp)[1]) == "not_invited"
+    assert "vouched for no email" in refusals(on)[0]
+    assert user(on, "alice@acme.io")["status"] == "invited"  # still theirs to take
+
+    idp.without = {"groups"}
+    idp.claims = {"email_verified": "true"}  # some providers send text (Amazon Cognito)
+    assert me(sign_in(on, idp)[0])["username"] == "alice@acme.io"
+
+
+def test_an_admin_can_trust_an_address_the_provider_does_not_call_verified(
+    on: TestClient, idp: FakeOidc
+) -> None:
+    allow(on, "alice@acme.io")
+    saved = turn_on(on, idp, email_unstated=True)["provider"]
+    assert (saved["email_unstated"], saved["email_from_username"]) == (True, False)
+    log = [e for e in on.get("/api/v1/audit").json() if e["action"] == "settings.sso"]
+    assert "does not call verified opens an invitation: on" in log[0]["detail"]
+
+    idp.claims = {"email_verified": False}  # disowned is still disowned
+    assert error(sign_in(on, idp)[1]) == "not_invited"
+    idp.without |= {"email_verified"}
+    idp.claims = {"email": "mallory@acme.io", "preferred_username": "alice@acme.io"}
+    assert error(sign_in(on, idp)[1]) == "not_invited"  # the sign-in name is another switch
+    idp.claims = {}
+    assert me(sign_in(on, idp)[0])["username"] == "alice@acme.io"
+
+
+def test_an_admin_can_trust_the_sign_in_name(on: TestClient, idp: FakeOidc) -> None:
+    """Entra ID: no ``email_verified``, and the sign-in name is an address its admins manage."""
+    allow(on, "alice@acme.io")
+    turn_on(on, idp, email_from_username=True)
     idp.without |= {"email", "email_verified"}
+    idp.claims = {"preferred_username": "bob@acme.io"}
+    assert error(sign_in(on, idp)[1]) == "not_invited"
+    idp.claims = {"preferred_username": "alice"}  # not an address
+    assert error(sign_in(on, idp)[1]) == "not_invited"
     idp.claims = {"preferred_username": "Alice@Acme.io"}
     assert me(sign_in(on, idp)[0])["username"] == "alice@acme.io"
+
+
+def test_an_address_in_another_alphabet_is_nobodys(on: TestClient, idp: FakeOidc) -> None:
+    """The Kelvin sign turns into "k" in lower case. It must not pass for one."""
+    assert address("Bok@Acme.io") == "bok@acme.io"
+    for odd in ("bo\u212a@acme.io", "bok@acme.\u0131o", "bök@acme.io", "bok@acme", "a b@acme.io"):
+        assert address(odd) is None, odd
+    assert address("x" * 250 + "@acme.io") is None and address(None) is None
+
+    allow(on, "bok@acme.io")
+    idp.claims = {"email": "bo\u212a@acme.io"}
+    assert error(sign_in(on, idp)[1]) == "not_invited"
+    turn_on(on, idp, email_from_username=True)
+    idp.claims = {"email": "x@acme.io", "preferred_username": "BO\u212a@acme.io"}
+    assert error(sign_in(on, idp)[1]) == "not_invited"
+    assert user(on, "bok@acme.io")["status"] == "invited"
+
+    refused = allow(on, "bo\u212a@acme.io")  # and no invitation is saved in such a form
+    assert refused.status_code == 422 and "plain letters" in refused.json()["detail"]
+
+
+def test_what_the_provider_says_about_an_address() -> None:
+    def emails(claims: dict[str, Any], **switches: bool) -> tuple[str, ...]:
+        settings = Oidc(issuer="https://login.example.com", **switches)
+        return protocol._person(settings, {"sub": "1"} | claims).emails
+
+    mail = {"email": "A@acme.io", "preferred_username": "u@acme.io"}
+    assert emails(mail | {"email_verified": True}) == ("a@acme.io",)
+    assert emails(mail | {"email_verified": "True"}) == ("a@acme.io",)
+    for value in (False, "false", 0, 1, "yes", "no", [], {}):
+        assert emails(mail | {"email_verified": value}) == (), value
+        assert emails(mail | {"email_verified": value}, email_unstated=True) == (), value
+    assert emails(mail) == ()
+    assert emails(mail, email_unstated=True) == ("a@acme.io",)
+    assert emails(mail, email_from_username=True) == ("u@acme.io",)
+    both = emails(mail | {"email_verified": True}, email_from_username=True)
+    assert both == ("a@acme.io", "u@acme.io")
+    assert emails({"email": ["a@acme.io"], "email_verified": True}) == ()
+
+
+# ---------- An invitation to be an admin ----------
+
+
+def test_an_admin_invitation_waits_until_an_admin_confirms_who_took_it(
+    on: TestClient, idp: FakeOidc
+) -> None:
+    alice = allow(on, "alice@acme.io", "admin").json()
+    first = f"/api/v1/users/{alice['id']}/first-sign-in"
+    assert on.post(first).status_code == 409  # nobody took it yet
+
+    idp.claims = {"sub": "mallory", "name": "Alice A."}
+    browser, back = sign_in(on, idp)
+    assert error(back) == "pending" and me(browser) is None
+    assert error(sign_in(on, idp)[1]) == "pending"  # and not at a second try
+    seen = user(on, "alice@acme.io")
+    assert (seen["status"], seen["waiting_as"]) == ("waiting", "alice@acme.io, Alice A.")
+    assert seen["waiting_since"]
+    actions = [e["action"] for e in on.get("/api/v1/audit").json()]
+    assert "auth.sso.pending" in actions and "auth.sso.connect" not in actions
+
+    # It was not Alice. The invitation is open again, for the person it was meant for.
+    assert on.delete(first).status_code == 204
+    assert user(on, "alice@acme.io")["status"] == "invited" and db(identities) == 0
+    idp.claims = {"sub": "alice"}
+    assert error(sign_in(on, idp)[1]) == "pending"
+    idp.claims = {"sub": "mallory"}
+    assert error(sign_in(on, idp)[1]) == "not_invited"  # taken, by Alice
+
+    assert on.post(first).status_code == 204
+    assert on.post(first).status_code == 409
+    idp.claims = {"sub": "alice"}
+    mine = me(sign_in(on, idp)[0])
+    assert (mine["username"], mine["role"]) == ("alice@acme.io", "admin")
+    assert user(on, "alice@acme.io")["waiting_as"] is None
+    log = [e["action"] for e in on.get("/api/v1/audit").json()]
+    assert {"user.first_sign_in.refuse", "user.first_sign_in.confirm"} <= set(log)
+
+
+def test_only_admins_confirm_and_a_viewer_needs_nobody(on: TestClient, idp: FakeOidc) -> None:
+    allow(on, "alice@acme.io")
+    viewer, _ = sign_in(on, idp)
+    assert me(viewer)["role"] == "user"  # no waiting for an invitation that is not an admin's
+    bob = allow(on, "bob@acme.io", "admin").json()
+    idp.claims = {"sub": "bob", "email": "bob@acme.io"}
+    assert error(sign_in(on, idp)[1]) == "pending"
+    for call in (viewer.post, viewer.delete, TestClient(on.app).post):
+        assert call(f"/api/v1/users/{bob['id']}/first-sign-in").status_code in (401, 403)
+    assert user(on, "bob@acme.io")["status"] == "waiting"
+
+
+def test_a_viewer_who_is_made_admin_before_signing_in_waits_too(
+    on: TestClient, idp: FakeOidc
+) -> None:
+    alice = allow(on, "alice@acme.io").json()
+    assert on.patch(f"/api/v1/users/{alice['id']}", json={"role": "admin"}).status_code == 200
+    assert error(sign_in(on, idp)[1]) == "pending"
+    # Giving them a password instead ends the wait, like any other way out of the provider.
+    assert on.patch(f"/api/v1/users/{alice['id']}", json={"reset_password": True}).json()[
+        "password"
+    ]
+    assert user(on, "alice@acme.io")["status"] != "waiting" and db(identities) == 0
+
+
+def test_an_admin_moved_to_the_company_sign_in_waits_too(on: TestClient, idp: FakeOidc) -> None:
+    body = {"username": "alice@acme.io", "password": "alice-password", "role": "admin"}
+    alice = on.post("/api/v1/users", json=body).json()
+    moved = on.patch(f"/api/v1/users/{alice['id']}", json={"company_sign_in": True})
+    assert moved.status_code == 200
+    assert error(sign_in(on, idp)[1]) == "pending"
+    assert on.post(f"/api/v1/users/{alice['id']}/first-sign-in").status_code == 204
+    assert me(sign_in(on, idp)[0])["role"] == "admin"
+
+    odd = {"username": "bob@acme..io", "password": "bob-password"}
+    bob = on.post("/api/v1/users", json=odd).json()  # not in the form invitations are matched in
+    refused = on.patch(f"/api/v1/users/{bob['id']}", json={"company_sign_in": True})
+    assert refused.status_code == 409 and "plain letters" in refused.json()["detail"]
 
 
 def test_the_providers_answer_counts_for_a_while(client: TestClient, idp: FakeOidc) -> None:
@@ -339,9 +499,6 @@ def test_give_a_password_is_the_way_back(on: TestClient, idp: FakeOidc) -> None:
     assert me(_sign_in(on, "alice@acme.io", given["password"])) is not None
     assert error(sign_in(on, idp)[1]) == "not_invited"  # the provider opens it no more
 
-    async def identities(session: AsyncSession) -> int:
-        return len((await session.scalars(select(ExternalIdentity))).all())
-
     assert db(identities) == 0
 
 
@@ -366,6 +523,126 @@ def test_groups_are_kept_but_not_set_here(on: TestClient, idp: FakeOidc) -> None
     assert on.get(SETTINGS).json()["by_groups"] is False
     log = [e for e in on.get("/api/v1/audit").json() if e["action"] == "settings.sso"]
     assert "groups removed" in log[0]["detail"]
+
+
+def by_groups(name: str, project: str) -> Callable[[AsyncSession], Awaitable[None]]:
+    """As an extension leaves it: groups are saved, and gave this user admin and an editor's
+    place in the project."""
+
+    async def work(session: AsyncSession) -> None:
+        saved = await config.load(session, Oidc)
+        rule = GroupRule(group="kubeiq-admins", role="admin")
+        await config.save(session, saved.model_copy(update={"rules": [rule]}))
+        found = await session.scalar(select(User).where(User.username == name))
+        assert found is not None
+        found.group_role = "admin"
+        await session.merge(GroupMembership(project_id=project, user_id=found.id, role="editor"))
+        await session.commit()
+
+    return work
+
+
+def access(client: TestClient, name: str) -> tuple[str, bool, list[str]]:
+    seen = user(client, name)
+    return seen["role"], seen["group_admin"], sorted(p["role"] for p in seen["projects"])
+
+
+def test_groups_that_nothing_reads_give_nothing(client: TestClient, idp: FakeOidc) -> None:
+    """The commercial package is gone and its groups are still saved: what they gave people
+    cannot be kept up to date, so it ends, and an admin is not stuck with it."""
+    with TestClient(create_app(extensions=Extensions()), headers=AUTH) as on:
+        project = on.post("/api/v1/projects", json={"name": "Shop"}).json()["id"]
+        turn_on(on, idp)
+        alice = allow(on, "alice@acme.io").json()
+        sign_in(on, idp)
+        db(by_groups("alice@acme.io", project))
+        assert access(on, "alice@acme.io") == ("admin", True, ["editor"])
+
+        # An admin can take it away, where before the answer was "take them out of the group".
+        assert on.patch(f"/api/v1/users/{alice['id']}", json={"role": "user"}).status_code == 200
+        assert access(on, "alice@acme.io")[:2] == ("user", False)
+
+        db(by_groups("alice@acme.io", project))
+        mine = me(sign_in(on, idp)[0])  # the next sign-in ends it by itself
+        assert (mine["role"], [p["role"] for p in mine["projects"]]) == ("user", ["viewer"])
+        assert access(on, "alice@acme.io") == ("user", False, ["viewer"])
+
+        db(by_groups("alice@acme.io", project))
+        assert on.put(SETTINGS, json=values(idp, rules=[])).status_code == 200  # and so does this
+        assert access(on, "alice@acme.io") == ("user", False, ["viewer"])
+
+
+def test_removing_the_groups_makes_their_access_hand_set(client: TestClient, idp: FakeOidc) -> None:
+    """Where groups are read, removing them keeps what people have, as if an admin had set it,
+    so that an admin can change it. Nobody stays an admin that nobody can demote."""
+    app = create_app(extensions=Extensions(sign_in=Groups()))
+    try:
+        with TestClient(app, headers=AUTH) as admin:
+            project = admin.post("/api/v1/projects", json={"name": "Shop"}).json()["id"]
+            turn_on(admin, idp)
+            alice = allow(admin, "alice@acme.io").json()
+            sign_in(admin, idp)
+            bob = admin.post("/api/v1/users", json={"username": "bob", "password": "bob-password"})
+            db(by_groups("alice@acme.io", project))
+            db(by_groups("bob", project))  # not this provider's account: left alone
+            stuck = admin.patch(f"/api/v1/users/{alice['id']}", json={"role": "user"})
+            assert stuck.status_code == 409 and "group" in stuck.json()["detail"]
+
+            assert admin.put(SETTINGS, json=values(idp, rules=[])).status_code == 200
+            assert access(admin, "alice@acme.io") == ("admin", False, ["editor"])
+            assert access(admin, "bob")[1] is True
+            mine = me(sign_in(admin, idp)[0])  # and signing in does not take it away
+            assert (mine["role"], [p["role"] for p in mine["projects"]]) == ("admin", ["editor"])
+            freed = admin.patch(f"/api/v1/users/{alice['id']}", json={"role": "user"})
+            assert freed.status_code == 200 and freed.json()["role"] == "user"
+            assert bob.status_code == 201
+    finally:
+        providers.use(None)
+
+
+# ---------- Anyone can open these routes ----------
+
+
+def test_one_address_cannot_keep_the_provider_busy(
+    on: TestClient, idp: FakeOidc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(oidc_api, "callers", deps.LoginThrottle(limit=4, window=60))
+    browser = TestClient(on.app, follow_redirects=False)
+    for _ in range(2):  # each try is a start and an answer
+        start = browser.get(START)
+        state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
+        assert error(browser.get(CALLBACK, params={"state": state, "code": "x"})) == "failed"
+    asked, recorded = len(idp.requests), len(refusals(on))
+    assert recorded == 2
+
+    assert error(browser.get(START)) == "slow_down"
+    assert error(browser.get(CALLBACK, params={"state": state, "code": "x"})) == "slow_down"
+    assert (len(idp.requests), len(refusals(on))) == (asked, recorded)  # nothing asked or written
+
+    oidc_api.callers._failures.clear()  # a minute later
+    allow(on, "alice@acme.io")
+    assert me(sign_in(on, idp)[0])["username"] == "alice@acme.io"
+
+
+def test_a_provider_that_fails_is_not_asked_again_at_once(
+    on: TestClient, idp: FakeOidc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def asked() -> int:
+        return sum(path.endswith("openid-configuration") for path in idp.requests)
+
+    idp.discovery = {"issuer": "https://another.example.com"}
+    browser = TestClient(on.app, follow_redirects=False)
+    for _ in range(5):
+        assert error(browser.get(START)) == "failed"
+    assert asked() == 1
+
+    test = on.post(f"{SETTINGS}/test", json={"settings": values(idp)}).json()
+    assert test["ok"] is False and asked() == 2  # an admin who tests gets a fresh answer
+    idp.discovery = {}
+    assert error(browser.get(START)) == "failed" and asked() == 2  # still remembered
+    monkeypatch.setattr(protocol, "FAILED_SECONDS", 0)  # half a minute later
+    assert browser.get(START).headers["location"].startswith(idp.issuer) and asked() == 3
+    assert browser.get(START).status_code == 303 and asked() == 3  # and a good answer is kept
 
 
 class Groups:

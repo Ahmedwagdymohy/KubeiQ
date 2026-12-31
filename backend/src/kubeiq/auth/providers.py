@@ -53,6 +53,12 @@ def use(source: SignInSource | None) -> None:
     _source = source
 
 
+def reads_groups() -> bool:
+    """Whether anything here acts on groups at an identity provider. Without it, access that
+    groups once gave cannot be kept up to date, so it does not count (ADR 0039)."""
+    return _source is not None
+
+
 async def options(session: AsyncSession) -> list[SignInOption]:
     return await _source.options(session) if _source else []
 
