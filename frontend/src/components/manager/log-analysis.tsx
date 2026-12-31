@@ -53,7 +53,7 @@ export function LogAnalysisPanel({
     <section className="flex flex-col gap-4 rounded-lg border border-border p-4">
       <header className="flex items-center gap-2">
         <SparkleIcon className="text-accent" />
-        <h3 className="flex-1 text-sm font-semibold">Log analysis</h3>
+        <h3 className="flex-1 text-sm font-semibold">Log Analysis</h3>
         {run.data && <StatusPill text={run.data.analysis.status} tone={STATUS[run.data.analysis.status]} />}
         <button type="button" onClick={() => run.refetch()} disabled={run.isFetching} className="text-sm text-subtle hover:text-fg disabled:opacity-50">
           Again

@@ -75,7 +75,7 @@ function HistoryChart({ history }: { history: MetricHistory }) {
     .sort((a, b) => peak(b) - peak(a))
     .slice(0, SHOWN);
   if (series.length === 0)
-    return <EmptyState title="No data for this time" text="The metrics source has nothing for these pods in this range" />;
+    return <EmptyState title="No Data for This Time" text="The metrics source has nothing for these pods in this range" />;
 
   const width = 600;
   const height = 180;

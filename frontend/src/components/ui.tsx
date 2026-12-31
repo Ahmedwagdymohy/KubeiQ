@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { CheckIcon, CopyIcon } from "@/components/icons";
 import { useToast } from "@/components/toast";
@@ -35,19 +36,34 @@ export function Dot({ tone, pulse = false, label }: { tone: string; pulse?: bool
   );
 }
 
-/** A relative time ("5m ago") whose tooltip and machine value are the exact time. */
-/** Beside the name of a feature that is new and has not been tried on many clusters yet. */
-export function Preview({ className = "" }: { className?: string }) {
+/**
+ * Beside the name of a feature that has not run on the real thing yet. `untried` says what is
+ * missing in a few words and ends the sentence "Not yet tried ...": "with a real Slack workspace".
+ * It must be true according to docs/user/verified-environments.md.
+ */
+export function Preview({ untried, className = "" }: { untried: string; className?: string }) {
+  const text = `Not yet tried ${untried}`;
   return (
     <span
-      title="New, and not yet tried on many clusters. It may still change"
-      className={`rounded border border-border px-1.5 py-px align-middle text-[11px] font-medium leading-4 text-muted ${className}`}
+      title={text}
+      className={`inline-block shrink-0 whitespace-nowrap rounded border border-control px-1.5 py-px align-middle text-[11px] font-medium leading-4 tracking-normal text-muted ${className}`}
     >
-      Preview
+      Preview<span className="sr-only">. {text}</span>
     </span>
   );
 }
 
+/** `Preview` with its sentence written out, for the head of a page or section: a tooltip is no use on a phone. */
+export function PreviewNote({ untried, className = "" }: { untried: string; className?: string }) {
+  return (
+    <p className={`text-[13px] text-subtle ${className}`}>
+      <span className="mr-2 inline-block whitespace-nowrap rounded border border-control px-1.5 py-px text-[11px] font-medium leading-4 text-muted">Preview</span>
+      Not yet tried {untried}
+    </p>
+  );
+}
+
+/** A relative time ("5m ago") whose tooltip and machine value are the exact time. */
 export function TimeAgo({ value, className = "" }: { value: string | number | Date | null | undefined; className?: string }) {
   if (!value) return null;
   return (
@@ -70,6 +86,78 @@ export function PageHeader({ title, subline, children }: { title: string; sublin
       </div>
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </div>
+  );
+}
+
+export type TabItem = { id: string; label: string; href: string };
+
+/**
+ * The views of a page as 2px underline tabs. Each is a link, so a view can be shared or opened in
+ * a new tab. On a narrow screen the row scrolls, and the current tab is always in it.
+ */
+export function TabNav({ label, items, active }: { label: string; items: TabItem[]; active: string }) {
+  const nav = useCurrentInView(active, items.length);
+  return (
+    <nav ref={nav} className="flex gap-1 overflow-x-auto border-b border-border" aria-label={label}>
+      {items.map((item) => (
+        <NavLink
+          key={item.id}
+          href={item.href}
+          current={item.id === active}
+          className={`shrink-0 border-b-2 px-2 py-2 text-sm sm:px-3 font-medium outline-offset-[-2px] transition-colors ${
+            item.id === active ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"
+          }`}
+        >
+          {item.label}
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
+/** The sections inside one tab, one level under `TabNav`. */
+export function SectionNav({ label, items, active }: { label: string; items: TabItem[]; active: string }) {
+  const nav = useCurrentInView(active, items.length);
+  return (
+    <nav ref={nav} className="flex gap-1 overflow-x-auto" aria-label={label}>
+      {items.map((item) => (
+        <NavLink
+          key={item.id}
+          href={item.href}
+          current={item.id === active}
+          className={`flex h-8 shrink-0 items-center rounded-lg px-3 text-sm outline-offset-[-2px] transition-colors ${
+            item.id === active ? "bg-surface-2 font-semibold text-fg" : "font-medium text-muted hover:bg-surface hover:text-fg"
+          }`}
+        >
+          {item.label}
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
+/** Scrolls the current item to the middle of a scrolling row, so its neighbours show on both sides. */
+function useCurrentInView(active: string, count: number) {
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [active, count]);
+  return nav;
+}
+
+function NavLink({ href, current, className, children }: { href: string; current: boolean; className: string; children: ReactNode }) {
+  const shared = { className, "aria-current": current ? ("page" as const) : undefined };
+  // A view named by the hash needs the browser's own link: Next's does not announce the change.
+  if (href.startsWith("#"))
+    return (
+      <a href={href} {...shared}>
+        {children}
+      </a>
+    );
+  return (
+    <Link href={href} replace scroll={false} {...shared}>
+      {children}
+    </Link>
   );
 }
 
@@ -120,7 +208,6 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-/** Terminal-style block: one runnable command per line, each with its own copy button. */
 /** Values the user must fill in, such as `<database-url>`. */
 const PLACEHOLDER = /(<[a-z][a-z0-9-]*>)/;
 
@@ -128,6 +215,7 @@ export function hasPlaceholder(command: string) {
   return PLACEHOLDER.test(command);
 }
 
+/** Terminal-style block: one runnable command per line, each with its own copy button. */
 export function Terminal({ commands }: { commands: string[] }) {
   return (
     <div className="overflow-hidden rounded-lg bg-terminal">

@@ -8,7 +8,7 @@ import { CloseIcon } from "@/components/icons";
 import { StatusPill } from "@/components/manager/columns";
 import { control, secondaryButton } from "@/components/settings/fields";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
-import { Terminal, TimeAgo } from "@/components/ui";
+import { Preview, Terminal, TimeAgo } from "@/components/ui";
 import {
   appRank,
   gitopsApi,
@@ -144,6 +144,7 @@ export function GitOpsApps({
     <div className="flex h-full flex-col">
       <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2.5 sm:px-5">
         <h2 className="font-semibold">GitOps</h2>
+        <Preview untried="on a team's own Argo CD or Flux, only on a test cluster" />
         {list.data && <span className="text-sm tabular-nums text-subtle">{q ? `${rows.length} of ${all.length}` : all.length}</span>}
         {attention > 0 && <span className="text-sm text-danger">{attention} failed or degraded</span>}
         <input
