@@ -180,7 +180,7 @@ async def analyze(
         ]
         analysis = parse((await llm.complete(messages)).content, len(excerpt))
     # A model's commands and links, kept to what the logs and the pod's state support (ADR 0040).
-    analysis.commands, _ = vet_commands(analysis.commands, shown)
+    analysis.commands, _ = vet_commands(analysis.commands, shown, fence.injections > 0)
     analysis.summary = strip_links(analysis.summary, shown)
     analysis.fix_steps = [strip_links(step, shown) for step in analysis.fix_steps]
     return AnalyzedLogs(

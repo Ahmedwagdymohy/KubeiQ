@@ -13,6 +13,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from kubeiq.agent.llm import AnsweredBy, LLMClient
+from kubeiq.agent.untrusted import Fence
 from kubeiq.db.models import IntakeAlert
 from kubeiq.notifications.sentence import UNWANTED
 from kubeiq.security.text import clean
@@ -98,9 +99,10 @@ def parse(text: str | None) -> Triage:
 
 async def assess(llm: LLMClient, alert: IntakeAlert) -> Triage:
     by = AnsweredBy(llm)
+    fence = Fence()  # ADR 0040: the alert between markers only this conversation knows
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": PROMPT},
-        {"role": "user", "content": facts(alert)},
+        {"role": "system", "content": PROMPT + fence.rule},
+        {"role": "user", "content": fence.wrap("runtime alert", facts(alert))},
     ]
     result = parse((await by.complete(messages)).content)
     result.model, result.fell_back = by.model, by.fell_back

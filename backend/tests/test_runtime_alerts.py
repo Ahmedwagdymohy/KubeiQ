@@ -343,7 +343,11 @@ def test_what_the_model_is_told_and_what_is_kept(kit: Kit, monkeypatch: pytest.M
     assert (alert["level"], alert["triage"]["model"]) == ("critical", "fake")
     ((system, user),) = llm.asked
     assert order not in system["content"] and "possibly an attacker" in system["content"]
-    data = json.loads(user["content"])
+    # Between markers only this conversation knows (ADR 0040), and named as data inside them.
+    token = system["content"].split("<<DATA ")[1].split()[0]
+    first, *body, last = user["content"].splitlines()
+    assert first == f"<<DATA {token} runtime alert>>" and last == f"<<END {token}>>"
+    data = json.loads("\n".join(body))
     assert list(data) == ["untrusted_runtime_alert"] and "sup3rs3cret" not in user["content"]
     # Once for an alert, not for each repeat.
     kit.send(source, payload("falco"))

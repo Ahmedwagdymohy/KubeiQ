@@ -131,7 +131,9 @@ def _guard(answer: AgentAnswer, shown: str, fence: Fence) -> AgentAnswer:
     set these fields itself: they are written here, after its reply was parsed."""
     if fence.injections:
         shown = ""  # the text that tried to steer the model may be where an address came from
-    answer.commands, answer.commands_left_out = vet_commands(answer.commands, shown)
+    answer.commands, answer.commands_left_out = vet_commands(
+        answer.commands, shown, instructed=fence.injections > 0
+    )
     answer.root_cause = strip_links(answer.root_cause, shown)
     answer.explanation = strip_links(answer.explanation, shown)
     answer.fix_steps = [strip_links(step, shown) for step in answer.fix_steps]

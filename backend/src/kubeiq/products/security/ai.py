@@ -21,7 +21,9 @@ from kubernetes.client import (
 )
 from pydantic import BaseModel, Field, ValidationError
 
+from kubeiq.agent import vetting
 from kubeiq.agent.llm import LLMClient
+from kubeiq.agent.untrusted import Fence
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.products.security.models import Finding, Target, Vulnerability
 from kubeiq.security.redaction import redact
@@ -117,20 +119,23 @@ def _json(text: str | None) -> dict[str, Any]:
     return data
 
 
-async def _ask(llm: LLMClient, system: str, content: str) -> dict[str, Any]:
+async def _ask(llm: LLMClient, system: str, content: str) -> tuple[dict[str, Any], Fence]:
+    """The reply, and the fence the facts were sent in (ADR 0040): names, annotations, env values
+    and scanner text are written by whoever owns the object, not by KubeiQ."""
+    fence = Fence()
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": system},
-        {"role": "user", "content": redact(content)},
+        {"role": "system", "content": system + fence.rule},
+        {"role": "user", "content": fence.wrap("scan results", redact(content))},
     ]
     reply = await llm.complete(messages)
     try:
-        return _json(reply.content)
+        return _json(reply.content), fence
     except (ValueError, json.JSONDecodeError):
         messages += [
             reply.as_message(),
             {"role": "user", "content": "Reply again with only the JSON object described above."},
         ]
-        return _json((await llm.complete(messages)).content)
+        return _json((await llm.complete(messages)).content), fence
 
 
 def summary_input(
@@ -175,7 +180,7 @@ def summary_input(
 
 
 async def summarize(llm: LLMClient, content: str) -> PostureSummary:
-    data = await _ask(llm, SUMMARY_PROMPT, content)
+    data, _ = await _ask(llm, SUMMARY_PROMPT, content)
     try:
         result = PostureSummary.model_validate(data)
     except ValidationError as exc:
@@ -265,8 +270,15 @@ async def fix(llm: LLMClient, api: ApiClient, finding: Finding) -> FindingFix:
         "scanner_remediation": finding.remediation[:1500],
         "fields_to_change": [f"{f.path} = {f.value or '<choose>'}" for f in finding.fixes][:20],
     }
-    data = await _ask(llm, FIX_PROMPT, json.dumps(facts, indent=1) + "\n\nObject:\n" + text)
+    data, fence = await _ask(llm, FIX_PROMPT, json.dumps(facts, indent=1) + "\n\nObject:\n" + text)
     patch = data.get("patch") if isinstance(data.get("patch"), dict) else None
+    if fence.injections:
+        # The object or the scanner's text talks to the model. Its patch is not shown: the
+        # finding's own steps still are.
+        raise ValueError(
+            "This object holds text addressed to the AI, so no AI fix is offered for it. "
+            "Follow the steps in the finding"
+        )
     if finding.checks and all(c.tool == "kubeiq" for c in finding.checks):
         patch = None  # what is missing is another object, a policy
     if patch and obj is not None:
@@ -285,5 +297,8 @@ async def fix(llm: LLMClient, api: ApiClient, finding: Finding) -> FindingFix:
     except ValidationError as exc:
         raise ValueError("The AI reply was not usable") from exc
     if patch and obj is not None:
-        result.command = patch_command(finding.target, patch)
+        command = patch_command(finding.target, patch)
+        # The same check as every command a model has a hand in. A patch it fails (a quote in a
+        # value, for one) is still shown as YAML; it is only not offered as a line to paste.
+        result.command = command if vetting.safe(command, "") else None
     return result

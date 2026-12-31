@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from kubeiq.agent.connection import Task
 from kubeiq.agent.llm import AnsweredBy, LiteLLMClient, LLMClient, LLMError
 from kubeiq.agent.routing import get_llm
+from kubeiq.agent.untrusted import Fence
 from kubeiq.core.config import get_settings
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.notifications.models import Alert, RuleId
@@ -75,9 +76,15 @@ def parse(text: str | None) -> str | None:
 
 async def _write(llm: LLMClient, alert: Alert) -> tuple[str | None, AnsweredBy]:
     facts = json.dumps({"title": alert.title, "text": alert.text[:1500]})
-    messages = [{"role": "system", "content": PROMPT}, {"role": "user", "content": facts}]
+    fence = Fence()  # ADR 0040: log lines and event messages in the alert are anyone's text
+    messages = [
+        {"role": "system", "content": PROMPT + fence.rule},
+        {"role": "user", "content": fence.wrap("alert", facts)},
+    ]
     by = AnsweredBy(llm)
-    return parse((await by.complete(messages)).content), by
+    said = parse((await by.complete(messages)).content)
+    # An alert that talks to the model goes out without a sentence written by it.
+    return (None if fence.injections else said), by
 
 
 async def _client() -> LiteLLMClient | None:
