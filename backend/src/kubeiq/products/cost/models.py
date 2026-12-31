@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from kubeiq.core.times import UtcDatetime
+from kubeiq.products.cost.opencost import Status as OpenCost
 from kubeiq.products.cost.prices import Basis, PriceSheet, TableInfo
 
 Group = Literal["namespace", "workload", "label", "node"]
@@ -56,7 +57,8 @@ class Report(BaseModel):
     cluster_id: str
     at: UtcDatetime
     currency: str
-    source: Source = "kubeiq"
+    source: Source = "kubeiq"  # "opencost": node prices come from the OpenCost in the cluster
+    opencost: OpenCost = Field(default_factory=OpenCost)
     group: Group
     label: str | None = None
     # False: the reader sees some namespaces only, so there are no cluster totals and no nodes.

@@ -1412,6 +1412,8 @@ export type CostReport = {
   at: string;
   currency: string;
   source: "kubeiq" | "opencost";
+  /** The OpenCost in the cluster, if there is one, and whether its prices are used. */
+  opencost: { found: boolean; used: boolean; namespace: string | null; name: string | null; nodes: number; error: string | null; grant: string | null };
   group: CostGroup;
   label: string | null;
   whole: boolean;
@@ -1545,6 +1547,7 @@ export type PriceSheet = {
   spot_discount: number;
   instances: Record<string, number>;
   storage_classes: Record<string, number>;
+  opencost: boolean;
 };
 
 export type PriceTableInfo = { updated: string; prices: number; loaded: boolean; providers: Record<string, number> };

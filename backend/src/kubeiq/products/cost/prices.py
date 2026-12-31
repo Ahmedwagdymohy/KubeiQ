@@ -17,6 +17,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.products.cost.opencost import NodePrice
 from kubeiq.settings import repository
 
 KEY = "cost"
@@ -69,6 +70,8 @@ class PriceSheet(BaseModel):
     # says.
     instances: dict[str, float] = Field(default_factory=dict, max_length=500)
     storage_classes: dict[str, float] = Field(default_factory=dict, max_length=200)
+    # Take node and disk prices from an OpenCost that runs in the cluster (ADR 0061).
+    opencost: bool = True
 
     @field_validator("currency")
     @classmethod
@@ -261,11 +264,14 @@ def node_rates(
     gpus: float,
     prices: PriceTable,
     rates: PriceSheet,
+    known: NodePrice | None = None,
 ) -> NodeRates:
     """What this node costs an hour, in the sheet's currency, and how the price is split.
 
     A node with one price for the whole machine is split the way OpenCost does it: in proportion
-    to what its cores, memory and GPUs would cost at the per-resource rates.
+    to what its cores, memory and GPUs would cost at the per-resource rates. ``known`` is what
+    the OpenCost in the cluster says this node costs: it wins over the table, and the admin's own
+    prices win over it.
     """
     labels: dict[str, str] = (node.get("metadata") or {}).get("labels") or {}
     instance, region, provider = (
@@ -281,20 +287,26 @@ def node_rates(
         hourly, basis = rates.instances[instance], "custom"
     elif rates.mode == "custom":
         hourly, basis = generic, "custom"
+    elif known is not None:
+        hourly, basis = known.hourly * rates.usd_rate, "opencost"
     else:
         listed = prices.price(provider, region, instance)
         if listed is not None:
             hourly, basis = listed * rates.usd_rate * (1 - rates.discount / 100), "list"
     if hourly is None:
         hourly = generic
-    if spot and basis != "custom":
+    if spot and basis not in ("custom", "opencost"):  # OpenCost already knows a spot node's price
         hourly *= 1 - rates.spot_discount / 100
-    share = hourly / generic if generic > 0 else 0.0
+    cpu, memory, gpu = rates.cpu_core_hour, rates.memory_gb_hour, rates.gpu_hour
+    if basis == "opencost" and known is not None and known.cpu_core_hour + known.memory_gb_hour > 0:
+        cpu, memory, gpu = known.cpu_core_hour, known.memory_gb_hour, known.gpu_hour
+    split = cores * cpu + memory_gb * memory + gpus * gpu
+    share = hourly / split if split > 0 else 0.0
     return NodeRates(
         hourly=hourly,
-        cpu_core_hour=rates.cpu_core_hour * share,
-        memory_gb_hour=rates.memory_gb_hour * share,
-        gpu_hour=rates.gpu_hour * share,
+        cpu_core_hour=cpu * share,
+        memory_gb_hour=memory * share,
+        gpu_hour=gpu * share,
         basis=basis,
         spot=spot,
         instance=instance,

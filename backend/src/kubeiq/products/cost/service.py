@@ -3,7 +3,7 @@ samples every cluster, and the fleet's totals."""
 
 import asyncio
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from loguru import logger
@@ -17,7 +17,7 @@ from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.db.models import DEFAULT_ORG, CostDaily, CostUsage, WatchIncident
 from kubeiq.db.session import get_sessionmaker
-from kubeiq.products.cost import collect, prices, rightsize, trend, usage, waste
+from kubeiq.products.cost import collect, opencost, prices, rightsize, trend, usage, waste
 from kubeiq.products.cost.allocate import Priced
 from kubeiq.products.cost.allocate import price as price_snapshot
 from kubeiq.products.cost.models import ClusterTotal, Fleet, RowBasis
@@ -37,10 +37,11 @@ class Seen:
     table: PriceTable
     sheet: PriceSheet
     at: float  # monotonic
+    open_cost: opencost.Status = field(default_factory=opencost.Status)
 
     @property
     def storage_basis(self) -> RowBasis:
-        return "custom" if self.sheet.mode == "custom" else "generic"
+        return self.priced.storage_basis
 
 
 @dataclass
@@ -84,7 +85,12 @@ async def see(
         api = registry.api_client(cluster_id)
         table, sheet = await prices.table(session), await prices.sheet(session)
         snapshot = await asyncio.wait_for(asyncio.to_thread(collect.snapshot, api), READ_TIMEOUT)
-        seen = Seen(price_snapshot(snapshot, table, sheet), table, sheet, time.monotonic())
+        use = sheet.opencost and sheet.mode != "custom"
+        status, known = await asyncio.wait_for(
+            asyncio.to_thread(opencost.read, api, snapshot.of("services"), use), READ_TIMEOUT
+        )
+        priced = price_snapshot(snapshot, table, sheet, known)
+        seen = Seen(priced, table, sheet, time.monotonic(), status)
         _cache[cluster_id] = seen
         return seen
 
@@ -223,6 +229,7 @@ async def fleet(session: AsyncSession, registry: ClusterRegistry, cluster_ids: l
             idle_share=p.idle / p.compute if p.compute else None,
             nodes=len(p.nodes),
             basis="mixed" if len(bases) > 1 else next(iter(bases), "generic"),
+            source="opencost" if seen.open_cost.used else "kubeiq",
         )
 
     totals = list(await asyncio.gather(*(one(cid) for cid in cluster_ids)))

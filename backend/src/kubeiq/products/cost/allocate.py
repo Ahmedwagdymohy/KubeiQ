@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from kubeiq.products.cost.collect import Snapshot
+from kubeiq.products.cost.opencost import Known
 from kubeiq.products.cost.prices import (
     Basis,
     NodeRates,
@@ -157,6 +158,7 @@ class Priced:
     balancers: list[Balancer]
     metrics: bool
     snapshot: Snapshot
+    storage_basis: Basis = "generic"  # what the price of the disks rests on
 
     @property
     def compute(self) -> float:
@@ -278,7 +280,26 @@ def _usage(snapshot: Snapshot) -> dict[tuple[str, str], dict[str, tuple[float, f
     return found
 
 
-def price(snapshot: Snapshot, prices: PriceTable, rates: PriceSheet) -> Priced:
+def price(
+    snapshot: Snapshot, prices: PriceTable, rates: PriceSheet, known: Known | None = None
+) -> Priced:
+    """``known``: the prices an OpenCost in the cluster gave (ADR 0061), where it gave any."""
+    known = known or Known()
+    storage_basis: Basis = "custom" if rates.mode == "custom" else "generic"
+
+    def disk(volume: str | None, storage_class: str | None) -> float:
+        """A GB of this volume for an hour. The admin's price for its class wins."""
+        nonlocal storage_basis
+        theirs = known.volume_gb_hour.get(volume or "")
+        if (
+            theirs is None
+            or rates.mode == "custom"
+            or (storage_class or "") in rates.storage_classes
+        ):
+            return storage_gb_hour(storage_class, rates)
+        storage_basis = "opencost"
+        return theirs * rates.usd_rate
+
     nodes: dict[str, Node] = {}
     for item in snapshot.of("nodes"):
         meta, status = item.get("metadata") or {}, item.get("status") or {}
@@ -290,7 +311,15 @@ def price(snapshot: Snapshot, prices: PriceTable, rates: PriceSheet) -> Priced:
             cores=cores,
             memory=memory,
             gpus=gpus,
-            rates=node_rates(item, cores, memory / GB, gpus, prices, rates),
+            rates=node_rates(
+                item,
+                cores,
+                memory / GB,
+                gpus,
+                prices,
+                rates,
+                known.nodes.get(str(meta.get("name"))),
+            ),
             labels=meta.get("labels") or {},
             unschedulable=bool((item.get("spec") or {}).get("unschedulable")),
             created=meta.get("creationTimestamp"),
@@ -391,7 +420,7 @@ def price(snapshot: Snapshot, prices: PriceTable, rates: PriceSheet) -> Priced:
                 name=str(meta.get("name") or ""),
                 storage_class=storage_class,
                 gb=gb,
-                cost=gb * storage_gb_hour(storage_class, rates),
+                cost=gb * disk(spec.get("volumeName"), storage_class),
                 labels=meta.get("labels") or {},
                 phase=phase,
                 volume=spec.get("volumeName"),
@@ -413,7 +442,7 @@ def price(snapshot: Snapshot, prices: PriceTable, rates: PriceSheet) -> Priced:
                 name=str(meta.get("name") or ""),
                 storage_class=spec.get("storageClassName"),
                 gb=gb,
-                cost=gb * storage_gb_hour(spec.get("storageClassName"), rates),
+                cost=gb * disk(str(meta.get("name") or ""), spec.get("storageClassName")),
                 phase=phase,
                 reclaim=spec.get("persistentVolumeReclaimPolicy"),
                 created=meta.get("creationTimestamp"),
@@ -440,4 +469,5 @@ def price(snapshot: Snapshot, prices: PriceTable, rates: PriceSheet) -> Priced:
         balancers=balancers,
         metrics=snapshot.usage is not None,
         snapshot=snapshot,
+        storage_basis=storage_basis,
     )

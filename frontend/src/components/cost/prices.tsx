@@ -104,6 +104,21 @@ function Form({ data, admin }: { data: CostPrices; admin: boolean }) {
             </label>
           ))}
         </div>
+        <label className={`flex gap-3 rounded-lg border border-border p-3 ${sheet.mode === "custom" ? "opacity-60" : "cursor-pointer"}`}>
+          <input
+            type="checkbox"
+            className="mt-1"
+            disabled={!admin || sheet.mode === "custom"}
+            checked={sheet.opencost && sheet.mode !== "custom"}
+            onChange={(e) => set("opencost", e.target.checked)}
+          />
+          <span className="flex flex-col gap-0.5">
+            <span className="text-sm font-medium">Use the OpenCost in the cluster</span>
+            <span className="text-sm text-muted">
+              Where a cluster runs OpenCost, KubeiQ takes node and disk prices from it. Nothing is installed and nothing changes in a cluster without it.
+            </span>
+          </span>
+        </label>
       </section>
 
       <section className="flex flex-col gap-3">
