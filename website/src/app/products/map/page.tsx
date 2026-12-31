@@ -3,6 +3,7 @@ import Image from "next/image";
 import { FeatureRows, Screen, Split } from "@/components/blocks";
 import { FieldHero } from "@/components/field-hero";
 import { InstallBand } from "@/components/install-band";
+import { ProductLd } from "@/components/product-ld";
 import { rise } from "@/components/ui";
 import { pageMeta } from "@/lib/meta";
 
@@ -11,6 +12,7 @@ export const metadata = pageMeta({
   description:
     "A picture of your Kubernetes namespace: every resource, how it connects and what is broken, refreshed every 10 seconds.",
   path: "/products/map",
+  share: "map",
 });
 
 const FEATURES = [
@@ -47,6 +49,7 @@ const FEATURES = [
 export default function MapProductPage() {
   return (
     <>
+      <ProductLd slug="map" />
       <FieldHero
         lines={["Cluster", "Map"]}
         size="title"
@@ -111,7 +114,7 @@ export default function MapProductPage() {
         picture={
           <Screen
             dark="/screens/map-expanded-light.webp"
-            alt="A broken pod selected on the map, showing the missing environment variable and the Investigate button"
+            alt="Cluster Map in the light theme: sixteen of eighteen workloads failing, each with a count of its problems"
           />
         }
       >
