@@ -15,9 +15,10 @@ The patterns come in two groups. ``_STEPS`` (and ``_COMMAND_STEPS`` for command 
 after the other. ``_MORE`` (and ``_COMMAND_MORE``) is what they miss: a private key cut short, a
 URL password right after a word or with an "@" in it, a secret right after "=", ``sshpass`` and
 ``redis-cli`` inside one another. It is looked for in the text as it came and masked on top, so it
-can only add to what is masked. ``tests/test_redaction_equivalence.py`` holds the first group to the output it
-gave before it was made linear, and the whole to that output with nothing hidden shown again;
-``tests/test_redaction_gaps.py`` says what the second group masks, and what it must leave.
+can only add to what is masked. ``tests/test_redaction_equivalence.py`` holds the first group to
+the output it gave before it was made linear, and the whole to that output with nothing hidden
+shown again; ``tests/test_redaction_gaps.py`` says what the second group masks, and what it must
+leave.
 """
 
 import json
