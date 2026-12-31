@@ -1091,10 +1091,45 @@ def test_a_second_or_worse_failure_on_a_diagnosed_workload_is_looked_at(kit: Kit
     assert again["reason"] == engine.JOINED and len(kit.scans.asked) == 3
 
 
+def test_an_alert_another_workload_of_the_scan_got_is_news_for_this_one(kit: Kit) -> None:
+    """One scan answered two workloads. What one of them was told says nothing of the other."""
+    source = kit.source()
+    kit.scans.found = [diagnosis(), diagnosis("Deployment/shop/frontend")]
+    both = group(
+        firing("HighMemory", pod="payment-7f9c6d5b4x-bbdfg", severity="warning"),
+        firing("ErrorRateHigh", pod="frontend-5d8c7b9f6d-bbdfg", severity="warning"),
+    )
+    assert kit.send(source, both).status_code == 202
+    assert {r["state"] for r in kit.settled(source)} == {"diagnosed"}
+    assert len(kit.scans.asked) == 1
+    database(update(Investigation).values(created_at=datetime.now(UTC) - timedelta(minutes=20)))
+
+    # ErrorRateHigh is new for payment, although the scan heard it about frontend.
+    news = firing("ErrorRateHigh", pod="payment-7f9c6d5b4x-ccdfg", severity="warning")
+    assert kit.send(source, group(news)).status_code == 202
+    rows = kit.settled(source)
+    assert len(kit.scans.asked) == 2
+    assert [r["reason"] for r in rows if "ccdfg" in json.dumps(r)] == [None]
+
+
+def test_a_severity_kubeiq_does_not_know_is_not_joined_as_no_worse(kit: Kit) -> None:
+    source = kit.source()
+    first = firing("HighMemory", pod="payment-7f9c6d5b4x-bbdfg", severity="critical")
+    assert kit.send(source, group(first)).status_code == 202
+    kit.settled(source)
+    database(update(Investigation).values(created_at=datetime.now(UTC) - timedelta(minutes=20)))
+    odd = firing("HighMemory", pod="payment-7f9c6d5b4x-ccdfg", severity="code-red")
+    assert kit.send(source, group(odd)).status_code == 202
+    kit.settled(source)
+    assert len(kit.scans.asked) == 2
+
+
 @pytest.mark.parametrize(
     ("word", "rank"),
     [("critical", 4), ("P1", 4), ("SEV-1", 4), ("error", 3), ("High", 3), ("warning", 2),
-     ("info", 1), ("low", 1), (None, 0), ("", 0), ("purple", 0)],
+     ("info", 1), ("low", 1), (None, 0), ("", 0), ("P1 - Critical", 4), ("urgent", 4),
+     ("crit", 4), ("Sev 2", 3), ("severity: high", 3), ("P3 (warning)", 2), ("p_4", 1),
+     ("warning/critical", 4), ("purple", engine.UNKNOWN_RANK), ("9", engine.UNKNOWN_RANK)],
 )  # fmt: skip
 def test_severities_of_different_tools_compare(word: str | None, rank: int) -> None:
     assert engine.severity_rank(word) == rank

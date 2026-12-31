@@ -118,7 +118,8 @@ def column(name: str, valid: bool | None, found: int = 1) -> dict[str, Any]:
         "date": "2026-12-31",
         "settle_seconds": 200,
         "summary": {
-            "answered_by_rules": 50, "answered_by_model": 0, "no_diagnosis": 0, "scan_seconds": 9.5, "model_calls": 0,
+            "answered_by_rules": 50, "answered_by_model": 0, "no_diagnosis": 0,
+            "scan_seconds": 9.5, "model_calls": 0,
             "tokens": 0, "cost_usd": 0.0, "tool_calls": 0,
         },
         "scenarios": scored,
