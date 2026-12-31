@@ -16,7 +16,7 @@ const STAGES = [
   },
   {
     name: "Name the Cause",
-    text: "Known failures are recognized in seconds and their symptoms grouped under one root cause: 126 restarts of payment become one missing variable",
+    text: "Known failures are recognized by rules, with no model, and their symptoms grouped under one root cause: 126 restarts of payment become one missing variable",
     picture: "/screens/stage-cause.webp",
     alt: "Cluster Doctor naming the root cause of payment: environment variable DATABASE_URL is missing",
     tone: "bg-tide-2 text-tide-ink",

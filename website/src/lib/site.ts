@@ -44,6 +44,8 @@ export const WAITLIST_URL = `${GITHUB_URL}/issues/new?template=waitlist.yml`;
 
 /** The plans (founder decision 2026-12-31). Change them here; every page reads these. */
 export const FREE_LIMITS = { projects: 1, clusters: 5 };
+/** Pro lifts the project limit and raises the cluster limit (docs/plans.md is the product's own list). */
+export const PRO_LIMITS = { clusters: 25 };
 export const PRO_PRICE = 30;
 
 /** The release this site describes, as a git tag: used to show how to pin a version. */

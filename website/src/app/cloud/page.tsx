@@ -7,19 +7,24 @@ import { pageMeta } from "@/lib/meta";
 export const metadata = pageMeta({
   title: "KubeiQ Cloud Waitlist",
   description:
-    "KubeiQ Cloud is KubeiQ run for you, with your clusters connected through an agent that only connects out. It is not open yet. Join the waitlist.",
+    "KubeiQ Cloud is KubeiQ run for you: your own instance, with your clusters connected through an agent that only connects out. It is not open yet. Join the waitlist.",
   path: "/cloud",
   share: "cloud",
 });
 
+/** Only what the hosted design already settles. No uptime, certificate or "we cannot see" promises. */
 const PLAN = [
   {
-    title: "The Same KubeiQ",
-    text: "Cluster Doctor, Cluster Map, Cluster Manager and Cluster Security, as in the version you install yourself. The hosted one is not a different product with different features",
+    title: "Your Own KubeiQ",
+    text: "Each customer gets a KubeiQ of their own, with its own database, its own encryption key and its own HTTPS address. It has the same four products as the version you install yourself",
   },
   {
-    title: "Your Clusters Connect Out",
-    text: "A small agent in each cluster opens one outgoing connection. The cluster opens no port, and the agent's role is read-only with no access to Secrets. The agent is in KubeiQ today, so you can read exactly what it may do",
+    title: "Clusters Connect Through the Agent",
+    text: "On KubeiQ Cloud the agent is the only way to connect a cluster. It runs in the cluster and opens one outgoing connection, so the cluster opens no port. Its role is read-only with no access to Secrets. The agent is new in KubeiQ 0.6, so you can read today exactly what it may do",
+  },
+  {
+    title: "Your Model, Your Key",
+    text: "AI works as it does when you host KubeiQ yourself: you add your own model and your own key, and you pay your provider. KubeiQ adds no charge for it",
   },
   {
     title: "What We Would Hold",
@@ -27,7 +32,7 @@ const PLAN = [
   },
   {
     title: "What Is Not Decided",
-    text: "The price, the region and the opening date. It starts as a private beta, and people on the waitlist hear first. We will not use your address for anything else",
+    text: "The price, the region and the opening date. It starts as a private beta in which we set up each customer ourselves, and people on the waitlist hear first. We will not use your address for anything else",
   },
 ];
 
