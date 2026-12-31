@@ -17,10 +17,11 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | Page | What it covers |
 |------|----------------|
 | [Watch and Alerts](watch-and-alerts.md) | Scheduled scans, incidents, channels, alert rules, cooldown, quiet hours, alerts per cluster |
+| [Moving from Opsgenie](migrate-from-opsgenie.md) | Keep alerts arriving in KubeiQ from Jira Service Management, incident.io, Rootly, PagerDuty or Better Stack |
 | [Command Line and kubectl Plugin](cli.md) | `kubeiq diagnose` in a terminal or a pipeline, the kubectl plugin, and `kubeiq local` to try KubeiQ on your machine |
 | [Upgrade Advisor](upgrade-advisor.md) | What the next Kubernetes version breaks: old API versions, add-ons, node versions, support dates and cost |
 | [Metrics](metrics.md) | Connecting Prometheus, Thanos, Mimir or VictoriaMetrics: what Cluster Doctor checks with it, history charts, the access it needs |
-| [Alert Intake](alert-intake.md) | Investigating alerts from Alertmanager, PagerDuty and Opsgenie: setup, matching labels, limits |
+| [Alert Intake](alert-intake.md) | Investigating alerts from Alertmanager, Grafana, PagerDuty, incident.io, Rootly, Jira Service Management, Better Stack and Opsgenie: setup, matching labels, grouping, limits |
 | [Incident Reports](incident-reports.md) | Sharing an investigation or one issue: a Slack message, a Markdown post-mortem, a PDF, a public link |
 | [Users and Projects](users-and-projects.md) | The master key admin, users, viewer, editor and custom roles, two-factor sign-in, projects, the free plan, license keys |
 | [Sign In with Google](google-sign-in.md) | The OAuth client, the redirect URI, allowing people by email |

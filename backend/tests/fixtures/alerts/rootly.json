@@ -1,0 +1,54 @@
+{
+  "event": {
+    "id": "9839c4ca-5e7b-416d-ad95-d09ae0c8eead",
+    "type": "incident.created",
+    "issued_at": "2026-12-21T09:14:33.633+00:00"
+  },
+  "data": {
+    "id": "b7eed587-50e6-44fe-b010-7a2bb05d737a",
+    "sequential_id": 19,
+    "title": "Payment is down",
+    "slug": "payment-is-down",
+    "kind": "normal",
+    "private": false,
+    "summary": "Nobody can pay",
+    "status": "started",
+    "url": "https://rootly.com/account/incidents/19-payment-is-down",
+    "short_url": null,
+    "started_at": "2026-12-21T09:14:03.000+00:00",
+    "detected_at": null,
+    "acknowledged_at": null,
+    "mitigated_at": null,
+    "resolved_at": null,
+    "cancelled_at": null,
+    "created_at": "2026-12-21T09:14:09.779+00:00",
+    "updated_at": "2026-12-21T09:14:09.779+00:00",
+    "labels": {
+      "cluster": "staging",
+      "namespace": "shop",
+      "deployment": "payment"
+    },
+    "severity": {
+      "id": "s1",
+      "name": "SEV1",
+      "slug": "sev1"
+    },
+    "environments": [
+      {
+        "id": "e1",
+        "name": "Production",
+        "slug": "production"
+      }
+    ],
+    "services": [
+      {
+        "id": "sv1",
+        "name": "payment",
+        "slug": "payment"
+      }
+    ],
+    "incident_types": [],
+    "functionalities": [],
+    "groups": []
+  }
+}

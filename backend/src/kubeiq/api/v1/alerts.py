@@ -15,7 +15,14 @@ from kubeiq.db.models import AlertSource
 from kubeiq.db.session import get_session
 from kubeiq.intake import senders, service
 from kubeiq.intake.engine import Intake
-from kubeiq.intake.models import AlertOut, SourceAlertOut, SourceCreated, SourceIn, SourceOut
+from kubeiq.intake.models import (
+    SIGNATURE_IS_ENOUGH,
+    AlertOut,
+    SourceAlertOut,
+    SourceCreated,
+    SourceIn,
+    SourceOut,
+)
 from kubeiq.settings.crypto import SecretError, decrypt
 from kubeiq.watch import service as watch
 
@@ -48,26 +55,28 @@ _ACCEPTED = {"status": "accepted"}  # the same whatever comes of it: nothing abo
 async def deliver(
     source_id: str, request: Request, session: Session, intake: IntakeDep
 ) -> dict[str, str]:
-    """Alertmanager, PagerDuty, Opsgenie and falcosidekick post here with the source's own secret.
-    It opens nothing else, and nothing else opens this."""
+    """The tools post here with the source's own secret. It opens nothing else, and nothing else
+    opens this. Rootly and incident.io sign what they send in place of the secret."""
     scheme, _, value = request.headers.get("authorization", "").partition(" ")
     value = value.strip()
-    if scheme.lower() != "bearer" or not value.startswith(service.PREFIX) or len(value) > 100:
-        raise _unknown()  # not even close: no database work
-    source = await service.authenticate(session, source_id, value)
-    if source is None:
-        if known := await service.find(session, source_id):
-            await service.refused(session, known, "secret", "The secret is wrong or was replaced")
-        raise _unknown()
+    by_secret = scheme.lower() == "bearer" and value.startswith(service.PREFIX)
+    if by_secret and len(value) <= 100:
+        source = await service.authenticate(session, source_id, value)
+        if source is None:
+            if known := await service.find(session, source_id):
+                reason = "The secret is wrong or was replaced"
+                await service.refused(session, known, "secret", reason)
+            raise _unknown()
+        proven = True
+    else:
+        source = await _signing_source(session, source_id, request)
+        proven = False  # until the signature is checked, below
 
     allowance = service.events if source.kind == "falco" else service.deliveries
-    if not allowance.allow(source.id):
+    # Counted for those who proved who they are: a stranger must not use up a source's share.
+    if proven and not allowance.allow(source.id):
         await service.refused(session, source, "rate", "Too many deliveries in a minute")
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "Too many deliveries. Slow down",
-            headers={"Retry-After": "60"},
-        )
+        raise _too_many()
     signing, source_id, kind, enabled = (
         source.signing_secret,
         source.id,
@@ -86,6 +95,11 @@ async def deliver(
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"The most is {size}")
     if signing is not None:
         await _check_signature(session, source, signing, raw, request)
+    elif not proven:
+        raise _unknown()
+    if not proven and not allowance.allow(source_id):
+        await service.refused(session, source, "rate", "Too many deliveries in a minute")
+        raise _too_many()
     if not enabled:
         return _ACCEPTED  # paused: a refusal would make the sender retry, or give up for good
 
@@ -113,6 +127,14 @@ async def deliver(
     return _ACCEPTED
 
 
+def _too_many() -> HTTPException:
+    return HTTPException(
+        status.HTTP_429_TOO_MANY_REQUESTS,
+        "Too many deliveries. Slow down",
+        headers={"Retry-After": "60"},
+    )
+
+
 def _unknown() -> HTTPException:
     return HTTPException(
         status.HTTP_401_UNAUTHORIZED,
@@ -130,10 +152,26 @@ async def _check_signature(
         reason = "The saved signing secret cannot be read any more. Enter it again"
         await service.refused(session, source, "key", reason)
         raise _unknown() from exc
-    if not senders.signature_ok(secret, raw, request.headers.get("x-pagerduty-signature")):
+    headers = {name.lower(): value for name, value in request.headers.items()}
+    if not senders.signed(source.kind, secret, raw, headers, datetime.now(UTC)):
         reason = "The signature is missing or wrong. Check the signing secret"
         await service.refused(session, source, "signature", reason)
         raise _unknown()
+
+
+async def _signing_source(session: AsyncSession, source_id: str, request: Request) -> AlertSource:
+    """The source of a delivery that carries a signature and no secret. Only for the tools that
+    cannot send a header of ours, only when their signing secret is saved, and nothing is
+    believed before the signature is checked."""
+    source = await service.find(session, source_id)
+    if (
+        source is None
+        or source.kind not in SIGNATURE_IS_ENOUGH
+        or source.signing_secret is None
+        or not request.headers.get(senders.SIGNATURE_HEADER[source.kind])
+    ):
+        raise _unknown()
+    return source
 
 
 # --- Reading -----------------------------------------------------------------------------------
