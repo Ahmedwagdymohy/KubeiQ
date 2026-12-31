@@ -730,6 +730,40 @@ def test_a_marked_place_is_masked_wherever_it_moves(seed: int) -> None:
                 assert MASK in after
 
 
+@pytest.mark.parametrize("seed", range(3))
+def test_a_marked_place_takes_the_whole_of_a_mask_it_cuts(seed: int) -> None:
+    """The exact text, where the test above only asks that nothing hidden comes back. A place
+    that starts or ends inside what a pattern masks takes that whole mask: no part of the word
+    "[REDACTED]" is left over, and nothing after it goes that nobody marked."""
+
+    def step(pattern: str) -> Callable[[str], list[tuple[int, int]]]:
+        return lambda text: [found.span() for found in re.finditer(pattern, text)]
+
+    steps = [step("a+"), step("b[^ ]*")]  # the second takes in masks of the first
+    rng = random.Random(seed)  # noqa: S311
+    cut = 0
+    for _ in range(3000):
+        runs = [rng.choice("aabbc  ") * rng.choice([1, 2, 14]) for _ in range(rng.randint(1, 9))]
+        text = "".join(runs)
+        starts = [rng.randrange(len(text)) for _ in range(rng.randint(1, 3))]
+        marks = [(start, rng.randint(start + 1, len(text))) for start in starts]
+        spans = [span for find in steps for span in find(text)]
+        cut += any(start < end < stop for _, end in marks for start, stop in spans)
+        after = new._redact(text, steps, [lambda _, marks=marks: marks])
+        # The steps mask the same places in the text as it came: all of it is one union there.
+        expected = new._masked(text, new._merged(marks + spans))
+        assert re.sub(rf"(?:{re.escape(MASK)})+", MASK, after) == expected, (text, marks)
+    assert cut > 500
+
+
+def test_a_key_cut_short_that_ends_inside_another_secret() -> None:
+    """The same with the patterns of the module: the lines of the key end at the "_", and the
+    long random run they end in goes on after it."""
+    text = f"x\n-----BEGIN PRIVATE KEY-----\n{RANDOM_32}_{RANDOM_32[::-1]} y"
+    assert old.redact(text) == f"x\n-----BEGIN PRIVATE KEY-----\n{MASK} y"
+    assert new.redact(text) == f"x\n{MASK} y"
+
+
 # --- Names, objects, messages -------------------------------------------------------------------
 
 
