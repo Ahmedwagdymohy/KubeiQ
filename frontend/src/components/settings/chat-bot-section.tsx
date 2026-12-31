@@ -100,9 +100,11 @@ function BotForm({ bot }: { bot: ChatBot }) {
         <div className="flex items-start justify-between gap-3">
           <span className="flex flex-col gap-0.5">
             <span className="text-sm font-medium">Guests and other organisations</span>
-            <span className="text-[13px] text-subtle">Off: guests of the workspace and people from other organisations (Slack Connect) can read results, and cannot start scans. Telling guests apart needs the bot token with the users:read scope</span>
+            <span className="text-[13px] text-subtle">Whether they may start scans and ask in threads. Off: guests of the workspace and people from other organisations (Slack Connect) only read results. Telling guests apart needs the bot token with the users:read scope</span>
           </span>
-          <Switch checked={guests} onChange={setGuests} label="May start scans" />
+          <span className="shrink-0">
+            <Switch checked={guests} onChange={setGuests} label="Allow" />
+          </span>
         </div>
         <div className="flex flex-col gap-2">
           <span className="text-sm font-medium">Channels</span>
