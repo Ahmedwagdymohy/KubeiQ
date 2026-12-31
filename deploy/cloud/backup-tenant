@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Back up one customer, or all of them: the database, with the keys that read it.
+#
+#   backup-tenant <name> | --all
+#
+# Writes $KUBEIQ_CLOUD_HOME/backups/<name>/<name>-<UTC time>.tar.gz, encrypted (.enc) when
+# KUBEIQ_CLOUD_BACKUP_PASSPHRASE_FILE is set in cloud.env, and keeps the newest
+# KUBEIQ_CLOUD_BACKUP_KEEP (14). The archive holds the customer's encryption key, so an
+# unencrypted one must never leave this host. Copy the folder off the host every day: a backup
+# on the machine it protects is not a backup.
+. "$(dirname "$0")/lib.sh"
+. "$CLOUD_DIR/backup.sh"
+
+[ $# -ge 1 ] || fail "Which customer? backup-tenant <name>, or --all"
+case "$1" in -h | --help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+load_cloud
+t_requirements
+if [ "$1" = --all ]; then
+  failed=""
+  for name in $(tenant_names); do
+    [ "$(tenant "$name" TENANT_STATUS)" = provisioning ] && continue
+    if file="$(take_backup "$name" "")"; then
+      say "$name: $file"
+    else
+      failed="$failed $name"
+    fi
+  done
+  [ -z "$failed" ] || { alert "KubeiQ Cloud: the backup failed for$failed"; fail "The backup failed for:$failed"; }
+else
+  use_tenant "$1"
+  file="$(take_backup "$1" "")"
+  say "Backed up $1"
+  note "$file ($(du -h "$file" | cut -f1 | tr -d ' '))"
+fi

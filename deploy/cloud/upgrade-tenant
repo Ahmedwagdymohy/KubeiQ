@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Move a customer to another KubeiQ version, after a backup. Also applies changed limits.
+#
+#   upgrade-tenant <name> <version>      one customer
+#   upgrade-tenant --all <version>       every active customer, one at a time; stops at a failure
+#
+# KubeiQ brings its database up to date when it starts. If it does not come back healthy, the
+# command prints the one line that puts the customer back on the old version with the backup.
+# Upgrade your own test customer first, then the rest.
+. "$(dirname "$0")/lib.sh"
+. "$CLOUD_DIR/backup.sh"
+
+case "${1:-}" in -h | --help | "") sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+[ $# -eq 2 ] || fail "Usage: upgrade-tenant <name>|--all <version>"
+version="$2"
+printf '%s' "$version" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,60}$' || fail "'$version' is not a version"
+load_cloud
+t_requirements
+
+upgrade() {
+  local name="$1" old backup tries=0 about
+  old="$(tenant "$name" TENANT_VERSION)"
+  say "$name: backing up before the upgrade from $old to $version"
+  backup="$(take_backup "$name" "")" || fail "$name: no backup, so no upgrade"
+  set_var "$(tenant_env "$name")" TENANT_VERSION "$version"
+  t_images "$name"
+  t_up "$name"
+  until t_ready "$name" && about="$(t_python "$name" "$ABOUT_PY" 2>/dev/null)"; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 150 ]; then
+      alert "KubeiQ Cloud: upgrading $name to $version failed"
+      fail "$name did not come back on $version ($(t_logs_hint "$name")). To go back:
+    $CLOUD_DIR/restore-tenant $name $backup --version $old --confirm $name"
+    fi
+    sleep 2
+  done
+  if [ "${about##* }" != true ] && [ "$(cloud KUBEIQ_CLOUD_ALLOW_UNHARDENED)" != true ]; then
+    t_suspend "$name" || true
+    fail "$name: KubeiQ ${about%% *} has no hosted mode, so it was stopped. To go back:
+    $CLOUD_DIR/restore-tenant $name $backup --version $old --confirm $name"
+  fi
+  set_var "$(tenant_env "$name")" TENANT_UPGRADED "$(now)"
+  t_expose "$name"
+  say "$name runs KubeiQ ${about%% *} ($(t_health "$name"))"
+  note "Backup from before: $backup"
+}
+
+if [ "$1" = --all ]; then
+  for name in $(tenant_names); do
+    if [ "$(tenant "$name" TENANT_STATUS)" = active ]; then
+      upgrade "$name"
+    else
+      note "$name is $(tenant "$name" TENANT_STATUS): left on $(tenant "$name" TENANT_VERSION)"
+    fi
+  done
+else
+  use_tenant "$1"
+  [ "$(tenant "$1" TENANT_STATUS)" = active ] || fail "$1 is $(tenant "$1" TENANT_STATUS). Resume it first"
+  upgrade "$1"
+fi

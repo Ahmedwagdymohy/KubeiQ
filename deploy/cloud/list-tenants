@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Every customer on this host: address, version, plan, state, health and memory in use.
+#
+#   list-tenants [--quiet]     --quiet prints the names only
+. "$(dirname "$0")/lib.sh"
+
+case "${1:-}" in -h | --help) sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+load_cloud
+if [ "${1:-}" = --quiet ]; then
+  tenant_names
+  exit 0
+fi
+t_requirements
+printf '%-18s %-36s %-9s %-6s %-12s %-26s %-9s %s\n' NAME ADDRESS VERSION PLAN STATE HEALTH MEMORY CREATED
+count=0
+for name in $(tenant_names); do
+  count=$((count + 1))
+  state="$(tenant "$name" TENANT_STATUS)"
+  health="-" memory="-"
+  if [ "$state" = active ]; then
+    health="$(t_health "$name")"
+    memory="$(t_usage "$name")"
+  fi
+  created="$(tenant "$name" TENANT_CREATED)"
+  printf '%-18s %-36s %-9s %-6s %-12s %-26s %-9s %s\n' "$name" "$(tenant "$name" TENANT_HOST)" \
+    "$(tenant "$name" TENANT_VERSION)" "$(tenant "$name" TENANT_PLAN)" "$state" "$health" "$memory" "${created%%T*}"
+done
+[ "$count" -gt 0 ] || note "No customers yet. Add one: provision-tenant <name> --email <admin>"

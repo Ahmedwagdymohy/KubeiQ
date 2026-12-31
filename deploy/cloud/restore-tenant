@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Put a customer back from a backup: onto the same host (replacing what is there), or onto a
+# fresh host where the customer does not exist yet.
+#
+#   restore-tenant <name> <backup file> [--version <x.y.z>] [--confirm <name>]
+#
+# Everything the customer has now is replaced by the backup, so the name must be typed (or passed
+# with --confirm). The keys come from the backup: saved AI keys and tokens stay readable. KubeiQ
+# starts at the backup's version unless --version says otherwise, and brings the data up to date
+# itself. Never restore onto an older version than the backup was taken from.
+. "$(dirname "$0")/lib.sh"
+. "$CLOUD_DIR/backup.sh"
+
+name="" file="" version="" typed=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version) version="$2"; shift 2 ;;
+    --confirm) typed="$2"; shift 2 ;;
+    -h | --help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) fail "Unknown option $1 (see --help)" ;;
+    *) if [ -z "$name" ]; then name="$1"; elif [ -z "$file" ]; then file="$1"; else fail "Too many arguments"; fi; shift ;;
+  esac
+done
+[ -n "$name" ] && [ -n "$file" ] || fail "Usage: restore-tenant <name> <backup file>"
+check_name "$name"
+load_cloud
+t_requirements
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+open_backup "$file" "$work"
+[ "$(get_var "$work/manifest" name)" = "$name" ] ||
+  fail "This is a backup of '$(get_var "$work/manifest" name)', not of '$name'"
+[ "$(get_var "$work/manifest" target)" = "$TARGET" ] ||
+  warn "This backup was taken on a $(get_var "$work/manifest" target) host; the database moves, the limits are this host's"
+dir="$(tenant_dir "$name")"
+env="$(tenant_env "$name")"
+secrets="$(tenant_secrets "$name")"
+started=$(date +%s)
+
+if exists "$name"; then
+  confirm_name "$name" "$typed" "replace everything of $name with the backup of $(get_var "$work/manifest" taken)"
+  # The database on this host keeps its own password; everything else comes from the backup.
+  password="$(get_var "$secrets" POSTGRES_PASSWORD)"
+  cp "$work/secrets.env" "$secrets"
+  set_var "$secrets" POSTGRES_PASSWORD "$password"
+else
+  say "$name is not on this host: creating it from the backup"
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  cp "$work/tenant.env" "$env"
+  cp "$work/secrets.env" "$secrets"
+  [ -f "$work/extra.env" ] && cp "$work/extra.env" "$dir/"
+  t_allocate "$name"
+fi
+chmod 600 "$secrets"
+set_var "$env" TENANT_VERSION "${version:-$(get_var "$work/manifest" version)}"
+set_var "$env" TENANT_STATUS active
+
+say "Restoring $name to $(get_var "$work/manifest" taken)"
+t_images "$name"
+t_start_database "$name"
+t_stop_app "$name" || true
+t_load "$name" "$work/db.dump"
+t_up "$name"
+tries=0
+until t_ready "$name"; do
+  tries=$((tries + 1))
+  [ "$tries" -ge 120 ] && fail "KubeiQ did not become ready after the restore: $(t_logs_hint "$name")"
+  sleep 2
+done
+t_expose "$name"
+set_var "$env" TENANT_RESTORED "$(now)"
+say "$name is restored ($(($(date +%s) - started)) seconds)"
+note "Address: $(t_url "$name")"
+note "Health:  $(t_health "$name")"
+note "Clusters connected with the Agent come back by themselves within a minute."

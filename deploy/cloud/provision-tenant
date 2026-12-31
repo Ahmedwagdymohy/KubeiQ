@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# A new customer: their own KubeiQ, database, keys and address, ready to sign in.
+#
+#   provision-tenant <name> --email <first admin's email> [--plan free|pro]
+#                    [--version 0.6.0] [--license-key-file <file>] [--host <full address>]
+#
+# <name> becomes <name>.<domain>. Prints the address, the first admin's user name and a one-time
+# password. The password is shown once and stored nowhere: send it over a different channel than
+# the address. Run it again with the same name to continue after a failure.
+. "$(dirname "$0")/lib.sh"
+
+name="" email="" plan="free" version="" license="" host=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --email) email="$2"; shift 2 ;;
+    --plan) plan="$2"; shift 2 ;;
+    --version) version="$2"; shift 2 ;;
+    --license-key-file) license="$2"; shift 2 ;;
+    --host) host="$2"; shift 2 ;;
+    -h | --help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) fail "Unknown option $1 (see --help)" ;;
+    *) [ -z "$name" ] || fail "One customer at a time"; name="$1"; shift ;;
+  esac
+done
+[ -n "$name" ] || fail "Give the customer a name: provision-tenant acme --email admin@acme.com"
+check_name "$name"
+load_cloud
+t_requirements
+started=$(date +%s)
+dir="$(tenant_dir "$name")"
+env="$(tenant_env "$name")"
+secrets="$(tenant_secrets "$name")"
+
+if exists "$name"; then
+  state="$(tenant "$name" TENANT_STATUS)"
+  [ "$state" = provisioning ] || fail "'$name' already exists ($state). See list-tenants"
+  say "Continuing to set up $name"
+  email="${email:-$(tenant "$name" TENANT_ADMIN)}"
+else
+  printf '%s' "$email" | grep -Eq '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' ||
+    fail "Give the first admin's email: --email admin@example.com"
+  case "$plan" in free | pro | enterprise) ;; *) fail "--plan is free, pro or enterprise" ;; esac
+  [ -z "$license" ] || [ -r "$license" ] || fail "Cannot read the license key file $license"
+  version="${version:-$(cloud KUBEIQ_CLOUD_VERSION)}"
+  say "Creating $name"
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  printf '# %s on KubeiQ Cloud. No secrets here: they are in secrets.env\n' "$name" >"$env"
+  set_var "$env" TENANT "$name"
+  set_var "$env" TENANT_HOST "${host:-$name.$DOMAIN}"
+  set_var "$env" TENANT_VERSION "$version"
+  set_var "$env" TENANT_PLAN "$plan"
+  set_var "$env" TENANT_STATUS provisioning
+  set_var "$env" TENANT_CREATED "$(now)"
+  set_var "$env" TENANT_ADMIN "$email"
+  # Limits per customer. Change them here later and run: upgrade-tenant <name> <same version>
+  set_var "$env" TENANT_BACKEND_MEMORY "$(cloud KUBEIQ_CLOUD_BACKEND_MEMORY 2g)"
+  set_var "$env" TENANT_BACKEND_CPUS "$(cloud KUBEIQ_CLOUD_BACKEND_CPUS 2)"
+  set_var "$env" TENANT_FRONTEND_MEMORY "$(cloud KUBEIQ_CLOUD_FRONTEND_MEMORY 512m)"
+  set_var "$env" TENANT_FRONTEND_CPUS "$(cloud KUBEIQ_CLOUD_FRONTEND_CPUS 1)"
+  set_var "$env" TENANT_POSTGRES_MEMORY "$(cloud KUBEIQ_CLOUD_POSTGRES_MEMORY 1g)"
+  set_var "$env" TENANT_POSTGRES_CPUS "$(cloud KUBEIQ_CLOUD_POSTGRES_CPUS 1)"
+  set_var "$env" TENANT_DISK "$(cloud KUBEIQ_CLOUD_DISK 10Gi)"
+  # Made here, once, and kept only in this file and in backups.
+  : >"$secrets"
+  chmod 600 "$secrets"
+  set_var "$secrets" POSTGRES_PASSWORD "$(random 40)"
+  set_var "$secrets" KUBEIQ_SECRET_KEY "$(random 64)"
+  set_var "$secrets" KUBEIQ_MASTER_KEY "kiq-$(random 48)"
+  [ -z "$license" ] || set_var "$secrets" KUBEIQ_LICENSE_KEY "$(tr -d '[:space:]' <"$license")"
+  t_allocate "$name"
+fi
+finished=""
+trap '[ -n "$finished" ] || warn "Setting up $name stopped. Fix the cause and run the same command again, or remove it: delete-tenant $name"' EXIT
+
+say "Starting KubeiQ $(tenant "$name" TENANT_VERSION) for $name"
+t_images "$name"
+t_up "$name"
+tries=0
+until t_ready "$name"; do
+  tries=$((tries + 1))
+  [ "$tries" -ge 120 ] && fail "KubeiQ did not become ready in 4 minutes: $(t_logs_hint "$name")"
+  sleep 2
+done
+
+# Never hand over a KubeiQ that can reach into this network: the image must know hosted mode.
+about="$(t_python "$name" "$ABOUT_PY")" || fail "KubeiQ runs but does not answer its own API: $(t_logs_hint "$name")"
+running="${about%% *}"
+if [ "${about##* }" != true ]; then
+  if [ "$(cloud KUBEIQ_CLOUD_ALLOW_UNHARDENED)" = true ]; then
+    warn "KubeiQ $running has no hosted mode. Allowed by KUBEIQ_CLOUD_ALLOW_UNHARDENED: for tests only, never a customer"
+  else
+    t_suspend "$name" || true
+    fail "KubeiQ $running has no hosted mode (KUBEIQ_HOSTED), so it is not safe to host. It was stopped. Use a version that has it, then run this again"
+  fi
+fi
+
+if [ -z "$(tenant "$name" TENANT_ADMIN_CREATED)" ]; then
+  say "Creating the first admin"
+  made="$(t_python "$name" "$BOOTSTRAP_PY" "KUBEIQ_FIRST_ADMIN=$email")" || fail "Could not create the first admin"
+  password="${made#password=}"
+  set_var "$env" TENANT_ADMIN_CREATED "$(now)"
+  # Shown at once: if a later step fails, the password must not be lost with it.
+  note "User name: $email"
+  note "Password:  $password   (shown once, stored nowhere)"
+else
+  password="(handed over before. A new one: the customer under Settings, Users, or support-access $name)"
+fi
+
+say "Opening $(tenant "$name" TENANT_HOST)"
+set_var "$env" TENANT_STATUS active
+if ! (t_expose "$name"); then
+  set_var "$env" TENANT_STATUS provisioning
+  fail "Could not open the address of $name"
+fi
+tries=0
+health=""
+until [ "$health" = ok ]; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 45 ]; then
+    warn "$name runs, but its address does not answer yet: $health. Check the DNS record and run: check-tenants $name"
+    break
+  fi
+  sleep 2
+  health="$(t_health "$name")"
+done
+finished=yes
+
+say "$name is ready ($(($(date +%s) - started)) seconds)"
+note "Address:   $(t_url "$name")"
+note "User name: $email"
+note "Password:  $password"
+note "Plan:      $(tenant "$name" TENANT_PLAN), KubeiQ $running"
+note ""
+note "Send the address and the password separately. The password is not stored anywhere."
+note "Their clusters connect with the Agent: Settings, Clusters, Add Cluster."

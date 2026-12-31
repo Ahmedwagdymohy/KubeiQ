@@ -1,0 +1,30 @@
+# The one way in on a Compose host: HTTPS for every customer's address, each sent to that
+# customer's own containers. Started by deploy/cloud/setup-host.
+name: kq-edge
+
+services:
+  edge:
+    image: ${KUBEIQ_EDGE_IMAGE}
+    container_name: kq-edge
+    ports:
+      - "${KUBEIQ_CLOUD_BIND}:${KUBEIQ_CLOUD_HTTP_PORT}:80"
+      - "${KUBEIQ_CLOUD_BIND}:${KUBEIQ_CLOUD_HTTPS_PORT}:443"
+    volumes:
+      # Copied in by setup-host and at every change (docker cp), so this also works when Docker
+      # runs on another machine than the one the commands run on.
+      - config:/etc/caddy
+      # Certificates and their keys. Losing it only means asking for new certificates.
+      - certificates:/data
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  config:
+  certificates:
