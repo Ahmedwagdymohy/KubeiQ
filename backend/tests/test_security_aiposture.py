@@ -247,9 +247,8 @@ def test_api_follows_namespaces(
     )
     viewer = _viewer(client, ["shop"])
     params = {"cluster_id": CLUSTER}
-    assert [
-        w["name"] for w in client.get("/api/v1/security/ai", params=params).json()["workloads"]
-    ] == ["a-mcp", "b-mcp"]
+    everything = client.get("/api/v1/security/ai", params=params).json()["workloads"]
+    assert sorted(w["name"] for w in everything) == ["a-mcp", "b-mcp"]
     assert [
         w["name"] for w in viewer.get("/api/v1/security/ai", params=params).json()["workloads"]
     ] == ["a-mcp"]
