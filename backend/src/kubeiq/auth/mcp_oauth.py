@@ -144,6 +144,10 @@ async def register(
         )
     )
     await session.execute(delete(OAuthCode).where(OAuthCode.expires_at < now - CODE_FOR))
+    # SQLite does not act on ON DELETE CASCADE here: codes of a forgotten tool go by hand.
+    await session.execute(
+        delete(OAuthCode).where(OAuthCode.client_id.not_in(select(OAuthClient.id)))
+    )
     count = await session.scalar(select(func.count()).select_from(OAuthClient))
     if int(count or 0) >= MAX_CLIENTS:
         await session.commit()
