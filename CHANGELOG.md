@@ -121,6 +121,8 @@ their features.
 - Text from a cluster (logs, events, annotations) is marked as data before a model reads it, and a command a model
   writes is shown only if a strict grammar accepts it. Commands that print a Secret are never shown (ADR 0040).
 - A security fix written by a model may change only what the finding is about.
+- Secret masking takes time in proportion to the text, so a hostile log can no longer hold the server. It also masks
+  private keys that were cut short, URL passwords right after a word, and random secrets right after `=`.
 - On the cluster KubeiQ itself runs in, applied YAML may not ask for access to the node
   (`KUBEIQ_ALLOW_HOST_PODS_ON_HOME_CLUSTER`).
 - Trivy and Kubescape are pinned by digest, and their signatures are checked when a version is pinned (ADR 0072).
