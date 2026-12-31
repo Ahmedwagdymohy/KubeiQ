@@ -185,3 +185,93 @@ def test_the_api_shows_the_marks_within_the_readers_namespaces(
     mine = viewer.get("/api/v1/security/in-use", params=params).json()["usage"]
     assert (mine["loaded"], mine["not_loaded"], mine["unknown"]) == (1, 2, 0)
     assert viewer.get("/api/v1/security/in-use", params={"cluster_id": "x"}).status_code == 403
+
+
+# --- From the independent review of 2026-12-31 --------------------------------------------------
+
+
+def _marks(cluster: FakeApi) -> tuple[inuse.InUse, list[bool | None]]:
+    found = inuse.collect(None)  # type: ignore[arg-type]
+    rows = [vulnerability("CVE-2024-0003"), vulnerability("CVE-2024-0002")]
+    inuse.mark(rows, found)
+    return found, [v.loaded for v in rows]
+
+
+def vulnerability(cve: str) -> Vulnerability:
+    target = Target(kind="Deployment", namespace="kubeiq-demo", name="frontend")
+    return Vulnerability(
+        image="nginx:1.27",
+        id=cve,
+        package="p",
+        installed="1",
+        severity="critical",
+        workloads=[target],
+    )
+
+
+def test_not_loaded_needs_a_finished_and_complete_list(
+    cluster: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M7: "not loaded" lowers a vulnerability, so it is said only from a list that is finished,
+    whole, and about a workload the agent has finished watching."""
+    installed(cluster, manifest("frontend-nginx", "filtered", "CVE-2024-0003"))
+    assert _marks(cluster)[1] == [True, False]
+
+    # The list says it is still being made.
+    learning = manifest("frontend-nginx", "filtered", "CVE-2024-0003")
+    learning["metadata"]["annotations"] = {"kubescape.io/status": "learning"}
+    installed(cluster, learning)
+    found, marks = _marks(cluster)
+    assert marks == [None, None] and found.partial == 1 and found.state == "recording"
+
+    # One of the workload's two lists (one per container) is unfinished: the whole workload is.
+    installed(
+        cluster,
+        manifest("frontend-nginx", "filtered", "CVE-2024-0003"),
+        learning | {"metadata": {**learning["metadata"], "name": "frontend-sidecar"}},
+    )
+    assert _marks(cluster)[1] == [None, None]
+
+    # Longer than KubeiQ reads: half a list cannot say what is not loaded.
+    monkeypatch.setattr(inuse, "MAX_MATCHES", 1)
+    installed(cluster, manifest("frontend-nginx", "filtered", "CVE-2024-0003", "CVE-2024-0009"))
+    assert _marks(cluster)[1] == [None, None]
+    monkeypatch.setattr(inuse, "MAX_MATCHES", 20000)
+
+    # More lists than KubeiQ reads: the ones left out stay unknown, and the note says so.
+    monkeypatch.setattr(inuse, "MAX_MANIFESTS", 0)
+    installed(cluster, manifest("frontend-nginx", "filtered", "CVE-2024-0003"))
+    assert _marks(cluster)[1] == [None, None]
+    monkeypatch.setattr(inuse, "MAX_MANIFESTS", 400)
+
+    # The agent has not finished watching the workload.
+    installed(cluster, manifest("frontend-nginx", "filtered", "CVE-2024-0003"))
+    profiles = cluster.answers[f"{API}/applicationprofiles"]
+    profiles[0]["metadata"]["annotations"] = {"kubescape.io/status": "initializing"}
+    assert _marks(cluster)[1] == [None, None]
+
+
+def test_a_profile_cannot_speak_for_another_namespace(cluster: FakeApi) -> None:
+    """A profile lives in its workload's namespace. One stored elsewhere that names this
+    workload is someone else's word."""
+    installed(cluster, manifest("frontend-nginx", "filtered", "CVE-2024-0003"))
+    profiles = cluster.answers[f"{API}/applicationprofiles"]
+    profiles[0]["metadata"]["namespace"] = "attacker"
+    found, marks = _marks(cluster)
+    assert found.profiled == set() and marks == [None, None]
+
+
+def test_what_is_not_known_keeps_its_place_in_the_ranking() -> None:
+    def row(cve: str, severity: str, loaded: bool | None) -> Vulnerability:
+        made = vulnerability(cve).model_copy(update={"severity": severity, "loaded": loaded})
+        return made
+
+    rows = [
+        row("low", "low", None),
+        row("crit-unknown", "critical", None),
+        row("crit-not", "critical", False),
+        row("high-loaded", "high", True),
+    ]
+    result = merge.combine([ScanResult(vulnerabilities=rows)], set())
+    ranked = [v.id for v in result.vulnerabilities]
+    assert ranked == ["crit-unknown", "high-loaded", "low", "crit-not"]

@@ -347,3 +347,62 @@ def test_viewers_read_their_part_and_propose_nothing(client: TestClient, cluster
         viewer.get("/api/v1/security/admission", params={"cluster_id": "upload:x/y"}).status_code
         == 403
     )
+
+
+# --- From the independent review of 2026-12-31 --------------------------------------------------
+
+
+def _exception(names: list[str], kind: str = "ValidatingPolicy") -> dict[str, Any]:
+    body = admission.ExceptionIn(
+        policy="kubeiq-no-privileged",
+        kind=kind,
+        namespace="shop",
+        names=names,
+        days=7,
+        reason="x y",
+    )
+    engines = admission.Engines(kyverno=True, kyverno_cel="v1alpha1")
+    return dict(yaml.safe_load(admission.draft_exception(body, engines).yaml))
+
+
+def test_a_cel_exception_always_names_its_namespace() -> None:
+    """M6: without a namespace condition a CEL exception excused pods in every namespace, and
+    ``web`` also meant ``webhook-...``."""
+    everything = _exception([])["spec"]["matchConditions"]
+    assert everything == [
+        {"name": "in-namespace", "expression": "object.metadata.namespace == 'shop'"}
+    ]
+    named = _exception(["web", "api-*"])["spec"]["matchConditions"]
+    assert named[0]["expression"] == "object.metadata.namespace == 'shop'"
+    pods = named[1]["expression"]
+    assert "object.metadata.name == 'web'" in pods  # exact: not webhook-...
+    assert "object.metadata.name.startsWith('api-')" in pods
+    assert "generateName.startsWith('api-')" in pods  # a pod of a Deployment has no name yet
+    assert "startsWith('')" not in pods and "replace(" not in pods
+    for bad in (["**"], ["*"], ["*web"], ["we*b"], ["web**"], ["Web"], ["a'b"]):
+        with pytest.raises(admission.PolicyError, match="not a pod name"):
+            _exception(bad)
+    old = _exception([], kind="ClusterPolicy")["spec"]["match"]["any"][0]["resources"]
+    assert old == {"kinds": ["Pod"], "namespaces": ["shop"]}
+
+
+def test_drafted_policies_close_the_side_doors() -> None:
+    engines = admission.Engines(kubernetes=True)
+
+    def spec(template: str, **more: Any) -> dict[str, Any]:
+        body = admission.DraftIn(template=template, engine="kubernetes", enforce=True, **more)
+        made = admission.draft(body, engines)
+        assert "keep running" in made.notes[0] and "changes to a pod" in made.notes[0]
+        return dict(next(yaml.safe_load_all(made.yaml))["spec"])
+
+    # A registry is the start of an image name up to a "/", so acme does not allow acme-evil.
+    registries = spec("allowed-registries", values=["ghcr.io/acme", "registry.k8s.io/"])
+    assert "['ghcr.io/acme/', 'registry.k8s.io/']" in registries["validations"][0]["expression"]
+    # A debug container is added through a subresource, and is checked like the others.
+    privileged = spec("no-privileged")
+    resources = privileged["matchConstraints"]["resourceRules"][0]["resources"]
+    assert resources == ["pods", "pods/ephemeralcontainers"]
+    assert [v["name"] for v in privileged["variables"]] == ["containers", "debug"]
+    assert "variables.debug.all(" in privileged["validations"][1]["expression"]
+    # It has no resources to set, so a memory rule would refuse every debug container.
+    assert len(spec("memory-limits")["validations"]) == 1

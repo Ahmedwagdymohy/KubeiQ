@@ -441,6 +441,7 @@ def scoped(state: PolicyState, namespaces: set[str] | None) -> PolicyState:
 _CONTAINERS = (
     "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])"
 )
+_DEBUG = "has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : []"
 _PREFIX = re.compile(r"[a-z0-9][a-z0-9._:/-]{0,199}")
 _LABEL = re.compile(r"[a-zA-Z0-9]([a-zA-Z0-9._/-]{0,61}[a-zA-Z0-9])?")
 _NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
@@ -455,6 +456,9 @@ class Template(BaseModel):
     values: str | None = None  # what the list holds, when it needs one
     example: str | None = None
     variables: dict[str, str] = {}
+    # Whether a debug (ephemeral) container must keep the rule too. Not where one cannot: it has
+    # no resources to set, and a debugger needs to write.
+    ephemeral: bool = True
     pack: str = "baseline"  # "ai": for agents, MCP servers and model servers
 
 
@@ -510,6 +514,7 @@ TEMPLATES: list[Template] = [
             "'memory' in c.resources.limits)"
         ),
         variables={"containers": _CONTAINERS},
+        ephemeral=False,
     ),
     Template(
         id="no-latest-tag",
@@ -587,6 +592,7 @@ TEMPLATES: list[Template] = [
             "c.securityContext.readOnlyRootFilesystem == true)"
         ),
         variables={"containers": _CONTAINERS},
+        ephemeral=False,
         pack="ai",
     ),
 ]
@@ -616,6 +622,10 @@ def _quoted(template: Template, values: list[str]) -> str:
         # They go into an expression inside quotes: nothing that could end the quote.
         if not pattern.fullmatch(value):
             raise PolicyError(f"{value[:60]!r} cannot be used here")
+    if template.values == "registries":
+        # Compared as the start of an image name, so it must end where a name part ends:
+        # "ghcr.io/acme" would also allow "ghcr.io/acme-evil/...".
+        cleaned = [v if v.endswith("/") else f"{v}/" for v in cleaned]
     return "[" + ", ".join(f"'{v}'" for v in cleaned) + "]"
 
 
@@ -641,7 +651,8 @@ def draft(body: DraftIn, engines: Engines) -> Draft:
                 "apiGroups": [""],
                 "apiVersions": ["v1"],
                 "operations": ["CREATE", "UPDATE"],
-                "resources": ["pods"],
+                # A debug container is added through its own subresource.
+                "resources": ["pods", "pods/ephemeralcontainers"],
             }
         ]
     }
@@ -670,10 +681,19 @@ def draft(body: DraftIn, engines: Engines) -> Draft:
             {"name": key, "expression": value} for key, value in template.variables.items()
         ]
     body_spec["validations"] = [{"expression": expression, "message": template.message}]
+    if template.ephemeral and "containers" in template.variables:
+        body_spec["variables"].append({"name": "debug", "expression": _DEBUG})
+        body_spec["validations"].append(
+            {
+                "expression": expression.replace("variables.containers", "variables.debug"),
+                "message": f"{template.message} (debug containers too)",
+            }
+        )
     notes = [
         "It reports and refuses nothing. Read what it reports for a week, then turn on enforcing"
         if not body.enforce
-        else "It refuses new pods that break it. Pods that already run are not touched",
+        else "It refuses new pods that break it, and changes to a pod that would break it. Pods "
+        "that already run keep running",
         "System namespaces are left out, so the cluster's own parts keep starting",
     ]
     if notes_scope:
@@ -721,8 +741,36 @@ def draft(body: DraftIn, engines: Engines) -> Draft:
     return Draft(filename=f"{name}.yaml", yaml=_dump(policy, binding), notes=notes)
 
 
-# A name ending in "*" covers the pods a workload makes.
-_STARTS = "object.metadata.name.startsWith(n.replace('*', ''))"
+_POD_NAME = re.compile(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?")
+_POD_PREFIX = re.compile(r"[a-z0-9][a-z0-9.-]{0,251}\*")
+
+
+def _names(given: list[str]) -> list[str]:
+    """Pod names for an exception: exact, or the start of a name when it ends in ``*``. A name
+    that is only stars is refused: leave the list empty to mean every pod of the namespace."""
+    names = [n.strip() for n in given if n.strip()]
+    for value in names:
+        if not (_POD_NAME.fullmatch(value) or _POD_PREFIX.fullmatch(value)):
+            raise PolicyError(
+                f"{value[:60]!r} is not a pod name. Use a name, or the start of one followed by *"
+            )
+    return names
+
+
+def _named(names: list[str]) -> str:
+    """CEL: the pod is one of these. A pod a workload makes has no name yet when it is admitted,
+    only the start of one (generateName), so both are looked at."""
+    start = "(has(object.metadata.generateName) ? object.metadata.generateName : '')"
+    parts = []
+    for value in names:
+        if value.endswith("*"):
+            prefix = value[:-1]
+            parts.append(
+                f"object.metadata.name.startsWith('{prefix}') || {start}.startsWith('{prefix}')"
+            )
+        else:
+            parts.append(f"object.metadata.name == '{value}'")
+    return " || ".join(f"({part})" for part in parts)
 
 
 class ExceptionIn(BaseModel):
@@ -739,10 +787,7 @@ def draft_exception(body: ExceptionIn, engines: Engines, now: datetime | None = 
     now = now or datetime.now(UTC)
     if not _NAME.fullmatch(body.namespace) or not _LABEL.fullmatch(body.policy):
         raise PolicyError("That policy or namespace name cannot be used")
-    names = [n.strip() for n in body.names if n.strip()] or ["*"]
-    for value in names:
-        if not re.fullmatch(r"[a-z0-9*]([a-z0-9.*-]{0,251}[a-z0-9*])?", value):
-            raise PolicyError(f"{value[:60]!r} is not a pod name or pattern")
+    names = _names(body.names)
     ends = (now + timedelta(days=body.days)).replace(hour=0, minute=0, second=0, microsecond=0)
     name = f"{body.policy}-{body.namespace}-until-{ends:%Y%m%d}"[:63].rstrip("-")
     meta = {
@@ -751,11 +796,20 @@ def draft_exception(body: ExceptionIn, engines: Engines, now: datetime | None = 
         "labels": {TTL_LABEL: f"{ends:%Y-%m-%dT%H%M%SZ}"},
         "annotations": {EXPIRES: date.isoformat(ends.date()), "kubeiq.io/reason": body.reason},
     }
-    resources = {"kinds": ["Pod"], "namespaces": [body.namespace], "names": names}
+    resources: dict[str, Any] = {"kinds": ["Pod"], "namespaces": [body.namespace]}
+    if names:
+        resources["names"] = names
     notes = [
         f"Kyverno removes it on {ends:%Y-%m-%d}. After that the policy applies again",
         "Exceptions must be turned on in Kyverno (enablePolicyException) for its namespace",
     ]
+    if not names:
+        notes.append(f"It covers every pod in {body.namespace}: name the pods to narrow it")
+    elif any(not n.endswith("*") for n in names):
+        notes.append(
+            "A pod made by a Deployment or a Job has no name yet when it is checked. Give the "
+            "start of its name followed by *, such as web-*"
+        )
     if body.kind in ("ClusterPolicy", "Policy"):
         spec: dict[str, Any] = {
             "exceptions": [{"policyName": body.policy, "ruleNames": ["*"]}],
@@ -769,15 +823,20 @@ def draft_exception(body: ExceptionIn, engines: Engines, now: datetime | None = 
         }
     else:
         version = engines.kyverno_cel or "v1alpha1"
-        listed = ", ".join(f"'{n}'" for n in names if n != "*")
-        spec = {"policyRefs": [{"name": body.policy, "kind": body.kind}]}
-        if listed:
-            spec["matchConditions"] = [
-                {
-                    "name": "named-pods",
-                    "expression": f"[{listed}].exists(n, {_STARTS})",
-                }
-            ]
+        # Always the namespace: a CEL exception is matched by its conditions, not by where it
+        # is stored, so without this it would excuse pods everywhere.
+        conditions = [
+            {
+                "name": "in-namespace",
+                "expression": f"object.metadata.namespace == '{body.namespace}'",
+            }
+        ]
+        if names:
+            conditions.append({"name": "named-pods", "expression": _named(names)})
+        spec = {
+            "policyRefs": [{"name": body.policy, "kind": body.kind}],
+            "matchConditions": conditions,
+        }
         doc = {
             "apiVersion": f"{KYVERNO_CEL}/{version}",
             "kind": "PolicyException",
