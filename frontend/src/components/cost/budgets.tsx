@@ -37,7 +37,8 @@ function Standing({ b }: { b: CostBudget }) {
       </div>
       <p className="text-sm text-muted">
         The month ends at about <span className="font-medium text-fg">{money(b.forecast, b.currency)}</span> if it keeps costing what it costs now.
-        {b.seen_days < b.elapsed_days - 1.5 && ` KubeiQ saw ${Math.round(b.seen_days)} days of this month; the rest is estimated at today's rate.`}
+        {b.seen_days < b.elapsed_days - 1.5 &&
+          ` KubeiQ measured ${b.seen_days < 1.5 ? "about a day or less" : `${Math.round(b.seen_days)} days`} of this month; the rest is estimated at today's rate.`}
       </p>
     </div>
   );
