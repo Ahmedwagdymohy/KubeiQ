@@ -20,6 +20,7 @@ from kubeiq.db.models import (
     CostBudget,
     CostChange,
     CostDaily,
+    CostSleep,
     CostUsage,
     WatchIncident,
 )
@@ -142,7 +143,18 @@ async def size(
         oom=await _oom(session, cluster_id), scaled=rightsize.autoscaled(seen.priced)
     )
     recommendations = rightsize.recommend(seen.priced, history, source, signals)
-    findings = waste.detect(seen.priced, history, recommendations)
+    held = {
+        (namespace, h["kind"], h["name"])
+        for namespace, rows in (
+            await session.execute(
+                select(CostSleep.namespace, CostSleep.held).where(
+                    CostSleep.org_id == DEFAULT_ORG, CostSleep.cluster_id == cluster_id
+                )
+            )
+        ).all()
+        for h in rows
+    }
+    findings = waste.detect(seen.priced, history, recommendations, lambda *key: tuple(key) in held)
     sized = Sized(
         recommendations=recommendations,
         findings=findings,
@@ -270,7 +282,7 @@ async def fleet(session: AsyncSession, registry: ClusterRegistry, cluster_ids: l
 
 async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
     """These clusters were removed: what was measured and added up for them goes too."""
-    for model in (CostUsage, CostDaily, CostBudget, CostChange):
+    for model in (CostUsage, CostDaily, CostBudget, CostChange, CostSleep):
         await session.execute(
             delete(model)
             .where(model.cluster_id.in_(cluster_ids))
