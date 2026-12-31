@@ -152,6 +152,8 @@ class LogExcerpt(BaseModel):
     lines: list[str] = Field(default_factory=list)
     truncated: bool = False
     error: str | None = None
+    # Set when the lines were read from a log store and not from the node: "Loki 'prod'".
+    origin: str | None = None
 
 
 class ClaimSnapshot(BaseModel):

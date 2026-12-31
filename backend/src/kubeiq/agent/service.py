@@ -25,6 +25,7 @@ from kubeiq.detectors.models import Incident
 from kubeiq.detectors.registry import run_detectors
 from kubeiq.intake.match import about
 from kubeiq.intake.models import Brief
+from kubeiq.logsources.evidence import add_earlier_logs
 from kubeiq.memory.service import seen_before
 from kubeiq.registries.lookup import look_up
 
@@ -76,6 +77,8 @@ async def diagnose(
             if looked.failures
             else f"{close or 'No'} close tag{'' if close == 1 else 's'} found",
         )
+
+    await _earlier_logs(bundle, emit)
 
     await emit("detect", "started")
     incidents = correlate(run_detectors(bundle))
@@ -155,6 +158,21 @@ async def diagnose(
         llm_model=_models(diagnoses) or (llm.model if llm else None),
         duration_seconds=round(time.monotonic() - started, 2),
     )
+
+
+async def _earlier_logs(bundle: EvidenceBundle, emit: _Emit) -> None:
+    """Lines from before a restart, or of pods that are gone, when a log source covers the
+    cluster (ADR 0056). Without one this does nothing and says nothing."""
+    outcome = await add_earlier_logs(bundle)
+    if outcome is None:
+        return
+    if outcome.read:
+        detail = (
+            f"{outcome.read} earlier log{'' if outcome.read == 1 else 's'} from {outcome.source}"
+        )
+    else:
+        detail = outcome.error or f"{outcome.source} has nothing from before"
+    await emit("history", "failed" if outcome.error and not outcome.read else "completed", detail)
 
 
 def _wanted(incident: Incident, brief: Brief) -> bool:

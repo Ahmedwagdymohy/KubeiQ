@@ -973,3 +973,30 @@ class SecurityItem(Base):
     namespace: Mapped[str | None] = mapped_column(String(253))
     severity: Mapped[str] = mapped_column(String(16))
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class LogSource(Base):
+    """A log store an admin connected (ADR 0056): where it is, how to sign in, which clusters
+    it covers and how pods are named there. The secret is encrypted and never read back."""
+
+    __tablename__ = "log_sources"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_log_sources_org_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    kind: Mapped[str] = mapped_column(String(16))  # loki|elasticsearch|opensearch
+    url: Mapped[str] = mapped_column(String(2000))
+    auth: Mapped[str] = mapped_column(String(16), default="none")  # none|basic|bearer
+    username: Mapped[str | None] = mapped_column(String(255))
+    secret: Mapped[str | None] = mapped_column(Text)  # encrypted password or token
+    tenant: Mapped[str | None] = mapped_column(String(150))
+    index_pattern: Mapped[str | None] = mapped_column(String(1300))
+    clusters: Mapped[list[str]] = mapped_column(JSON, default=list)  # empty: every cluster
+    fields: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    cluster_field: Mapped[str | None] = mapped_column(String(255))
+    cluster_value: Mapped[str | None] = mapped_column(String(253))
+    ca_cert: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
