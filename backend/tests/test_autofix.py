@@ -24,6 +24,7 @@ from kubeiq.db.models import (
     Fix,
     Investigation,
 )
+from kubeiq.db.session import get_sessionmaker
 from kubeiq.detectors.changes import (
     Change,
     SetEnv,
@@ -1264,7 +1265,12 @@ def test_ended_runs_do_not_stay_for_ever(client: TestClient, cluster: FakeCluste
     now = datetime.now(UTC)
 
     async def old(session: Any) -> None:
-        for name, days, ended in (("a", 200, True), ("b", 200, False), ("c", 10, True)):
+        for name, days, ended in (
+            ("a", 500, True),
+            ("b", 500, False),
+            ("c", 300, True),
+            ("d", 500, True),  # where the memory of a container started, for the ceiling
+        ):
             at = now - timedelta(days=days)
             session.add(
                 AutofixRun(
@@ -1273,7 +1279,7 @@ def test_ended_runs_do_not_stay_for_ever(client: TestClient, cluster: FakeCluste
                     cluster_id=CLUSTER,
                     namespace="shop",
                     workload=name,
-                    kind="probe",
+                    kind="resource" if name == "d" else "probe",
                     problem="x",
                     mode="auto",
                     status="fixed" if ended else "running",
@@ -1285,4 +1291,36 @@ def test_ended_runs_do_not_stay_for_ever(client: TestClient, cluster: FakeCluste
 
     in_db(old)
     in_db(lambda session: engine.expire(session, now))
-    assert sorted(r.id for r in runs()) == ["b", "c"]
+    assert sorted(r.id for r in runs()) == ["b", "c", "d"]
+
+
+def test_right_sizing_that_starts_between_the_review_and_the_write_wins(
+    client: TestClient,
+    cluster: FakeCluster,
+    verdicts: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    allow(client)
+    (run_id,) = consider()
+    reviewed = engine._reviewed
+
+    async def then_sized(session: Any, *args: Any) -> Any:
+        fix = await reviewed(session, *args)
+        async with get_sessionmaker()() as other:
+            other.add(
+                CostChange(
+                    id="c1",
+                    cluster_id=CLUSTER,
+                    namespace="shop",
+                    kind="Deployment",
+                    name="web",
+                    status="applying",
+                )
+            )
+            await other.commit()
+        return fix
+
+    monkeypatch.setattr(engine, "_reviewed", then_sized)
+    before = port(cluster)
+    run_all([run_id])
+    assert runs()[0].status == "retry" and port(cluster) == before

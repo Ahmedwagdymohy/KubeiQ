@@ -447,6 +447,10 @@ async def put_to_sleep(
     if row.state == "awake":
         row.state, row.asleep_since, row.counted_at, row.skipped = "falling", now, now, []
         await session.commit()
+        if await guard.being_fixed(session, row.cluster_id, row.namespace):
+            row.state, row.asleep_since, row.counted_at = "awake", None, None
+            await session.commit()
+            return  # the next round, a minute later, asks again
     held = {(h["kind"], h["name"]): Held.model_validate(h) for h in row.held}
     paid = costs(priced, row.namespace) if priced else {}
     skipped: list[Skipped] = []

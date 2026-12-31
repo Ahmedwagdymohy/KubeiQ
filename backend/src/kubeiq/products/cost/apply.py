@@ -560,6 +560,16 @@ async def _apply(
     ops = list(row.ops)
     row.status, row.applied_at = "applying", now
     row.watch_until = now + timedelta(minutes=body.watch_minutes)
+    await session.commit()
+    if await guard.being_fixed(
+        session, row.cluster_id, row.namespace, f"{row.kind}/{row.namespace}/{row.name}"
+    ):
+        row.status, row.applied_at, row.watch_until = "review", None, None
+        await session.commit()
+        raise HTTPException(
+            status_code=409,
+            detail="KubeiQ is checking an automatic fix of this workload. Try again later",
+        )
     await _note(session, row, user.username, APPLY, f"Sending: {row.summary}", True)
     await session.commit()
     try:

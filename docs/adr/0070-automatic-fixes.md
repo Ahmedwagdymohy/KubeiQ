@@ -130,7 +130,9 @@ change what ADR 0009 and ADR 0023 require of a change a person makes.
 
 14b. **One hand on a workload at a time.** A workload that right-sizing changed and still watches
    (ADR 0063), and a namespace that a sleep schedule holds (ADR 0065), are left alone: nothing is
-   stored, and the next scan asks again. Two parts of KubeiQ changing one value would each take the
+   stored, and the next scan asks again. It holds the other way too: right-sizing is refused and
+   sleep waits while a fix is at work. Each side stores that it starts and only then asks about the
+   other, so of two that start together at least one steps back. Two parts of KubeiQ changing one value would each take the
    other for a person, and the value from before both would be lost.
 
 ### Record
