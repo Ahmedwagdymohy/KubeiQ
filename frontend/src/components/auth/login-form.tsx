@@ -151,7 +151,13 @@ export function LoginForm() {
               </Field>
               <Field
                 label="Password"
-                hint={directory ? "The one you use for your company account." : "The admin signs in with the master key created at install."}
+                hint={
+                  directory
+                    ? "The one you use for your company account."
+                    : methods.data?.hosted
+                      ? undefined
+                      : "The admin signs in with the master key created at install."
+                }
               >
                 <input
                   className={input}

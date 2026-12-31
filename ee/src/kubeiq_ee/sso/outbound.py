@@ -16,7 +16,8 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 from kubeiq.auth.oauth import SignInError
-from kubeiq.core import addresses
+from kubeiq.core import addresses, public_https
+from kubeiq.core.config import get_settings
 from kubeiq_ee.sso.config import LOCAL, tls_context
 
 TIMEOUT = 10
@@ -46,6 +47,9 @@ def check_host(url: str) -> None:
         raise SignInError("unavailable", f"Could not find {host}") from None
     if any(addresses.is_metadata(a) or a.is_multicast or a.is_unspecified for a in found):
         raise SignInError("unavailable", f"{host} is not an address an identity provider can be at")
+    # On KubeiQ Cloud the private network around this server is not the customer's (ADR 0085).
+    if get_settings().hosted and not all(public_https.is_public(a) for a in found):
+        raise SignInError("unavailable", f"{host} is not on the public internet")
 
 
 def check_url(url: str) -> None:

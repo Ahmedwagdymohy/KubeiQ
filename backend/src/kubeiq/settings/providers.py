@@ -67,6 +67,8 @@ PROVIDERS: list[Provider] = [
 ]
 
 BY_ID = {p.id: p for p in PROVIDERS}
+# These sign requests as the machine KubeiQ runs on. A hosted KubeiQ runs on ours (ADR 0085).
+SERVER_IDENTITY = frozenset({"bedrock"})
 
 
 def litellm_model(provider_id: str, model: str) -> str:

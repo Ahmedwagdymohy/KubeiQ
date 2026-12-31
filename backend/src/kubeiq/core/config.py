@@ -2,9 +2,9 @@
 
 import json
 from functools import lru_cache
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from kubeiq.core.products import IDS, ProductId, parse
@@ -103,6 +103,11 @@ class Settings(BaseSettings):
     # without one runs under this cap only when the token cap above bounds it (ADR 0026).
     llm_daily_cost: float = 0
 
+    # This KubeiQ runs on our servers for one customer (ADR 0085, ``core/hosted.py``): everything
+    # it calls must be on the public internet, and it never uses this machine's kubeconfig or
+    # cloud identity. Set by ``deploy/cloud``, never by a customer.
+    hosted: bool = False
+
     @field_validator("products", mode="before")
     @classmethod
     def _parse_products(cls, value: object) -> object:
@@ -117,6 +122,31 @@ class Settings(BaseSettings):
                 return json.loads(value)
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
+
+    @model_validator(mode="after")
+    def _hosted(self) -> Self:
+        """Hosted mode refuses to start half-configured, and switches off what reaches inward."""
+        if not self.hosted:
+            return self
+        missing = [
+            name
+            for name, value in (
+                ("KUBEIQ_SECRET_KEY", self.secret_key),
+                ("KUBEIQ_MASTER_KEY", self.master_key),
+            )
+            if value is None or not value.get_secret_value().strip()
+        ]
+        if missing:
+            # Keys made up on the volume would be lost with it, and nobody would hold a copy.
+            raise ValueError(f"KUBEIQ_HOSTED needs {' and '.join(missing)} to be set")
+        self.allow_private_webhooks = False
+        self.kubeconfig = None
+        self.kubeconfig_localhost_alias = None
+        self.cors_origins = []  # the app and the API share one origin
+        # The cluster KubeiQ itself runs in (set by the Helm chart) is ours, not the customer's.
+        if "in_cluster_name" in type(self).model_fields:
+            object.__setattr__(self, "in_cluster_name", None)
+        return self
 
 
 @lru_cache

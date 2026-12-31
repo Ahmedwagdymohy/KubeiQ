@@ -16,8 +16,8 @@ from loguru import logger
 
 from kubeiq.agent import budget, prices
 from kubeiq.agent.connection import Connection, Task
-from kubeiq.core import addresses
-from kubeiq.core.config import Settings
+from kubeiq.core import addresses, public_https
+from kubeiq.core.config import Settings, get_settings
 from kubeiq.security.redaction import MASK, redact, redact_messages
 
 
@@ -279,6 +279,11 @@ async def check_endpoint(url: str) -> None:
         raise LLMError(f"Could not find {parts.hostname}", elsewhere=True) from None
     if any(addresses.is_metadata(a) or a.is_multicast for a in found):
         raise LLMError(f"{parts.hostname} is not an address an AI model can be at")
+    if get_settings().hosted and not all(public_https.is_public(a) for a in found):
+        raise LLMError(
+            f"{parts.hostname} is not on the public internet, so KubeiQ Cloud cannot reach it. "
+            "Use a model with a public endpoint"
+        )
 
 
 def _no_redirects() -> Any:

@@ -17,6 +17,8 @@ from urllib3.exceptions import (
 )
 from urllib3.exceptions import HTTPError as Urllib3Error
 
+from kubeiq.core.hosted import NotPublicAddressError
+
 # kubeiq.tunnel.hub answers with this header for an agent cluster whose agent is offline.
 DISCONNECTED_HEADER = "X-KubeiQ-Agent"
 AGENT_DISCONNECTED = (
@@ -46,6 +48,8 @@ def describe_error(exc: Exception, server: str | None = None) -> str:
         if exc.status == 403:
             return "Access denied. The user or service account lacks permission"
         return f"Kubernetes API error ({exc.status}): {exc.reason}"
+    if isinstance(exc, NotPublicAddressError):
+        return f"{exc}. Connect this cluster with the Agent instead"
     if isinstance(exc, ConfigException):
         return f"Invalid kubeconfig: {exc}"
     if isinstance(exc, Urllib3Error | OSError):
