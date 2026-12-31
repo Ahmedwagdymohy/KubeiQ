@@ -134,7 +134,7 @@ export default function InstallPage() {
             </p>
             <CommandBlock commands={[`curl -fsSL ${CONNECT_SCRIPT_URL} | sh -s -- --name prod > kubeiq-prod.yaml`]} />
             <p>
-              For a private cluster that KubeiQ cannot reach, choose Agent in the same dialog. One{" "}
+              For a private cluster that KubeiQ cannot reach, choose Agent in the same dialog (new in 0.6). One{" "}
               <Code>kubectl apply</Code> installs a small agent that connects out to KubeiQ, with the same
               read-only role. The cluster opens no port, and KubeiQ stores no credentials for it
             </p>

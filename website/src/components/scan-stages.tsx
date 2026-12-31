@@ -16,7 +16,7 @@ const STAGES = [
   },
   {
     name: "Name the Cause",
-    text: "Known failures are recognized in seconds and their symptoms grouped under one root cause: 126 restarts of payment become one missing variable",
+    text: "Known failures are recognized by rules, with no model, and their symptoms grouped under one root cause: 126 restarts of payment become one missing variable",
     picture: "/screens/stage-cause.webp",
     alt: "Cluster Doctor naming the root cause of payment: environment variable DATABASE_URL is missing",
     tone: "bg-tide-2 text-tide-ink",
@@ -68,7 +68,7 @@ export function ScanStages() {
                 aria-expanded={on}
                 onClick={() => setOpen(i)}
                 className={`press flex w-full items-center px-5 text-left text-lg font-extrabold md:absolute md:inset-0 md:items-end md:p-6 ${
-                  on ? "h-16 md:pointer-events-none md:opacity-0" : "h-16 md:h-full"
+                  on ? "h-16 md:invisible" : "h-16 md:h-full"
                 }`}
               >
                 <span className={on ? "md:hidden" : "md:origin-bottom-left md:-rotate-90 md:translate-x-[1.6em] md:whitespace-nowrap md:text-xl"}>

@@ -1,15 +1,15 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
 
-import { FeatureRows, Screen } from "@/components/blocks";
-import { FieldHero } from "@/components/field-hero";
+import { FeatureRows } from "@/components/blocks";
+import { HelmWheel } from "@/components/helm-wheel";
 import { InstallBand } from "@/components/install-band";
 import { JsonLd } from "@/components/json-ld";
 import { Plans, PRO_ACTION } from "@/components/plans";
 import { DataTable, Mark } from "@/components/table";
 import { Action, rise, TextLink } from "@/components/ui";
 import { pageMeta } from "@/lib/meta";
-import { CHECKOUT_URL, FREE_LIMITS, PRO_PRICE, SITE_NAME, SITE_URL } from "@/lib/site";
+import { CHECKOUT_URL, FREE_LIMITS, PRO_LIMITS, PRO_PRICE, SITE_NAME, SITE_URL } from "@/lib/site";
 
 export const metadata = pageMeta({
   title: "Pricing",
@@ -34,12 +34,15 @@ const COMPARISON: { name: string; free: ReactNode; pro: ReactNode; enterprise: R
   { name: "One company sign-in provider (OIDC)", free: yes, pro: yes, enterprise: yes },
   { name: "Projects with viewers and editors", free: yes, pro: yes, enterprise: yes },
   { name: "Users", free: "No limit", pro: "No limit", enterprise: "No limit" },
-  { name: "Projects", free: String(FREE_LIMITS.projects), pro: "More", enterprise: "As agreed" },
-  { name: "Clusters", free: String(FREE_LIMITS.clusters), pro: "More", enterprise: "As agreed" },
+  { name: "Projects", free: String(FREE_LIMITS.projects), pro: "No limit", enterprise: "No limit" },
+  { name: "Clusters", free: String(FREE_LIMITS.clusters), pro: String(PRO_LIMITS.clusters), enterprise: "No limit" },
   { name: "Custom roles", free: no, pro: yes, enterprise: yes },
   { name: "Company sign-in with SAML and LDAP", free: no, pro: yes, enterprise: yes },
-  { name: "Activity export, retention and live stream", free: no, pro: no, enterprise: yes },
-  { name: "Price", free: "$0", pro: `$${PRO_PRICE} a month, per installation`, enterprise: "Per agreement" },
+  { name: "Groups at your identity provider decide roles", free: no, pro: yes, enterprise: yes },
+  { name: "Support by email", free: no, pro: yes, enterprise: yes },
+  { name: "Activity export, retention rules and a live activity stream", free: no, pro: no, enterprise: yes },
+  { name: "A contract and an invoice", free: no, pro: no, enterprise: yes },
+  { name: "Price", free: "$0", pro: `$${PRO_PRICE} a month, per installation`, enterprise: "By agreement" },
 ];
 
 const FAQ = [
@@ -55,15 +58,15 @@ const FAQ = [
     title: "How Do I Get Pro?",
     text: CHECKOUT_URL
       ? "Buy it on this page. You receive a license key, paste it in Settings, License, and the Pro features switch on in the installation you already run. Nothing is reinstalled or migrated"
-      : "Ask for a license with the form. A person answers with a license key; you paste it in Settings, License, and the Pro features switch on in the installation you already run. Nothing is reinstalled or migrated",
+      : "Ask for a license with the form. A person issues each key, and it arrives by email within one business day. Paste it in Settings, License, and the Pro features switch on in the installation you already run. Nothing is reinstalled or migrated",
   },
   {
     title: "What Happens if I Stop Paying?",
-    text: "Nothing is deleted or switched off. When a license ends, the free limits apply to what you add from then on: the projects, clusters and users you already have stay",
+    text: "Nothing is deleted and no cluster stops working. When a license ends, everything stays on for 14 days. After that the free limits apply to what you add, and the paid features can no longer be changed. What you already have keeps working",
   },
   {
     title: "Does KubeiQ Charge for AI?",
-    text: "No. You connect your own model and pay your provider. KubeiQ adds nothing on top, shows the usage per day and can hold it to a daily budget. A local model costs nothing",
+    text: "No. You connect your own model and pay your provider. KubeiQ adds nothing on top, shows the usage per day and can hold it to a daily budget. With a local model there is no provider bill at all",
   },
   {
     title: "Is It Open Source?",
@@ -122,22 +125,25 @@ export default function PricingPage() {
   return (
     <>
       <JsonLd data={OFFERS} />
-      <FieldHero
-        lines={["Free to", "Steer"]}
-        shape="screen"
-        sentence={`Every KubeiQ product is free and open source, for any number of users, ${FREE_LIMITS.projects} project and ${FREE_LIMITS.clusters} clusters. Pro is $${PRO_PRICE} a month for the whole installation`}
-        figure={
-          <Screen
-            dark="/screens/overview-dark.webp"
-            light="/screens/overview-light.webp"
-            alt="KubeiQ Overview: workload health for every cluster and namespace"
-            priority
-            sizes="(min-width: 768px) 44vw, 86vw"
-          />
-        }
-      />
+      {/* A short poster, so the plans and their prices are in the first screen. */}
+      <section data-reveal="now" className="relative overflow-hidden bg-field text-field-ink">
+        <div aria-hidden className="pointer-events-none absolute -right-[30vw] -top-[20vw] aspect-square w-[80vw] md:-right-[6vw] md:-top-[22vw] md:w-[min(46vw,760px)]">
+          <div data-turn="70" className="h-full w-full will-change-transform">
+            <HelmWheel className="h-full w-full text-field-deep" cubeColor="var(--field)" />
+          </div>
+        </div>
+        <div className="frame relative grid gap-4 pb-7 pt-7 md:grid-cols-12 md:items-end md:gap-6 md:pb-9 md:pt-10">
+          <h1 data-rise className="shout text-[13vw] md:col-span-7 md:text-[clamp(56px,6.4vw,104px)]">
+            Free to Steer
+          </h1>
+          <p data-rise style={rise(1)} className="max-w-[44ch] text-[17px] font-medium leading-snug md:col-span-5 md:text-lg">
+            Every product is free and open source, for any number of users. Pro is ${PRO_PRICE} a month for
+            the whole installation
+          </p>
+        </div>
+      </section>
 
-      <Plans heading={false} />
+      <Plans heading={false} lead />
 
       <section data-reveal className="frame flex flex-col gap-12 pt-[clamp(96px,12vw,200px)]">
         <div className="grid gap-5 md:grid-cols-12">
@@ -173,13 +179,14 @@ export default function PricingPage() {
           </h2>
           <div data-rise style={rise(1)} className="flex flex-col items-start gap-6 md:col-span-5 md:col-start-8 md:self-end">
             <p className="max-w-[44ch] text-lg font-medium leading-relaxed">
-              Pro is for the team that needs a second project, more clusters, its own roles, or SAML or
-              LDAP sign-in. The price stays the same when the team grows
+              Pro is for the team that needs a second project, more than {FREE_LIMITS.clusters} clusters (up
+              to {PRO_LIMITS.clusters}), its own roles, or SAML or LDAP sign-in. The price stays the same when
+              the team grows
             </p>
             <p className="max-w-[44ch] text-base leading-relaxed">
               {CHECKOUT_URL
                 ? "You get a license key right after the purchase. Paste it in Settings, License"
-                : "Checkout is being set up, so for now a person issues each license. Ask with the form and you get a key by email"}
+                : "A person issues each license. Ask with the form and the key arrives by email within one business day"}
             </p>
             <Action href={PRO_ACTION.href} tone="ink" className="w-full sm:w-auto">
               {PRO_ACTION.label}
