@@ -5,8 +5,10 @@ resources, and Cluster Doctor can apply some of its own fixes, but only after an
 on, only for admins, project editors and people with a role that allows it, with a confirmation in
 the app and a record of every attempt.
 
-Nothing changes a cluster on its own. Cluster Map, Watch, the assistant and API tokens never do,
-with or without this switch, and Cluster Doctor changes something only when you review and apply it.
+Nothing changes a cluster on its own unless an admin allows it, kind by kind: see
+[Automatic Fixes](automatic-fixes.md), which is off by default. Cluster Map, the assistant and API
+tokens never change anything, with or without this switch, and Cluster Doctor otherwise changes
+something only when you review and apply it.
 
 ## What Has to Be True
 
