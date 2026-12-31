@@ -9,7 +9,7 @@ import { StatusPill } from "@/components/manager/columns";
 import { Field, input, primaryButton, secondaryButton } from "@/components/settings/fields";
 import { SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
-import { TimeAgo } from "@/components/ui";
+import { Preview, TimeAgo } from "@/components/ui";
 import { pullApi, pullMark, pullWord, type OpenedPull, type PullOffer } from "@/lib/git";
 
 const title = (text: string) => text.replace(/\b\w/g, (c) => c.toUpperCase());
@@ -60,6 +60,7 @@ export function FixPullRequest({ investigationId, incidentId, where }: { investi
           <button type="button" className={primaryButton} onClick={() => setReviewing(true)}>
             Open {title(word)}
           </button>
+          <Preview />
           <span className="text-sm text-muted">Proposes the fix in {data.repo}. You review the change first, and KubeiQ never merges it</span>
         </div>
       )}
