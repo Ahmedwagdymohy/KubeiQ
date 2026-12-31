@@ -24,6 +24,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | [Cluster Changes](cluster-changes.md) | The admin switch, the changes role, applying a fix from Cluster Doctor, confirmations, production clusters, the terminal and files |
 | [Automatic Fixes](automatic-fixes.md) | Letting KubeiQ apply the fixes its rules know exactly: what can run, the switches per project, approvals, limits, and what is put back |
 | [Policy Management](policy-management.md) | See the cluster's admission policies, what breaks them and open exceptions; draft new policies |
+| [Compliance Evidence Packs](compliance-evidence.md) | What KubeiQ records, sorted by NIS2, DORA and CRA requirements, as a file for an auditor (Enterprise) |
 | [Activity Log](activity-log.md) | What is recorded, exporting it, how long it is kept, sending each event to your own collector |
 | [Overview, Map and Tables](map-and-manager.md) | Arranging the Overview, grouping the Cluster Map, large clusters, columns, the namespace overview, Helm releases, port-forward |
 | [Cluster Security](cluster-security.md) | Scans and findings, network coverage, Gatekeeper, checking manifests before they are applied, private image registries |
