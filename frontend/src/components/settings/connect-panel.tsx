@@ -146,7 +146,9 @@ export function ConnectPanel({
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const [projectId, setProjectId] = useState<string | null>(null);
   const project = projectId ?? projects.data?.[0]?.id ?? null;
-  const chosen = WHERE.find((w) => w.id === where) ?? WHERE[0];
+  // A cluster on someone's own machine has no address KubeiQ Cloud could call.
+  const places = hosted ? WHERE.filter((w) => w.id !== "minikube" && w.id !== "kind") : WHERE;
+  const chosen = places.find((w) => w.id === where) ?? places[0];
 
   const { code, status, connected } = useConnectCode(project, undefined, projects.isFetched);
 
@@ -165,7 +167,7 @@ export function ConnectPanel({
     <div className="flex flex-col gap-6 rounded-lg border border-border bg-bg p-4">
       <Step n={1} title="Where Does It Run?">
         <div role="tablist" aria-label="Where the cluster runs" className="flex flex-wrap gap-1.5">
-          {WHERE.map((w) => (
+          {places.map((w) => (
             <button
               key={w.id}
               type="button"
@@ -199,7 +201,9 @@ export function ConnectPanel({
         )}
         <p className="text-[13px] text-subtle">
           {chosen.hint ??
-            "Run it anywhere kubectl reaches the cluster: your laptop, Cloud Shell or this server"}
+            (hosted
+              ? "Run it anywhere kubectl reaches the cluster: your laptop or Cloud Shell"
+              : "Run it anywhere kubectl reaches the cluster: your laptop, Cloud Shell or this server")}
           . It gives KubeiQ read-only access (no Secrets) and connects the cluster
           {code.data?.project ? ` to project ${code.data.project}` : ""}.
         </p>
