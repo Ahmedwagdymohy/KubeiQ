@@ -9,7 +9,8 @@ from typing import Any, Literal
 from kubernetes.client import ApiClient
 from loguru import logger
 
-from kubeiq.agent.agent import AgentFailedError, investigate
+from kubeiq.agent.agent import AgentFailedError, Tools, investigate
+from kubeiq.agent.audited import AuditedTools
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport, from_agent, from_rules
 from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
 from kubeiq.agent.scoped import ScopedTools
@@ -49,11 +50,14 @@ async def diagnose(
     changes: ChangeFinder | None = None,
     brief: Brief | None = None,
     memory: bool = False,
+    about: str | None = None,
 ) -> DiagnosisReport:
     """``skip_ai``: workloads the model has already looked at (Watch asks once per incident).
     ``changes``: finds what changed before each incident; None leaves that out.
     ``brief``: the alerts this scan is for. The model looks only at what they are about.
-    ``memory``: tell the model how earlier times of an incident ended."""
+    ``memory``: tell the model how earlier times of an incident ended.
+    ``about``: what this run is, for the record of the model's tool calls in Activity. None
+    (a caller without a database, a test) records nothing."""
     started = time.monotonic()
 
     async def emit(
@@ -89,7 +93,10 @@ async def diagnose(
     changed = await changes.find(api, bundle, incidents) if changes else {}
 
     # The model reads only what the scan covers: a scan of one namespace never leaves it.
-    tools = ScopedTools(AgentTools(api), {scope.namespace} if scope.namespace else None, nodes=True)
+    scoped = ScopedTools(
+        AgentTools(api), {scope.namespace} if scope.namespace else None, nodes=True
+    )
+    tools: Tools = AuditedTools(scoped, scope.cluster_id, about=about) if about else scoped
     diagnoses: list[Diagnosis | None] = [None] * len(incidents)
     ai_jobs: list[tuple[int, Incident]] = []
     for index, incident in enumerate(incidents):
@@ -171,7 +178,7 @@ async def _investigate_one(
     incident: Incident,
     bundle: EvidenceBundle,
     llm: LLMClient,
-    tools: ScopedTools,
+    tools: Tools,
     settings: Settings,
     emit: _Emit,
     on_progress: ProgressCallback | None,

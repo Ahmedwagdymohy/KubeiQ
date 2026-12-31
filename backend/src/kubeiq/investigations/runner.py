@@ -106,6 +106,7 @@ class InvestigationRunner:
                     changes=ChangeFinder(investigation.cluster_id),
                     brief=brief,
                     memory=True,
+                    about=f"investigation {investigation.id}",
                 )
             except asyncio.CancelledError:
                 _count(investigation, llm)

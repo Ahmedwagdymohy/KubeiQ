@@ -4,6 +4,12 @@
 cluster, newest first. Only admins see it. Viewing, filtering and searching are in every plan, and
 KubeiQ keeps every event until an admin clears the log in the Danger Zone.
 
+It also lists everything an AI model read: one entry, "The AI model read", for each of its tool
+calls, with the cluster, the namespace and the investigation or question it was for. The user is
+the person who asked, or "AI model" for a scan, Watch or an alert. Filter on the action `ai.tool`
+to see only these. See [Text From the Cluster Is Never an
+Instruction](ai-model.md#text-from-the-cluster-is-never-an-instruction).
+
 With an Enterprise license you can also export the log, limit how long it is kept, and send each
 event to your own collector.
 
