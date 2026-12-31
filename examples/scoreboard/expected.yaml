@@ -123,12 +123,12 @@ scenarios:
   - file: read-only-filesystem.yaml
     workload: Deployment/kubeiq-eval-read-only-filesystem/cache-warmer
     truth: The root file system is read-only and the app writes to /var/cache
-    accept: ['read-only|readOnlyRootFilesystem|permission denied']
+    accept: ['read-only|read only|readOnlyRootFilesystem']
 
   - file: missing-file.yaml
     workload: Deployment/kubeiq-eval-missing-file/geo
     truth: The app reads /etc/geo/regions.yaml, which is not in the container
-    accept: ['regions\.yaml|file', 'missing|no such file|not found|not exist']
+    accept: ['regions\.yaml', 'missing|no such file|not found|not exist']
 
   - file: run-as-non-root.yaml
     workload: Deployment/kubeiq-eval-run-as-non-root/banner
@@ -163,7 +163,7 @@ scenarios:
   - file: nginx-missing-config.yaml
     workload: Deployment/kubeiq-eval-nginx-missing-config/static-site
     truth: nginx is started with /etc/nginx/site.conf, which is not in the image
-    accept: ['site\.conf|file', 'missing|no such file|not found|not exist|failed']
+    accept: ['site\.conf', 'missing|no such file|not found|not exist']
 
   - file: selector-no-pods.yaml
     workload: [Service/kubeiq-eval-selector-no-pods/ledger-public, Deployment/kubeiq-eval-selector-no-pods/ledger-api]

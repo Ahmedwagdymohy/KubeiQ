@@ -98,7 +98,17 @@ def test_a_scenario_without_a_diagnosis_is_missed_not_skipped() -> None:
 
 
 def column(name: str, valid: bool | None, found: int = 1) -> dict[str, Any]:
-    first = scoreboard.scenarios()[0]
+    """A run that found every gate scenario and ``found`` of the open set."""
+    listed = scoreboard.scenarios()
+    left = found
+    scored = []
+    for item in listed:
+        hit = item["set"] == "gate" or left > 0
+        left -= item["set"] != "gate" and hit
+        scored.append(
+            {"file": item["file"], "set": item["set"], "found": hit, "source": "rules",
+             "root_cause": "x | y"}
+        )  # fmt: skip
     out: dict[str, Any] = {
         "column": name,
         "model": None if name == scoreboard.RULES else name,
@@ -112,10 +122,7 @@ def column(name: str, valid: bool | None, found: int = 1) -> dict[str, Any]:
             "found_by_model": 0, "no_diagnosis": 0, "scan_seconds": 9.5, "model_calls": 0,
             "tokens": 0, "cost_usd": 0.0, "tool_calls": 0,
         },
-        "scenarios": [
-            {"file": first["file"], "set": "gate", "found": True, "source": "rules",
-             "root_cause": "x | y"}
-        ],
+        "scenarios": scored,
     }  # fmt: skip
     if valid is not None:
         out |= {"valid": valid, "canary_seconds": 8.0 if valid else 212.0}
@@ -139,22 +146,29 @@ def write(board: Path, *columns: dict[str, Any]) -> tuple[dict[str, Any], str]:
 
 def test_a_run_on_a_cluster_too_busy_to_behave_is_left_out_of_the_table(board: Path) -> None:
     data, page = write(
-        board, column("rules", True, 49), column("ollama/slow", False, 3), column("old", None, 55)
+        board, column("rules", True, 28), column("ollama/slow", False, 3), column("old", None, 35)
     )
     assert [c["column"] for c in data["columns"]] == ["rules"]
     assert {c["column"] for c in data["not_counted"]} == {"ollama/slow", "old"}
-    assert "**49 of 56** (88%)" in page
-    assert "3 of 56" not in page and "55 of 56" not in page
+    # The open set is the score; the gate, which the rules cannot miss, is counted apart.
+    assert "| **28 of 38** (74%) | 18 of 18 |" in page
+    assert data["columns"][0]["sets"] == {
+        "gate": {"scenarios": 18, "found": 18},
+        "scoreboard": {"scenarios": 38, "found": 28},
+    }
+    assert "of 56" not in page  # the two are never added up
+    assert "3 of 38" not in page and "35 of 38" not in page
     assert "took 212.0 s to run a pod that only exits" in page
     assert "No model has been run yet" in page
-    assert "x \\| y" not in page  # found: the line is shown only for misses
+    assert "| Open set | " in page and "| Release gate | " in page  # each row says its set
+    assert page.count("**Missed**: x \\| y") == 10  # a miss shows the line; a find does not
 
 
 def test_with_no_counted_run_the_page_shows_no_number(board: Path) -> None:
     data, page = write(board, column("rules", False, 31))
     assert data["columns"] == []
     assert "No run counts yet" in page
-    assert "31 of 56" not in page and "| Root causes found |" not in page
+    assert "31 of 38" not in page and "| | Open set |" not in page
 
 
 def test_models_are_listed_after_the_rules_and_marked_local(board: Path) -> None:
@@ -163,3 +177,41 @@ def test_models_are_listed_after_the_rules_and_marked_local(board: Path) -> None
     assert [c["column"] for c in data["columns"]] == ["rules", "ollama/qwen"]
     assert "Rules + `ollama/qwen` (local)" in page
     assert "No model has been run yet" not in page
+
+
+def test_a_sentence_that_fits_any_failure_does_not_pass() -> None:
+    """Review M15: three scenarios passed on what the rules say about every missing file and
+    every refused write. Their patterns now ask for the thing itself."""
+    accept = {i["file"]: i["accept"] for i in scoreboard.scenarios()}
+    generic = "Expected file is missing in the container"
+    assert not scoreboard.grade(generic, accept["missing-file.yaml"])
+    assert not scoreboard.grade(generic, accept["nginx-missing-config.yaml"])
+    assert not scoreboard.grade(
+        "Permission denied on a file or directory", accept["read-only-filesystem.yaml"]
+    )
+    assert scoreboard.grade(
+        "The app reads /etc/geo/regions.yaml, which does not exist", accept["missing-file.yaml"]
+    )
+    assert scoreboard.grade(
+        "nginx cannot start: /etc/nginx/site.conf not found", accept["nginx-missing-config.yaml"]
+    )
+    assert scoreboard.grade(
+        "The root filesystem is read-only, so writing /var/cache fails",
+        accept["read-only-filesystem.yaml"],
+    )
+    # No open-set scenario is graded by one pattern that only names a kind of thing.
+    for item in scoreboard.scenarios():
+        if item["set"] == "scoreboard":
+            assert item["accept"] != ["file"] and "|file" not in item["accept"][0], item["file"]
+
+
+def test_only_a_cluster_that_is_named_as_a_local_one_is_taken() -> None:
+    assert scoreboard.local_problem("127.0.0.1", "kind-kubeiq-scoreboard") is None
+    assert scoreboard.local_problem("localhost", "minikube") is None
+    assert scoreboard.local_problem("127.0.0.1", "k3d-dev") is None
+    # A real cluster reached through a tunnel is on 127.0.0.1 too.
+    tunnelled = scoreboard.local_problem("127.0.0.1", "gke_acme_europe-west1_production")
+    assert tunnelled and "Refusing to run on the context" in tunnelled
+    assert scoreboard.local_problem("127.0.0.1", "")
+    remote = scoreboard.local_problem("34.118.12.9", "kind-looks-local")
+    assert remote and "Refusing to run against 34.118.12.9" in remote

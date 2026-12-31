@@ -19,10 +19,15 @@ paid model.
    LiteLLM name). `build` turns the result files into `docs/scoreboard/scoreboard.json` (for the
    website) and `docs/scoreboard/README.md` (readable on GitHub).
 3. **Graded by patterns, never by a model.** `expected.yaml` holds, per scenario, what is broken and
-   a few patterns that the one-line root cause must all match. The patterns were written from the
-   fault, before any answer was seen, and are the same for the rules and for every model. A right
-   answer in unexpected words counts as missed, and the page prints the exact line so a reader can
-   disagree.
+   a few patterns that the one-line root cause must all match. For the 38 open-set scenarios the
+   patterns were written from the fault and ask for the thing itself (the file's name, the host).
+   For the 18 of the gate the pattern is the rule engine's own sentence, so the rules cannot miss
+   them. The page therefore counts the two sets apart and never adds them up: the open set is
+   the score, the gate shows that nothing regressed. The patterns are the same for the rules and
+   for every model. A right answer in unexpected words counts as missed, and the page prints the
+   exact line so a reader can disagree. (An independent review found the first page adding the
+   two into "46 of 56", and three open-set patterns loose enough to pass on a sentence that fits
+   any missing file. Both are corrected.)
 4. **Nothing is typed in.** A column exists only if its run was made. Without a model run the page
    says so and shows how to make one. Cost and tokens come from the run's own usage records.
 5. **A run on a cluster that is not behaving does not count.** The runner times a pod that only
@@ -30,7 +35,10 @@ paid model.
    `build` leaves it out of the table and says why. (Found the hard way: on a shared, overloaded
    Docker host the kubelet restarted crashed containers twelve minutes late and OOM kills showed
    as exit code 128.)
-6. **The runner refuses clusters that are not local.** The scenarios break workloads.
+6. **The runner refuses clusters that are not local.** The scenarios break workloads. Local
+   means the API server's address is this machine and the kubeconfig context is named the way
+   kind, k3d, minikube or a desktop cluster names theirs: a tunnel to a real cluster is on
+   127.0.0.1 too. The canary is a Job with a time to live, so nothing is left behind.
 
 ## Consequences
 - The gate stays what it was: 18 scenarios whose fix command must also work. The scoreboard scores

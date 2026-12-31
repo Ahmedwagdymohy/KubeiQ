@@ -49,7 +49,35 @@ LOCAL_HOSTS = {
     "host.docker.internal",
     "kubernetes.docker.internal",
 }
+# Names a throwaway cluster on this machine gives its kubeconfig context. The address alone
+# proves little: a tunnel to a real cluster is on 127.0.0.1 too.
+LOCAL_CONTEXTS = ("kind-", "k3d-", "minikube", "docker-desktop", "rancher-desktop", "colima")
 RULES = "rules"
+SETS = {"gate": "Release gate", "scoreboard": "Open set"}
+
+
+def local_problem(host: str, context: str) -> str | None:
+    """Why this is not a cluster to break workloads on, or None when it is one."""
+    if host not in LOCAL_HOSTS:
+        return f"Refusing to run against {host}: the scenarios break workloads. Use kind"
+    if not context.startswith(LOCAL_CONTEXTS):
+        return (
+            f"Refusing to run on the context {context or '(none)'}: the scenarios break "
+            "workloads, and only a kind, k3d, minikube or desktop cluster is taken as local"
+        )
+    return None
+
+
+def by_set(scored: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """Found and total for the release gate and for the open set, which mean different things:
+    the gate's patterns are the rule engine's own sentences, so the rules cannot miss there."""
+    return {
+        name: {
+            "scenarios": sum(s["set"] == name for s in scored),
+            "found": sum(s["found"] for s in scored if s["set"] == name),
+        }
+        for name in SETS
+    }
 
 
 def scenarios() -> list[dict[str, Any]]:
@@ -165,29 +193,44 @@ CANARY_LIMIT = 60  # seconds for a pod that only exits; a healthy kind node need
 CANARY_WAIT = 240
 
 
+CANARY_KEPT = 120  # seconds after which the cluster removes a finished canary by itself
+
+
 def _canary(api: Any, namespace: str) -> float:
     """How long the cluster takes to run a pod that does nothing. On a starved node the kubelet
     restarts crashed containers minutes late and failures stop looking like themselves, so a run
-    made then measures the machine, not KubeiQ. ``build`` leaves such a run out of the table."""
-    from kubernetes.client import CoreV1Api
+    made then measures the machine, not KubeiQ. ``build`` leaves such a run out of the table.
 
-    core = CoreV1Api(api)
+    The pod is a Job's, with a time to live, so the cluster clears it away and nothing is left."""
+    from kubernetes.client import BatchV1Api
+
+    batch = BatchV1Api(api)
     name = f"scoreboard-canary-{int(time.time())}"
+    labels = {"kubeiq.io/scoreboard": "canary"}
     body = {
-        "apiVersion": "v1",
-        "kind": "Pod",
-        "metadata": {"name": name, "labels": {"kubeiq.io/scoreboard": "canary"}},
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {"name": name, "labels": labels},
         "spec": {
-            "restartPolicy": "Never",
+            "ttlSecondsAfterFinished": CANARY_KEPT,
+            "backoffLimit": 0,
             "activeDeadlineSeconds": 600,
-            "containers": [{"name": "canary", "image": "busybox:1.36", "command": ["true"]}],
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": {
+                    "restartPolicy": "Never",
+                    "containers": [
+                        {"name": "canary", "image": "busybox:1.36", "command": ["true"]}
+                    ],
+                },
+            },
         },
     }
     began = time.monotonic()
-    core.create_namespaced_pod(namespace, body, _request_timeout=60)
+    batch.create_namespaced_job(namespace, body, _request_timeout=60)
     while time.monotonic() - began < CANARY_WAIT:
-        phase = core.read_namespaced_pod(name, namespace, _request_timeout=60).status.phase
-        if phase in ("Succeeded", "Failed"):
+        status = batch.read_namespaced_job_status(name, namespace, _request_timeout=60).status
+        if status and (status.succeeded or status.failed):
             break
         time.sleep(2)
     return round(time.monotonic() - began, 1)
@@ -217,8 +260,9 @@ async def run(args: argparse.Namespace) -> None:
     configuration = Configuration()
     k8s_config.load_kube_config(config_file=args.kubeconfig, client_configuration=configuration)
     host = urlsplit(configuration.host).hostname or ""
-    if host not in LOCAL_HOSTS:
-        sys.exit(f"Refusing to run against {host}: the scenarios break workloads. Use kind")
+    _, active = k8s_config.list_kube_config_contexts(config_file=args.kubeconfig)
+    if problem := local_problem(host, str((active or {}).get("name") or "")):
+        sys.exit(problem)
     api = ApiClient(configuration)
     kubernetes = VersionApi(api).get_code().git_version
 
@@ -278,6 +322,7 @@ async def run(args: argparse.Namespace) -> None:
         # Whether the cluster was fit to measure on (see _canary).
         "canary_seconds": canary,
         "valid": canary <= CANARY_LIMIT,
+        "sets": by_set(scored),
         "summary": {
             "scenarios": len(scored),
             "found": sum(s["found"] for s in scored),
@@ -299,8 +344,11 @@ async def run(args: argparse.Namespace) -> None:
     RESULTS.mkdir(parents=True, exist_ok=True)
     path = RESULTS / f"{_slug(column)}.json"
     path.write_text(json.dumps(result, indent=2) + "\n")
-    s = result["summary"]
-    print(f"{column}: {s['found']} of {s['scenarios']} root causes found; wrote {path}")
+    said = ", ".join(
+        f"{SETS[name].lower()} {n['found']} of {n['scenarios']}"
+        for name, n in result["sets"].items()
+    )
+    print(f"{column}: {said}; wrote {path}")
     if not result["valid"]:
         print(
             f"NOT COUNTED: the cluster took {canary} s to run a pod that only exits "
@@ -338,7 +386,7 @@ def build(_: argparse.Namespace) -> None:
         "generated": datetime.now(UTC).date().isoformat(),
         "columns": [
             {key: c[key] for key in c if key != "scenarios"}
-            | {"complete": len(c["scenarios"]) == len(listed)}
+            | {"complete": len(c["scenarios"]) == len(listed), "sets": by_set(c["scenarios"])}
             for c in columns
         ],
         "not_counted": [
@@ -365,9 +413,17 @@ def _page(board: dict[str, Any]) -> str:
         "with its rules alone, and with a model on top. Every number below comes from a run.",
         "Nothing is typed in, and a model has a column only when its run was made.",
         "",
-        "| | Root causes found | Answered by rules | Answered by the model | Model cost | "
+        "There are two sets, and they are counted apart:",
+        "",
+        "- **Open set**: scenarios written for this page. Their patterns were written from what",
+        "  is broken, before KubeiQ was run on them. This is the number that can go down.",
+        "- **Release gate**: the workloads every release must pass. Their patterns are the rule",
+        "  engine's own sentences, so the rules find all of them by construction. It shows that",
+        "  nothing regressed, and says nothing about how good the rules are.",
+        "",
+        "| | Open set | Release gate | Answered by rules | Answered by the model | Model cost | "
         "Tokens | Tool calls | Scan time | KubeiQ | Kubernetes | Date |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for c in columns:
         s = c["summary"]
@@ -377,9 +433,11 @@ def _page(board: dict[str, Any]) -> str:
         cost = "-" if c["column"] == RULES else "not known"
         if c["column"] != RULES and s["cost_usd"] is not None:
             cost = f"${s['cost_usd']:.2f}"
+        open_set, gate = c["sets"]["scoreboard"], c["sets"]["gate"]
         lines.append(
-            f"| {name} | **{s['found']} of {s['scenarios']}**"
-            f" ({_percent(s['found'], s['scenarios'])})"
+            f"| {name} | **{open_set['found']} of {open_set['scenarios']}**"
+            f" ({_percent(open_set['found'], open_set['scenarios'])})"
+            f" | {gate['found']} of {gate['scenarios']}"
             f" | {s['answered_by_rules']} | {s['answered_by_model']} | {cost}"
             f" | {s['tokens'] or '-'}"
             f" | {s['tool_calls'] or '-'} | {s['scan_seconds']} s | {c['kubeiq']}"
@@ -410,16 +468,19 @@ def _page(board: dict[str, Any]) -> str:
         "## How It Is Scored",
         "",
         "- Each scenario is a workload that is broken in one known way, applied to a kind cluster.",
-        "  The 38 scoreboard scenarios each have a namespace of their own and are scanned one at",
-        "  a time, as a single incident would be.",
+        "  The open-set scenarios each have a namespace of their own and are scanned one at a",
+        "  time, as a single incident would be.",
         "- KubeiQ scans the namespace. The one-line root cause it shows for that workload must",
-        "  match the scenario's patterns in `examples/scoreboard/expected.yaml`. The patterns were",
-        "  written from what is broken and are the same for the rules and for every model.",
+        "  match every pattern of the scenario. The patterns are the same for the rules and for",
+        "  every model.",
+        "- Open set: the patterns are in `examples/scoreboard/expected.yaml`. They were written",
+        "  from what is broken, and each asks for the thing itself: the file's name, the host,",
+        "  the port. A sentence that fits any failure does not pass.",
+        "- Release gate: the pattern is the exact sentence the rule engine gives for that",
+        "  workload (`examples/broken-workloads/expected.yaml`). For those the fix command is",
+        "  also run and the workload must recover (`backend/tests/e2e/test_examples.py`).",
         "- No model grades a model. A cause that is right but worded outside the patterns counts",
         "  as missed; the table below shows the exact line, so you can judge it yourself.",
-        "- The first 18 scenarios are the release gate: for those the fix command is also run and",
-        "  the workload must recover (`backend/tests/e2e/test_examples.py`). For the others only",
-        "  the root cause is scored.",
         '- "Answered by rules" needed no model call and cost nothing.',
         "- Before and after the scan the runner times a pod that only exits. On a machine too",
         f"  busy to run it within {CANARY_LIMIT} seconds, crashed containers restart minutes late",
@@ -427,8 +488,8 @@ def _page(board: dict[str, Any]) -> str:
         "",
         "## Every Scenario",
         "",
-        "| Scenario | What is broken | " + " | ".join(c["column"] for c in columns) + " |",
-        "|---|---|" + "---|" * len(columns),
+        "| Scenario | Set | What is broken | " + " | ".join(c["column"] for c in columns) + " |",
+        "|---|---|---|" + "---|" * len(columns),
     ]
     for row in board["scenarios"]:
         cells = []
@@ -443,7 +504,7 @@ def _page(board: dict[str, Any]) -> str:
                 said = r["root_cause"].replace("|", "\\|")
                 cells.append(f"Found{by}" if r["found"] else f"**Missed**{by}: {said}")
         lines.append(
-            f"| `{row['file'].removesuffix('.yaml')}` | {row['truth']} | "
+            f"| `{row['file'].removesuffix('.yaml')}` | {SETS[row['set']]} | {row['truth']} | "
             + " | ".join(cells)
             + " |"
         )
@@ -471,7 +532,9 @@ def _page(board: dict[str, Any]) -> str:
         "kind delete cluster --name kubeiq-scoreboard",
         "```",
         "",
-        "The runner refuses any cluster that is not local: the scenarios break workloads.",
+        "The runner refuses any cluster that is not local: the scenarios break workloads. It",
+        "takes a cluster as local when its address is this machine and its context is named as",
+        "kind, k3d, minikube or a desktop cluster names theirs.",
         "",
         "## What This Does Not Show",
         "",
