@@ -38,7 +38,17 @@ def _as_list(value: Any) -> Any:
     return [value] if isinstance(value, str | int) and not isinstance(value, bool) else value
 
 
-Text = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")]
+def _plain(value: Any) -> Any:
+    """Pack text as it is kept: nothing that is not printable. A line break or a tab becomes a
+    space; other control characters and the invisible ones that reorder or hide text (bidi
+    overrides, zero-width marks) go, so what a reader sees is what the rule says."""
+    if not isinstance(value, str):
+        return value
+    return "".join(c if c.isprintable() else " " if c in "\n\r\t" else "" for c in value).strip()
+
+
+Plain = BeforeValidator(_plain)
+Text = Annotated[str, Plain, Field(min_length=1, max_length=200)]
 Texts = Annotated[list[Text], BeforeValidator(_as_list), Field(min_length=1, max_length=MAX_VALUES)]
 Codes = Annotated[
     list[Annotated[int, Field(ge=0, le=255)]],
@@ -88,17 +98,17 @@ class Rule(BaseModel):
     severity: Literal["critical", "warning", "info"] = "warning"
     certainty: Literal["low", "medium", "high"] = "medium"
     match: Match
-    summary: str | None = Field(default=None, min_length=1, max_length=200)
-    cause: str = Field(min_length=1, max_length=300)
-    fix: str = Field(min_length=1, max_length=600)
+    summary: Annotated[str | None, Plain] = Field(default=None, min_length=1, max_length=200)
+    cause: Annotated[str, Plain] = Field(min_length=1, max_length=300)
+    fix: Annotated[str, Plain] = Field(min_length=1, max_length=600)
 
 
 class Pack(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(pattern=_NAME)
-    version: str | int = Field(default="1")
-    description: str | None = Field(default=None, max_length=500)
+    version: Annotated[Annotated[str, Field(max_length=32)] | int, Plain] = "1"
+    description: Annotated[str | None, Plain] = Field(default=None, max_length=500)
     rules: list[Rule] = Field(min_length=1, max_length=MAX_RULES)
 
     @model_validator(mode="after")

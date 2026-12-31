@@ -33,12 +33,13 @@ def correlate(findings: list[Finding]) -> list[Incident]:
 
     incidents = []
     for workload, group in groups.items():
-        # A pack may add problems KubeiQ does not know. It never speaks for one KubeiQ found
-        # itself: its finding under the same name stays beside the built-in one, behind it.
-        own = {f.type for f in group if not from_pack(f)}
+        # A pack may add what KubeiQ does not see. It never speaks over KubeiQ: where a built-in
+        # rule found anything on the workload, every pack finding stays behind it, as related,
+        # whatever its type and however sure it says it is.
+        own = any(not from_pack(f) for f in group)
         ranked = sorted(
             group,
-            key=lambda f: (not (from_pack(f) and f.type in own), *_root_rank(f)),
+            key=lambda f: (not (own and from_pack(f)), *_root_rank(f)),
             reverse=True,
         )
         root = _merge_same_cause(ranked)
