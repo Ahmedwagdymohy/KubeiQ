@@ -58,6 +58,12 @@ DEFAULT_FIELDS: dict[str, Fields] = {
 }
 DEFAULT_INDEX = "logstash-*"
 
+ClusterId = Annotated[str, StringConstraints(min_length=1, max_length=512)]
+NEEDS_LABEL = (
+    "A source for more than one cluster needs the label that tells the clusters apart. "
+    "Without it a read would also match pods of the same name in the other clusters"
+)
+
 
 class LogSourceIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
@@ -69,13 +75,16 @@ class LogSourceIn(BaseModel):
     secret: SecretStr | None = Field(default=None, min_length=1, max_length=16_384)
     tenant: str | None = Field(default=None, max_length=150)  # Loki: X-Scope-OrgID
     index: str | None = Field(default=None, max_length=1300)  # Elasticsearch, OpenSearch
-    clusters: list[Annotated[str, StringConstraints(min_length=1, max_length=512)]] = Field(
-        default_factory=list, max_length=200
-    )  # empty: every cluster
+    clusters: list[ClusterId] = Field(default_factory=list, max_length=200)  # empty: every cluster
     fields: Fields | None = None  # None: the usual names for this kind
-    # When the store holds several clusters: the label that tells them apart, and its value here.
+    # The label that tells clusters apart in the store. Needed unless exactly one cluster is named.
     cluster_field: FieldName | None = None
-    cluster_value: str | None = Field(default=None, max_length=253)
+    # That label's value for each cluster. A cluster without one is asked for by its ID.
+    cluster_values: dict[ClusterId, Annotated[str, StringConstraints(max_length=512)]] = Field(
+        default_factory=dict, max_length=200
+    )
+    # As sent before values were kept per cluster: the value of the one cluster that is named.
+    cluster_value: str | None = Field(default=None, max_length=512)
     ca_cert: str | None = Field(default=None, max_length=100_000)
 
     @model_validator(mode="after")
@@ -104,12 +113,33 @@ class LogSourceIn(BaseModel):
                 raise ValueError("Enter the username")
         else:
             self.username = None
-        value = (self.cluster_value or "").strip()
-        if bool(self.cluster_field) != bool(value) or not value.isprintable():
-            raise ValueError("Give both the cluster's label and its value, or neither")
-        self.cluster_value = value or None
+        self._one_cluster_per_read()
         self.ca_cert = (self.ca_cert or "").strip() or None
         return self
+
+    def _one_cluster_per_read(self) -> None:
+        """A read must never match another cluster's pods: a source that covers more than one
+        cluster (or every cluster) has a cluster label, and each cluster its own value."""
+        self.clusters = sorted(set(self.clusters))
+        values = {c: v.strip() for c, v in self.cluster_values.items() if v.strip()}
+        single = (self.cluster_value or "").strip()
+        if single:
+            if len(self.clusters) != 1:
+                raise ValueError("Give each cluster its own value for the cluster's label")
+            values.setdefault(self.clusters[0], single)
+        self.cluster_value = None
+        if not self.cluster_field:
+            if values:
+                raise ValueError("Give the cluster's label too, or leave its values empty")
+            if len(self.clusters) != 1:
+                raise ValueError(NEEDS_LABEL)
+        elif self.clusters:
+            values = {c: values.get(c, c) for c in self.clusters}
+        if not all(v.isprintable() for v in values.values()):
+            raise ValueError("A cluster's value holds characters that cannot be used")
+        if len(set(values.values())) != len(values):
+            raise ValueError("Two clusters have the same value. Give each cluster its own")
+        self.cluster_values = values
 
 
 class LogSourceOut(BaseModel):
@@ -125,7 +155,10 @@ class LogSourceOut(BaseModel):
     clusters: list[str] = Field(default_factory=list)
     fields: Fields
     cluster_field: str | None = None
-    cluster_value: str | None = None
+    cluster_values: dict[str, str] = Field(default_factory=dict)
+    # Why it answers for no cluster until an admin edits it (a row from before ADR 0056's
+    # amendment that covers several clusters without telling them apart).
+    problem: str | None = None
     ca_cert: str | None = None  # a certificate is public
     created_by: str
     updated_at: UtcDatetime
@@ -135,6 +168,7 @@ class TestResult(BaseModel):
     ok: bool
     message: str
     detail: str | None = None  # what the store itself said, for the admin
+    warning: str | None = None  # it works, but reads could mix clusters or find nothing
 
 
 class Coverage(BaseModel):

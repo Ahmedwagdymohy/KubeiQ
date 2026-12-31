@@ -20,8 +20,12 @@ export type LogSource = {
   /** Empty: every cluster. */
   clusters: string[];
   fields: LogSourceFields;
+  /** The label that tells clusters apart in the store. Needed unless one cluster is named. */
   cluster_field: string | null;
-  cluster_value: string | null;
+  /** That label's value per cluster ID. */
+  cluster_values: Record<string, string>;
+  /** Set when the source is not used until it is edited, with what to fill in. */
+  problem: string | null;
   ca_cert: string | null;
   created_by: string;
   updated_at: string;
@@ -40,11 +44,13 @@ export type LogSourceInput = {
   clusters: string[];
   fields: LogSourceFields;
   cluster_field?: string;
-  cluster_value?: string;
+  /** A cluster left out is asked for by its ID. */
+  cluster_values?: Record<string, string>;
   ca_cert?: string;
 };
 
-export type LogSourceTest = { ok: boolean; message: string; detail: string | null };
+/** `warning`: it answers, but reads could mix clusters or find nothing. */
+export type LogSourceTest = { ok: boolean; message: string; detail: string | null; warning: string | null };
 export type LogCoverage = { covered: boolean; name: string | null; kind: LogSourceKind | null };
 export type StoredLogs = { source: string; kind: LogSourceKind; container: string | null; lines: string[]; truncated: boolean };
 export type HistoryRange = "1h" | "6h" | "24h" | "7d";

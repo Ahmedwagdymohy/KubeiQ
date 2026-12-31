@@ -14,13 +14,13 @@ from sse_starlette.sse import EventSourceResponse
 from kubeiq.auth import repository as audit
 from kubeiq.auth.access import Permission
 from kubeiq.auth.changes import allow_change
-from kubeiq.auth.deps import CurrentUser, LoginThrottle, Principal, check
+from kubeiq.auth.deps import CurrentUser, LoginThrottle, Principal, check, current_principal
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.kube import InvalidPathError, resource_path
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.core import manifest_checks
-from kubeiq.db.session import get_session
+from kubeiq.db.session import get_session, get_sessionmaker
 from kubeiq.products.manager import actions, edit, helm, impact, resources, shell, tail, watch
 from kubeiq.products.manager import namespace as namespaces
 from kubeiq.products.manager.discovery import discover
@@ -295,8 +295,26 @@ async def follow_logs(
             resource_path(group, version, resource, namespace, name)
     except InvalidPathError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    stream = tail.follow(api, target, lines, user.user_id, request.is_disconnected)
+
+    async def allowed() -> bool:
+        return await _may_still(request, "logs", cluster_id, namespace)
+
+    stream = tail.follow(api, target, lines, user.user_id, request.is_disconnected, allowed)
     return EventSourceResponse(stream, ping=15)
+
+
+async def _may_still(
+    request: Request, permission: Permission, cluster_id: str, namespace: str
+) -> bool:
+    """Whether the caller of a stream that stays open would be let in now. The session or
+    token is looked up again, so a sign-out, a removed user, a revoked token and a changed
+    role or project all count."""
+    try:
+        async with get_sessionmaker()() as session:
+            user = await current_principal(request, session)
+    except HTTPException:
+        return False
+    return user.access.can(permission, cluster_id, namespace)
 
 
 @router.get("/pods", response_model=list[WorkloadPod])

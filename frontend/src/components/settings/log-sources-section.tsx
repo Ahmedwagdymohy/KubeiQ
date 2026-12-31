@@ -94,6 +94,7 @@ function TestLine({ result }: { result: LogSourceTest }) {
   return (
     <div role="status" className="flex flex-col gap-1 text-sm">
       <p className={result.ok ? "text-healthy" : "text-danger"}>{result.message}</p>
+      {result.warning && <p className="text-warning">{result.warning}</p>}
       {result.detail && <p className="break-words font-mono text-xs text-muted">{result.detail}</p>}
     </div>
   );
@@ -146,6 +147,11 @@ function Row({ source, clusters, onEdit, onRemoved }: { source: LogSource; clust
           Remove
         </button>
       </div>
+      {source.problem && !test.data && (
+        <p role="alert" className="text-sm text-warning">
+          {source.problem}
+        </p>
+      )}
       {test.data && <TestLine result={test.data} />}
       {test.error && (
         <p role="alert" className="text-sm text-danger">
@@ -171,10 +177,14 @@ function SourceForm({ source, clusters, canCancel, onDone }: { source: LogSource
   const [every, setEvery] = useState((source?.clusters.length ?? 0) === 0);
   const [fields, setFields] = useState<LogSourceFields>(source?.fields ?? DEFAULT_FIELDS[source?.kind ?? "loki"]);
   const [clusterField, setClusterField] = useState(source?.cluster_field ?? "");
-  const [clusterValue, setClusterValue] = useState(source?.cluster_value ?? "");
+  const [clusterValues, setClusterValues] = useState<Record<string, string>>(source?.cluster_values ?? {});
   const [caCert, setCaCert] = useState(source?.ca_cert ?? "");
   const form = useRef<HTMLFormElement>(null);
   const documents = kind !== "loki";
+  // More than one cluster in one store: every read is narrowed to the cluster asked about.
+  const several = every || chosen.length !== 1;
+  const labelled = every ? clusters : clusters.filter((c) => chosen.includes(c.id));
+  const labelName = documents ? "Cluster field" : "Cluster label";
   // The saved secret is kept only for the same address and the same way to sign in.
   const keeps = Boolean(source?.secret_set) && source?.auth === auth && source?.url === url.trim().replace(/\/+$/, "");
 
@@ -189,8 +199,10 @@ function SourceForm({ source, clusters, canCancel, onDone }: { source: LogSource
     index: documents ? index : undefined,
     clusters: every ? [] : chosen,
     fields,
-    cluster_field: clusterField || undefined,
-    cluster_value: clusterValue || undefined,
+    cluster_field: clusterField.trim() || undefined,
+    cluster_values: clusterField.trim()
+      ? Object.fromEntries(Object.entries(clusterValues).filter(([id, value]) => value.trim() && (every || chosen.includes(id))))
+      : undefined,
     ca_cert: caCert || undefined,
   });
   const test = useMutation({ mutationFn: () => logSources.testForm(body(), source?.id) });
@@ -222,6 +234,11 @@ function SourceForm({ source, clusters, canCancel, onDone }: { source: LogSource
   return (
     <form ref={form} onSubmit={submit} className="flex flex-col gap-5" autoComplete="off">
       <h2 className="font-semibold">{source ? `Edit ${source.name}` : "Add a Log Source"}</h2>
+      {source?.problem && (
+        <p role="alert" className="text-sm text-warning">
+          {source.problem}
+        </p>
+      )}
       <div role="radiogroup" aria-label="Kind" className="flex flex-wrap gap-2">
         {KINDS.map((k) => (
           <Choice key={k} selected={kind === k} onSelect={() => pickKind(k)}>
@@ -301,9 +318,52 @@ function SourceForm({ source, clusters, canCancel, onDone }: { source: LogSource
             {clusters.length === 0 && <li className="text-sm text-muted">No clusters are connected yet</li>}
           </ul>
         )}
+        <div className="grid items-start gap-5 sm:grid-cols-2">
+          <Field
+            label={labelName}
+            hint={
+              several
+                ? "Needed for more than one cluster. KubeiQ adds it to every read, so a cluster never shows another cluster's logs"
+                : "Only when this store also holds logs of other clusters"
+            }
+          >
+            <input
+              className={`${input} font-mono`}
+              value={clusterField}
+              onChange={(e) => setClusterField(e.target.value)}
+              placeholder={documents ? "kubernetes.cluster_name" : "cluster"}
+              required={several}
+              spellCheck={false}
+              maxLength={255}
+            />
+          </Field>
+        </div>
+        {clusterField.trim() && labelled.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-muted">
+              The value of <span className="font-mono text-[13px]">{clusterField.trim()}</span> for each cluster. Left empty, the cluster&rsquo;s ID is used
+            </p>
+            <ul className="flex flex-col gap-2">
+              {labelled.map((cluster) => (
+                <li key={cluster.id} className="grid items-center gap-x-4 gap-y-1 sm:grid-cols-2">
+                  <span className="truncate font-mono text-[13px]">{cluster.name}</span>
+                  <input
+                    className={`${input} font-mono`}
+                    aria-label={`Value for ${cluster.name}`}
+                    value={clusterValues[cluster.id] ?? ""}
+                    onChange={(e) => setClusterValues({ ...clusterValues, [cluster.id]: e.target.value })}
+                    placeholder={cluster.id}
+                    spellCheck={false}
+                    maxLength={512}
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
-      <details className="group" open={Boolean(source && (source.cluster_field || source.ca_cert))}>
+      <details className="group" open={Boolean(source?.ca_cert)}>
         <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">{documents ? "Fields and More Options" : "Labels and More Options"}</summary>
         <div className="mt-4 flex flex-col gap-5">
           <p className="text-sm text-muted">
@@ -317,14 +377,6 @@ function SourceForm({ source, clusters, canCancel, onDone }: { source: LogSource
             {field("container", "Container")}
             {documents && field("timestamp", "Time")}
             {documents && field("message", "Log line")}
-          </div>
-          <div className="grid items-start gap-5 sm:grid-cols-2">
-            <Field label={documents ? "Cluster field" : "Cluster label"} hint="Only when this store holds several clusters. Add one source per cluster">
-              <input className={`${input} font-mono`} value={clusterField} onChange={(e) => setClusterField(e.target.value)} placeholder="cluster" spellCheck={false} />
-            </Field>
-            <Field label="Its value for these clusters">
-              <input className={`${input} font-mono`} value={clusterValue} onChange={(e) => setClusterValue(e.target.value)} placeholder="prod" spellCheck={false} maxLength={253} />
-            </Field>
           </div>
           <Field label="CA certificate" hint="Only for HTTPS with a private certificate authority. PEM form">
             <textarea className={`${input} h-28 resize-y py-2 font-mono !text-xs`} value={caCert} onChange={(e) => setCaCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----" spellCheck={false} />

@@ -110,6 +110,7 @@ class View:
 
     def __init__(self, target: tail.Target = WEB, lines: int = 50, user: str = "u1") -> None:
         self.gone = False
+        self.may = True  # whether the reader may still read; asked again while the view is open
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.target, self.lines, self.user = target, lines, user
         self.task: asyncio.Task[None] | None = None
@@ -117,8 +118,11 @@ class View:
     async def _gone(self) -> bool:
         return self.gone
 
+    async def _may(self) -> bool:
+        return self.may
+
     async def _read(self) -> None:
-        stream = tail.follow(None, self.target, self.lines, self.user, self._gone)  # type: ignore[arg-type]
+        stream = tail.follow(None, self.target, self.lines, self.user, self._gone, self._may)  # type: ignore[arg-type]
         async for event in stream:
             self.events.append((event["event"], json.loads(event["data"])))
 
@@ -321,12 +325,68 @@ async def test_one_person_cannot_open_views_without_limit(
     first, second = View(), View()
     await first.until(lambda v: True)
     await second.until(lambda v: True)
-    assert second.events == [("busy", {})]
+    assert second.events == [("busy", {"limit": "yours", "most": 1})]
     await first.close()
     third = View()
     await third.until(lambda v: True)
     assert third.events[0][0] == "pods"
     await third.close()
+
+
+async def test_a_few_people_cannot_take_every_place(
+    cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert tail.MAX_SESSIONS_EACH * 4 < tail.MAX_SESSIONS
+    monkeypatch.setattr(tail, "MAX_SESSIONS", 3)
+    cluster.pods = [running("web-a")]
+    views = [View(user="u1"), View(user="u1"), View(user="u1"), View(user="u2"), View(user="u3")]
+    for view in views:
+        await view.until(lambda v: True)
+    assert views[2].events == [("busy", {"limit": "yours", "most": 2})]  # u1's third
+    assert views[3].events[0][0] == "pods"
+    assert views[4].events == [("busy", {"limit": "all", "most": 2})]  # no place left at all
+    for view in views:
+        await view.close()
+    assert tail._sessions == {}
+
+
+async def test_a_view_closes_when_its_reader_may_no_longer_read(
+    cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tail, "RECHECK_SECONDS", 0.05)
+    cluster.pods = [running("web-a")]
+    view = View()
+    await view.until(lambda v: any(kind == "pods" for kind, _ in v.events))
+    log = cluster.log("web-a")
+    log.write(f"{stamp(1)} before\n")
+    await view.until(lambda v: "before" in v.text)
+    await asyncio.sleep(0.2)  # asked several times meanwhile, and still open
+    assert view.task is not None and not view.task.done()
+
+    view.may = False
+    await asyncio.wait_for(view.task, 3)
+    assert view.events[-1] == ("denied", {})
+    assert tail._sessions == {}
+    deadline = time.monotonic() + 2
+    while not (log.closed and log.released):
+        assert time.monotonic() < deadline
+        await asyncio.sleep(0.01)
+
+
+async def test_a_check_that_fails_closes_the_view(
+    cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tail, "RECHECK_SECONDS", 0.05)
+    cluster.pods = [running("web-a")]
+    view = View()
+
+    async def broken() -> bool:
+        raise RuntimeError("the database is away")
+
+    view._may = broken  # type: ignore[method-assign]
+    await view.until(lambda v: v.events[-1][0] == "denied")
+    await view.close()
+    assert tail._sessions == {}
 
 
 async def test_a_selector_and_one_container(cluster: Cluster) -> None:
@@ -386,8 +446,10 @@ def finite(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """The route with a stream that ends at once; what it was asked for is recorded."""
     asked: list[Any] = []
 
-    async def fake(_api: Any, target: tail.Target, lines: int, user_id: str, _gone: Any) -> Any:
-        asked.append((target, lines, user_id))
+    async def fake(
+        _api: Any, target: tail.Target, lines: int, user_id: str, _gone: Any, allowed: Any
+    ) -> Any:
+        asked.append((target, lines, user_id, allowed))
         yield {"event": "pods", "data": "{}"}
 
     monkeypatch.setattr(tail, "follow", fake)
@@ -411,7 +473,7 @@ def test_the_route_needs_the_logs_permission_on_that_namespace(
     vera.post("/api/v1/auth/login", json={"username": "vera", "password": "vera-pass-1"})
 
     assert vera.get("/api/v1/manager/logs/follow", params=follow_params()).status_code == 200
-    target, lines, _ = finite[0]
+    target, lines, _, allowed = finite[0]
     assert (target.namespace, target.resource, target.name, lines) == (
         "shop",
         "deployments",
@@ -421,6 +483,28 @@ def test_the_route_needs_the_logs_permission_on_that_namespace(
     other = vera.get("/api/v1/manager/logs/follow", params=follow_params(namespace="bank"))
     assert other.status_code == 403
     assert len(finite) == 1
+
+    # What the open view asks again: the same permission, as things are at that moment.
+    assert asyncio.run(allowed()) is True
+    [project] = client.get("/api/v1/projects").json()
+    changed = {"name": "Shop", "scopes": [{"cluster_id": CLUSTER, "namespaces": ["bank"]}]}
+    changed["members"] = [{"user_id": user.json()["id"], "role": "viewer"}]
+    assert client.put(f"/api/v1/projects/{project['id']}", json=changed).status_code == 200
+    assert asyncio.run(allowed()) is False
+
+
+def test_an_open_view_ends_with_the_session(client: TestClient, finite: list[Any]) -> None:
+    client.post("/api/v1/settings/kubeconfigs", json={"name": "staging", "content": KUBECONFIG})
+    client.post(
+        "/api/v1/users", json={"username": "omar", "password": "omar-pass-1", "role": "admin"}
+    )
+    omar = TestClient(client.app)
+    omar.post("/api/v1/auth/login", json={"username": "omar", "password": "omar-pass-1"})
+    assert omar.get("/api/v1/manager/logs/follow", params=follow_params()).status_code == 200
+    allowed = finite[0][3]
+    assert asyncio.run(allowed()) is True
+    assert omar.post("/api/v1/auth/logout").status_code == 204
+    assert asyncio.run(allowed()) is False
 
 
 @pytest.mark.parametrize(

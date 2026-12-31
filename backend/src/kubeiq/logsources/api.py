@@ -161,7 +161,7 @@ async def history(
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No log source covers this cluster")
     try:
-        found = await service.history(row, query)
+        found = await service.history(row, query, cluster_id)
     except SourceError as exc:
         # What the store itself said stays with admins (Settings, Test).
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"{row.name}: {exc}") from exc

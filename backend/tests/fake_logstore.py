@@ -79,6 +79,10 @@ class LogStore:
         if request.path.endswith("/labels"):
             names = sorted({name for entry in self.entries for name in entry.labels})
             return 200, {"status": "success", "data": names}
+        values = re.fullmatch(r".*/loki/api/v1/label/([A-Za-z_][A-Za-z0-9_]*)/values", request.path)
+        if values:
+            found = {e.labels[values.group(1)] for e in self.entries if values.group(1) in e.labels}
+            return 200, {"status": "success", "data": sorted(found)}
         if not request.path.endswith("/loki/api/v1/query_range"):
             return 404, "404 page not found"
         try:
@@ -166,6 +170,19 @@ class LogStore:
         body = request.body or {}
         found = [e for e in self.entries if self._matches(entry=e, clause=body["query"])]
         found.sort(key=lambda e: e.at, reverse=True)
+        if "aggs" in body:
+            name = body["aggs"]["values"]["terms"]["field"]
+            if self.keyword_only and not name.endswith(".keyword"):
+                return 400, {"error": {"reason": "Text fields are not optimised for aggregations"}}
+            counts: dict[str, int] = {}
+            for entry in found:
+                value = self._value(entry, name)
+                if value is not None:
+                    counts[value] = counts.get(value, 0) + 1
+            most = body["aggs"]["values"]["terms"]["size"]
+            top = sorted(counts, key=lambda v: -counts[v])[:most]
+            buckets = [{"key": v, "doc_count": counts[v]} for v in top]
+            return 200, {"hits": {"hits": []}, "aggregations": {"values": {"buckets": buckets}}}
         hits = [{"_source": self._document(e)} for e in found[: body.get("size", 10)]]
         return 200, {"hits": {"hits": hits}}
 

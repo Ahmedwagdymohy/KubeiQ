@@ -36,6 +36,25 @@ MAX_DETAIL = 300
 LOKI_ROUNDS = 4  # requests for one read, when Loki cuts its streams unevenly
 AGAIN = "Enter the password or token again: the address or the sign-in changed"
 
+MAX_VALUES = 20  # of the cluster label, asked for and shown by Test
+# Where the usual shippers put the cluster's name, to notice a store that holds several.
+USUAL_CLUSTER_LABELS = ("cluster", "cluster_name", "k8s_cluster_name", "kubernetes_cluster")
+USUAL_CLUSTER_FIELDS = (
+    "kubernetes.cluster_name",
+    "orchestrator.cluster.name",
+    "k8s.cluster.name",
+    "cluster_name",
+    "cluster",
+)
+NO_LABEL = (
+    "It covers more than one cluster and has no label that tells them apart, so it is not "
+    "used. Edit it and set the cluster's label, or name one cluster only"
+)
+NO_VALUES = (
+    "It has one value of the cluster's label for several clusters, so it is not used. "
+    "Edit it and give each cluster its own value"
+)
+
 _TOKEN = re.compile(r"^[\x21-\x7e]+$")
 
 
@@ -55,6 +74,56 @@ def fields_of(row: LogSource) -> Fields:
         return DEFAULT_FIELDS[row.kind]
 
 
+def label_value(row: LogSource, cluster_id: str) -> str | None:
+    """The value of the cluster's label that a read about ``cluster_id`` is narrowed to. None
+    when the source has no such label, which is only right for a source that names this one
+    cluster. ``SourceError`` when the source must not be asked about this cluster: it does not
+    cover it, or it cannot tell it from the others. Never a guess."""
+    clusters = list(row.clusters or [])
+    if clusters and cluster_id not in clusters:
+        raise SourceError("It does not cover this cluster")
+    if not row.cluster_field:
+        if len(clusters) == 1:
+            return None
+        raise SourceError(NO_LABEL)
+    saved = row.cluster_values
+    if isinstance(saved, dict):
+        # Saved with a value per cluster. For every cluster: its ID unless it was given one.
+        value = saved.get(cluster_id) or (None if clusters else cluster_id)
+        if cluster_id not in saved and cluster_id in saved.values():
+            value = None  # its ID is the value another cluster was given
+    else:
+        # From before values were kept per cluster: one value, right for one cluster at most.
+        value = row.cluster_value if len(clusters) == 1 else None
+    if not value or not isinstance(value, str):
+        raise SourceError(NO_VALUES)
+    return value
+
+
+def shown_values(row: LogSource) -> dict[str, str]:
+    """The values as the form shows them."""
+    if not row.cluster_field:
+        return {}
+    if isinstance(row.cluster_values, dict):
+        return {str(k): str(v) for k, v in row.cluster_values.items()}
+    clusters = list(row.clusters or [])
+    return {clusters[0]: row.cluster_value} if len(clusters) == 1 and row.cluster_value else {}
+
+
+def problem(row: LogSource) -> str | None:
+    """Why a saved source answers for no cluster, for Settings."""
+    clusters = list(row.clusters or [])
+    if len(clusters) == 1:
+        try:
+            label_value(row, clusters[0])
+        except SourceError as exc:
+            return str(exc)
+        return None
+    if not row.cluster_field:
+        return NO_LABEL
+    return None if isinstance(row.cluster_values, dict) else NO_VALUES
+
+
 def view(row: LogSource) -> LogSourceOut:
     return LogSourceOut(
         id=row.id,
@@ -69,7 +138,8 @@ def view(row: LogSource) -> LogSourceOut:
         clusters=list(row.clusters or []),
         fields=fields_of(row),
         cluster_field=row.cluster_field,
-        cluster_value=row.cluster_value,
+        cluster_values=shown_values(row),
+        problem=problem(row),
         ca_cert=row.ca_cert,
         created_by=row.created_by,
         updated_at=row.updated_at,
@@ -120,7 +190,8 @@ async def _filled(body: LogSourceIn, saved: LogSource | None) -> LogSource:
         clusters=sorted(set(body.clusters)),
         fields=(body.fields or DEFAULT_FIELDS[body.kind]).model_dump(),
         cluster_field=body.cluster_field,
-        cluster_value=body.cluster_value,
+        cluster_value=None,
+        cluster_values=dict(body.cluster_values),
         ca_cert=body.ca_cert,
         created_by=saved.created_by if saved else "",
     )
@@ -139,6 +210,7 @@ _COPIED = (
     "fields",
     "cluster_field",
     "cluster_value",
+    "cluster_values",
     "ca_cert",
 )
 
@@ -182,12 +254,19 @@ async def count(session: AsyncSession) -> int:
 
 
 async def covering(session: AsyncSession, cluster_id: str) -> LogSource | None:
-    """The source to ask about a cluster: one that names it, else one for every cluster."""
-    found = await rows(session)
-    named = [r for r in found if cluster_id in (r.clusters or [])]
-    everywhere = [r for r in found if not r.clusters]
-    chosen = named or everywhere
-    return chosen[0] if chosen else None
+    """The source to ask about a cluster: one that names it, else one for every cluster. Never
+    one that could not tell this cluster's logs from another's (``label_value``)."""
+    found = [row for row in await rows(session) if _answers_for(row, cluster_id)]
+    named = [r for r in found if r.clusters]
+    return (named or found)[0] if found else None
+
+
+def _answers_for(row: LogSource, cluster_id: str) -> bool:
+    try:
+        label_value(row, cluster_id)
+    except SourceError:
+        return False
+    return True
 
 
 async def coverage(session: AsyncSession, cluster_id: str) -> Coverage:
@@ -218,13 +297,15 @@ def _headers(row: LogSource) -> dict[str, str]:
     return headers
 
 
-def _shape(row: LogSource) -> queries.Source:
+def _shape(row: LogSource, cluster_id: str | None = None) -> queries.Source:
+    """How to ask ``row`` about one cluster. With no cluster (Test): the index only, and a
+    history query built from it is refused (``queries.Source.cluster``)."""
     return queries.Source(
         kind=row.kind,
         fields=fields_of(row),
         index=row.index_pattern,
         cluster_field=row.cluster_field,
-        cluster_value=row.cluster_value,
+        cluster_value=label_value(row, cluster_id) if cluster_id is not None else None,
     )
 
 
@@ -342,9 +423,10 @@ def _read_loki(
     return kept or guess, True
 
 
-def read(row: LogSource, query: HistoryQuery) -> History:
-    """The newest ``query.limit`` lines of the range, oldest first (blocking)."""
-    shape = _shape(row)
+def read(row: LogSource, query: HistoryQuery, cluster_id: str) -> History:
+    """The newest ``query.limit`` lines of the range in one cluster, oldest first (blocking).
+    ``SourceError`` when the source cannot tell that cluster from the others it holds."""
+    shape = _shape(row, cluster_id)
     name = KIND_NAMES[row.kind]
     try:
         if row.kind == "loki":
@@ -364,8 +446,8 @@ def read(row: LogSource, query: HistoryQuery) -> History:
     )
 
 
-async def history(row: LogSource, query: HistoryQuery) -> History:
-    return await asyncio.to_thread(read, row, query)
+async def history(row: LogSource, query: HistoryQuery, cluster_id: str) -> History:
+    return await asyncio.to_thread(read, row, query, cluster_id)
 
 
 def _test(row: LogSource) -> TestResult:
@@ -396,7 +478,11 @@ def _test(row: LogSource) -> TestResult:
                     ),
                     detail=f"Its labels: {has}",
                 )
-            return TestResult(ok=True, message="Loki answered and has these labels")
+            return TestResult(
+                ok=True,
+                message="Loki answered and has these labels",
+                warning=_mixing(row, [str(x) for x in labels], now),
+            )
         probe = {
             "size": 1,
             "sort": [{fields.timestamp: {"order": "desc", "unmapped_type": "date"}}],
@@ -416,6 +502,7 @@ def _test(row: LogSource) -> TestResult:
             )
         document = hits[0].get("_source") or {}
         needed = [fields.namespace, fields.pod, fields.container, fields.message]
+        needed += [row.cluster_field] if row.cluster_field else []
         missing = [n for n in needed if queries.dig(document, n) is None]
         if fields.message in missing and queries.dig(document, "log") is not None:
             missing.remove(fields.message)
@@ -428,13 +515,75 @@ def _test(row: LogSource) -> TestResult:
                 ),
                 detail="Its fields: " + ", ".join(sorted(_flat(document))[:30]),
             )
-        return TestResult(ok=True, message=f"{name} answered and the newest document fits")
+        return TestResult(
+            ok=True,
+            message=f"{name} answered and the newest document fits",
+            warning=_mixing(row, _flat(document), now),
+        )
     except http.SourceError as exc:
         return TestResult(ok=False, message=str(exc), detail=getattr(exc, "detail", None))
     except (ValueError, KeyError, TypeError, IndexError):
         return TestResult(
             ok=False, message=f"The answer is not one {name} gives. Check the address"
         )
+
+
+def _mixing(row: LogSource, names: list[str], now: datetime) -> str | None:
+    """What Test adds when reads could mix clusters or find nothing: the store holds several
+    clusters and the source has no cluster label, or a cluster's value is not one the store
+    has. Best effort from at most ``MAX_VALUES`` values; a store that will not say gives None."""
+    usual = USUAL_CLUSTER_LABELS if row.kind == "loki" else USUAL_CLUSTER_FIELDS
+    label = row.cluster_field or next((n for n in usual if n in names), None)
+    if not label:
+        return None
+    try:
+        has = _values(row, label, now)
+    except (SourceError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    listed = ", ".join(_plain(value) for value in has[:MAX_VALUES])
+    listed += " and more" if len(has) > MAX_VALUES else ""
+    what = "label" if row.kind == "loki" else "field"
+    if not row.cluster_field:
+        if len(has) < 2:
+            return None
+        return (
+            f"This store holds logs of several clusters ({what} {label}: {listed}). Without "
+            f"it a read also matches pods of the same name in the other clusters. Set the "
+            f"cluster's {what} to {label} and give this cluster its value"
+        )
+    if len(has) > MAX_VALUES:
+        return None  # more values than were read: one that is not among them may still exist
+    asked = sorted(set(shown_values(row).values()) - set(has))
+    if not asked or not has:
+        return None
+    return (
+        f"No logs of the last 24 hours have {label} = {' or '.join(asked[:5])}, so reads for "
+        f"that cluster find nothing. The values there: {listed}"
+    )
+
+
+def _plain(value: str) -> str:
+    """A value the store gave, safe to show on one line."""
+    return "".join(c if c.isprintable() else " " for c in value)[:80]
+
+
+def _values(row: LogSource, label: str, now: datetime) -> list[str]:
+    """Up to ``MAX_VALUES`` + 1 values of the cluster label in the last 24 hours (blocking)."""
+    if row.kind == "loki":
+        request = queries.loki_values_request(label, now - timedelta(hours=24), now)
+        data = json.loads(_send(row, request)).get("data") or []
+        return sorted(str(value) for value in data)[: MAX_VALUES + 1]
+    fields = fields_of(row)
+    for name in (label, f"{label}.keyword"):  # analysed text is counted under ".keyword"
+        body = queries.values_body(name, fields.timestamp, MAX_VALUES + 1)
+        try:
+            answer = json.loads(_send(row, queries.search_request(_shape(row), body)))
+        except RefusedError:
+            continue
+        buckets = (answer.get("aggregations") or {}).get("values", {}).get("buckets") or []
+        if buckets:
+            return [str(bucket["key"]) for bucket in buckets]
+    return []
 
 
 def _flat(document: object, prefix: str = "", depth: int = 0) -> list[str]:
@@ -447,6 +596,9 @@ def _flat(document: object, prefix: str = "", depth: int = 0) -> list[str]:
 
 
 async def test(row: LogSource) -> TestResult:
+    unusable = problem(row)
+    if unusable:
+        return TestResult(ok=False, message=unusable)
     result = await asyncio.to_thread(_test, row)
     if not result.ok:
         logger.info("Log source {} failed its test: {}", row.name, result.message)

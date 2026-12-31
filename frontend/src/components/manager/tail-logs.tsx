@@ -161,7 +161,9 @@ function TailView({
   const { wrap, stamps, filter } = options;
   const [rows, setRows] = useState<Row[]>([]);
   const [pods, setPods] = useState<TailPods | null>(null);
-  const [state, setState] = useState<"open" | "stalled" | "failed" | "busy">("open");
+  const [state, setState] = useState<"open" | "stalled" | "failed" | "busy" | "denied">("open");
+  // How many views one person may have open, when that is the limit that was reached.
+  const [most, setMost] = useState<number | null>(null);
   const [paused, setPaused] = useState<Row[] | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [limit, setLimit] = useState(WINDOW);
@@ -189,8 +191,15 @@ function TailView({
       setPods(data);
       setState("open");
     });
-    source.addEventListener("busy", () => {
+    source.addEventListener("busy", (event) => {
+      const data = JSON.parse((event as MessageEvent).data || "{}") as { limit?: string; most?: number };
+      setMost(data.limit === "yours" && data.most ? data.most : null);
       setState("busy");
+      source.close();
+    });
+    // The server asks again while the view is open: access to these logs ended.
+    source.addEventListener("denied", () => {
+      setState("denied");
       source.close();
     });
     source.addEventListener("lines", (event) => {
@@ -424,18 +433,25 @@ function TailView({
         </div>
       )}
 
-      {state === "busy" && <ErrorState title="Too Many Log Views Are Open" error="Close one in another tab, then try again" onRetry={onRetry} />}
+      {state === "busy" && (
+        <ErrorState
+          title="Too Many Log Views Are Open"
+          error={most ? `You can have ${most} open at once. Close one in another tab, then try again` : "Too many people are following logs right now. Try again in a moment"}
+          onRetry={onRetry}
+        />
+      )}
+      {state === "denied" && <ErrorState title="The Logs Stopped" error="You can no longer read logs in this namespace. Ask an admin if that is unexpected" onRetry={onRetry} />}
       {state === "failed" && rows.length === 0 && <ErrorState title="The logs did not load" error="KubeiQ could not open the stream" onRetry={onRetry} />}
       {state !== "busy" && state !== "failed" && !pods && <SkeletonRows rows={8} />}
       {pods?.error && rows.length === 0 && <ErrorState title="The logs did not load" error={pods.error} onRetry={onRetry} />}
       {pods && !pods.error && pods.total === 0 && rows.length === 0 && (
         <EmptyState title="No Pods to Read Logs From" text={pods.selector ? "No pod in this namespace has these labels right now. They join here when they start" : "This workload has no pods right now. The Events tab says why"} />
       )}
-      {pods && !pods.error && pods.total > 0 && shown.length === 0 && state !== "busy" && (
+      {pods && !pods.error && pods.total > 0 && shown.length === 0 && state !== "busy" && state !== "denied" && (
         <EmptyState title="No Logs Yet" text="These pods have not written anything. New lines show up here as they are written" />
       )}
       {shown.length > 0 && visible.length === 0 && <EmptyState title="No Lines Match" text="Change the filter, or show the pods you have hidden" />}
-      {visible.length > 0 && (
+      {visible.length > 0 && state !== "denied" && (
         <div
           ref={box}
           tabIndex={0}
