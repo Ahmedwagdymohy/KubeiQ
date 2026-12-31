@@ -106,6 +106,10 @@ Loki and Grafana are AGPL-3.0, and Elasticsearch has its own licences.
 - A store that only the cluster can reach (a Service address) cannot be asked by a KubeiQ outside
   it. Reaching it through the KubeiQ Agent is not built.
 - In hosted mode private addresses must be refused. `logsources/http.check` is the one place to add it.
+  **Amended 2026-12-31 (security review):** that place is now `core.addresses.check_source_address`,
+  which `http.check` asks and MCP sources ask too. `KUBEIQ_ALLOW_PRIVATE_SOURCES=false` (default
+  true) makes it refuse private, loopback and link-local addresses, and `http.call` then drops the
+  body of an answer that is not 200, so Test repeats nothing the target said.
 - A name that resolves differently between two requests is checked each time, and each connection
   goes to the address checked for it.
 - Promtail and Fluent Bit can be set up with other labels than the defaults. Test says so, with the

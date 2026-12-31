@@ -70,6 +70,10 @@ When the node still has the earlier run, KubeiQ uses that and does not ask the s
   same limits, as live logs.
 - **Where requests go.** Only to the address you entered. Redirects are not followed, and cloud
   metadata addresses are refused. A request takes at most 10 seconds.
+- **Public addresses only.** With `KUBEIQ_ALLOW_PRIVATE_SOURCES=false` in `~/kubeiq/backend/.env`,
+  KubeiQ refuses log stores inside a private network or on its own machine, and **Test** no longer
+  repeats what a store answered when it refuses. The default is `true`: a store inside your
+  network is fine.
 - **What is stored.** The source and its encrypted secret. Log lines are not kept, except the few
   quoted in a diagnosis.
 

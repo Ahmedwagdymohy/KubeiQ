@@ -87,13 +87,38 @@ at any time, and all of it ends up in front of a model.
     the model looked at. The cluster assistant and log questions do not use outside tools yet.
 22. The official `mcp` SDK client is used (MIT). No new dependency.
 
+## Amended 2026-12-31 (security review)
+- **What a tool receives (extends 13 and 14).** Each source has an argument mode, `identifiers`
+  or `text` (`mcp_sources.argument_mode`). `identifiers` is the default for new sources and
+  what existing ones got in the migration: every string in a call's arguments must be one word
+  that looks like a name, namespace, kind, image or duration, or a date and time. Anything else
+  is refused before the call (`mcp_sources/agent._free_text`), so no log line or sentence read
+  in a cluster leaves. The model is told, but the check is on the arguments, not on the prompt.
+  `text` is an admin's choice per source, recorded in the activity log, for tools that take a
+  query. A word can still carry a little data; this bounds what leaves, it is not a proof.
+  Settings says in plain words that a ticked tool receives cluster data.
+- **The actor of a call (changes 19).** `mcp.source.call` is recorded under the person who
+  started the investigation or asked the question, `kubeiq` when nobody did (Watch, alerts).
+  The starter is kept in memory while the investigation runs, not in the database: one picked
+  up again after a restart is recorded under `kubeiq`.
+- **The connection is pinned (replaces "Not done": pinning, and the last sentence of 15).** The
+  client connects to the address that was checked and sends the name for TLS and `Host`
+  (`mcp_sources/client._Checked`), and refuses a request to any other origin.
+- **Every answer is bounded (extends 18).** A JSON body may be 256 KB and a stream of events
+  1 MB in all; a packed answer (`Content-Encoding`) is refused, and none is asked for.
+- **Private addresses can be turned off (changes 15).** `KUBEIQ_ALLOW_PRIVATE_SOURCES=false`
+  makes `core.addresses.check_source_address`, the one function log sources and MCP sources
+  both ask, refuse private, loopback and link-local addresses. Default true. Hosted mode
+  connects there.
+- **Nothing is offered back (confirms 17).** A test reads what the SDK sends to a server of
+  today and to one that only knows the `initialize` handshake: the capabilities are empty.
+
 ## Not done
 - **stdio servers**, and servers that need OAuth: only static headers.
 - **Resources and prompts** of a server are not read. Only tools.
 - **Per-project sources.** A ticked tool answers every investigation, so whoever may read an
   investigation may read what the tool returned to it. Tick only what all of them may see.
-- **Pinning the connection to the checked IP address** (as `core/public_https.py` does for
-  public HTTPS): the SDK's client connects by name.
+- An investigation's starter is not stored with it (see the amendment).
 - Tried against a real MCP server made with the SDK on a local port, with a fake model. Not
   tried against the MCP servers of Grafana, Prometheus, GitHub or a ticket system.
 
