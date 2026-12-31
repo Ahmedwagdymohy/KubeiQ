@@ -48,3 +48,49 @@ export const gitApi = {
   commits: (clusterId: string, namespace: string, kind: string, name: string) =>
     request<RecentCommits>(`/api/v1/git/commits?${query({ cluster_id: clusterId, namespace, kind, name })}`),
 };
+
+/** Fix as a pull request (ADR 0051). */
+export type OpenedPull = {
+  id: string;
+  provider: GitProvider;
+  repo: string;
+  number: number;
+  url: string;
+  title: string;
+  summary: string;
+  username: string;
+  state: "open" | "merged" | "closed";
+  created_at: string;
+  merged_at: string | null;
+};
+export type PullOffer = {
+  available: boolean;
+  /** Why not, when someone could change that. */
+  reason: string | null;
+  repo: string | null;
+  provider: GitProvider | null;
+  ask: { label: string; hint: string; secret: boolean; value?: string | null } | null;
+  pulls: OpenedPull[];
+};
+export type PullProposal = {
+  repo: string;
+  provider: GitProvider;
+  base: string;
+  path: string;
+  summary: string;
+  diff: string;
+  warnings: string[];
+  title: string;
+  app: string;
+  /** Sent back to open exactly what was shown. */
+  digest: string;
+};
+
+export const pullApi = {
+  offer: (investigationId: string, incidentId: string) =>
+    request<PullOffer>(`/api/v1/investigations/${investigationId}/pull-requests?${query({ incident_id: incidentId })}`),
+  preview: (investigationId: string, incidentId: string, value?: string) =>
+    request<PullProposal>(`/api/v1/investigations/${investigationId}/pull-requests/preview`, json("POST", { incident_id: incidentId, value })),
+  open: (investigationId: string, incidentId: string, digest: string, value?: string) =>
+    request<OpenedPull>(`/api/v1/investigations/${investigationId}/pull-requests`, json("POST", { incident_id: incidentId, digest, value })),
+};

@@ -241,7 +241,7 @@ function ProductionName({ name, typed, onTyped }: { name: string; typed: string;
   );
 }
 
-function Actions({ onCancel, disabled = false, note, children }: { onCancel: () => void; disabled?: boolean; note?: string; children: ReactNode }) {
+export function Actions({ onCancel, disabled = false, note, children }: { onCancel: () => void; disabled?: boolean; note?: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {note && <span className="mr-auto text-[13px] text-subtle">{note}</span>}

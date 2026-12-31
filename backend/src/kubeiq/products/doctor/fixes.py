@@ -8,14 +8,26 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.agent.diagnosis import Diagnosis
+from kubeiq.auth import repository as audit
 from kubeiq.auth.changes import production_name
-from kubeiq.auth.deps import CurrentUser, Principal, SignedInUser
+from kubeiq.auth.deps import CurrentUser, Principal, SignedInUser, check
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
-from kubeiq.db.models import Fix
+from kubeiq.db.models import Fix, Investigation
 from kubeiq.db.session import get_session
-from kubeiq.fixes import plan, service
-from kubeiq.fixes.models import ConfirmIn, FixOut, Offer, Review, ReviewIn
+from kubeiq.fixes import plan, pulls, service
+from kubeiq.fixes.models import (
+    ConfirmIn,
+    FixOut,
+    Offer,
+    PulledOut,
+    PullIn,
+    PullOffer,
+    Review,
+    ReviewIn,
+)
 from kubeiq.fixes.verify import checker
+from kubeiq.git import connections, repos
 from kubeiq.investigations import repository
 from kubeiq.investigations.reading import find_diagnosis, readable
 
@@ -125,3 +137,128 @@ async def check_again(
     if await service.start_check(session, fix):
         checker.start(fix.id, registry)
     return service.to_out(fix)
+
+
+# --- Fix as a pull request (ADR 0051) ---------------------------------------------------------
+
+
+async def _pull_request(
+    session: AsyncSession, user: Principal, investigation_id: str, body: ReviewIn
+) -> tuple[Investigation, Diagnosis, pulls.Request]:
+    """Who may ask: someone who can read the investigation and has ``fix`` on the workload's
+    namespace. A refusal is recorded, like a refused cluster change."""
+    investigation = await readable(session, user, investigation_id)
+    diagnosis = find_diagnosis(investigation, body.incident_id)
+    change = diagnosis.change
+    if change is None:
+        raise HTTPException(status_code=422, detail="KubeiQ cannot write this fix itself")
+    target = change.target
+    try:
+        check(user, "fix", investigation.cluster_id, target.namespace)
+        if investigation.namespace and investigation.namespace != target.namespace:
+            raise HTTPException(
+                status_code=422, detail="This fix is outside the investigated namespace"
+            )
+    except HTTPException as exc:
+        await audit.record(
+            session,
+            user.username,
+            pulls.ACTION,
+            target=f"{target.kind}/{target.name}",
+            cluster_id=investigation.cluster_id,
+            namespace=target.namespace,
+            detail=f"Refused: {exc.detail}",
+            ok=False,
+        )
+        raise
+    return (
+        investigation,
+        diagnosis,
+        pulls.Request(
+            cluster_id=investigation.cluster_id,
+            change=change,
+            value=body.value.get_secret_value() if body.value else None,
+            title=f"{diagnosis.workload}: {diagnosis.title}",
+            why=diagnosis.root_cause,
+            evidence=diagnosis.evidence,
+            actor=user.username,
+            user_id=user.user_id,
+            investigation_id=investigation.id,
+            incident_id=diagnosis.incident_id,
+        ),
+    )
+
+
+@router.get("/investigations/{investigation_id}/pull-requests", response_model=PullOffer)
+async def pull_offer(
+    investigation_id: str, incident_id: str, session: Session, user: CurrentUser
+) -> PullOffer:
+    """Whether the fix of an incident can go to Git as a pull request, and the ones opened."""
+    investigation = await readable(session, user, investigation_id)
+    diagnosis = find_diagnosis(investigation, incident_id)
+    change, owner = diagnosis.change, diagnosis.managed_by
+    opened = await pulls.of_incident(
+        session,
+        investigation_id,
+        incident_id,
+        investigation.cluster_id,
+        change.target if change else None,
+    )
+    await pulls.refresh(session, opened)
+    shown = [
+        pulls.to_out(p) for p in opened if user.access.can("investigate", p.cluster_id, p.namespace)
+    ]
+    if change is None or owner is None:
+        return PullOffer(available=False, pulls=shown)
+    if not user.access.can("fix", investigation.cluster_id, change.target.namespace):
+        return PullOffer(available=False, pulls=shown)
+    repo = repos.parse(owner.repo)
+    if repo is None:
+        return PullOffer(available=False, pulls=shown)
+    name = f"{repo.host}/{repo.path}"
+    writer = await connections.for_repo(session, repo, write=True)
+    if writer is None:
+        reading = await connections.for_repo(session, repo)
+        why = (
+            f"The Git connection {reading.name} may not open pull requests. An admin can allow "
+            "it in Settings"
+            if reading
+            else f"No Git connection covers {name}. An admin can add one in Settings"
+        )
+        return PullOffer(available=False, reason=why, repo=name, pulls=shown)
+    if change.type == "env":
+        return PullOffer(
+            available=False,
+            reason="Git would hold this value as plain text. Add it there by hand, from a Secret",
+            repo=name,
+            provider=writer.provider,
+            pulls=shown,
+        )
+    return PullOffer(
+        available=True, repo=name, provider=writer.provider, ask=plan.ask(change), pulls=shown
+    )
+
+
+@router.post("/investigations/{investigation_id}/pull-requests/preview")
+async def pull_preview(
+    investigation_id: str, body: ReviewIn, session: Session, registry: Registry, user: SignedInUser
+) -> pulls.Proposal:
+    """The exact change to the repository. Nothing is written anywhere."""
+    _, _, request = await _pull_request(session, user, investigation_id, body)
+    try:
+        return await pulls.prepare(session, registry, request)
+    except pulls.PullError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+
+
+@router.post("/investigations/{investigation_id}/pull-requests", status_code=201)
+async def pull_open(
+    investigation_id: str, body: PullIn, session: Session, registry: Registry, user: SignedInUser
+) -> PulledOut:
+    """Open the pull request that was previewed. KubeiQ never merges it."""
+    _, _, request = await _pull_request(session, user, investigation_id, body)
+    try:
+        row = await pulls.open_change_pull_request(session, registry, request, expect=body.digest)
+    except pulls.PullError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+    return pulls.to_out(row)

@@ -1,0 +1,89 @@
+# 0051 — Git connections, the commit behind a change, and fixes as pull requests
+
+- **Status:** Accepted
+- **Date:** 2026-12-31
+- **Builds on:** ADR 0050 (GitOps awareness), ADR 0023 (Apply Fix), ADR 0009 (cluster changes),
+  ADR 0031 (registry credentials: the same rules for a stored token)
+
+## Context
+ADR 0050 gives an incident the commit id its GitOps tool applied. People want the rest: what the
+commit said, who wrote it, which pull request it came in with. And when the fix belongs in Git, a
+`kubectl` command is the wrong answer: the tool reverts it. The fix should be proposed where the
+workload is defined, reviewed by the people who own that repository.
+
+This is the first time KubeiQ holds a credential that can write somewhere outside the cluster.
+
+## Decision
+
+### Connections
+1. **An admin adds a connection in Settings › Git**: GitHub or GitLab, optionally a company's own
+   server (GitHub Enterprise Server, self-managed GitLab), and an access token. Tokens only: no
+   OAuth app and no GitHub App yet, because those need a public callback address that a self-hosted
+   install often does not have.
+2. **The token is encrypted, write-only and bound to its host.** It is never returned, and changing
+   the host of a saved connection requires entering the token again.
+3. **A token is only ever sent over HTTPS to the host it was saved for**, to an address that was
+   checked first and is then connected to directly: never a cloud metadata or loopback address,
+   for github.com and gitlab.com only a public address, and no redirect is followed. A company's own
+   server may be on a private network.
+4. **A connection can be limited** to organisations, groups or repositories. When several fit, the
+   narrowest is used.
+5. **KubeiQ decides which repository is read, never the caller.** A repository is only ever the
+   source of a GitOps app in a connected cluster. No API takes a repository address.
+
+### The commit behind a change
+6. **A change that was delivered from Git gets the commit's first line, its author, and the pull or
+   merge request it came in with.** Those are text from outside: one bounded line, masked like logs
+   before a model sees it, and shown as text.
+7. **Looking it up never fails or slows a scan**: a few lookups per scan, a time limit, a short
+   cache, and a failing host means the change is shown without those details.
+
+### Fixes as pull requests
+8. **Off until an admin allows it, per connection** ("May open pull requests"). It is separate from
+   the cluster changes switch (ADR 0009): a pull request changes nothing in a cluster until the
+   owners of the repository merge it.
+9. **Who may ask: whoever has the `fix` permission on the workload's namespace**, the same people
+   who may apply a fix. Personal API tokens and MCP clients may not.
+10. **Only the typed fixes of ADR 0023**, written into the file with the same rules that validate
+    them for the cluster. A value a person types for an environment variable is refused: Git would
+    hold it as plain text.
+11. **The file is found, not guessed.** KubeiQ reads the YAML files of the folder the app delivers,
+    and needs exactly one that defines the object and holds the value the cluster runs. It also
+    understands a Kustomize folder (name prefix and suffix, the `images` list) and the usual shape of
+    a Helm chart's values (`image.tag`, `resources`). Templates, two definitions, or a file that
+    differs from the cluster are refused with the reason. A wrong edit in someone's repository is
+    worse than none.
+12. **Only the changed value is rewritten**, in the file's own text, so comments, order and quoting
+    stay and the diff is that line. The result is parsed again and has to equal the old content plus
+    the edit, or nothing is proposed. A string that YAML would read as a number is quoted.
+13. **Review first.** The person sees the repository, the branch, the file and the diff. Opening
+    sends back a digest of what was shown; when the repository moved in between, nothing is opened.
+14. **One branch, one commit, one pull request**, to the branch the app follows. An app pinned to a
+    tag or a commit has no branch to propose to and is refused. KubeiQ never merges, never pushes to
+    an existing branch, never deletes a branch and never force-pushes: the client has no such calls.
+15. **The pull request says what it is**: the diagnosis, the evidence (masked), what the change
+    affects, who asked, whether the cluster accepted the same change in a server-side dry run (only
+    when cluster changes are on), and that KubeiQ does not merge it.
+16. **Every attempt is in the activity log** (`git.pull_request`), refused ones too. A branch that
+    was pushed before a failure is named there.
+17. **KubeiQ keeps the pull requests it opened** and asks the host what became of them when someone
+    looks. That is how the share of merged ones is known. An open one is shown on later scans of the
+    same workload, in place of the button.
+
+### For automatic fixes (Phase 4)
+18. **One function is the whole write path**: `fixes.pulls.open_change_pull_request(session,
+    registry, Request(...), expect=None)`. It applies decisions 8 and 10 to 16 itself. The caller
+    decides who may ask (decision 9) and passes `automatic=True` when no person clicked, which the
+    pull request then says. `fixes.pulls.prepare` returns the same change without writing.
+
+## Consequences
+- Fine-grained GitHub tokens need Contents and Pull requests, read for decisions 6 and 7 and
+  read-write for pull requests. GitLab needs `read_api`, or `api` with the Developer role.
+- Tried against a fake of both hosts' APIs only, and on kind with a real Argo CD and Flux for
+  everything up to the request to the host. Not tried against github.com, GitHub Enterprise Server,
+  gitlab.com or a self-managed GitLab.
+- A fix KubeiQ has no typed change for (a wrong argument, a missing ConfigMap key) gets no pull
+  request, and neither does "revert the commit that broke it". Both are follow-ups.
+- Helm values in other files than `values.yaml`, Kustomize patches and overlays that set the field
+  elsewhere, Jsonnet and CUE are not understood.
+- New dependency: `ruamel.yaml` (MIT), to know where in a file a value is written.

@@ -79,6 +79,7 @@ const ACTIONS: Record<string, string> = {
   "settings.git.edit": "Changed Git connection",
   "settings.git.remove": "Removed Git connection",
   "settings.git.test": "Tested Git connection",
+  "git.pull_request": "Opened a pull request with a fix",
   "alerts.source.create": "Added alert source",
   "alerts.source.update": "Changed alert source",
   "alerts.source.secret": "Replaced the secret of alert source",
