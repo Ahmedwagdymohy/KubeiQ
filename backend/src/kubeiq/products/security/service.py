@@ -22,6 +22,7 @@ from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
 from kubeiq.network.service import coverage as network_coverage
 from kubeiq.notifications import outbox
 from kubeiq.products.security import (
+    acceptances,
     announce,
     compare,
     exposure,
@@ -29,6 +30,7 @@ from kubeiq.products.security import (
     merge,
     network,
     nodes,
+    reports,
     runner,
     tools,
 )
@@ -39,6 +41,7 @@ from kubeiq.products.security.models import (
     NodeChecks,
     ScanResult,
     ToolRun,
+    Vulnerability,
 )
 from kubeiq.settings import registries
 
@@ -191,7 +194,7 @@ async def run(registry: ClusterRegistry, scan_id: str, cluster_id: str) -> None:
         if not results:
             errors = "; ".join(f"{r.tool}: {r.error}" for r in runs if r.error)
             raise RuntimeError(errors or "No scanner finished")
-        await progress("Reading network policies, node checks and Gatekeeper's results")
+        await progress("Reading network policies, node checks and the cluster's own reports")
         state, more, own_runs, checks = await asyncio.to_thread(read_cluster, api, name)
         results += more
         runs += own_runs
@@ -204,6 +207,7 @@ async def run(registry: ClusterRegistry, scan_id: str, cluster_id: str) -> None:
         # Kubescape's result first: its compliance score is the scan's score.
         results.sort(key=lambda r: r.compliance is None)
         combined = merge.combine(results, exposed)
+        merge.stamp(combined, {r.tool: r.version for r in runs})
         await save(scan_id, combined, runs, refused, state, checks, name)
     except asyncio.CancelledError:
         await _update(
@@ -270,6 +274,12 @@ def read_cluster(
         results.append(on_nodes)
     if (run_ := nodes.tool_run(checks, time.monotonic() - started)) is not None:
         runs.append(run_)
+    try:
+        for read in reports.collect(api):
+            results.append(read.result)
+            runs.append(read.run())
+    except Exception as exc:
+        logger.warning("Could not read the reports in the cluster: {}", exc)
     return state, results, runs, checks
 
 
@@ -376,6 +386,12 @@ async def save(
         scan.finished_at = datetime.now(UTC)
         scan.score = merge.score(result)
         scan.summary = summarize(result, runs, refused, state, checks, change.comparison)
+        # What someone accepted is not news, also when it is new on another object.
+        acceptances.mark(
+            await acceptances.active(session, scan.cluster_id),
+            result.findings,
+            result.vulnerabilities,
+        )
         if message := announce.message(
             scan_id, scan.cluster_id, await _cluster_name(session, scan.cluster_id, cluster), result
         ):
@@ -458,6 +474,7 @@ async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
     await session.execute(
         delete(SecuritySchedule).where(SecuritySchedule.cluster_id.in_(cluster_ids))
     )
+    await acceptances.forget_clusters(session, cluster_ids)
     await session.commit()
 
 
@@ -476,6 +493,21 @@ async def items(
         query = query.where(SecurityItem.namespace.in_(sorted(namespaces)))
     rows = await session.execute(query.order_by(SecurityItem.position, SecurityItem.id))
     return list(rows.scalars())
+
+
+def whole_vulnerabilities(rows: list[dict[str, Any]]) -> list[Vulnerability]:
+    """A vulnerability is stored once per namespace that runs the image: put the workloads back
+    together."""
+    merged: dict[tuple[str, str, str], Vulnerability] = {}
+    for row in rows:
+        v = Vulnerability.model_validate(row)
+        key = (v.image, v.id, v.package)
+        if key in merged:
+            merged[key].workloads.extend(v.workloads)
+            merged[key].new |= v.new
+        else:
+            merged[key] = v
+    return list(merged.values())
 
 
 async def count_for(session: AsyncSession, scan_id: str, namespaces: set[str]) -> dict[str, int]:

@@ -1216,3 +1216,49 @@ class McpSourceTool(Base):
     pin: Mapped[str | None] = mapped_column(String(64))  # hash of what was reviewed
     allowed: Mapped[bool] = mapped_column(default=False)
     changed: Mapped[bool] = mapped_column(default=False)  # was allowed, then became another tool
+
+
+class SecurityAcceptance(Base):
+    """Someone decided to live with a finding or a vulnerability until a date, and said why
+    (ADR 0057). It is never deleted while it matters: ending one early is recorded on the row."""
+
+    __tablename__ = "security_acceptances"
+    __table_args__ = (Index("ix_security_acceptances_cluster", "org_id", "cluster_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512))
+    kind: Mapped[str] = mapped_column(String(16))  # finding|vulnerability
+    # Where it holds. None: a cluster-wide object, or an image wherever it runs in the cluster.
+    namespace: Mapped[str | None] = mapped_column(String(253))
+    # A finding: the object (both None: every object of the namespace) and the checks it had.
+    target_kind: Mapped[str | None] = mapped_column(String(63))
+    target_name: Mapped[str | None] = mapped_column(String(253))
+    checks: Mapped[list[str]] = mapped_column(JSON, default=list)  # "tool:id"
+    # A vulnerability: the CVE, and the image without its tag.
+    vulnerability: Mapped[str | None] = mapped_column(String(100))
+    image: Mapped[str | None] = mapped_column(String(500))
+    severity: Mapped[str] = mapped_column(String(16))  # when accepted: a worse one comes back
+    title: Mapped[str] = mapped_column(String(300))
+    reason: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime]
+    ended_at: Mapped[datetime | None]
+    ended_by: Mapped[str | None] = mapped_column(String(254))
+
+
+class SecurityDigest(Base):
+    """When the weekly "fix these five" message goes out. ``next_run_at`` is also the claim, as
+    for scheduled scans. Whether it goes out at all is the notification rule ``security.digest``."""
+
+    __tablename__ = "security_digests"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    weekday: Mapped[int] = mapped_column(Integer, default=0)  # 0 is Monday
+    hour: Mapped[int] = mapped_column(Integer, default=8)  # in ``timezone``
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC")
+    next_run_at: Mapped[datetime | None]
+    last_sent_at: Mapped[datetime | None]
+    updated_by: Mapped[str] = mapped_column(String(254))
+    updated_at: Mapped[datetime] = mapped_column(default=_now)

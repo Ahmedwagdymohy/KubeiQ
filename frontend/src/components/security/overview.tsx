@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { SparkleIcon } from "@/components/icons";
 import { Changes } from "@/components/security/changes";
-import { SeverityCounts, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
+import { FixTheseFirst } from "@/components/security/fixes";
+import { IN_CLUSTER, SeverityCounts, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
 import { AnsweredBy } from "@/components/shared/answered-by";
 import { RichText } from "@/components/ui";
 import { api, type SecurityFinding, type SecurityOverview } from "@/lib/api";
@@ -78,6 +79,12 @@ export function OverviewView({
   const notes = [...new Set(o.tools.flatMap((t) => t.notes ?? []))];
   const blocked = Object.entries(o.refused);
   const ai = o.ai_summary ?? summary.data ?? null;
+  const accepted = o.accepted.findings + o.accepted.vulnerabilities;
+  const openFinding = async (key: string) => {
+    const all = await queryClient.fetchQuery({ queryKey: ["security-findings", cluster], queryFn: () => api.securityFindings(cluster) });
+    const found = all.find((f) => f.key === key);
+    if (found) onOpen(found);
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -99,6 +106,11 @@ export function OverviewView({
             {Object.values(o.findings).reduce((a, b) => a + b, 0)}
           </button>
           <SeverityCounts counts={o.findings} />
+          {accepted > 0 && (
+            <button type="button" onClick={() => onTab("accepted")} className="w-fit text-xs text-subtle hover:text-accent">
+              Open ones. {accepted} more {accepted === 1 ? "is" : "are"} accepted
+            </button>
+          )}
         </Card>
         <Card title="Vulnerabilities">
           <button type="button" onClick={() => onTab("vulnerabilities")} className="text-left text-3xl font-semibold tabular-nums hover:text-accent">
@@ -131,6 +143,8 @@ export function OverviewView({
           )}
         </Card>
       </div>
+
+      <FixTheseFirst cluster={cluster} onOpenFinding={openFinding} onTab={onTab} />
 
       {o.changes && <Changes changes={o.changes} onOpen={onOpen} onTab={onTab} />}
 
@@ -239,7 +253,9 @@ export function OverviewView({
                 ? t.ok
                   ? "kube-bench's results read"
                   : `No result from kube-bench: ${t.error}`
-                : `${toolLabel(t.tool)} ${t.version} ${t.ok ? `ran in ${Math.round(t.seconds)}s` : `failed: ${t.error}`}`,
+                : IN_CLUSTER.includes(t.tool)
+                  ? `${toolLabel(t.tool)}${t.tool === "policy-report" ? "s" : "'s reports"} read from the cluster${t.version ? ` (${t.version})` : ""}`
+                  : `${toolLabel(t.tool)} ${t.version} ${t.ok ? `ran in ${Math.round(t.seconds)}s` : `failed: ${t.error}`}`,
           )
           .join(". ")}
         .{" "}

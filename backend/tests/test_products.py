@@ -410,7 +410,7 @@ def test_only_rules_that_can_fire_are_offered(client: TestClient) -> None:
     saved = client.get("/api/v1/settings/notifications").json()["rules"]
     products.use(["map"])
     gone = everything - offered()
-    assert gone == {"investigation.critical", "alert.diagnosed", "security.new"}
+    assert gone == {"investigation.critical", "alert.diagnosed", "security.new", "security.digest"}
     # Off is not forgotten: they are as they were when the product is back.
     assert client.get("/api/v1/settings/notifications").json()["rules"] == saved
 

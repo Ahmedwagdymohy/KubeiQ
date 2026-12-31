@@ -4,7 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { KindIcon } from "@/components/manager/kind-icons";
-import { kindResource, NewTag, SEVERITIES, SeverityPill, SYSTEM_REASON, targetLabel, toolLabel } from "@/components/security/shared";
+import { AcceptedTag } from "@/components/security/accept";
+import { kindResource, NewTag, reporterLabel, SEVERITIES, SeverityPill, SYSTEM_REASON, targetLabel } from "@/components/security/shared";
 import { api, type SecurityFinding, type SecuritySeverity } from "@/lib/api";
 
 const CATEGORIES: [SecurityFinding["category"] | "all", string][] = [
@@ -26,7 +27,11 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
   const [text, setText] = useState("");
   const [system, setSystem] = useState(onlyNew); // a link to what is new shows all of it
   const [fresh, setFresh] = useState(onlyNew);
-  const all = useMemo(() => data.data ?? [], [data.data]);
+  const [state, setState] = useState<"open" | "accepted">("open");
+  const everything = useMemo(() => data.data ?? [], [data.data]);
+  const accepted = everything.filter((f) => f.accepted).length;
+  // Accepted ones are a list of their own, never mixed into what is open and never gone.
+  const all = useMemo(() => everything.filter((f) => Boolean(f.accepted) === (state === "accepted")), [everything, state]);
   const namespaces = useMemo(() => [...new Set(all.map((f) => f.target.namespace ?? ""))].sort(), [all]);
   const q = text.trim().toLowerCase();
   const hiddenSystem = all.filter((f) => f.reasons.includes(SYSTEM_REASON)).length;
@@ -47,6 +52,21 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
+        {accepted > 0 && (
+          <div className="flex rounded-lg border border-control p-0.5 text-sm" role="group" aria-label="Open or accepted">
+            {(["open", "accepted"] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setState(s)}
+                aria-pressed={state === s}
+                className={`rounded-md px-2.5 py-1 tabular-nums ${state === s ? "bg-surface-2 font-medium text-fg" : "text-muted hover:text-fg"}`}
+              >
+                {s === "open" ? `Open ${everything.length - accepted}` : `Accepted ${accepted}`}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex rounded-lg border border-control p-0.5 text-sm" role="group" aria-label="Severity">
           {(["all", ...SEVERITIES] as const).map((s) => (
             <button
@@ -112,7 +132,7 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
         </div>
         {shown.length === 0 && (
           <p className="flex items-center gap-3 px-4 py-6 text-sm text-muted">
-            {filtered ? "Nothing matches these filters" : "No findings"}
+            {filtered ? "Nothing matches these filters" : state === "accepted" ? "Nothing is accepted" : "No findings"}
             {filtered && (
               <button
                 type="button"
@@ -143,6 +163,7 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-sm font-medium">{f.title}</span>
                     {f.new && <NewTag />}
+                    {f.accepted && <AcceptedTag accepted={f.accepted} />}
                   </span>
                   {f.reasons.filter((r) => r !== SYSTEM_REASON).length > 0 && (
                     <span className="truncate text-xs text-warning">{f.reasons.filter((r) => r !== SYSTEM_REASON).join(" · ")}</span>
@@ -155,14 +176,15 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
                     {targetLabel(f.target)}
                   </span>
                 </span>
-                <span className="hidden text-xs text-subtle md:block">{[...new Set(f.checks.map((c) => toolLabel(c.tool)))].sort().join(" + ")}</span>
+                <span className="hidden text-xs text-subtle md:block">{[...new Set(f.checks.map((c) => reporterLabel(c)))].sort().join(" + ")}</span>
               </button>
             </li>
           ))}
         </ul>
       </section>
       <p className="text-xs text-subtle">
-        {shown.length} of {all.length} findings. The same problem reported by several scanners or checks shows once.
+        {shown.length} of {all.length} {state === "accepted" ? "accepted findings" : "findings"}. The same problem reported by several scanners or checks shows once.
+        {state === "open" && accepted > 0 && ` ${accepted} more ${accepted === 1 ? "is" : "are"} accepted.`}
       </p>
     </div>
   );
