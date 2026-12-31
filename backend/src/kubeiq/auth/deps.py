@@ -13,7 +13,7 @@ from kubeiq.auth import mcp_oauth, repository, tokens
 from kubeiq.auth.access import Access, Grant, Permission
 from kubeiq.auth.master import is_master_key
 from kubeiq.core.config import get_settings
-from kubeiq.db.models import User
+from kubeiq.db.models import DEFAULT_ORG, User
 from kubeiq.db.session import get_session
 
 COOKIE = "kubeiq_session"
@@ -31,6 +31,13 @@ class Principal:
     @property
     def is_admin(self) -> bool:
         return self.role == "admin"
+
+
+def org_of(user: Principal | None = None) -> str:
+    """The organisation whose data a caller reads and writes; without a caller, the one
+    KubeiQ's own work (Watch, a scan) is for. One install is one organisation today. The hosted
+    version answers here, from the principal, and nowhere else."""
+    return DEFAULT_ORG
 
 
 async def admin_access(session: AsyncSession) -> Access:

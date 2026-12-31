@@ -51,6 +51,9 @@ MAX_FILES = 40  # read from the repository for one fix
 MAX_FILE_BYTES = 512 * 1024
 MAX_EVIDENCE = 6
 MAX_LINE = 300
+# What is masked of one text before its first MAX_LINE characters are shown. Masking takes
+# long on a very long text (its patterns look ahead), and nothing can stop it once it runs.
+MAX_MASKED = 8192
 RECHECK = timedelta(minutes=2)
 MAX_SECONDS = 30.0  # to read the repository and write the change, before anything is opened
 MAX_AN_HOUR = 10  # pull requests one person, or KubeiQ itself, may open
@@ -135,17 +138,17 @@ class _Ready:
 
 
 def _one_line(text: str) -> str:
-    line = " ".join(redact(str(text)).split())
+    line = " ".join(redact(str(text)[:MAX_MASKED]).split())
     return line[: MAX_LINE - 1] + "…" if len(line) > MAX_LINE else line
 
 
 def _prose(text: object) -> str:
     """Text from a diagnosis, a cluster or a repository, for the body: masked and inert."""
-    return hosted.quoted(redact(str(text)), MAX_LINE)
+    return hosted.quoted(redact(str(text)[:MAX_MASKED]), MAX_LINE)
 
 
 def _code(text: object) -> str:
-    return hosted.code(redact(str(text)), MAX_LINE)
+    return hosted.code(redact(str(text)[:MAX_MASKED]), MAX_LINE)
 
 
 def _is_branch(name: str) -> bool:
@@ -162,7 +165,7 @@ async def _app(registry: ClusterRegistry, request: Request) -> App:
     target = request.change.target
     try:
         api: ApiClient = registry.api_client(request.cluster_id)
-        state = await gitops.state_of(request.cluster_id, api)
+        state = await gitops.state_of(request.cluster_id, api, org_id=request.org_id)
     except Exception as exc:
         raise PullError("The cluster could not be read", status=502) from exc
     app = gitops.delivering(state, target.kind, target.namespace, target.name)
@@ -351,9 +354,8 @@ def _prepare(
             )
         notes.append("The folder holds more files than KubeiQ read")
     tool = TOOL_NAMES[app.tool]
-    title = hosted.one_line(
-        _one_line(f"Fix {target.name}: {edited.what.split(' in ')[0]}"), limit=120
-    )
+    # Also the commit's message: a host acts on both, and neither can be escaped.
+    title = hosted.title(_one_line(f"Fix {target.name}: {edited.what.split(' in ')[0]}"))
     body = _body(request, app, edited, notes, tried)
     digest = hashlib.sha256(
         "\0".join((repo.host, repo.path, base, edited.path, edited.after, title, body)).encode()
@@ -388,10 +390,12 @@ async def _ready(session: AsyncSession, registry: ClusterRegistry, request: Requ
     repo = repos.parse(app.source.repo)
     if repo is None:
         raise PullError("The address of the app's repository is not one KubeiQ can open")
-    cluster, namespace = request.cluster_id, request.change.target.namespace
-    row = await connections.for_app(session, cluster, app, namespace=namespace, write=True)
+    cluster, namespace, org = request.cluster_id, request.change.target.namespace, request.org_id
+    row = await connections.for_app(
+        session, cluster, app, namespace=namespace, write=True, org_id=org
+    )
     if row is None:
-        reading = await connections.for_app(session, cluster, app, namespace=namespace)
+        reading = await connections.for_app(session, cluster, app, namespace=namespace, org_id=org)
         raise PullError(
             f"The connection {reading.name} may not open pull requests. An admin can allow it "
             "in Settings"
@@ -631,10 +635,17 @@ async def refresh(
         checked = row.checked_at.replace(tzinfo=UTC) if row.checked_at else None
         if row.state != "open" or (checked and now - checked < stale):
             continue
-        connection = (
-            await connections.find(session, row.connection_id) if row.connection_id else None
+        # Decided again each time: a connection that no longer lists the cluster, the
+        # namespace or the repository is not used because it once opened the pull request.
+        connection = await connections.for_opened(
+            session,
+            row.cluster_id,
+            row.host,
+            row.repo,
+            namespace=row.namespace,
+            org_id=row.org_id,
         )
-        if connection is None or connection.host != row.host:
+        if connection is None:
             continue
         try:
             client = connections.client(connection)

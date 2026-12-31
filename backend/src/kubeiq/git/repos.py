@@ -10,6 +10,9 @@ _HOST = re.compile(
 )
 _SCP = re.compile(r"^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+):(?!/)(.+)$")
 MAX_DEPTH = 8  # GitLab groups nest
+# A repository on GitHub is "owner/name" and nothing else. A longer path there is another
+# address of the API ("owner/name/pulls"), never a repository.
+DEPTH: dict[str, int] = {"github": 2}
 
 
 @dataclass(frozen=True)
@@ -22,9 +25,12 @@ class Repo:
         return self.path.split("/")[0]
 
 
-def valid_path(path: str) -> bool:
+def valid_path(path: str, provider: str | None = None) -> bool:
+    """``provider``: also not deeper than a repository can be on that kind of host."""
+    if len(path) > 1000:
+        return False
     parts = path.split("/")
-    return 2 <= len(parts) <= MAX_DEPTH and all(
+    return 2 <= len(parts) <= DEPTH.get(provider or "", MAX_DEPTH) and all(
         _SEGMENT.fullmatch(p) and not p.endswith(".git") and ".." not in p for p in parts
     )
 

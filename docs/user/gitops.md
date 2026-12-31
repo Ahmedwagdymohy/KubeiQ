@@ -75,6 +75,13 @@ rolled out". This is what you see for the last two hours of rollouts on a cluste
 after Watch was off, or after KubeiQ was down. Nobody is notified and nothing is posted for them.
 "Healthy" always means ten minutes that KubeiQ watched itself.
 
+When very many workloads roll out at once (more than 50 between two scans), KubeiQ opens 50 checks
+per scan and the rest wait for the next ones. Those are still judged. If KubeiQ restarts while some
+wait, the ones older than two scans show "KubeiQ was not watching".
+
+A verdict is sent once. If KubeiQ stops between saving a verdict and sending it, the alert or the
+comment is not sent; the verdict is still shown in the list.
+
 Each rollout shows what changed and, for a workload that Git delivers, the commit and pull request.
 
 **Getting told.** In **Settings › Notifications** choose **A rollout made a workload worse** (on for
@@ -98,7 +105,8 @@ Admins only. Open **Settings › Git** and select **Add a Connection**.
 2. For GitHub Enterprise Server or your own GitLab, enter its host name under **Your Own Server**.
    Leave it empty for github.com or gitlab.com.
 3. Paste an **Access Token** (see below). It is stored encrypted and never shown again.
-4. Under **Only For**, list the organisations, groups or repositories the connection is for.
+4. Under **Only For**, list the organisations, groups or repositories the connection is for. On
+   GitHub that is an organisation (`acme`) or one repository (`acme/deploy`).
    The other choice under **Repositories**, all the token can see, only reads: it never opens pull
    requests or comments. Prefer the list. With "all", anyone who can create an app in a trusted
    namespace can point it at any repository the token can see and read its commit titles.
@@ -139,6 +147,12 @@ If your tools run elsewhere, or teams keep their own apps in their namespaces, a
 list per cluster in **Settings › Git › Trusted GitOps Namespaces**. Add a namespace only when
 everyone who can create apps or sources in it may see the repositories your connections cover.
 
+**Argo CD projects are not read.** Argo CD limits which repositories an Application may use with
+its AppProject (`sourceRepos`). KubeiQ does not read that: for an app in a trusted namespace it goes
+by the repository the Application names, within what the Git connection lists. So list only the
+deploy repositories under **Only For**, not a whole organisation, when people who can create
+Applications should not all see each other's repositories.
+
 ## Open a Fix as a Pull Request
 
 For a workload that Argo CD or Flux delivers, the right place for a fix is the repository. When
@@ -160,14 +174,20 @@ organisation, and the cluster.
 The pull request describes the problem, the evidence, what the change affects and who asked for it.
 The diagnosis is shown as a quote and log lines as code, so nothing a pod printed can mention
 people, close an issue, run a merge bot's command or show a link or an image there.
+The title, which is also the commit's message, keeps only letters, digits and plain punctuation:
+`nginx@sha256:...` reads "nginx at sha256:..." and `OPS-42` reads "OPS 42" there. The exact values
+are in the lines of the change.
 Your team reviews and merges it like any other. **KubeiQ never merges, never pushes to an existing
 branch and never deletes anything.** The fix reaches the cluster when the pull request is merged and
 the GitOps tool syncs.
 
-The issue then shows the pull request and whether it is waiting, merged or closed. While one is
+The issue then shows the pull request and whether it is waiting, merged or closed. KubeiQ asks
+the host with a connection that covers the workload's cluster, namespace and repository now: if an
+admin removed them from every connection, the pull request keeps showing as waiting. While one is
 waiting, a new scan of the same workload shows it and does not offer a second, and KubeiQ refuses
 to open a second for that workload until the first is merged or closed. One person can open 10 in
-an hour.
+an hour. With two KubeiQ processes behind one address, two people who ask for the same workload
+in the same second can each get a pull request: close one.
 
 **Who can do it:** people with the changes role on the workload's namespace (see
 [Cluster Changes](cluster-changes.md)). Cluster changes do not have to be on: nothing in the cluster
@@ -200,6 +220,8 @@ changes. Every attempt is in the [Activity Log](activity-log.md).
 | "has no such repository or file, or the token may not see it" | The token does not cover that repository |
 | No commit title on a change | No connection lists the repository and this cluster, the app is not in a [trusted GitOps namespace](#trusted-gitops-namespaces), or the app's source uses an address KubeiQ cannot match to a host and path |
 | "Not used yet" on a connection | It lists no cluster. Edit it and choose the clusters |
-| "No Git connection covers ..." though one exists | The connection does not list this cluster, this namespace, or this repository |
+| "No Git connection covers ..." though one exists | The connection does not list this cluster, this namespace, or this repository. A GitHub connection only covers addresses of the form `owner/name` |
+| A pull request stays "waiting" after it was merged | No connection lists its cluster, namespace and repository any more, so KubeiQ does not ask the host |
+| "On GitHub, list an organisation ..." | **Only For** holds a path longer than `owner/name` |
 | "That was many requests in a row" | Recent commits were asked for more than 30 times in a minute. Wait a minute |
 | "did not resolve to a public address" | DNS answered for github.com or gitlab.com with a private address. KubeiQ refuses to send a token there |

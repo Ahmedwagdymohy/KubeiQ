@@ -14,7 +14,7 @@ from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
 from pydantic import BaseModel
 
-from kubeiq.auth.deps import CurrentUser, Principal, check
+from kubeiq.auth.deps import CurrentUser, Principal, check, org_of
 from kubeiq.clusters import kube
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
@@ -105,7 +105,7 @@ async def apps(
         raise HTTPException(status_code=403, detail="Your projects do not include this cluster")
     api = _client(registry, cluster_id)
     try:
-        state = await service.state_of(cluster_id, api, fresh)
+        state = await service.state_of(cluster_id, api, fresh, org_of(user))
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
     return filter_state(user, cluster_id, state, namespace or None)
@@ -126,11 +126,14 @@ async def owner(
     check(user, "read", cluster_id, namespace or None)
     api = _client(registry, cluster_id)
     try:
-        state = await service.state_of(cluster_id, api)
+        state = await service.state_of(cluster_id, api, org_id=org_of(user))
         found = service.owner_in(state, kind, namespace or None, name)
-        if found is None and kind in _PATHS and namespace and state.apps:
+        # Also when the app that lists it is not believed: the tool's own label may name the
+        # one that is, when that one's list was cut.
+        believed = found is not None and found.trusted and found.verified
+        if not believed and kind in _PATHS and namespace and state.apps:
             labels, annotations = await _labels(api, kind, namespace, name)
-            found = service.owner_in(state, kind, namespace, name, labels, annotations)
+            found = service.owner_in(state, kind, namespace, name, labels, annotations) or found
     except HTTPException:
         raise
     except Exception as exc:

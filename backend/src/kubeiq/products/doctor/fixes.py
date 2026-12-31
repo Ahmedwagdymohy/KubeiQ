@@ -11,7 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.agent.diagnosis import Diagnosis
 from kubeiq.auth import repository as audit
 from kubeiq.auth.changes import production_name
-from kubeiq.auth.deps import CurrentUser, LoginThrottle, Principal, SignedInUser, check
+from kubeiq.auth.deps import (
+    CurrentUser,
+    LoginThrottle,
+    Principal,
+    SignedInUser,
+    check,
+    org_of,
+)
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.db.models import Fix, Investigation
 from kubeiq.db.session import get_session
@@ -190,6 +197,7 @@ async def _pull_request(
             user_id=user.user_id,
             investigation_id=investigation.id,
             incident_id=diagnosis.incident_id,
+            org_id=org_of(user),
         ),
     )
 
@@ -208,6 +216,7 @@ async def pull_offer(
         incident_id,
         investigation.cluster_id,
         change.target if change else None,
+        org_of(user),
     )
     await pulls.refresh(session, opened)
     shown = [
@@ -222,9 +231,14 @@ async def pull_offer(
         return PullOffer(available=False, pulls=shown)
     name = f"{repo.host}/{repo.path}"
     cluster, namespace = investigation.cluster_id, change.target.namespace
-    writer = await connections.for_owner(session, cluster, owner, namespace=namespace, write=True)
+    org = org_of(user)
+    writer = await connections.for_owner(
+        session, cluster, owner, namespace=namespace, write=True, org_id=org
+    )
     if writer is None:
-        reading = await connections.for_owner(session, cluster, owner, namespace=namespace)
+        reading = await connections.for_owner(
+            session, cluster, owner, namespace=namespace, org_id=org
+        )
         why = (
             f"The Git connection {reading.name} may not open pull requests. An admin can allow "
             "it in Settings"

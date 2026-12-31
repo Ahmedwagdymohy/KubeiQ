@@ -145,13 +145,30 @@ def _find(
     annotations: Mapping[str, str],
 ) -> tuple[App, Resource | None, bool] | None:
     """The app, its entry for the object, and whether the app really delivers it."""
+    listed: tuple[App, Resource | None, bool] | None = None
     if app := entry.index.get((kind, namespace, name)):
         mine = next(
             (r for r in app.resources if (r.kind, r.namespace, r.name) == (kind, namespace, name)),
             None,
         )
-        return app, mine, True
-    # What a tool wrote on the object itself, when the app it names exists.
+        listed = app, mine, True
+        if trust.is_trusted(app, entry.state.trusted):
+            return listed
+    # An app that is not believed lists the object, or none does. The tool's own mark on the
+    # object may name a believed app whose list was cut before it reached this object: that one
+    # is the owner then, never the app someone made elsewhere to claim it.
+    named = _marked(entry, namespace, labels, annotations)
+    if listed is None:
+        return named
+    if named and named[2] and trust.is_trusted(named[0], entry.state.trusted):
+        return named
+    return listed
+
+
+def _marked(
+    entry: _Entry, namespace: str | None, labels: Mapping[str, str], annotations: Mapping[str, str]
+) -> tuple[App, Resource | None, bool] | None:
+    """What a tool wrote on the object itself, when the app it names exists."""
     for prefix, app_kind in ((FLUX_KUSTOMIZE, "Kustomization"), (FLUX_HELM, "HelmRelease")):
         app_name, app_ns = labels.get(f"{prefix}/name"), labels.get(f"{prefix}/namespace")
         if app_name and app_ns and (app := _named(entry, app_kind, app_ns, app_name)):
@@ -203,7 +220,9 @@ def owner_in(
         source_namespace=app.source.namespace,
         trusted=trust.is_trusted(app, entry.state.trusted),
         verified=verified,
-        note=entry.contested.get((kind, namespace, name)),
+        # Named by the tool's mark while another app lists the object: say that one exists.
+        note=entry.contested.get((kind, namespace, name))
+        or (PREFERRED if resource is None and (kind, namespace, name) in entry.index else None),
     )
 
 
