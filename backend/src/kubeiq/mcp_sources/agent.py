@@ -6,8 +6,12 @@ What comes from outside is treated as text from outside (ADR 0024, ADR 0055):
 - arguments are checked against the schema the admin reviewed, and anything that looks like a
   secret is not sent;
 - a source takes identifiers only (names, namespaces, kinds, times, numbers) unless an admin
-  chose otherwise for it: a line of a log or any other text read in a cluster is not sent. The
-  check is made here, on the arguments about to leave, whatever the model was told;
+  chose otherwise for it. The check is made here, on the arguments about to leave, whatever the
+  model was told: only the fields the reviewed schema names, one word of at most
+  ``MAX_WORD`` characters each, at most ``MAX_ITEMS`` in a list, ``MAX_IDENTIFIERS`` characters
+  in all, and a field that names a cluster, namespace, workload, pod, container, image or node
+  takes only a name the investigation itself holds. This limits what leaves. It is not a
+  promise that nothing read in a cluster leaves: a few words still fit in the other fields;
 - an answer is cleaned, has its secrets masked, is cut, and is marked as data;
 - a piece of work may make ``MAX_CALLS`` calls, each bounded in time;
 - every call is recorded: who started the work (``SYSTEM`` when nobody did: Watch, an alert),
@@ -18,6 +22,7 @@ What comes from outside is treated as text from outside (ADR 0024, ADR 0055):
 import asyncio
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -44,8 +49,22 @@ IDENTIFIERS_ONLY = (
     "this system is given names, namespaces, kinds, times and numbers only: no log lines and "
     "no other text from the cluster. Call it with identifiers"
 )
+NOT_NAMED = "this system is given only the arguments its reviewed description names"
+NOT_KNOWN = (
+    "this system is given only the names of this investigation for a cluster, namespace, "
+    "workload, pod, container, image or node"
+)
+MAX_WORD = 128  # characters of one value, with identifiers only
+MAX_ITEMS = 8  # values in one list
+MAX_IDENTIFIERS = 512  # characters of JSON, all arguments together
 # A name, namespace, kind, image or duration: one word, so never a line of a log or a sentence.
-_IDENTIFIER = re.compile(r"[A-Za-z0-9._:/-]{1,253}")
+_IDENTIFIER = re.compile(rf"[A-Za-z0-9._:/-]{{1,{MAX_WORD}}}")
+# Fields that take a name the investigation holds, by a word of their name ("podName", "node").
+_OWN = frozenset(
+    {"cluster", "namespace", "ns", "workload", "deployment", "statefulset", "daemonset"}
+    | {"pod", "container", "image", "node"}
+)
+_WORDS = re.compile(r"[A-Za-z][a-z]*")
 _TIME = re.compile(
     r"\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?( ?(Z|UTC|[+-]\d{2}:?\d{2}))?)?"
 )
@@ -89,6 +108,7 @@ class ExternalTools:
         self._about = about
         self._actor = actor  # the person the work is for, in the activity log
         self._calls = 0
+        self._known: set[str] = set()
         self._tools: dict[str, _Tool] = {}
         for tool in tools[:MAX_OFFERED]:
             name = f"{PREFIX}{_slug(tool.source)}_{tool.name}"[:64]
@@ -122,6 +142,11 @@ class ExternalTools:
     def has(self, name: str) -> bool:
         return name in self._tools
 
+    def know(self, names: Iterable[str]) -> None:
+        """The names this work holds itself: what a field for a namespace, a pod, an image...
+        may be given with identifiers only."""
+        self._known.update(n for n in names if n)
+
     def describe(self, name: str) -> str:
         """The progress line of a call. Both names passed an admin's review."""
         tool = self._tools[name]
@@ -134,7 +159,7 @@ class ExternalTools:
         if self._calls >= MAX_CALLS:
             return f"error: no more than {MAX_CALLS} calls to outside tools are made here"
         self._calls += 1
-        if problem := _refused(tool, arguments):
+        if problem := _refused(tool, arguments, self._known):
             await self._record(tool, arguments, False, problem)
             return f"error: {problem}"
         try:
@@ -177,8 +202,11 @@ async def _audit(action: str, target: str, detail: str, ok: bool, actor: str = S
         logger.exception("Could not record a call to an outside MCP tool")
 
 
-def _refused(tool: _Tool, arguments: dict[str, Any]) -> str | None:
-    """Why these arguments are not sent, in KubeiQ's words."""
+def _refused(
+    tool: _Tool, arguments: dict[str, Any], known: frozenset[str] | set[str] = frozenset()
+) -> str | None:
+    """Why these arguments are not sent, in KubeiQ's words. ``known``: the investigation's own
+    names."""
     try:
         sent = json.dumps(arguments, default=str)
     except (TypeError, ValueError):
@@ -187,8 +215,11 @@ def _refused(tool: _Tool, arguments: dict[str, Any]) -> str | None:
         return "the arguments are too long"
     if redact(sent) != sent:
         return "an argument looks like a secret, and secrets are not sent to outside systems"
-    if tool.identifiers and _free_text(arguments):
-        return IDENTIFIERS_ONLY
+    if tool.identifiers:
+        if len(sent) > MAX_IDENTIFIERS:
+            return IDENTIFIERS_ONLY
+        if problem := _beyond(arguments, tool.schema, known):
+            return problem
     try:
         jsonschema.Draft202012Validator(tool.schema).validate(arguments)
     except jsonschema.ValidationError as exc:
@@ -210,6 +241,58 @@ def _free_text(value: Any) -> bool:
     if isinstance(value, dict):
         return any(_free_text(k) or _free_text(v) for k, v in value.items())
     return True
+
+
+def _declared(schema: Any, key: str) -> Any:
+    """What the reviewed schema says under ``key`` ("properties", "items"), also when it sits
+    in one branch of an ``anyOf`` or ``oneOf`` (an optional list). None: it says nothing."""
+    if not isinstance(schema, dict):
+        return None
+    if isinstance(schema.get(key), dict):
+        return schema[key]
+    for word in ("anyOf", "oneOf"):
+        for branch in schema.get(word) if isinstance(schema.get(word), list) else []:
+            if isinstance(branch, dict) and isinstance(branch.get(key), dict):
+                return branch[key]
+    return None
+
+
+def _own(field: str) -> bool:
+    """Whether a field takes a name of the investigation: "namespace", "podName", "node_names"."""
+    return any(
+        w.lower() in _OWN or w.lower().removesuffix("s") in _OWN for w in _WORDS.findall(field)
+    )
+
+
+def _beyond(
+    value: Any, schema: Any, known: frozenset[str] | set[str], field: str = "", depth: int = 0
+) -> str | None:
+    """Why a value is more than the identifiers its reviewed schema asks for. None: it is not."""
+    if value is None or isinstance(value, bool | int | float):
+        return None
+    if isinstance(value, str):
+        if _free_text(value):
+            return IDENTIFIERS_ONLY
+        return NOT_KNOWN if value and _own(field) and value not in known else None
+    if depth > 4:
+        return IDENTIFIERS_ONLY
+    if isinstance(value, list):
+        items = _declared(schema, "items")
+        if items is None or len(value) > MAX_ITEMS:
+            return IDENTIFIERS_ONLY if items is not None else NOT_NAMED
+        for item in value:
+            if problem := _beyond(item, items, known, field, depth + 1):
+                return problem
+        return None
+    if isinstance(value, dict):
+        properties = _declared(schema, "properties")
+        for key, item in value.items():
+            if properties is None or key not in properties:
+                return NOT_NAMED
+            if problem := _beyond(item, properties[key], known, key, depth + 1):
+                return problem
+        return None
+    return IDENTIFIERS_ONLY
 
 
 async def load(session: AsyncSession, about: str, actor: str | None = None) -> ExternalTools | None:

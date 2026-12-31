@@ -59,9 +59,23 @@ Each server has one of two settings:
 | Names and times only (the default) | Names of workloads, namespaces, kinds, images and nodes, times, durations and numbers. One word each |
 | Any text (**The AI may send any text to this server** is on) | Also log lines, messages and anything else an investigation read, for tools that take a query or a question. Passwords, tokens and keys are still never sent |
 
-With names and times only, KubeiQ checks every argument before it leaves. A call that holds a
-sentence, a log line or a query is not made, and the AI is told to send identifiers. The check
-does not depend on the AI doing as it was asked.
+With names and times only, KubeiQ checks every argument before it leaves, whatever the AI was
+asked to do. A call is not made when:
+
+- it has an argument the tool's reviewed description does not name, or a list or an object where
+  the description has none;
+- a value is not one word, or is longer than 128 characters;
+- a list has more than 8 values, or all arguments together are longer than 512 characters;
+- an argument for a cluster, namespace, workload, pod, container, image or node holds a name
+  that is not one of the investigation's own. KubeiQ knows such an argument by its name, for
+  example `namespace`, `podName` or `node_names`.
+
+This limits what can leave. It does not guarantee that no text from a log leaves: other
+arguments, such as `service` or `query`, still take any single word, so a few words read in a
+cluster can reach the server. Tick only tools of systems you trust with that.
+
+A tool whose description points to its arguments from elsewhere (`$ref`) can only be called with
+plain values in this setting, not with lists or objects.
 
 Servers added before this setting existed have names and times only. If one of them has a tool
 that takes a query, such as a PromQL or a search text, turn the switch on for that server.

@@ -132,7 +132,7 @@ function Tools({ source, allowedCount }: { source: McpSource; allowedCount: numb
       <p className="border-b border-border px-4 py-3 text-[13px] text-muted">
         {source.argument_mode === "text"
           ? `Each tool you tick is sent data from your clusters when the AI calls it, and ${source.name} may keep it. That can be any text an investigation read: log lines, messages, names. Secrets are masked first.`
-          : `Each tool you tick is sent data from your clusters when the AI calls it, and ${source.name} may keep it: the names of workloads, namespaces and kinds, and times. Log lines and other text stay in KubeiQ.`}
+          : `Each tool you tick is sent data from your clusters when the AI calls it, and ${source.name} may keep it: the names of workloads, namespaces and kinds, and times. A call that holds a log line or a sentence is not made. Single words can still pass.`}
       </p>
       <ul className="flex flex-col divide-y divide-border">
         {source.tools.map((tool) => (

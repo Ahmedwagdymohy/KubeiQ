@@ -128,3 +128,22 @@ at any time, and all of it ends up in front of a model.
   read-only, and its answer is still shown to a person as a diagnosis, not acted on.
 - A slow source adds up to 20 seconds per call to an investigation, 6 times at most.
 - Two new tables: `mcp_sources`, `mcp_source_tools`.
+
+## Amended 2026-12-31 (third review round)
+- **Identifiers mode is tighter, and is described as a limit.** One word per string was not
+  enough: a log line split into a list, long encoded strings and extra fields all passed. With
+  `identifiers`, `mcp_sources/agent._beyond` now walks the arguments along the schema the admin
+  reviewed and refuses: a property the schema does not name; a list or an object where the
+  schema declares none (`items`, `properties`, also in one branch of `anyOf`/`oneOf`; `$ref` is
+  not followed); a string that is not one word of at most 128 characters; a list of more than 8
+  values; more than 512 characters of JSON in all.
+- **Fields for a name take only the investigation's own names.** A property whose name holds
+  cluster, namespace (ns), workload, deployment, statefulset, daemonset, pod, container, image
+  or node must be given a value that literally occurs among the names the work holds: the
+  cluster, the incident's refs whole and in parts, and the pods, containers, images, nodes and
+  workloads of its evidence (`agent.agent.own_names`, handed over with `Outside.know`). A
+  follow-up question holds the diagnosis's refs only. Names the model reads later with a
+  cluster tool are not added, so such a field may refuse a real name: a known limit.
+- **What this does not do.** Other fields (`service`, `query`) still take any single word, so a
+  few words read in a cluster can leave. The user guide and Settings say so; nothing claims
+  that no log text leaves.
