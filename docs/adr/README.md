@@ -40,3 +40,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0036](0036-permissions-and-custom-roles.md) | Permissions as verbs, and custom roles | Accepted |
 | [0037](0037-product-flags.md) | Turning products on and off | Accepted |
 | [0060](0060-cluster-cost.md) | Cluster Cost: a module that prices a cluster from what Kubernetes already says | Accepted |
+| [0062](0062-waste-and-right-sizing.md) | Waste detectors and right-sizing: fixed rules, with the evidence shown | Accepted |

@@ -32,6 +32,62 @@ If you can see only some namespaces, you see their rows and no cluster total, no
 **Last 30 days** adds up what KubeiQ saw each day. It starts when Cluster Cost first sees the cluster. A
 day KubeiQ was off for part of is drawn lighter and counts only the hours it saw.
 
+## Find Savings
+
+**Savings** lists what costs money and does nothing, the most money first. The number at the top is
+what ending all of it would save a month. Nothing is counted twice.
+
+| Finding | When it appears |
+|---------|-----------------|
+| Idle workloads | Every pod uses under 5m of CPU, now and in every hour measured |
+| Abandoned namespaces | Every workload in the namespace is idle |
+| Requests far above use | A container requests at least twice what Right-Sizing recommends |
+| Never became ready | No pod of the workload has been ready for a day |
+| Empty nodes | Only DaemonSet pods run on the node |
+| Volumes nothing claims | A persistent volume that is Available, Released or Failed |
+| Claims no pod mounts | A bound volume claim no pod uses, older than a day |
+| Load balancers with nothing behind | A LoadBalancer Service with no ready endpoint |
+| Scaled to zero | A Deployment or StatefulSet at zero replicas for a week. No cost, listed so you can tidy up |
+
+Open a finding to see what KubeiQ saw, what to do, and the command where one command does it.
+KubeiQ changes nothing here.
+
+Each finding says how sure it is. **Certain** rests on what Kubernetes reports. **Likely** rests on a
+day or more of measurements. **Not sure yet** rests on less than a day: wait before you act.
+
+System namespaces (`kube-system` and others ending in `-system`) and anything younger than a day are
+left out. Idle is judged by CPU. KubeiQ does not see network traffic or disk activity, so ask the
+owner before you remove something.
+
+Savings are capacity. Lower requests and fewer pods free room on nodes. The bill falls when nodes are
+removed: by the cluster autoscaler, by Karpenter, or by hand.
+
+## Right-Size Requests
+
+**Right-Sizing** lists the containers whose CPU or memory request is far from what they use, with the
+request to set.
+
+- **CPU** follows the level the busiest pod stays under 95% of the time.
+- **Memory** is the highest use ever seen plus 15%. It is never set below that.
+- A container that was killed for running out of memory in the last 14 days, or whose CPU sits at its
+  limit, gets **more**. Those rows are marked and say what it costs.
+- A change under 20%, or under 50m of CPU and 64 Mi of memory, is not listed.
+
+Open a row to see the measurements, how long they cover and the command that sets the new values.
+Read the notes first:
+
+| Note | What it means |
+|------|---------------|
+| Java or Python | The process sizes its memory when it starts. Check the heap settings, then restart |
+| Autoscaler | An autoscaler scales this workload on the same resource. Changing the request changes when it scales |
+| Measured for hours | Less than a day of history. A daily or weekly peak may be missing |
+| A first look | One measurement, taken now |
+| No request | The container requests nothing, so the scheduler cannot plan for it |
+
+**How sure** is "measured for a week" after about five days of history, "a day or more" after 24
+hours and "under a day measured" before that. KubeiQ measures by itself once the cluster is connected and keeps 30 days. It needs
+metrics-server in the cluster.
+
 ## Set Your Prices
 
 As an admin, open **Prices**.
@@ -68,6 +124,8 @@ Then select **Load a Newer Table** under **Prices**. A table older than the ship
 | Every node says **Generic rate** | The nodes have no `node.kubernetes.io/instance-type` and region labels (kind, minikube, bare metal). Enter your prices |
 | Pods "show as free" | They request no CPU or memory and the cluster has no metrics-server |
 | "Not counted: persistentvolumeclaims" | KubeiQ's account may not read that kind. Apply the latest read-only role |
+| Savings shows no idle or over-requested workloads | The cluster has no metrics-server, so KubeiQ cannot see use |
+| A recommendation looks too low | It rests on what was measured. Check "measured for" and the notes; a monthly peak may not be in it yet |
 | The number is far from the bill | Enter your discount, or prices per instance type. Committed-use and savings plans are not known to KubeiQ |
 
 Turn the sampling off with `KUBEIQ_COST_SAMPLE_SECONDS=0`. The pages still work; the daily trend and

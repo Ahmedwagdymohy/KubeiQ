@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from loguru import logger
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import membership
@@ -15,15 +15,17 @@ from kubeiq.auth import repository as auth_repository
 from kubeiq.clusters import meta
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry
-from kubeiq.db.models import CostDaily, CostUsage
+from kubeiq.db.models import DEFAULT_ORG, CostDaily, CostUsage, WatchIncident
 from kubeiq.db.session import get_sessionmaker
-from kubeiq.products.cost import collect, prices, trend, usage
+from kubeiq.products.cost import collect, prices, rightsize, trend, usage, waste
 from kubeiq.products.cost.allocate import Priced
 from kubeiq.products.cost.allocate import price as price_snapshot
 from kubeiq.products.cost.models import ClusterTotal, Fleet, RowBasis
 from kubeiq.products.cost.prices import HOURS_PER_MONTH, PriceSheet, PriceTable
 
 FRESH_SECONDS = 60.0
+HISTORY_SECONDS = 300.0
+OOM_DAYS = 14
 READ_TIMEOUT = 45.0
 FLEET_TIMEOUT = 20.0
 _AT_ONCE = 4
@@ -41,7 +43,20 @@ class Seen:
         return "custom" if self.sheet.mode == "custom" else "generic"
 
 
+@dataclass
+class Sized:
+    """Right-sizing and waste of one cluster, worked out from one reading of it."""
+
+    recommendations: list[rightsize.Recommendation]
+    findings: list[waste.Finding]
+    hours: int  # the longest history behind them
+    source: str
+    of: float  # the reading it was worked out from
+
+
 _cache: dict[str, Seen] = {}
+_sized: dict[tuple[str, int], Sized] = {}
+_history: dict[tuple[str, int], tuple[float, dict[usage.Series, usage.ContainerUsage], str]] = {}
 _locks: dict[str, asyncio.Lock] = {}
 _last_sample: dict[str, float] = {}
 
@@ -49,6 +64,8 @@ _last_sample: dict[str, float] = {}
 def forget_cache() -> None:
     """Prices changed, or a test starts: nothing read earlier is used again."""
     _cache.clear()
+    _sized.clear()
+    _history.clear()
     _last_sample.clear()
 
 
@@ -70,6 +87,58 @@ async def see(
         seen = Seen(price_snapshot(snapshot, table, sheet), table, sheet, time.monotonic())
         _cache[cluster_id] = seen
         return seen
+
+
+async def _oom(session: AsyncSession, cluster_id: str) -> dict[str, datetime]:
+    """Workloads the rules saw killed for memory lately: "namespace/kind/name" -> when."""
+    since = datetime.now(UTC) - timedelta(days=OOM_DAYS)
+    rows = await session.execute(
+        select(WatchIncident.workload, WatchIncident.last_seen).where(
+            WatchIncident.org_id == DEFAULT_ORG,
+            WatchIncident.cluster_id == cluster_id,
+            WatchIncident.type.ilike("%OOM%"),
+            WatchIncident.last_seen >= since,
+        )
+    )
+    found: dict[str, datetime] = {}
+    for workload, seen_at in rows.all():
+        parts = str(workload).split("/")  # "Deployment/shop/web"
+        if len(parts) == 3:
+            key = f"{parts[1]}/{parts[0]}/{parts[2]}"
+            at = seen_at.replace(tzinfo=UTC) if seen_at.tzinfo is None else seen_at
+            found[key] = max(found.get(key, at), at)
+    return found
+
+
+async def size(
+    session: AsyncSession, registry: ClusterRegistry, cluster_id: str, days: int = 14
+) -> tuple[Seen, Sized]:
+    """The cluster with its recommendations and waste. The history is asked for every five
+    minutes at most; the rules run again whenever the cluster was read again."""
+    seen = await see(session, registry, cluster_id)
+    done = _sized.get((cluster_id, days))
+    if done and done.of == seen.at:
+        return seen, done
+    kept = _history.get((cluster_id, days))
+    if kept is None or time.monotonic() - kept[0] > HISTORY_SECONDS:
+        found, source = await usage.containers(session, cluster_id, days)
+        kept = (time.monotonic(), found, source)
+        _history[(cluster_id, days)] = kept
+    _, history, source = kept
+    signals = rightsize.Signals(
+        oom=await _oom(session, cluster_id), scaled=rightsize.autoscaled(seen.priced)
+    )
+    recommendations = rightsize.recommend(seen.priced, history, source, signals)
+    findings = waste.detect(seen.priced, history, recommendations)
+    sized = Sized(
+        recommendations=recommendations,
+        findings=findings,
+        hours=max((h.hours for h in history.values()), default=0),
+        source=source,
+        of=seen.at,
+    )
+    _sized[(cluster_id, days)] = sized
+    return seen, sized
 
 
 async def sampled_clusters(session: AsyncSession, registry: ClusterRegistry) -> list[str]:
@@ -179,3 +248,7 @@ async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
     for cluster_id in cluster_ids:
         _cache.pop(cluster_id, None)
         _last_sample.pop(cluster_id, None)
+    for key in [k for k in _sized if k[0] in cluster_ids]:
+        _sized.pop(key, None)
+    for key in [k for k in _history if k[0] in cluster_ids]:
+        _history.pop(key, None)

@@ -12,7 +12,7 @@ from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.db.session import get_session
-from kubeiq.products.cost import prices, report, service, trend
+from kubeiq.products.cost import prices, report, rightsize, service, trend, waste
 from kubeiq.products.cost.models import Fleet, Group, PricesOut, Report, Trend
 from kubeiq.products.cost.prices import MAX_TABLE_BYTES, PriceSheet, TableError
 
@@ -117,6 +117,41 @@ async def get_trend(
     sheet = await prices.sheet(session)
     return Trend(
         currency=sheet.currency, points=await trend.points(session, cluster_id, days, namespaces)
+    )
+
+
+async def sized(
+    session: AsyncSession, registry: ClusterRegistry, cluster_id: str, days: int = 14
+) -> tuple[service.Seen, service.Sized]:
+    try:
+        return await service.size(session, registry, cluster_id, days)
+    except ClusterNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except TimeoutError:
+        raise HTTPException(status_code=504, detail="The cluster did not answer in time") from None
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
+
+
+@router.get("/savings", response_model=waste.Savings)
+async def get_savings(
+    session: Session, registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> waste.Savings:
+    """What costs money and does nothing, each with its evidence, and what ending it would save."""
+    namespaces = scope(user, cluster_id)
+    found, work = await sized(session, registry, cluster_id)
+    return waste.summarize(cluster_id, found.priced, work.findings, namespaces, work.hours)
+
+
+@router.get("/rightsizing", response_model=rightsize.RightSizing)
+async def get_rightsizing(
+    session: Session, registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> rightsize.RightSizing:
+    """The request each container should have, with what was measured and what to watch for."""
+    namespaces = scope(user, cluster_id)
+    found, work = await sized(session, registry, cluster_id)
+    return rightsize.summarize(
+        cluster_id, found.priced, work.recommendations, work.source, work.hours, namespaces
     )
 
 
