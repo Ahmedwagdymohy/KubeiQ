@@ -156,6 +156,8 @@ def test_a_schedule_goes_through_the_gate(client: TestClient, shop: FakeCluster)
         assert ed.post("/api/v1/cost/sleep", json={**OFFICE, **bad}).status_code == 422, bad
     system = client.post("/api/v1/cost/sleep", json={**OFFICE, "namespace": "kube-system"})
     assert system.status_code == 422 and "cannot sleep" in system.json()["detail"]
+    own = client.post("/api/v1/cost/sleep", json={**OFFICE, "namespace": "kubeiq"})
+    assert own.status_code == 422 and "where KubeiQ runs" in own.json()["detail"]
 
     made = scheduled(ed)
     assert made["state"] == "awake" and made["username"] == "ed" and made["paused"] is None

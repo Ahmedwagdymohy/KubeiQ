@@ -26,6 +26,8 @@ const KINDS: Record<string, string> = {
   Pod: "core/v1/pods",
   Service: "core/v1/services",
   PersistentVolumeClaim: "core/v1/persistentvolumeclaims",
+  PodDisruptionBudget: "policy/v1/poddisruptionbudgets",
+  HorizontalPodAutoscaler: "autoscaling/v2/horizontalpodautoscalers",
 };
 
 /** The object in Cluster Manager, for rows that are one. */

@@ -1590,6 +1590,64 @@ export type SleepSchedule = SleepHours & {
 };
 export type SleepSchedules = { cluster_id: string; production: boolean; changes: boolean; schedules: SleepSchedule[] };
 
+export type GpuNode = {
+  name: string;
+  instance: string | null;
+  model: string | null;
+  sharing: "whole" | "time_sliced" | "mig";
+  gpus: number;
+  requested: number;
+  monthly: number;
+  unallocated_monthly: number;
+  basis: CostBasis;
+};
+export type GpuWorkload = {
+  namespace: string;
+  kind: string;
+  name: string;
+  role: "notebook" | "model_server" | "training" | "other";
+  gpus: number;
+  pods: number;
+  monthly: number;
+  since: string | null;
+  reading: { percent: number; memory_gb: number } | null;
+  flags: ("idle" | "notebook" | "pending" | "oom")[];
+};
+export type GpuWaiting = { namespace: string; name: string; queue: string | null; gpus: number; reason: string; since: string | null };
+export type GpuReport = {
+  cluster_id: string;
+  currency: string;
+  gpus: number;
+  requested: number;
+  monthly: number;
+  unallocated_monthly: number;
+  idle_monthly: number;
+  nodes: GpuNode[];
+  workloads: GpuWorkload[];
+  waiting: GpuWaiting[];
+  dcgm: { state: "none" | "read" | "forbidden" | "error"; exporters: number; grant: string | null };
+  kueue: boolean;
+};
+export type ScalingAdvice = {
+  kind: string;
+  tone: "blocks" | "limits" | "info";
+  title: string;
+  text: string;
+  todo: string;
+  objects: { kind: string; namespace: string | null; name: string }[];
+  more: number;
+  nodes: string[];
+  monthly: number;
+};
+export type CostAutoscaling = {
+  cluster_id: string;
+  currency: string;
+  autoscaler: "karpenter" | "cluster_autoscaler" | "none";
+  idle_monthly: number;
+  idle_share: number;
+  advice: ScalingAdvice[];
+};
+
 export type CostBudget = {
   id: string;
   name: string;
@@ -1818,6 +1876,8 @@ export const api = {
     request<SleepSchedule>(`/api/v1/cost/sleep/${encodeURIComponent(id)}`, json("PUT", body)),
   wakeCostSleep: (id: string, hours: number) => request<SleepSchedule>(`/api/v1/cost/sleep/${encodeURIComponent(id)}/wake`, json("POST", { hours })),
   removeCostSleep: (id: string) => request<void>(`/api/v1/cost/sleep/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  costGpu: (clusterId: string) => request<GpuReport>(`/api/v1/cost/gpu?${query({ cluster_id: clusterId })}`),
+  costAutoscaling: (clusterId: string) => request<CostAutoscaling>(`/api/v1/cost/autoscaling?${query({ cluster_id: clusterId })}`),
   costBudgets: (clusterId: string) => request<CostBudget[]>(`/api/v1/cost/budgets?${query({ cluster_id: clusterId })}`),
   addCostBudget: (body: { name: string; cluster_id: string; namespace: string | null; monthly: number }) => request<CostBudget>("/api/v1/cost/budgets", json("POST", body)),
   removeCostBudget: (id: string) => request<void>(`/api/v1/cost/budgets/${encodeURIComponent(id)}`, { method: "DELETE" }),

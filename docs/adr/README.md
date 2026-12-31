@@ -45,3 +45,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0063](0063-apply-right-sizing.md) | Applying right-sizing: a reviewed change, watched, taken back when it goes wrong | Accepted |
 | [0064](0064-cost-budgets-and-alerts.md) | Cost budgets, anomalies and a weekly digest, through the existing notifications | Accepted |
 | [0065](0065-sleep-schedules.md) | Sleep schedules: namespaces that are not production scale to zero outside their hours | Accepted |
+| [0066](0066-gpu-view-and-autoscaler-advisor.md) | GPUs and the autoscaler advisor: read, explain, change nothing | Accepted |

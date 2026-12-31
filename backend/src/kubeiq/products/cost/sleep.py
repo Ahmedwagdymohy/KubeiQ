@@ -10,6 +10,7 @@ kubectl when KubeiQ is gone.
 import asyncio
 import uuid
 from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -50,7 +51,20 @@ KINDS = {"Deployment": "deployments", "StatefulSet": "statefulsets"}
 _RECONCILED = ("Argo CD", "Flux")
 _CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
 
+# Where a pod finds the namespace it runs in.
+_OWN = Path("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+
 State = Literal["awake", "asleep"]
+
+
+def own_namespaces() -> set[str]:
+    """Namespaces KubeiQ may be running in itself: put to sleep, it could never wake anything."""
+    names = {"kubeiq"}
+    try:
+        names.add(_OWN.read_text().strip())
+    except OSError:
+        pass  # not in a cluster
+    return names
 
 
 class ScheduleIn(BaseModel):
@@ -236,6 +250,11 @@ def allowed(body: ScheduleIn, production: bool) -> None:
             status_code=422,
             detail="Sleep schedules are for clusters that are not production. This one is "
             "labelled production",
+        )
+    if body.namespace in own_namespaces():
+        raise HTTPException(
+            status_code=422,
+            detail=f"{body.namespace} is where KubeiQ runs. Asleep, it could not wake anything",
         )
     if _system(body.namespace):
         raise HTTPException(
@@ -431,7 +450,7 @@ async def act(
         why = "kept awake by hand" if until else "as scheduled" if row.enabled else "schedule off"
         await wake(session, api, row, now, why, by or KUBEIQ)
         return
-    if await paused(session, registry, row.cluster_id):
+    if await paused(session, registry, row.cluster_id) or row.namespace in own_namespaces():
         return
     seen = await service.see(session, registry, row.cluster_id)
     hourly = trend.spent(seen.priced).get(row.namespace, 0.0)

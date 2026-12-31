@@ -25,7 +25,18 @@ from kubeiq.db.models import (
     WatchIncident,
 )
 from kubeiq.db.session import get_sessionmaker
-from kubeiq.products.cost import budgets, collect, opencost, prices, rightsize, trend, usage, waste
+from kubeiq.products.cost import (
+    advisor,
+    budgets,
+    collect,
+    gpu,
+    opencost,
+    prices,
+    rightsize,
+    trend,
+    usage,
+    waste,
+)
 from kubeiq.products.cost.allocate import Priced
 from kubeiq.products.cost.allocate import price as price_snapshot
 from kubeiq.products.cost.models import ClusterTotal, Fleet, RowBasis
@@ -68,6 +79,8 @@ _sized: dict[tuple[str, int], Sized] = {}
 _history: dict[tuple[str, int], tuple[float, dict[usage.Series, usage.ContainerUsage], str]] = {}
 _locks: dict[str, asyncio.Lock] = {}
 _last_sample: dict[str, float] = {}
+_gpus: dict[str, tuple[float, gpu.GpuReport]] = {}
+_advice: dict[str, tuple[float, advisor.Autoscaling]] = {}
 
 
 def forget_cache() -> None:
@@ -76,6 +89,8 @@ def forget_cache() -> None:
     _sized.clear()
     _history.clear()
     _last_sample.clear()
+    _gpus.clear()
+    _advice.clear()
 
 
 async def see(
@@ -164,6 +179,42 @@ async def size(
     )
     _sized[(cluster_id, days)] = sized
     return seen, sized
+
+
+async def gpus(session: AsyncSession, registry: ClusterRegistry, cluster_id: str) -> gpu.GpuReport:
+    """GPUs and who holds them. The exporter and the queue are asked once per reading of the
+    cluster, and only when the cluster has GPUs at all."""
+    seen = await see(session, registry, cluster_id)
+    done = _gpus.get(cluster_id)
+    if done and done[0] == seen.at:
+        return done[1]
+    status = gpu.Dcgm()
+    readings: dict[tuple[str, str], gpu.Reading] = {}
+    queued: tuple[bool, list[gpu.Waiting]] = (False, [])
+    if any(n.gpus > 0 for n in seen.priced.nodes) or any(p.gpus > 0 for p in seen.priced.pods):
+        api = registry.api_client(cluster_id)
+        status, readings = await asyncio.wait_for(
+            asyncio.to_thread(gpu.read_dcgm, api, seen.priced), READ_TIMEOUT
+        )
+        queued = await asyncio.wait_for(asyncio.to_thread(gpu.read_kueue, api), READ_TIMEOUT)
+    found = gpu.report(cluster_id, seen.priced, status, readings, queued)
+    _gpus[cluster_id] = (seen.at, found)
+    return found
+
+
+async def autoscaling(
+    session: AsyncSession, registry: ClusterRegistry, cluster_id: str
+) -> advisor.Autoscaling:
+    seen = await see(session, registry, cluster_id)
+    done = _advice.get(cluster_id)
+    if done and done[0] == seen.at:
+        return done[1]
+    extra = await asyncio.wait_for(
+        asyncio.to_thread(advisor.read_extra, registry.api_client(cluster_id)), READ_TIMEOUT
+    )
+    found = advisor.advise(cluster_id, seen.priced, extra)
+    _advice[cluster_id] = (seen.at, found)
+    return found
 
 
 async def sampled_clusters(session: AsyncSession, registry: ClusterRegistry) -> list[str]:
@@ -292,6 +343,8 @@ async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
     for cluster_id in cluster_ids:
         _cache.pop(cluster_id, None)
         _last_sample.pop(cluster_id, None)
+        _gpus.pop(cluster_id, None)
+        _advice.pop(cluster_id, None)
     for key in [k for k in _sized if k[0] in cluster_ids]:
         _sized.pop(key, None)
     for key in [k for k in _history if k[0] in cluster_ids]:

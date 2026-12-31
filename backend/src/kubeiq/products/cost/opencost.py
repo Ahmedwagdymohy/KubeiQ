@@ -75,9 +75,8 @@ def find(services: list[dict[str, Any]]) -> Where | None:
     return None
 
 
-def fetch(api: ApiClient, where: Where) -> str:
-    """OpenCost's metrics page as text, through the API server."""
-    path = f"/api/v1/namespaces/{where.namespace}/services/{where.name}:{where.port}/proxy/metrics"
+def page(api: ApiClient, path: str) -> str:
+    """A metrics page as text, read through the API server with KubeiQ's own account."""
     method, url, headers, _, _ = api.param_serialize(
         method="GET",
         resource_path=path,
@@ -91,6 +90,33 @@ def fetch(api: ApiClient, where: Where) -> str:
     if not 200 <= response.status < 300:
         raise ApiException(status=response.status, reason=response.reason)
     return data.decode(errors="replace")
+
+
+def fetch(api: ApiClient, where: Where) -> str:
+    """OpenCost's metrics page as text, through the API server."""
+    return page(
+        api,
+        f"/api/v1/namespaces/{where.namespace}/services/{where.name}:{where.port}/proxy/metrics",
+    )
+
+
+def samples(text: str, wanted: tuple[str, ...]) -> list[tuple[str, dict[str, str], float]]:
+    """(metric, labels, value) of the lines whose metric is wanted. The rest is skipped, and so
+    is anything that is not a finite number."""
+    found: list[tuple[str, dict[str, str], float]] = []
+    for line in text.splitlines():
+        if not line or line[0] == "#" or not line.startswith(wanted):
+            continue
+        match = _LINE.match(line.strip())
+        if not match or match.group(1) not in wanted:
+            continue
+        try:
+            value = float(match[3])
+        except ValueError:
+            continue
+        if value == value and abs(value) != float("inf"):
+            found.append((match.group(1), dict(_LABEL.findall(match.group(2) or "")), value))
+    return found
 
 
 def parse(text: str) -> Known:
