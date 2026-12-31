@@ -72,8 +72,11 @@ async def scan_cluster(
     )
     async with get_sessionmaker()() as session:
         opened, resolved = await service.sync(session, report, now)
+        interval = timedelta(minutes=(await service.load(session)).interval_minutes)
     await _remember(report, opened, resolved, finder, now)
-    await rollouts.after_scan(api, report, cluster_id.split(":", 1)[-1], now)
+    await rollouts.after_scan(
+        api, report, cluster_id.split(":", 1)[-1], now, rollouts.late_after(interval)
+    )
     if opened or resolved:
         logger.info(
             "Watch {}: {} new, {} resolved, {} open",

@@ -62,7 +62,13 @@ Open **Cluster Manager › Rollouts**. A workload's own page shows its **Last ro
 | **Watching** | Not decided yet |
 | **Healthy** | Every pod runs the new version and nothing failed for ten minutes |
 | **Regressed** | The workload has a problem now that it did not have before the rollout. The reason is shown, with a link to investigate |
-| **Could not tell** | KubeiQ says why: the rollout did not finish in 30 minutes, it is paused, a newer rollout replaced it, the cluster could not be read, or the workload was failing before and still is |
+| **Could not tell** | KubeiQ says why: the rollout did not finish in 30 minutes, it is paused, a newer rollout replaced it, the cluster could not be read, the workload was failing before and still is, or KubeiQ was not watching when it rolled out |
+
+**Rollouts KubeiQ did not watch.** A rollout that KubeiQ first sees more than two scans after it
+happened (ten minutes by default) is shown as **Could not tell**: "KubeiQ was not watching when this
+rolled out". This is what you see for the last two hours of rollouts on a cluster you just added,
+after Watch was off, or after KubeiQ was down. Nobody is notified and nothing is posted for them.
+"Healthy" always means ten minutes that KubeiQ watched itself.
 
 Each rollout shows what changed and, for a workload that Git delivers, the commit and pull request.
 
