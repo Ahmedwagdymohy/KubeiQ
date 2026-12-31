@@ -602,6 +602,11 @@ OWN_KEY = {
     "/api/v1/agent/install.yaml": 401,  # the agent's install code
     "/api/v1/agent/register": 401,  # the agent's install code
     "/api/v1/agent/uninstall.yaml": 200,  # the same static text for everyone
+    # Slack's and Teams' own signatures (ADR 0047)
+    "/api/v1/chat/slack/commands": 401,
+    "/api/v1/chat/slack/events": 401,
+    "/api/v1/chat/slack/actions": 401,
+    "/api/v1/chat/teams/messages": 401,
 }
 
 
