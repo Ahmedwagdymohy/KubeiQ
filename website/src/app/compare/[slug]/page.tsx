@@ -21,7 +21,7 @@ export async function generateMetadata({ params }: PageProps<"/compare/[slug]">)
   if (!c) return {};
   return pageMeta({
     title: `KubeiQ and ${c.name} Compared`,
-    description: `${c.summary[0]} What each does better, with sources, as of ${CHECKED}.`.slice(0, 300),
+    description: `KubeiQ next to ${c.name}, point by point: what each does better, who each suits, and the sources. As of ${CHECKED}.`,
     path: `/compare/${c.slug}`,
     share: `compare-${c.slug}`,
   });
@@ -62,11 +62,28 @@ export default async function VersusPage({ params }: PageProps<"/compare/[slug]"
             change: check theirs before you decide
           </p>
         </div>
-        <div data-rise style={rise(2)}>
+        {/* A phone has no room for three columns: each point becomes its own short block. */}
+        <dl data-rise style={rise(2)} className="flex flex-col sm:hidden">
+          {c.rows.map((row, i) => (
+            <div key={row.topic} className={`bleed flex flex-col gap-3 py-6 ${i % 2 === 0 ? "bg-surface" : ""}`}>
+              <dt className="text-xl font-extrabold tracking-[-0.02em]">{row.topic}</dt>
+              <dd className="flex flex-col gap-3 text-lg leading-snug">
+                <p>
+                  <span className="block text-base font-semibold text-muted">KubeiQ</span>
+                  {row.kubeiq}
+                </p>
+                <p>
+                  <span className="block text-base font-semibold text-muted">{c.name}</span>
+                  {row.other}
+                </p>
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <div data-rise style={rise(2)} className="hidden sm:block">
           <DataTable
             caption={`KubeiQ and ${c.name}, point by point`}
-            hint="Swipe the table sideways for both columns"
-            minWidth={720}
+            minWidth={600}
             head={["", "KubeiQ", c.name]}
             rows={c.rows.map((row) => ({ key: row.topic, cells: [row.topic, row.kubeiq, row.other] }))}
           />

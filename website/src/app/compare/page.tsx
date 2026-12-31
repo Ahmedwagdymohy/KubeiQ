@@ -12,7 +12,7 @@ import { CHECKED, COMPETITORS } from "@/data/competitors";
 import { FREE_LIMITS, GITHUB_URL } from "@/lib/site";
 
 export const metadata = pageMeta({
-  title: "Compare KubeiQ With Lens, Headlamp, HolmesGPT and Komodor",
+  title: "Compared With Lens, Headlamp, HolmesGPT and Komodor",
   description:
     "A plain list of what KubeiQ does today, what is planned and what it does not do, and honest side-by-side pages with Lens, Headlamp, HolmesGPT and Komodor.",
   path: "/compare",
@@ -116,6 +116,7 @@ export default function ComparePage() {
     <>
       <FieldHero
         lines={["Plain", "Answers"]}
+        size="title"
         shape="screen"
         sentence="What KubeiQ does today, what is planned and what it does not do, so you can tell whether it fits before you install it"
         figure={
