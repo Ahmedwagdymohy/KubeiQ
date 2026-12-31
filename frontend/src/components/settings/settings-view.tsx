@@ -8,6 +8,7 @@ import { NotificationsSection } from "@/components/settings/notifications-sectio
 import { AppearanceSection, DangerSection, GeneralSection } from "@/components/settings/workspace-sections";
 import { GitSection } from "@/components/settings/git-section";
 import { LicenseSection } from "@/components/settings/license-section";
+import { LogSourcesSection } from "@/components/settings/log-sources-section";
 import { AccountSection } from "@/components/settings/account-section";
 import { ActivitySection } from "@/components/settings/activity-section";
 import { AISection } from "@/components/settings/ai-section";
@@ -49,6 +50,7 @@ const VIEWS: Record<SettingsArea, (has: (product: ProductId) => boolean) => Reac
   ),
   changes: () => <ChangesSection />,
   git: () => <GitSection />,
+  logs: () => <LogSourcesSection />,
   users: () => <UsersSection />,
   signin: () => (
     <>

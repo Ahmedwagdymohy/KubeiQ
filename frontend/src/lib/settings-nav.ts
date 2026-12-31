@@ -16,6 +16,7 @@ export const SETTINGS_AREAS = [
   { id: "registries", label: "Image Registries", admin: true, group: "Operations" },
   { id: "changes", label: "Cluster Changes", admin: true, group: "Operations" },
   { id: "git", label: "Git", admin: true, group: "Operations" },
+  { id: "logs", label: "Log Sources", admin: true, group: "Operations" },
   { id: "activity", label: "Activity", admin: true, group: "System" },
   { id: "license", label: "License", admin: true, group: "System" },
   { id: "about", label: "About", admin: true, group: "System" },

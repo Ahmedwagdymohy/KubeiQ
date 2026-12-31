@@ -147,3 +147,9 @@ It needs the **Read logs** permission in that namespace.
 
 Closing the tab or the panel closes the streams to the cluster. Lines of the same instant from
 different pods can come in either order: each node stamps its own lines.
+
+### Earlier Logs
+
+When a [log source](log-sources.md) covers the cluster, a pod's **Logs** tab gets a second menu:
+**Live**, or the last hour, 6 hours, 24 hours or 7 days as Loki, Elasticsearch or OpenSearch kept them.
+Search, wrap, copy and download work the same. It needs the same **Read logs** permission as live logs.

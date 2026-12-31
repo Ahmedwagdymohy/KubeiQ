@@ -13,6 +13,7 @@ import { useToast } from "@/components/toast";
 import { Spinner } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { api, type KindInfo, type PodLogs } from "@/lib/api";
+import { HISTORY_RANGES, KIND_NAMES, logSources, type HistoryRange } from "@/lib/log-sources";
 
 const POLL_MS = 3_000;
 /** Lines kept in the page while following; the oldest go first. */
@@ -58,7 +59,8 @@ const LogRow = memo(function LogRow({ line, index, wrap, stamps, mark }: { line:
 
 /**
  * A pod's logs: follow or pause (new lines wait in a buffer), search with next and previous,
- * wrap, timestamps, colour by level, copy and download.
+ * wrap, timestamps, colour by level, copy and download. When a log source covers the cluster,
+ * a range (the last hour to the last 7 days) shows what the store kept instead.
  *
  * The first read is the last N lines; after that only the lines written since the last one shown
  * are fetched and appended. Only the lines on screen are drawn: by position when lines are one
@@ -81,6 +83,8 @@ export function PodLogsView({
   const [container, setContainer] = useState<string | undefined>();
   const [tail, setTail] = useState(500);
   const [previous, setPrevious] = useState(false);
+  // "" follows the pod; a range reads what the cluster's log source kept.
+  const [range, setRange] = useState<HistoryRange | "">("");
   const [paused, setPaused] = useState<string[] | null>(null);
   const [wrap, setWrap] = useState(true);
   const [stamps, setStamps] = useState(true);
@@ -109,8 +113,19 @@ export function PodLogsView({
     placeholderData: keepPreviousData,
   });
 
+  const coverage = useQuery({ queryKey: ["logs", "coverage", cluster], queryFn: () => logSources.coverage(cluster), staleTime: 60_000 });
+  const stored = useQuery({
+    queryKey: ["logs", "history", cluster, namespace, pod, logs.data?.container, range],
+    queryFn: () => logSources.history(cluster, namespace, pod, { container: logs.data?.container, last: range || "1h", limit: STEP }),
+    enabled: range !== "" && !logs.isPending,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
   useEffect(() => {
-    if (previous) return;
+    if (previous || range) return;
     const key = JSON.parse(keyText) as QueryKey;
     let busy = false;
     let stopped = false;
@@ -142,10 +157,11 @@ export function PodLogsView({
       stopped = true;
       clearInterval(timer);
     };
-  }, [keyText, previous, cluster, namespace, pod, tail, queryClient]);
+  }, [keyText, previous, range, cluster, namespace, pod, tail, queryClient]);
 
-  const latest = logs.data?.lines ?? EMPTY;
-  const shown = paused ?? latest;
+  const live = range === "";
+  const latest = (live ? logs.data?.lines : stored.data?.lines) ?? EMPTY;
+  const shown = (live ? paused : null) ?? latest;
   const fresh = paused ? Math.max(0, latest.length - latest.lastIndexOf(paused[paused.length - 1]) - 1) : 0;
   const q = search.trim().toLowerCase();
   const matches = useMemo(() => (q ? shown.flatMap((line, i) => (line.toLowerCase().includes(q) ? [i] : [])) : []), [shown, q]);
@@ -214,22 +230,52 @@ export function PodLogsView({
             ))}
           </select>
         )}
-        <select aria-label="Lines to start from" value={tail} onChange={(e) => setTail(Number(e.target.value))} className={control}>
-          {[100, 500, 1000, 2000].map((n) => (
-            <option key={n} value={n}>
-              Last {n} lines
-            </option>
-          ))}
-        </select>
-        <Switch checked={previous} onChange={setPrevious} label="Before last restart" />
-        {!previous && (
+        {coverage.data?.covered && (
+          <select
+            aria-label="Live logs or a time range"
+            value={range}
+            onChange={(e) => {
+              setRange(e.target.value as HistoryRange | "");
+              setPaused(null);
+              setFocus(-1);
+              setHit(0);
+            }}
+            className={control}
+          >
+            <option value="">Live</option>
+            <optgroup label={`From ${coverage.data.name}`}>
+              {HISTORY_RANGES.map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        )}
+        {live && (
+          <select aria-label="Lines to start from" value={tail} onChange={(e) => setTail(Number(e.target.value))} className={control}>
+            {[100, 500, 1000, 2000].map((n) => (
+              <option key={n} value={n}>
+                Last {n} lines
+              </option>
+            ))}
+          </select>
+        )}
+        {live && <Switch checked={previous} onChange={setPrevious} label="Before last restart" />}
+        {live && !previous && (
           <button type="button" className={toolButton(!paused)} aria-pressed={!paused} onClick={() => setPaused(paused ? null : latest)}>
             {paused ? (fresh ? `Resume · ${fresh} new` : "Resume") : "Following"}
           </button>
         )}
-        {logs.isFetching && <Spinner />}
-        {stalled && !previous && <span className="text-sm text-warning">Not updating. Trying again</span>}
-        {canAnalyze && (
+        {(live ? logs.isFetching : stored.isFetching) && <Spinner />}
+        {!live && stored.data && (
+          <span className="text-sm text-muted">
+            {stored.data.truncated ? `The newest ${stored.data.lines.length} lines` : `${stored.data.lines.length} ${stored.data.lines.length === 1 ? "line" : "lines"}`} from{" "}
+            {KIND_NAMES[stored.data.kind]}
+          </span>
+        )}
+        {live && stalled && !previous && <span className="text-sm text-warning">Not updating. Trying again</span>}
+        {live && canAnalyze && (
           <button
             type="button"
             onClick={() => setAnalyzing(true)}
@@ -240,7 +286,7 @@ export function PodLogsView({
           </button>
         )}
       </div>
-      {analyzing && canAnalyze && (
+      {live && analyzing && canAnalyze && (
         <LogAnalysisPanel
           cluster={cluster}
           namespace={namespace}
@@ -291,9 +337,21 @@ export function PodLogsView({
           Download
         </button>
       </div>
-      {logs.isPending && <SkeletonRows rows={8} />}
-      {logs.error && !logs.data && <ErrorState title="The logs did not load" error={logs.error} onRetry={() => logs.refetch()} />}
-      {logs.data && shown.length === 0 && (
+      {(live ? logs.isPending : stored.isPending) && <SkeletonRows rows={8} />}
+      {live && logs.error && !logs.data && <ErrorState title="The logs did not load" error={logs.error} onRetry={() => logs.refetch()} />}
+      {!live && stored.error && <ErrorState title="The earlier logs did not load" error={stored.error} onRetry={() => stored.refetch()} />}
+      {!live && stored.data && shown.length === 0 && (
+        <EmptyState
+          title="Nothing in This Range"
+          text={`${coverage.data?.name ?? "The log source"} has no lines of this container from ${HISTORY_RANGES.find(([id]) => id === range)?.[1].toLowerCase()}`}
+          action={
+            <button type="button" className={toolButton(false)} onClick={() => setRange("")}>
+              Show Live Logs
+            </button>
+          }
+        />
+      )}
+      {live && logs.data && shown.length === 0 && (
         <EmptyState
           title={previous ? "Nothing From Before the Last Restart" : "No Logs Yet"}
           text={previous ? "This container has not restarted, or the earlier logs are gone" : "This container has not written anything. New lines show up here as they are written"}

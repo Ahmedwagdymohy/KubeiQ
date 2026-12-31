@@ -36,6 +36,7 @@ from kubeiq.api.v1 import (
     watch,
 )
 from kubeiq.auth.deps import current_principal
+from kubeiq.logsources import api as logsources_api
 from kubeiq.products.insights import api as insights_api
 from kubeiq.products.registry import Product
 
@@ -79,6 +80,8 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(git.admin)
     protected.include_router(git.router)
     protected.include_router(rollouts.router)
+    protected.include_router(logsources_api.admin)
+    protected.include_router(logsources_api.router)
     for product in products:
         for product_router in product.routers:
             protected.include_router(product_router)
