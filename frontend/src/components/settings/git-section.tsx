@@ -9,6 +9,7 @@ import { useToast } from "@/components/toast";
 import { TimeAgo } from "@/components/ui";
 import { api, type Cluster } from "@/lib/api";
 import { DEFAULT_TRUSTED, gitApi, PROVIDER_NAME, pullWord, type GitConnection, type GitProvider } from "@/lib/git";
+import { upsert } from "@/lib/upsert";
 
 const KEY = ["settings", "git"];
 const TRUST_KEY = ["settings", "git", "trust"];
@@ -31,24 +32,42 @@ export function GitSection() {
   const clusters = useQuery({ queryKey: CLUSTERS_KEY, queryFn: api.allClusters });
   // Undefined while the clusters are being read: the form then says so, not "none".
   const known = clusters.data;
-  const [editing, setEditing] = useState<GitConnection | null>(null);
+  // The connection in the form: one being edited, "new" for an empty form, or none.
+  const [editing, setEditing] = useState<GitConnection | "new" | null>(null);
+  const list = connections.data ?? [];
+  const open = editing ?? (connections.data && list.length === 0 ? "new" : null);
   return (
     <Section
       id="git"
       title="Git"
-      preview
-      description="Connect GitHub or GitLab so an incident names the commit and pull request behind a change, and so a fix can be proposed as a pull request when you allow it. A connection is used only for the repositories and clusters you list, and only for apps in a cluster's trusted GitOps namespaces. KubeiQ never merges"
+      preview="with GitHub or GitLab themselves, only with a stand-in"
+      description="Connect GitHub or GitLab, and an incident names the commit and pull request behind a change. If you allow it, KubeiQ opens a pull request with the fix. It never merges"
     >
       <div className="flex flex-col gap-6">
         <QueryState query={connections} rows={2} title="The Git connections did not load" />
-        {connections.data && connections.data.length > 0 && (
+        {list.length > 0 && (
           <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-bg">
-            {connections.data.map((c) => (
-              <Row key={c.id} connection={c} clusters={known ?? []} onEdit={() => setEditing(c)} onRemoved={() => setEditing((e) => (e?.id === c.id ? null : e))} />
+            {list.map((c) => (
+              <Row key={c.id} connection={c} clusters={known ?? []} onEdit={() => setEditing(c)} onRemoved={() => setEditing((e) => (e !== "new" && e?.id === c.id ? null : e))} />
             ))}
           </ul>
         )}
-        {connections.data && <ConnectionForm key={editing?.id ?? ""} connection={editing} clusters={known} onDone={() => setEditing(null)} />}
+        {connections.data && open === null && (
+          <div>
+            <button type="button" className={secondaryButton} onClick={() => setEditing("new")}>
+              Add Connection
+            </button>
+          </div>
+        )}
+        {open !== null && (
+          <ConnectionForm
+            key={open === "new" ? "new" : open.id}
+            connection={open === "new" ? null : open}
+            clusters={known}
+            canCancel={list.length > 0}
+            onDone={() => setEditing(null)}
+          />
+        )}
         {connections.data && known && known.length > 0 && <TrustForm clusters={known} />}
       </div>
     </Section>
@@ -137,7 +156,17 @@ function Row({ connection, clusters, onEdit, onRemoved }: { connection: GitConne
   );
 }
 
-function ConnectionForm({ connection, clusters: read, onDone }: { connection: GitConnection | null; clusters: Cluster[] | undefined; onDone: () => void }) {
+function ConnectionForm({
+  connection,
+  clusters: read,
+  canCancel,
+  onDone,
+}: {
+  connection: GitConnection | null;
+  clusters: Cluster[] | undefined;
+  canCancel: boolean;
+  onDone: () => void;
+}) {
   const clusters = read ?? [];
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -169,18 +198,10 @@ function ConnectionForm({ connection, clusters: read, onDone }: { connection: Gi
     mutationFn: () => (connection ? gitApi.editConnection(connection.id, body()) : gitApi.addConnection(body())),
     onSuccess: (saved) => {
       toast(`Saved ${saved.name}`);
-      setToken("");
-      if (connection) onDone();
-      else {
-        setName("");
-        setOwners("");
-        setHost("");
-        setAll(false);
-        setChosen([]);
-        setNamespaces("");
-        setPulls(false);
-      }
+      // The saved one is in the list before the form closes.
+      queryClient.setQueryData<GitConnection[]>(KEY, (now) => upsert(now, saved, (c) => c.id === saved.id));
       queryClient.invalidateQueries({ queryKey: KEY });
+      onDone();
     },
   });
   const submit = (event: FormEvent) => {
@@ -229,7 +250,7 @@ function ConnectionForm({ connection, clusters: read, onDone }: { connection: Gi
           <label key={c.id} className="flex items-center gap-2.5 text-sm">
             <input
               type="checkbox"
-              className="h-4 w-4 accent-[var(--accent)]"
+              className="h-4 w-4 shrink-0 accent-[var(--accent)]"
               checked={chosen.includes(c.id)}
               onChange={(e) => setChosen((now) => (e.target.checked ? [...now, c.id] : now.filter((id) => id !== c.id)))}
             />
@@ -258,9 +279,9 @@ function ConnectionForm({ connection, clusters: read, onDone }: { connection: Gi
       )}
       <div className="flex gap-2">
         <button type="submit" className={primaryButton} disabled={save.isPending}>
-          {save.isPending ? "Saving" : "Save Connection"}
+          {save.isPending ? "Saving" : connection ? "Save Connection" : "Add Connection"}
         </button>
-        {connection && (
+        {canCancel && (
           <button type="button" className={secondaryButton} onClick={onDone}>
             Cancel
           </button>

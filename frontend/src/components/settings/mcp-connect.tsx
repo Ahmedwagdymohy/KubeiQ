@@ -139,7 +139,7 @@ export function EveryonesTools() {
       <AllowedHosts tools={tools.data} />
       <AllowedApps tools={tools.data} />
       <div className="flex flex-col gap-3">
-        <h3 className="text-sm font-semibold">Connected by people</h3>
+        <h3 className="text-sm font-semibold">Connected by People</h3>
         {connections.length === 0 ? (
           <p className="text-sm text-muted">Nobody has connected a tool by signing in from it.</p>
         ) : (
@@ -173,7 +173,7 @@ function AllowedHosts({ tools }: { tools: Everyone }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <h3 className="text-sm font-semibold">Websites tools may return to</h3>
+        <h3 className="text-sm font-semibold">Websites Tools May Return To</h3>
         <p className="text-[13px] text-subtle">
           A tool that returns to the person&apos;s own computer always may. A web tool sends the person to its website with the access, so allow only
           sites you trust. Anyone can give a tool any name
@@ -231,7 +231,7 @@ function AllowedApps({ tools }: { tools: Everyone }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <h3 className="text-sm font-semibold">Desktop apps tools may return to</h3>
+        <h3 className="text-sm font-semibold">Desktop Apps Tools May Return To</h3>
         <p className="text-[13px] text-subtle">
           A desktop tool is opened through a link of its own, such as <span className="font-mono text-xs">cursor://</span>. Only the
           apps listed here may be opened with the access. A tool that returns to an address on the person&apos;s computer needs no

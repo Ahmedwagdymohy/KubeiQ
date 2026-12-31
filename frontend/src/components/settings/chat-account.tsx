@@ -29,7 +29,7 @@ export function ChatAccountSection() {
     <Section
       id="chat-account"
       title="Chat Account"
-      preview
+      preview="in a real Slack workspace or Teams team"
       description="Tie your Slack or Teams account to your KubeiQ user. KubeiQ then knows who you are in chat, which it needs before you can start a scan there"
     >
       <QueryState query={links} rows={2} title="Your chat accounts did not load" />

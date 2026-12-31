@@ -8,6 +8,7 @@ import { dangerAction, Field, input, primaryButton, QueryState, secondaryButton,
 import { useToast } from "@/components/toast";
 import { TimeAgo } from "@/components/ui";
 import { mcpSources, type McpSource, type McpSourceTool } from "@/lib/mcp-sources";
+import { upsert } from "@/lib/upsert";
 
 const KEY = ["settings", "mcp-sources"];
 
@@ -18,20 +19,36 @@ const KEY = ["settings", "mcp-sources"];
  */
 export function McpSourcesSection() {
   const sources = useQuery({ queryKey: KEY, queryFn: mcpSources.list });
-  const [editing, setEditing] = useState<McpSource | null>(null);
+  // The server in the form: one being edited, "new" for an empty form, or none.
+  const [editing, setEditing] = useState<McpSource | "new" | null>(null);
+  const open = editing ?? (sources.data?.length === 0 ? "new" : null);
   return (
     <Section
       id="mcp-sources"
       title="MCP Sources"
-      preview
+      preview="with the MCP servers of real products"
       description="Let investigations read from your other systems, such as monitoring or tickets, through their MCP servers. The AI can call only the tools you allow here, and only tools that read. A tool you allow receives data about your clusters: what the AI sends when it calls it"
     >
       <div className="flex flex-col gap-6">
         <QueryState query={sources} rows={2} title="The MCP servers did not load" />
         {sources.data?.map((source) => (
-          <SourceCard key={source.id} source={source} onEdit={() => setEditing(source)} onRemoved={() => setEditing((e) => (e?.id === source.id ? null : e))} />
+          <SourceCard key={source.id} source={source} onEdit={() => setEditing(source)} onRemoved={() => setEditing((e) => (e !== "new" && e?.id === source.id ? null : e))} />
         ))}
-        {sources.data && <SourceForm key={editing?.id ?? ""} source={editing} onDone={() => setEditing(null)} />}
+        {sources.data && open === null && (
+          <div>
+            <button type="button" className={secondaryButton} onClick={() => setEditing("new")}>
+              Add Server
+            </button>
+          </div>
+        )}
+        {sources.data && open !== null && (
+          <SourceForm
+            key={open === "new" ? "new" : open.id}
+            source={open === "new" ? null : open}
+            canCancel={sources.data.length > 0}
+            onDone={() => setEditing(null)}
+          />
+        )}
       </div>
     </Section>
   );
@@ -169,7 +186,7 @@ function ToolRow({ tool, ticked, onToggle }: { tool: McpSourceTool; ticked: bool
   );
 }
 
-function SourceForm({ source, onDone }: { source: McpSource | null; onDone: () => void }) {
+function SourceForm({ source, canCancel, onDone }: { source: McpSource | null; canCancel: boolean; onDone: () => void }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [name, setName] = useState(source?.name ?? "");
@@ -192,14 +209,10 @@ function SourceForm({ source, onDone }: { source: McpSource | null; onDone: () =
     mutationFn: () => (source ? mcpSources.edit(source.id, body()) : mcpSources.add(body())),
     onSuccess: (made) => {
       toast(made.problem ? `Saved ${made.name}, but it did not answer` : source ? `Saved ${made.name}` : `Added ${made.name}. Allow the tools the AI may call`);
-      setValue("");
-      if (source) onDone();
-      else {
-        setName("");
-        setUrl("");
-        setAnyText(false);
-      }
+      // The saved one is in the list before the form closes.
+      queryClient.setQueryData<McpSource[]>(KEY, (now) => upsert(now, made, (s) => s.id === made.id));
       queryClient.invalidateQueries({ queryKey: KEY });
+      onDone();
     },
   });
   const submit = (event: FormEvent) => {
@@ -244,7 +257,7 @@ function SourceForm({ source, onDone }: { source: McpSource | null; onDone: () =
         <button type="submit" className={primaryButton} disabled={save.isPending}>
           {save.isPending ? "Connecting" : source ? "Save Server" : "Add Server"}
         </button>
-        {source && (
+        {canCancel && (
           <button type="button" className={secondaryButton} onClick={onDone}>
             Cancel
           </button>

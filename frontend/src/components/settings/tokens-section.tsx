@@ -8,7 +8,7 @@ import { Choice, dangerAction, Field, input, primaryButton, QueryState, Section 
 import { SecretOnce } from "@/components/settings/secret-once";
 import { useToast } from "@/components/toast";
 import { ConnectedTools, ConnectTool, ContextFiles, EveryonesTools } from "@/components/settings/mcp-connect";
-import { Preview, TimeAgo } from "@/components/ui";
+import { PreviewNote, TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { useProducts } from "@/hooks/use-products";
 import { api, type ApiToken } from "@/lib/api";
@@ -61,9 +61,10 @@ export function TokensSection() {
         <div className="flex flex-col gap-8">
           <ConnectTool token={created?.token} />
           <div className="flex flex-col gap-3">
-            <h3 className="flex items-center gap-2 text-sm font-semibold">
-              Connected tools <Preview />
-            </h3>
+            <div className="flex flex-col gap-1.5">
+              <h3 className="text-sm font-semibold">Connected Tools</h3>
+              <PreviewNote untried="with Claude Code, Cursor and other real tools. API tokens are the proven way" />
+            </div>
             <ConnectedTools />
           </div>
         </div>

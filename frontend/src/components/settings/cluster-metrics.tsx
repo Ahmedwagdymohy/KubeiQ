@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { Field, input, primaryButton, QueryState, secondaryButton, textAction } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
-import { Preview } from "@/components/ui";
+import { PreviewNote } from "@/components/ui";
 import { api, type Cluster, type MetricsCandidate, type MetricsConfig, type MetricsTest } from "@/lib/api";
 
 type Draft = { config: MetricsConfig; secret: string };
@@ -47,10 +47,10 @@ export function MetricsTab({ cluster, onSaved }: { cluster: Cluster; onSaved: ()
   return (
     <>
       <p className="text-sm text-muted">
-        <Preview className="mr-2" />
         Connect Prometheus, Thanos, Mimir, VictoriaMetrics or any endpoint that speaks the Prometheus API. Cluster Doctor then checks CPU
         throttling, memory before a kill and errors after a rollout, and Cluster Manager shows history. KubeiQ only reads
       </p>
+      <PreviewNote untried="with Thanos, Mimir, VictoriaMetrics or Grafana Cloud. Prometheus in the cluster works" />
 
       <div role="radiogroup" aria-label="Where the metrics are" className="flex gap-2">
         {(
