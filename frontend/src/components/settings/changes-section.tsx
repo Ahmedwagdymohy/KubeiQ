@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { AutofixCard } from "@/components/settings/autofix-card";
 import { QueryState, Section, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
 import { Terminal } from "@/components/ui";
@@ -55,6 +56,7 @@ export function ChangesSection() {
             <Terminal commands={[RBAC]} />
           </div>
         )}
+        {enabled && has("doctor") && <AutofixCard />}
       </div>
     </Section>
   );
