@@ -39,12 +39,14 @@ export function Section({
   title,
   description,
   aside,
+  badge,
   children,
 }: {
   id: string;
   title: string;
   description: string;
   aside?: ReactNode;
+  badge?: ReactNode; // a small label after the title, such as Preview
   children: ReactNode;
 }) {
   return (
@@ -53,7 +55,10 @@ export function Section({
       className="mx-auto grid max-w-[800px] scroll-mt-6 gap-x-10 gap-y-4 border-t border-border py-8 first:border-t-0 first:pt-0 2xl:max-w-[1152px] 2xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)]"
     >
       <div className="flex flex-col gap-1.5 2xl:pt-2">
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold tracking-tight">
+          {title}
+          {badge}
+        </h1>
         <p className="text-sm text-muted">{description}</p>
         {aside && <div className="mt-3 text-sm text-muted">{aside}</div>}
       </div>

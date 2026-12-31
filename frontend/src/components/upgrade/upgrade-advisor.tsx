@@ -6,7 +6,7 @@ import { useState, type ReactNode } from "react";
 
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
-import { Dot, Terminal } from "@/components/ui";
+import { Dot, Preview, Terminal } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { api, type UpgradeLevel, type UpgradeReport } from "@/lib/api";
 
@@ -59,7 +59,10 @@ export function UpgradeAdvisor() {
   return (
     <div className="flex flex-col gap-8 p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-2xl font-semibold tracking-tight">Upgrade Advisor</h1>
+        <h1 className="mr-auto flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          Upgrade Advisor
+          <Preview />
+        </h1>
         {r && (
           <label className="flex items-center gap-2 text-sm text-muted">
             Upgrade to

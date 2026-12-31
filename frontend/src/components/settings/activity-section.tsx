@@ -80,6 +80,8 @@ const ACTIONS: Record<string, string> = {
   "chat.settings": "Changed the chat bot",
   "chat.diagnose": "Started a scan from chat for",
   "chat.link": "Linked a chat account on",
+  "chat.unlink": "Unlinked a chat account",
+  "metrics.source.test": "Tested metrics at",
   "chat.approval": "Decided in chat on",
   "alerts.source.create": "Added alert source",
   "alerts.source.update": "Changed alert source",

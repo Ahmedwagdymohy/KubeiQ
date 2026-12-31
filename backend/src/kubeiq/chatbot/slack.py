@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -95,6 +96,37 @@ async def call(token: str, method: str, body: dict[str, Any]) -> dict[str, Any] 
         logger.info("Slack refused %s: %s", method, error)
         return None
     return answer
+
+
+_kinds: dict[str, tuple[float, str]] = {}  # a cache of Slack's own answer, ten minutes
+_KIND_SECONDS = 600.0
+
+
+async def user_kind(token: str, user_id: str) -> str:
+    """ "member", "guest" (a guest of the workspace, or someone from another organisation) or
+    "unknown" when Slack does not say: no ``users:read`` scope, or it could not be reached."""
+    kept = _kinds.get(user_id)
+    if kept and time.monotonic() - kept[0] < _KIND_SECONDS:
+        return kept[1]
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
+            response = await client.post(
+                API + "users.info",
+                data={"user": user_id},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        answer = response.json()
+    except (httpx.HTTPError, ValueError):
+        return "unknown"
+    user = answer.get("user") if isinstance(answer, dict) and answer.get("ok") else None
+    if not isinstance(user, dict):
+        return "unknown"
+    outside = ("is_restricted", "is_ultra_restricted", "is_stranger")
+    kind = "guest" if any(user.get(flag) for flag in outside) else "member"
+    if len(_kinds) > 5000:
+        _kinds.clear()
+    _kinds[user_id] = (time.monotonic(), kind)
+    return kind
 
 
 async def post(token: str, channel: str, text: str, thread: str | None = None) -> str | None:

@@ -17,17 +17,16 @@ from kubeiq.auth.access import Access
 from kubeiq.auth.deps import (
     AdminUser,
     CurrentUser,
-    LoginThrottle,
-    admin_access,
     principal_for,
     require_admin,
 )
 from kubeiq.chatbot import approvals, commands, service, slack, teams
-from kubeiq.chatbot.models import BotIn, BotOut, ChatActor, LinkCode
+from kubeiq.chatbot.models import BotIn, BotOut, ChatActor, LinkCode, LinkedAccount
 from kubeiq.core.bodies import read_limited
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import Project
 from kubeiq.db.session import get_session, get_sessionmaker
+from kubeiq.investigations import repository as investigations
 
 public = APIRouter(prefix="/chat", tags=["chat"])
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -40,7 +39,16 @@ BODY_SECONDS = 5
 TEAMS_WAIT = 3.0  # Teams shows what is answered within about 5 seconds, and nothing later
 _MENTION = re.compile(r"<@[A-Z0-9]{1,24}>")
 _tasks: set[asyncio.Task[None]] = set()
-_link_tries = LoginThrottle(limit=5, window=300)  # per chat account: codes are short
+OTHER_WORKSPACE = "This KubeiQ listens to another Slack workspace or app."
+NOT_LINKED = (
+    "KubeiQ does not know who you are yet. In KubeiQ open Settings, Account, select "
+    "Link a Chat Account, and send the command it shows. Results posted here can be read "
+    "without it."
+)
+GUESTS = (
+    "Guests and people from other organisations can read results here, but not start scans or "
+    "decide on requests. A KubeiQ admin can allow it under Settings, Chat Bot."
+)
 
 
 def _later(work: Any) -> None:
@@ -76,6 +84,16 @@ async def _from_slack(request: Request, session: AsyncSession) -> tuple[bytes, d
     return raw, doc
 
 
+async def _outsider(doc: dict[str, Any], actor: ChatActor) -> bool:
+    """A guest, or someone from another organisation, who may only read here."""
+    if doc["slack"].get("allow_guests"):
+        return False
+    if actor.outsider:
+        return True
+    token = service.secret(doc, "slack", "bot_token")
+    return token is not None and await slack.user_kind(token, actor.user_id) == "guest"
+
+
 def _field(form: dict[str, list[str]], name: str, limit: int = 300) -> str:
     return (form.get(name) or [""])[0][:limit]
 
@@ -89,7 +107,12 @@ def _name(actor: ChatActor) -> str:
 
 
 async def _run(
-    session: AsyncSession, actor: ChatActor, text: str, access: Access, channel: str
+    session: AsyncSession,
+    actor: ChatActor,
+    text: str,
+    access: Access,
+    channel: str,
+    outsider: bool = False,
 ) -> commands.Started | str:
     """One command from either chat tool. A string is the whole answer."""
     command = commands.parse(text)
@@ -100,7 +123,8 @@ async def _run(
     if command.verb == "link":
         if command.problem or not command.code:
             return command.problem or "Use the code KubeiQ showed."
-        if not _link_tries.allow(f"{actor.platform}:{actor.team_id}:{actor.user_id}"):
+        account = f"{actor.platform}:{actor.team_id}:{actor.user_id}"
+        if await service.allow(session, "link", account, service.LINK_TRIES):
             return "Too many tries. Wait a few minutes and make a new code."
         username = await service.link(session, actor, command.code)
         if username is None:
@@ -109,11 +133,19 @@ async def _run(
             session, username, "chat.link", target=actor.platform, detail=f"Account {actor.name}"
         )
         return f"Done. In {actor.platform.title()} you are now `{username}` in KubeiQ."
+    # Starting a scan is work on the cluster and may cost AI tokens: only a person KubeiQ knows.
+    if command.problem:
+        return command.problem
+    if outsider:
+        return GUESTS
+    actor = await service.who(session, actor)
+    if actor.username is None:
+        return NOT_LINKED
     started = await commands.start(session, command, access, f"{actor.platform}:{channel}")
     if isinstance(started, commands.Started):
         await audit.record(
             session,
-            _name(await service.who(session, actor)),
+            _name(actor),
             "chat.diagnose",
             target=started.workload or started.namespace or "all namespaces",
             cluster_id=started.cluster_id,
@@ -137,14 +169,18 @@ async def slack_command(request: Request, session: Session) -> dict[str, str]:
         user_id=_field(form, "user_id", 64),
         name=_field(form, "user_name", 80),
     )
+    if not await service.pinned(session, doc, actor.team_id, _field(form, "api_app_id", 24)):
+        return _only_you(OTHER_WORKSPACE)
     project_id = service.project_of(doc, "slack", channel)
     scoped = await service.access_of(session, project_id) if project_id else None
     if project_id is None or scoped is None:
         return _only_you(
             "This channel is not connected to a KubeiQ project. An admin adds it in KubeiQ under "
-            f"Settings, Chat Bot. Its ID is `{slack.escape(channel)}`."
+            f"Settings, Chat Bot. Its ID is `{slack.escape(commands.echo(channel, 24))}`."
         )
-    result = await _run(session, actor, _field(form, "text"), scoped[1], channel)
+    text = _field(form, "text")
+    outsider = commands.parse(text).verb == "diagnose" and await _outsider(doc, actor)
+    result = await _run(session, actor, text, scoped[1], channel, outsider)
     if isinstance(result, str):
         return _only_you(result)
     token = service.secret(doc, "slack", "bot_token")
@@ -180,6 +216,9 @@ async def slack_event(request: Request, session: Session) -> dict[str, Any]:
     event = body.get("event")
     if request.headers.get("x-slack-retry-num") or not isinstance(event, dict):
         return {"ok": True}  # Slack sends again when the first answer was slow
+    team, app = str(body.get("team_id", ""))[:64], str(body.get("api_app_id", ""))[:24]
+    if not await service.pinned(session, doc, team, app):
+        return {"ok": True}
     channel, thread = str(event.get("channel", ""))[:24], str(event.get("thread_ts", ""))[:64]
     token = service.secret(doc, "slack", "bot_token")
     mine = event.get("type") == "app_mention" and not event.get("bot_id")
@@ -189,7 +228,18 @@ async def slack_event(request: Request, session: Session) -> dict[str, Any]:
     # The channel must still be connected to the project the result was shown for.
     if row is None or service.project_of(doc, "slack", channel) != row.project_id:
         return {"ok": True}
-    if not commands.questions.allow(f"slack:{channel}"):
+    # A question may cost AI tokens: not from someone outside the organisation, unless allowed.
+    from_elsewhere = str(event.get("user_team") or team) != team
+    if from_elsewhere and not doc["slack"].get("allow_guests"):
+        return {"ok": True}
+    # The project must still cover what that investigation looked at.
+    scoped = await service.access_of(session, row.project_id)
+    looked_at = await investigations.get(session, row.investigation_id)
+    if scoped is None or looked_at is None:
+        return {"ok": True}
+    if not scoped[1].can("read", looked_at.cluster_id, looked_at.namespace):
+        return {"ok": True}
+    if await service.allow(session, "question", f"slack:{channel}", service.question_limits()):
         return {"ok": True}
     question = _MENTION.sub(" ", str(event.get("text", ""))[:2000])
     _later(_answer_slack(token, channel, thread, row.investigation_id, question))
@@ -215,17 +265,25 @@ async def slack_action(request: Request, session: Session) -> dict[str, Any]:
         name = {"kubeiq_approve": True, "kubeiq_reject": False}[action["action_id"]]
         value = json.loads(action["value"])
         kind, ident = str(value["kind"]), str(value["id"])
+        team = str(payload["team"]["id"])[:64]
         actor = ChatActor(
             platform="slack",
-            team_id=str(payload["team"]["id"])[:64],
+            team_id=team,
             user_id=str(payload["user"]["id"])[:64],
             name=str(payload["user"].get("username") or payload["user"].get("name") or "")[:80],
+            outsider=str(payload["user"].get("team_id") or team) != team,
         )
         channel = str(payload["channel"]["id"])[:24]
         url = str(payload.get("response_url", ""))[:600]
+        app = str(payload.get("api_app_id", ""))[:24]
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Not an action") from exc
-    said = await _decide(session, doc, actor, channel, kind, ident, name)
+    if not await service.pinned(session, doc, team, app):
+        said = OTHER_WORKSPACE
+    elif await _outsider(doc, actor):
+        said = GUESTS
+    else:
+        said = await _decide(session, doc, actor, channel, kind, ident, name)
     await slack.respond(url, slack.escape(said), in_channel=said.startswith(("Approved", "Reject")))
     return {}
 
@@ -233,7 +291,7 @@ async def slack_action(request: Request, session: Session) -> dict[str, Any]:
 async def _access_of_user(session: AsyncSession, username: str) -> Access | None:
     """What this KubeiQ user may do today. None when the user is gone."""
     if username == get_settings().admin_username:
-        return await admin_access(session)
+        return None  # the built-in admin is never a chat account (see link_code)
     user = await audit.get_user_by_name(session, username)
     if user is None or audit.access_ended(user):
         return None
@@ -266,10 +324,7 @@ async def _decide(
         return "This channel may not decide on that."
     actor = await service.who(session, actor)
     if actor.username is None:
-        return (
-            "KubeiQ does not know who you are yet. In KubeiQ open Settings, Chat Bot, select "
-            "Link My Account, and send the command it shows."
-        )
+        return NOT_LINKED
     access = await _access_of_user(session, actor.username)
     allowed = access is not None and access.can(
         wanted.permission,  # type: ignore[arg-type]
@@ -326,7 +381,13 @@ async def teams_message(request: Request, session: Session) -> dict[str, str]:
             user_id=str(sender["id"])[:64],
             name=str(sender.get("name") or "")[:80],
         )
-        text, channel = str(body.get("text") or ""), str(place.get("id") or "teams")[:64]
+        text = str(body.get("text") or "")
+        # The channel, or else the team: a conversation's own id also names the thread, and
+        # limits per thread would be no limits.
+        named = (body.get("channelData") or {}).get("channel") or {}
+        channel = str(
+            named.get("id") or team.get("id") or str(place.get("id") or "teams").split(";")[0]
+        )[:64]
     except (ValueError, KeyError, AttributeError, TypeError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Not a message") from exc
     project_id = service.project_of(doc, "teams", channel)
@@ -337,7 +398,7 @@ async def teams_message(request: Request, session: Session) -> dict[str, str]:
     if commands.parse(asked).verb == "result":
         last = await service.thread(session, "teams", channel, service.LAST)
         if last is None or last.project_id != project_id:
-            return teams.message("No scan was asked for here yet. Try **diagnose -n <namespace>**.")
+            return teams.message("No scan was asked for here yet. Try **diagnose -n namespace**.")
         result: commands.Started | str = commands.Started(
             investigation_id=last.investigation_id,
             cluster_id="",
@@ -360,6 +421,9 @@ async def teams_message(request: Request, session: Session) -> dict[str, str]:
     if isinstance(result, str):
         return teams.message(teams.plain(result))
     row = await commands.wait(result.investigation_id, TEAMS_WAIT)
+    # What the project covers today, not when the scan was asked for.
+    if row is not None and not scoped[1].can("read", row.cluster_id, row.namespace):
+        return teams.message("This team's project no longer covers what that scan looked at.")
     if row is None:
         link = commands.link_to(result.investigation_id)
         more = "Say **result** to me for the answer"
@@ -368,9 +432,12 @@ async def teams_message(request: Request, session: Session) -> dict[str, str]:
     # The scan's own cluster and namespace: a "result" does not carry them.
     result.cluster_id, result.namespace = row.cluster_id, row.namespace
     found = commands.result_of(result, row)
-    lines = [f"**{found.summary}**"]
+    # Every word below came from the cluster or a model: shown as the characters it is.
+    lines = [f"**{teams.escape(found.summary)}**"]
     for part in found.parts:
-        lines += [f"**{part.heading}**", *part.lines, *(f"`{c}`" for c in part.commands)]
+        lines.append(f"**{teams.escape(part.heading)}**")
+        lines += [teams.escape(line) for line in part.lines]
+        lines += [teams.code(command) for command in part.commands]
     if found.link:
         lines.append(f"[Open in KubeiQ]({found.link})")
     return teams.message("\n\n".join(lines)[:6000])
@@ -406,8 +473,29 @@ async def save_bot(body: BotIn, session: Session, user: AdminUser) -> BotOut:
 
 
 @router.post("/link-code", response_model=LinkCode)
-async def link_code(user: CurrentUser) -> LinkCode:
+async def link_code(user: CurrentUser, session: Session) -> LinkCode:
     """A one-time code that ties the caller's chat account to them: sent as ``/kubeiq link``."""
     if user.token is not None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Sign in to KubeiQ to link an account")
-    return service.new_code(user.username)
+    if user.username == get_settings().admin_username:
+        # Whoever holds that chat account would hold the master key's rights in chat.
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "The built-in admin cannot be linked to a chat account. Sign in as your own user",
+        )
+    return await service.new_code(session, user.user_id, user.username)
+
+
+@router.get("/links", response_model=list[LinkedAccount])
+async def my_links(user: CurrentUser, session: Session) -> list[LinkedAccount]:
+    """The caller's own linked chat accounts."""
+    return await service.linked(session, user.user_id)
+
+
+@router.delete("/links/{identity_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_link(identity_id: str, user: CurrentUser, session: Session) -> None:
+    if user.token is not None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Sign in to KubeiQ to unlink an account")
+    if not await service.unlink(session, user.user_id, identity_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such linked account")
+    await audit.record(session, user.username, "chat.unlink")

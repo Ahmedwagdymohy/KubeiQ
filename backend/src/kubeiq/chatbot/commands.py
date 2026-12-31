@@ -3,6 +3,7 @@ scan within what the channel may see, and saying the result in a few lines."""
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -15,7 +16,7 @@ from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.agent.llm import AnsweredBy, LLMError
 from kubeiq.agent.routing import get_llm
 from kubeiq.auth.access import Access
-from kubeiq.auth.deps import LoginThrottle
+from kubeiq.chatbot import service
 from kubeiq.chatbot.models import Command
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import Investigation, InvestigationStatus
@@ -32,9 +33,6 @@ logger = logging.getLogger(__name__)
 WAIT_SECONDS = 300
 MAX_SHOWN = 3  # diagnoses in one message; the rest is behind the link
 QUESTION = 600
-# Per channel: a scan is real work on the cluster.
-scans = LoginThrottle(limit=6, window=60)
-questions = LoginThrottle(limit=20, window=60)
 
 HELP = (
     "*/kubeiq diagnose* finds what is broken in this channel's project.\n"
@@ -75,7 +73,7 @@ def parse(text: str) -> Command:
             return Command(verb="link", problem="Use the code KubeiQ showed: `/kubeiq link <code>`")
         return Command(verb="link", code=code)
     if verb != "diagnose":
-        return Command(verb="help", problem=f"KubeiQ does not know `{verb[:20]}`.")
+        return Command(verb="help", problem=f"KubeiQ does not know `{echo(verb)}`.")
     command = Command(verb="diagnose")
     bare: list[str] = []
     index = 0
@@ -91,7 +89,7 @@ def parse(text: str) -> Command:
             else:
                 command.cluster = value
         elif word.startswith("-"):
-            command.problem = f"KubeiQ does not know the option `{word[:20]}`."
+            command.problem = f"KubeiQ does not know the option `{echo(word)}`."
         else:
             bare.append(word)
         index += 1
@@ -107,6 +105,12 @@ def parse(text: str) -> Command:
         if (kind and kind not in _KINDS) or not is_name(name):
             command.problem = "Name the workload as `deploy/api`, `sts/db` or just `api`."
     return command
+
+
+def echo(text: str, most: int = 20) -> str:
+    """Something the person typed, said back to them: only what a name or an option is made
+    of, so that it cannot be a link or a mention in the channel."""
+    return re.sub(r"[^A-Za-z0-9._:/=-]", "", text)[:most] or "that"
 
 
 def short(cluster_id: str) -> str:
@@ -130,7 +134,7 @@ def pick_cluster(access: Access, wanted: str | None) -> tuple[str | None, str]:
     ]
     if len(found) == 1:
         return found[0], ""
-    return None, f"`{wanted[:60]}` is not a cluster of this channel's project."
+    return None, f"`{echo(wanted, 60)}` is not a cluster of this channel's project."
 
 
 @dataclass
@@ -162,8 +166,9 @@ async def start(
         if command.namespace is None:
             return "This channel's project covers some namespaces only. Name one: `-n <namespace>`."
         return f"Namespace `{command.namespace}` is not in this channel's project."
-    if not scans.allow(channel):
-        return "That is a lot of scans for one minute. Try again shortly."
+    used_up = await service.allow(session, "scan", channel, service.scan_limits())
+    if used_up:
+        return f"This channel has used its scans for {used_up}. Try again later, or scan in KubeiQ."
     investigation = await repository.create(session, cluster_id, command.namespace)
     get_runner().start(investigation)
     where = f"namespace `{command.namespace}` on" if command.namespace else "all of"

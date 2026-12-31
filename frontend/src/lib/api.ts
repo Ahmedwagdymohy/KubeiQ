@@ -506,14 +506,24 @@ export type WatchIncident = {
 
 export type ChatChannel = { channel_id: string; project_id: string };
 export type ChatBot = {
-  slack: { enabled: boolean; signing_secret_set: boolean; bot_token_set: boolean; channels: ChatChannel[] };
+  slack: {
+    enabled: boolean;
+    signing_secret_set: boolean;
+    bot_token_set: boolean;
+    channels: ChatChannel[];
+    team_id: string | null; // the one workspace and app it listens to, learned from the first signed request
+    app_id: string | null;
+    allow_guests: boolean;
+  };
   teams: { enabled: boolean; security_token_set: boolean; project_id: string | null };
   /** Where Slack and Teams post to. Null until KubeiQ knows its own address. */
   address: string | null;
 };
 /** A secret left out keeps the saved one; an empty one removes it. */
+/** One of the signed-in user's own chat accounts. */
+export type ChatLink = { id: string; platform: "slack" | "teams"; name: string; linked_at: string };
 export type ChatBotInput = {
-  slack: { enabled: boolean; signing_secret?: string; bot_token?: string; channels: ChatChannel[] };
+  slack: { enabled: boolean; signing_secret?: string; bot_token?: string; channels: ChatChannel[]; team_id?: string; app_id?: string; allow_guests: boolean };
   teams: { enabled: boolean; security_token?: string; project_id: string | null };
 };
 export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie" | "falco" | "grafana" | "incidentio" | "rootly" | "jsm" | "betterstack";
@@ -1638,6 +1648,8 @@ export const api = {
   chatBot: () => request<ChatBot>("/api/v1/settings/chat-bot"),
   saveChatBot: (body: ChatBotInput) => request<ChatBot>("/api/v1/settings/chat-bot", json("PUT", body)),
   chatLinkCode: () => request<{ code: string; command: string; expires_in_seconds: number }>("/api/v1/chat/link-code", json("POST")),
+  chatLinks: () => request<ChatLink[]>("/api/v1/chat/links"),
+  removeChatLink: (id: string) => request<void>(`/api/v1/chat/links/${encodeURIComponent(id)}`, { method: "DELETE" }),
   alertSources: () => request<AlertSource[]>("/api/v1/settings/alert-sources"),
   createAlertSource: (body: AlertSourceInput) => request<AlertSource>("/api/v1/settings/alert-sources", json("POST", body)),
   saveAlertSource: (id: string, body: AlertSourceInput) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}`, json("PUT", body)),

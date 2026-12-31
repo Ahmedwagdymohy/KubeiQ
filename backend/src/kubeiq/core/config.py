@@ -62,6 +62,12 @@ class Settings(BaseSettings):
     # that is where a self-hosted Prometheus lives. KubeiQ Cloud turns it off, because there
     # the private network is the host's. Cloud metadata addresses are refused either way.
     allow_private_sources: bool = True
+    # The chat bot (ADR 0047): scans and thread questions one channel may ask for, on top of a
+    # few a minute. A scan is real work on the cluster, and a question may cost AI tokens.
+    chat_scans_per_hour: int = 12
+    chat_scans_per_day: int = 60
+    chat_questions_per_hour: int = 60
+    chat_questions_per_day: int = 300
 
     # Ask public registries for existing tags when an image's tag does not exist (ADR 0030). The
     # switch in Settings overrides this once an admin has used it.
