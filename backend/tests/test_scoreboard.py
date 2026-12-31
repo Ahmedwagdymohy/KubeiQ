@@ -118,8 +118,7 @@ def column(name: str, valid: bool | None, found: int = 1) -> dict[str, Any]:
         "date": "2026-12-31",
         "settle_seconds": 200,
         "summary": {
-            "scenarios": 56, "found": found, "answered_by_rules": 50, "answered_by_model": 0,
-            "found_by_model": 0, "no_diagnosis": 0, "scan_seconds": 9.5, "model_calls": 0,
+            "answered_by_rules": 50, "answered_by_model": 0, "no_diagnosis": 0, "scan_seconds": 9.5, "model_calls": 0,
             "tokens": 0, "cost_usd": 0.0, "tool_calls": 0,
         },
         "scenarios": scored,
@@ -153,8 +152,8 @@ def test_a_run_on_a_cluster_too_busy_to_behave_is_left_out_of_the_table(board: P
     # The open set is the score; the gate, which the rules cannot miss, is counted apart.
     assert "| **28 of 38** (74%) | 18 of 18 |" in page
     assert data["columns"][0]["sets"] == {
-        "gate": {"scenarios": 18, "found": 18},
-        "scoreboard": {"scenarios": 38, "found": 28},
+        "gate": {"scenarios": 18, "found": 18, "found_by_model": 0},
+        "scoreboard": {"scenarios": 38, "found": 28, "found_by_model": 0},
     }
     assert "of 56" not in page  # the two are never added up
     assert "3 of 38" not in page and "35 of 38" not in page
@@ -215,3 +214,15 @@ def test_only_a_cluster_that_is_named_as_a_local_one_is_taken() -> None:
     assert scoreboard.local_problem("127.0.0.1", "")
     remote = scoreboard.local_problem("34.118.12.9", "kind-looks-local")
     assert remote and "Refusing to run against 34.118.12.9" in remote
+
+
+def test_no_published_number_adds_the_two_sets_up() -> None:
+    """The gate's patterns are the rules' own sentences. A total would hide that."""
+    published = scoreboard.OUT
+    files = [published / "scoreboard.json", *sorted((published / "results").glob("*.json"))]
+    assert len(files) > 1
+    for file in files:
+        data = json.loads(file.read_text())
+        for run in data.get("columns", []) + data.get("not_counted", []) or [data]:
+            assert not {"found", "scenarios", "found_by_model"} & set(run["summary"]), file.name
+            assert set(run["sets"]) == set(scoreboard.SETS)

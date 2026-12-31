@@ -75,6 +75,9 @@ def by_set(scored: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
         name: {
             "scenarios": sum(s["set"] == name for s in scored),
             "found": sum(s["found"] for s in scored if s["set"] == name),
+            "found_by_model": sum(
+                s["found"] for s in scored if s["set"] == name and s.get("source") == "ai"
+            ),
         }
         for name in SETS
     }
@@ -323,12 +326,11 @@ async def run(args: argparse.Namespace) -> None:
         "canary_seconds": canary,
         "valid": canary <= CANARY_LIMIT,
         "sets": by_set(scored),
+        # How the run went. No "found" here: the two sets mean different things and are never
+        # added up (``sets`` has each).
         "summary": {
-            "scenarios": len(scored),
-            "found": sum(s["found"] for s in scored),
             "answered_by_rules": sum(s.get("source") == "rules" for s in scored),
             "answered_by_model": len(by_model),
-            "found_by_model": sum(s["found"] for s in by_model),
             "no_diagnosis": sum("source" not in s for s in scored),
             "scan_seconds": round(seconds, 1),
             "model_calls": usage.calls if usage else 0,
