@@ -1,0 +1,75 @@
+name: CLI
+
+# The kubeiq command line and kubectl plugin (ADR 0045).
+#   every change to cli/ -> format, vet, test, and a build for each platform
+#   v1.2.3               -> the binaries and their checksums on the GitHub release
+on:
+  push:
+    branches: [main, staging]
+    tags: ["v*"]
+    paths: ["cli/**", "deploy/Caddyfile", ".github/workflows/cli.yml"]
+  pull_request:
+    paths: ["cli/**", "deploy/Caddyfile", ".github/workflows/cli.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: cli/go.mod
+          cache: false # no dependencies: standard library only
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - name: The proxy file is the one the server install uses
+        run: cmp assets/Caddyfile ../deploy/Caddyfile
+
+  build:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      - name: Build every platform
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;;
+            *) version="0.0.0-dev" ;;
+          esac
+          cli/packaging/build.sh "$version" "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: kubeiq-cli
+          path: ${{ runner.temp }}/dist
+          retention-days: 7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: kubeiq-cli
+          path: dist
+      - name: Attach the binaries to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md"
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber

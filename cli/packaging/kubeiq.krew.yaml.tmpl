@@ -1,0 +1,43 @@
+# krew plugin manifest for `kubectl kubeiq`. Written by cli/packaging/build.sh for each release;
+# send it to https://github.com/kubernetes-sigs/krew-index (plugins/kubeiq.yaml).
+apiVersion: krew.googlecontainertools.github.com/v1alpha2
+kind: Plugin
+metadata:
+  name: kubeiq
+spec:
+  version: v{{VERSION}}
+  homepage: {{REPO}}
+  shortDescription: Find what is broken, why, and the fix
+  description: |
+    Asks a KubeiQ server to investigate a cluster, a namespace or one workload, and prints the
+    root cause, the evidence and the fix command.
+
+      kubectl kubeiq diagnose deploy/api -n shop
+
+    It needs a KubeiQ server: sign in with "kubectl kubeiq login --url <address>", or start one
+    on this machine with "kubectl kubeiq local" (needs Docker).
+  platforms:
+    - selector: {matchLabels: {os: linux, arch: amd64}}
+      uri: {{REPO}}/releases/download/v{{VERSION}}/kubeiq_{{VERSION}}_linux_amd64.tar.gz
+      sha256: {{SHA_LINUX_AMD64}}
+      bin: kubectl-kubeiq
+    - selector: {matchLabels: {os: linux, arch: arm64}}
+      uri: {{REPO}}/releases/download/v{{VERSION}}/kubeiq_{{VERSION}}_linux_arm64.tar.gz
+      sha256: {{SHA_LINUX_ARM64}}
+      bin: kubectl-kubeiq
+    - selector: {matchLabels: {os: darwin, arch: amd64}}
+      uri: {{REPO}}/releases/download/v{{VERSION}}/kubeiq_{{VERSION}}_darwin_amd64.tar.gz
+      sha256: {{SHA_DARWIN_AMD64}}
+      bin: kubectl-kubeiq
+    - selector: {matchLabels: {os: darwin, arch: arm64}}
+      uri: {{REPO}}/releases/download/v{{VERSION}}/kubeiq_{{VERSION}}_darwin_arm64.tar.gz
+      sha256: {{SHA_DARWIN_ARM64}}
+      bin: kubectl-kubeiq
+    - selector: {matchLabels: {os: windows, arch: amd64}}
+      uri: {{REPO}}/releases/download/v{{VERSION}}/kubeiq_{{VERSION}}_windows_amd64.zip
+      sha256: {{SHA_WINDOWS_AMD64}}
+      bin: kubectl-kubeiq.exe
+    - selector: {matchLabels: {os: windows, arch: arm64}}
+      uri: {{REPO}}/releases/download/v{{VERSION}}/kubeiq_{{VERSION}}_windows_arm64.zip
+      sha256: {{SHA_WINDOWS_ARM64}}
+      bin: kubectl-kubeiq.exe
