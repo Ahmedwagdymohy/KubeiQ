@@ -321,6 +321,9 @@ def test_flux_reports_its_own_version_not_the_controllers() -> None:
         {"app.kubernetes.io/version": "v2.4.0"},
     )
     assert inventory.detect([flux], {})[0].versions == ["v2.4.0"]
+    # Installed without that label, all that is known is the version of one of its parts.
+    plain = flux._replace(labels={})
+    assert inventory.detect([plain], {})[0].versions == ["source-controller v1.4.1"]
 
 
 def test_where_a_cluster_runs_comes_from_what_it_says() -> None:
@@ -518,7 +521,13 @@ def test_a_kind_that_cannot_be_read_is_said_not_called_missing(
         "Secrets could not be read in production, so they are not compared",
         "Services could not be read in production, so they are not compared",
     ]
+    # The same for a list that did not answer in time: the rest is still compared.
     fleet["production"].refused = set()
+    fleet["production"].silent = {"configmaps"}
+    slow = differ(client)
+    assert slow["notes"] == ["ConfigMaps could not be read in production, so they are not compared"]
+    assert slow["different"] == 2 and not any(o["kind"] == "ConfigMap" for o in slow["objects"])
+    fleet["production"].silent = set()
     fleet["production"].down = ConnectTimeoutError(None, "https://10.0.0.2:6443", "timed out")
     broken = client.get(
         "/api/v1/fleet/compare", params={"left": STAGING, "right": PRODUCTION, "namespace": "shop"}

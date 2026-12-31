@@ -238,3 +238,12 @@ export const UnlockIcon = (props: IconProps) => (
     <path d="M8 11V8a4 4 0 0 1 7.7-1.5" />
   </Icon>
 );
+
+export const FleetIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="3.5" y="4" width="7" height="6.5" rx="1.5" />
+    <rect x="13.5" y="4" width="7" height="6.5" rx="1.5" />
+    <rect x="3.5" y="13.5" width="7" height="6.5" rx="1.5" />
+    <rect x="13.5" y="13.5" width="7" height="6.5" rx="1.5" />
+  </Icon>
+);

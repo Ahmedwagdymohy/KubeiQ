@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from kubernetes.client.exceptions import ApiException
+from urllib3.exceptions import ReadTimeoutError
 
 from kubeiq.fleet import compare, inventory, search
 
@@ -69,6 +70,7 @@ class FakeCluster:
     def __init__(self) -> None:
         self.objects: dict[str, list[dict[str, Any]]] = {}
         self.refused: set[str] = set()  # resources this cluster answers 403 for
+        self.silent: set[str] = set()  # resources whose list never answers
         self.down: Exception | None = None
         self.delay = 0.0
         self.page = 0  # objects per answer; 0: all
@@ -88,6 +90,8 @@ class FakeCluster:
         resource, namespace, name = found["resource"], found["namespace"], found["name"]
         if resource in self.refused:
             raise ApiException(status=403, reason="Forbidden")
+        if resource in self.silent:
+            raise ReadTimeoutError(None, path, "Read timed out")  # type: ignore[arg-type]
         metadata = "PartialObjectMetadata" in accept
         assert resource != "secrets" or metadata, "a Secret was asked for in full"
         items = [

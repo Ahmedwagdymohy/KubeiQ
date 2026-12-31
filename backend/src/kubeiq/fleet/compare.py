@@ -24,7 +24,7 @@ from kubeiq.clusters.kube import (
     request,
     resource_path,
 )
-from kubeiq.fleet.clusters import REQUEST_TIMEOUT
+from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.security.redaction import redact_env_value
 
 LIST_LIMIT = 500  # objects of one kind in a namespace; more is said, not hidden
@@ -167,12 +167,13 @@ def _reraise(exc: BaseException) -> NoReturn:
 def load_namespace(api: ApiClient, namespace: str) -> Loaded:
     futures = _run({kind: (lambda k=kind: _list(api, k, namespace)) for kind in KINDS})
     loaded = Loaded({}, {}, set())
+    failed = [exc for f in futures.values() if (exc := f.exception()) and not _refused(exc)]
+    if len(failed) == len(futures):
+        _reraise(failed[0])  # the cluster does not answer at all
     for kind, future in futures.items():
         if exc := future.exception():
-            # A kind this cluster does not serve or KubeiQ may not list is said; a cluster that
-            # does not answer fails the comparison.
-            if not _refused(exc):
-                _reraise(exc)
+            # A kind this cluster does not serve, KubeiQ may not list, or that did not answer
+            # in time is said, and left out. It is never reported as missing.
             loaded.unread[kind.kind] = describe_error(exc) if isinstance(exc, Exception) else ""
             continue
         items, more = future.result()
@@ -264,8 +265,6 @@ def load_references(
     futures = _run({(k, n): (lambda k=k, n=n: _one(api, k, namespace, n)) for k, n in wanted})
     for (kind, name), future in futures.items():
         if exc := future.exception():
-            if not _refused(exc):
-                _reraise(exc)
             loaded.unread[kind.kind] = describe_error(exc) if isinstance(exc, Exception) else ""
         elif (found := future.result()) is not None:
             loaded.objects[(kind.kind, name)] = found

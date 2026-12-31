@@ -100,7 +100,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       <TopBar pathname={pathname} location={location} kind={kind} onMenu={() => setMenuOpen(true)} />
 
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden bg-bg lg:mb-2 lg:mr-2 lg:rounded-2xl lg:border lg:border-border">
-        {!pathname.startsWith("/settings") && <StatusBar />}
+        {/* The status bar is about one cluster: not on Settings, and not on Fleet, which is about all. */}
+        {!pathname.startsWith("/settings") && !pathname.startsWith("/fleet") && <StatusBar />}
         <div id="sheet" className="flex min-h-0 flex-1 flex-col overflow-auto">
           {/* A page's code can arrive after the shell's requests are answered: rendering it only in
               the browser keeps data on its first render from clashing with the server's HTML. */}

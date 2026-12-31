@@ -53,6 +53,9 @@ class Rule(NamedTuple):
     # The add-on's own version, where its objects carry one that differs from the image tag.
     version_annotation: str | None = None
     version_label: str | None = None
+    # Set when the image is one part of the add-on with a version of its own: without the label
+    # the tag is shown with this name ("source-controller v1.4.1"), not as the add-on's version.
+    component: str | None = None
 
 
 def _rule(id: str, name: str, *images: str, slot: str | None = None, **more: Any) -> Rule:
@@ -121,6 +124,7 @@ RULES = [
         "fluxcd/source-controller",
         crds=("gitrepositories.source.toolkit.fluxcd.io",),
         version_label="app.kubernetes.io/version",
+        component="source-controller",
     ),
     _rule("metrics-server", "metrics-server", "metrics-server"),
     _rule(
@@ -267,8 +271,11 @@ def detect(workloads: list[Workload], crds: dict[str, dict[str, str]]) -> list[A
             seen = True
             where = where or f"{workload.namespace}/{workload.name}"
             own = workload.labels.get(rule.version_label) if rule.version_label else None
-            for version in [own] if own else [image_version(i) for i in ours]:
-                if version and version not in versions:
+            tags = [v for i in ours if (v := image_version(i))]
+            if rule.component:
+                tags = [f"{rule.component} {v}" for v in tags]
+            for version in [own] if own else tags:
+                if version not in versions:
                     versions.append(version)
         defined = [name for name in rule.crds if name in crds]
         if not seen and not defined:
