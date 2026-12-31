@@ -145,7 +145,7 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
                     {f.new && <NewTag />}
                   </span>
                   {f.reasons.filter((r) => r !== SYSTEM_REASON).length > 0 && (
-                    <span className="truncate text-xs text-warning">{f.reasons.filter((r) => r !== SYSTEM_REASON).join(" · ")}</span>
+                    <span className="truncate text-xs text-muted">{f.reasons.filter((r) => r !== SYSTEM_REASON).join(" · ")}</span>
                   )}
                 </span>
                 <span className="col-start-2 flex min-w-0 items-center gap-1.5 text-sm text-muted md:col-start-auto">

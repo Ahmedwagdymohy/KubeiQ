@@ -200,7 +200,7 @@ export function OverviewView({
         <div className="flex items-center justify-between px-4 py-3">
           <h2 className="font-semibold">Highest Risk</h2>
           <button type="button" onClick={() => onTab("findings")} className="text-sm text-accent hover:underline">
-            All findings
+            All Findings
           </button>
         </div>
         <ul className="flex flex-col border-t border-border">
