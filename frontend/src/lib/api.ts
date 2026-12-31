@@ -1232,6 +1232,8 @@ export type SecurityVulnerability = {
   url: string | null;
   workloads: SecurityTarget[];
   new?: boolean;
+  /** loaded at runtime in one of these workloads; false: in none; null: not known */
+  loaded?: boolean | null;
 };
 export type SecurityControl = {
   framework: string;

@@ -54,6 +54,33 @@ the first few. Vulnerabilities count when there is a fix. Turn it on or off unde
 To close a namespace, start with a policy that allows what must work, DNS included, on one workload.
 A policy that denies everything stops name lookups too.
 
+## Loaded at Runtime
+
+Most vulnerable packages in an image are never loaded by the workload. When a cluster runs the
+Kubescape operator with its node agent, KubeiQ reads which packages each workload loads and marks
+every vulnerability on **Vulnerabilities**:
+
+| Mark | Meaning |
+|------|---------|
+| **Loaded** | A workload that runs the image loads the vulnerable package. These lead their severity |
+| **Not loaded** | Kubescape has a list for every workload that runs the image, and the package is on none. These come last |
+| No mark | Not known: the node agent has no result for a workload yet |
+
+The line above the list says how many are loaded, and **Only loaded at runtime** filters to them.
+Severity is not changed: a critical that is not loaded is still shown as critical, lower down.
+
+KubeiQ has no sensor of its own and does not install one. To add the node agent, open the hint
+**Rank by what is loaded at runtime** on **Vulnerabilities** and run the Helm command it shows. It
+installs an eBPF agent on every node, so read Kubescape's own documentation first. Results appear
+after the agent's learning period, on the next scan.
+
+A cluster connected before this version needs KubeiQ's read-only role applied again, or the scan
+says that it may not read Kubescape's results:
+
+```bash
+kubectl apply -f https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/rbac/kubeiq-readonly.yaml
+```
+
 ## Gatekeeper
 
 With OPA Gatekeeper installed, **Compliance** lists its rules, what each does and how many objects

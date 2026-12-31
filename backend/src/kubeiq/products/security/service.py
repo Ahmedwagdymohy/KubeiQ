@@ -26,12 +26,14 @@ from kubeiq.products.security import (
     compare,
     exposure,
     gatekeeper,
+    inuse,
     merge,
     network,
     nodes,
     runner,
     tools,
 )
+from kubeiq.products.security.inuse import RuntimeUse
 from kubeiq.products.security.models import (
     SEVERITIES,
     Comparison,
@@ -196,6 +198,8 @@ async def run(registry: ClusterRegistry, scan_id: str, cluster_id: str) -> None:
         results += more
         runs += own_runs
         await progress("Ranking what was found")
+        in_use = await asyncio.to_thread(inuse.collect, api)
+        usage = inuse.mark([v for r in results for v in r.vulnerabilities], in_use)
         try:
             exposed = await asyncio.to_thread(exposure.exposed_workloads, api)
         except Exception as exc:
@@ -204,7 +208,7 @@ async def run(registry: ClusterRegistry, scan_id: str, cluster_id: str) -> None:
         # Kubescape's result first: its compliance score is the scan's score.
         results.sort(key=lambda r: r.compliance is None)
         combined = merge.combine(results, exposed)
-        await save(scan_id, combined, runs, refused, state, checks, name)
+        await save(scan_id, combined, runs, refused, state, checks, name, usage)
     except asyncio.CancelledError:
         await _update(
             scan_id,
@@ -280,6 +284,7 @@ def summarize(
     state: NetworkCoverage | None = None,
     checks: NodeChecks | None = None,
     comparison: Comparison | None = None,
+    usage: RuntimeUse | None = None,
 ) -> dict[str, Any]:
     findings = Counter(f.severity for f in result.findings)
     vulns = Counter(v.severity for v in result.vulnerabilities)
@@ -298,6 +303,7 @@ def summarize(
         "rules": [r.model_dump() for r in result.rules],
         "nodes": checks.model_dump(mode="json") if checks else None,
         "comparison": comparison.model_dump(mode="json") if comparison else None,
+        "in_use": usage.model_dump() if usage else None,
     }
 
 
@@ -309,6 +315,7 @@ async def save(
     state: NetworkCoverage | None = None,
     checks: NodeChecks | None = None,
     cluster: str | None = None,
+    usage: RuntimeUse | None = None,
 ) -> None:
     async with get_sessionmaker()() as session:
         scan = await session.get(SecurityScan, scan_id)
@@ -344,9 +351,9 @@ async def save(
                     (v.image, v.id, v.package, w.ref) in change.vulnerabilities for w in workloads
                 )
                 v.new = v.new or new
-                data = v.model_copy(update={"workloads": workloads, "new": new}).model_dump(
-                    mode="json"
-                )
+                # Each namespace's row says what its own workloads load, and no other's.
+                mine = {"workloads": workloads, "new": new, "loaded": inuse.overall(workloads)}
+                data = v.model_copy(update=mine).model_dump(mode="json")
                 rows.append(
                     SecurityItem(
                         scan_id=scan_id,
@@ -375,7 +382,7 @@ async def save(
         scan.step = None
         scan.finished_at = datetime.now(UTC)
         scan.score = merge.score(result)
-        scan.summary = summarize(result, runs, refused, state, checks, change.comparison)
+        scan.summary = summarize(result, runs, refused, state, checks, change.comparison, usage)
         if message := announce.message(
             scan_id, scan.cluster_id, await _cluster_name(session, scan.cluster_id, cluster), result
         ):

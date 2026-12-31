@@ -29,6 +29,7 @@ from kubeiq.investigations.models import UtcDatetime
 from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
 from kubeiq.products.security import (
     ai,
+    inuse,
     manifests,
     nodes,
     runtime,
@@ -344,9 +345,49 @@ async def get_vulnerabilities(
         if key in merged:
             merged[key].workloads.extend(v.workloads)
             merged[key].new |= v.new
+            merged[key].loaded = inuse.overall(merged[key].workloads)
         else:
             merged[key] = v
     return list(merged.values())[:MAX_ROWS]
+
+
+class InUseOut(BaseModel):
+    """Runtime-aware ranking: what the last scan knew, and how to get it when it knew nothing."""
+
+    usage: inuse.RuntimeUse | None  # None: scanned before KubeiQ looked, or never
+    command: str  # installs Kubescape's node agent; KubeiQ never runs it
+
+
+@router.get("/in-use", response_model=InUseOut)
+async def get_in_use(
+    session: Session, registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> InUseOut:
+    """How many of the vulnerabilities the reader may see are loaded at runtime."""
+    namespaces = _scope(user, cluster_id)
+    scan = await service.latest_completed(session, cluster_id)
+    raw = (scan.summary or {}).get("in_use") if scan else None
+    usage = inuse.RuntimeUse.model_validate(raw) if raw else None
+    if usage is not None and scan is not None and namespaces is not None:
+        # Someone with some namespaces gets the numbers of those, not the cluster's.
+        seen: dict[tuple[str, str, str], Vulnerability] = {}
+        for row in await service.items(session, scan.id, "vulnerability", namespaces):
+            v = Vulnerability.model_validate(row)
+            if (found := seen.setdefault((v.image, v.id, v.package), v)) is not v:
+                found.workloads.extend(v.workloads)
+                found.loaded = inuse.overall(found.workloads)
+        marks = [v.loaded for v in seen.values()]
+        usage = inuse.RuntimeUse(
+            state=usage.state,
+            note=usage.note,
+            loaded=sum(1 for m in marks if m),
+            not_loaded=sum(1 for m in marks if m is False),
+            unknown=sum(1 for m in marks if m is None),
+        )
+    try:
+        name = registry.get_cluster(cluster_id).name
+    except ClusterNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    return InUseOut(usage=usage, command=inuse.install_command(name))
 
 
 @router.get("/controls")
