@@ -9,6 +9,7 @@ import { Modal, useConfirm } from "@/components/dialog";
 import { DEFAULT_KIND, kindKey } from "@/components/manager/kinds";
 import { HelmReleasePanel } from "@/components/manager/helm-release-panel";
 import { GitOpsAppPanel, GitOpsApps } from "@/components/manager/gitops-apps";
+import { Rollouts } from "@/components/manager/rollouts";
 import { HelmReleases } from "@/components/manager/helm-releases";
 import { KindSidebar } from "@/components/manager/kind-sidebar";
 import { NamespacePicker } from "@/components/shared/namespace-picker";
@@ -23,7 +24,7 @@ import { useCanEdit } from "@/hooks/use-can-edit";
 import { useAllNamespaces, useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
 import { api } from "@/lib/api";
-import { GITOPS_APPS, HELM_RELEASES, NAMESPACE_OVERVIEW } from "@/lib/navigation";
+import { GITOPS_APPS, HELM_RELEASES, NAMESPACE_OVERVIEW, ROLLOUTS } from "@/lib/navigation";
 import { resolveCluster, setClusterScope, useClusterPicked, useClusterScope } from "@/lib/scope";
 
 type Selected = { namespace: string | null; name: string };
@@ -167,7 +168,8 @@ export function ClusterManager() {
   const overview = kindId === NAMESPACE_OVERVIEW;
   const helm = kindId === HELM_RELEASES;
   const gitops = kindId === GITOPS_APPS;
-  const page = overview || helm || gitops;
+  const rollouts = kindId === ROLLOUTS;
+  const page = overview || helm || gitops || rollouts;
   const canCreate = useCanEdit(cluster ?? "", scope || null);
 
   const sync = (next: {
@@ -271,6 +273,7 @@ export function ClusterManager() {
       <option value={NAMESPACE_OVERVIEW}>Namespace Overview</option>
       <option value={HELM_RELEASES}>Helm Releases</option>
       <option value={GITOPS_APPS}>GitOps</option>
+      <option value={ROLLOUTS}>Rollouts</option>
       {kinds.data?.map((category) => (
         <optgroup key={category.name} label={category.name}>
           {category.kinds
@@ -341,6 +344,7 @@ export function ClusterManager() {
                 onNamespace={pickNamespace}
               />
             )}
+            {rollouts && <Rollouts key={`${cluster}|${scope}`} cluster={cluster} namespace={scope || null} allNamespaces={allNamespaces} onNamespace={pickNamespace} />}
             {gitops && (
               <GitOpsApps
                 key={`${cluster}|${scope}`}

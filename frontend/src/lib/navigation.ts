@@ -98,6 +98,8 @@ export const HELM_RELEASES = "helm";
 
 /** Cluster Manager's GitOps page: what Argo CD and Flux deliver to the cluster. */
 export const GITOPS_APPS = "gitops";
+/** Cluster Manager's Rollouts page: each rollout and whether the workload stayed healthy. */
+export const ROLLOUTS = "rollouts";
 
 export const resourceHref = (kind: string) => `/manager?kind=${kind}`;
 

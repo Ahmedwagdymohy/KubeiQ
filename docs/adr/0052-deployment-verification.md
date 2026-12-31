@@ -1,0 +1,59 @@
+# 0052 — Deployment verification
+
+- **Status:** Accepted
+- **Date:** 2026-12-31
+- **Builds on:** ADR 0019 (change journal), ADR 0005 (rules first), ADR 0050 and 0051 (the commit
+  and pull request behind a change)
+
+## Context
+"Did the deployment I just made break anything?" is asked after every rollout, and answered by
+watching dashboards. KubeiQ already knows both halves: Watch scans every cluster with the rules,
+and the change journal records each rollout. Nothing joined them into an answer.
+
+## Decision
+1. **Every rollout the journal records gets a check**: a new pod template on a Deployment,
+   StatefulSet or DaemonSet. It needs no setup and no annotation. It needs Watch to be on.
+2. **Rules only.** The verdict comes from the same detectors as every scan (crash loops, failed
+   probes, OOM kills, image pulls, scheduling) and from the workload's own rollout status. No model
+   is asked, so it costs nothing and works with no model configured.
+3. **Three verdicts, and "watching" until one is reached:**
+
+   | Verdict | When |
+   |---------|------|
+   | Regressed | The workload has a problem after the rollout that it did not have before, seen at least 90 seconds after it |
+   | Healthy | Every pod runs the new version and no scan found a problem for 10 minutes |
+   | Inconclusive | KubeiQ cannot tell, and says why: the rollout did not finish in 30 minutes, it is paused, the workload was deleted, a newer rollout replaced it, the cluster could not be read, or it was failing before the rollout and still is |
+
+4. **What was already broken is not blamed on the rollout.** A workload with an open incident from
+   before the rollout is "inconclusive" when it still fails, and "healthy" with a note when the
+   rollout fixed it.
+5. **A scan that could not read pods, workloads or events decides nothing.** Not knowing is never
+   reported as healthy.
+6. **The verdict is as fast as Watch scans.** With the default five minutes, a regression is known
+   within one or two scans and "healthy" after two or three. KubeiQ adds no watcher of its own per
+   rollout.
+7. **The check carries what changed and where it came from**: the journal's change, and for a
+   workload that Git delivers the app, the commit and its pull request.
+8. **Who is told:**
+   - Notification rule **A rollout made a workload worse**, on for new installs. Rule **A rollout
+     finished and the workload stayed healthy**, off unless chosen. "Inconclusive" is shown and
+     not sent.
+   - **One comment on the pull request** the rollout came from, for any verdict, only when the
+     GitOps tool's history ties the rollout to that commit and an admin allowed the Git connection
+     to write (ADR 0051). The text is masked like everything that leaves KubeiQ. It is recorded in
+     the activity log as `git.comment`.
+9. **Shown in Cluster Manager**: a Rollouts page per cluster, regressed first, and "Last rollout" on
+   a workload. People see the rollouts of namespaces they may read.
+10. **Kept 30 days.** It is platform code (`rollouts/`), called by Watch after each scan, and a
+    failure in it never fails a scan.
+
+## Consequences
+- With Watch off there are no verdicts. A rollout that happened while KubeiQ was down is picked up
+  if it is less than two hours old.
+- Metrics are not part of the verdict yet: a rollout that doubles latency or the error rate without
+  failing a probe is "healthy". Prometheus (Phase 1) is the place to add that.
+- It judges a workload, not a release across clusters or a canary. Argo Rollouts and Flagger objects
+  are not read.
+- Existing installs keep their saved notification rules, so the new rule is off there until chosen.
+- Tried with unit tests on the decision and on a kind cluster. Not tried over days on a busy
+  cluster, where the number of rollouts and the 2,000-entry journal limit matter.

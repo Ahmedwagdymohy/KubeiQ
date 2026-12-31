@@ -9,13 +9,14 @@ import { SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { usePreference } from "@/hooks/use-preferences";
 import type { KindCategory } from "@/lib/api";
-import { GITOPS_APPS, HELM_RELEASES, MAX_PINS, NAMESPACE_OVERVIEW, resourceHref } from "@/lib/navigation";
+import { GITOPS_APPS, HELM_RELEASES, ROLLOUTS, MAX_PINS, NAMESPACE_OVERVIEW, resourceHref } from "@/lib/navigation";
 
 /** Pages that are not one kind of object. */
 const PAGES = [
   { key: NAMESPACE_OVERVIEW, label: "Namespace Overview", icon: "namespaces" },
   { key: HELM_RELEASES, label: "Helm Releases", icon: "helm" },
   { key: GITOPS_APPS, label: "GitOps", icon: "gitops" },
+  { key: ROLLOUTS, label: "Rollouts", icon: "rollouts" },
 ];
 const COLLAPSED = new Set(["Other"]);
 
