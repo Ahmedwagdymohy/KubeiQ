@@ -389,3 +389,20 @@ def test_names_paths_and_digests_after_equals() -> None:
     secrets = [base64.b64encode(rng.randbytes(30)).decode() for _ in range(2000)]
     assert sum(masked(f"detail={secret} pod=web") for secret in secrets) > 1980
     assert sum(MASK in old.redact(f"detail={secret} pod=web") for secret in secrets) < 1600
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("http://app:p@ss@db:80/x", "http://app:[REDACTED]@db:80/x"),
+        ("url=_http://app:p@s@s@db", "url=_http://app:[REDACTED]@db"),
+        ("://app:p@ss@db", "://app:[REDACTED]@db"),
+        # One "@", or one that is not part of the address: as before.
+        ("http://app:pw@db and me@example.com", "http://app:[REDACTED]@db and me@example.com"),
+        ("http://app:pw@db/me@example.com", "http://app:[REDACTED]@db/me@example.com"),
+        ('"http://app:pw@db","me@example.com"', '"http://app:[REDACTED]@db","me@example.com"'),
+        ("http://db:80/me@example.com", "http://db:80/me@example.com"),
+    ],
+)
+def test_a_url_password_with_an_at_sign_is_masked_whole(text: str, shown: str) -> None:
+    assert redact(text) == shown

@@ -36,6 +36,9 @@ def fill(unit: str, size: int = SIZE) -> str:
 
 HOSTILE: dict[str, str] = {
     # -----BEGIN ... PRIVATE KEY----- with no END: each one was searched to the end of the text
+    "url: a password of many @": "http://u:" + fill("a@"),
+    "url: many passwords with @": fill("://a:b@c@"),
+    "url: @ and no end": fill("://a:b@c"),
     "pem: many BEGIN, no END": fill("-----BEGIN PRIVATE KEY-----\n"),
     "pem: BEGIN and a long name": fill("-----BEGIN " + "A" * 200),
     "pem: END without its last dash": "-----BEGIN PRIVATE KEY-----"

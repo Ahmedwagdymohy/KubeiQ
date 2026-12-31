@@ -13,9 +13,9 @@ the whole server. Three rules keep it so, and ``tests/test_redaction_timing.py``
 
 The patterns come in two groups. ``_STEPS`` (and ``_COMMAND_STEPS`` for command lines) mask one
 after the other. ``_MORE`` (and ``_COMMAND_MORE``) is what they miss: a private key cut short, a
-URL password right after a word, a secret right after "=", ``sshpass`` and ``redis-cli`` inside
-one another. It is looked for in the text as it came and masked on top, so it can only add to
-what is masked. ``tests/test_redaction_equivalence.py`` holds the first group to the output it
+URL password right after a word or with an "@" in it, a secret right after "=", ``sshpass`` and
+``redis-cli`` inside one another. It is looked for in the text as it came and masked on top, so it
+can only add to what is masked. ``tests/test_redaction_equivalence.py`` holds the first group to the output it
 gave before it was made linear, and the whole to that output with nothing hidden shown again;
 ``tests/test_redaction_gaps.py`` says what the second group masks, and what it must leave.
 """
@@ -292,6 +292,18 @@ def _url_passwords_after_a_word(text: str) -> Iterator[_Span]:
             yield match.span("password")
 
 
+# A password with an "@" in it that nobody encoded: "http://app:p@ss@db". The patterns above end
+# the password at its first "@"; it goes on to the last one before the address ends.
+_URL_PASSWORD_WITH_AT = re.compile(
+    r"""://[^\s:/@]++:(?P<password>[^\s@/"'<>]++@[^\s/"'<>]*)(?=@)"""
+)
+
+
+def _url_passwords_with_at(text: str) -> Iterator[_Span]:
+    for match in _URL_PASSWORD_WITH_AT.finditer(text):
+        yield match.span("password")
+
+
 # The 40 random-looking characters of the last pattern above, right after "=". That pattern
 # turns "=" away, as it would be the padding of something longer, but padding ends a string and
 # never starts one: here "=" is what stands between a name and its value ("AWS_SK=wJalr...",
@@ -306,7 +318,12 @@ def _random_after_equals(text: str) -> Iterator[_Span]:
             yield span
 
 
-_MORE: list[_Finder] = [_cut_private_keys, _url_passwords_after_a_word, _random_after_equals]
+_MORE: list[_Finder] = [
+    _cut_private_keys,
+    _url_passwords_after_a_word,
+    _url_passwords_with_at,
+    _random_after_equals,
+]
 
 _SENSITIVE_NAME = re.compile(rf"(?i)^(?:{_SENSITIVE_KEY})$")
 
