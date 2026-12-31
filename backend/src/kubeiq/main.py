@@ -23,6 +23,7 @@ from kubeiq.core.extensions import Extensions, load_extensions
 from kubeiq.core.logging import setup_logging
 from kubeiq.db.migrate import upgrade_database
 from kubeiq.db.session import get_sessionmaker
+from kubeiq.detectors import packs as detector_packs
 from kubeiq.fixes import service as fixes
 from kubeiq.fixes.verify import checker
 from kubeiq.intake.engine import Intake
@@ -90,6 +91,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             await sync_clouds(session)
             await sync_token_clusters(session)
             await agents.sync(session)
+        detector_packs.active()  # read and checked now, so a mistake shows in the start log
         await get_hub().start()
         if interrupted:
             logger.warning("Marked {} interrupted investigation(s) as failed", interrupted)
