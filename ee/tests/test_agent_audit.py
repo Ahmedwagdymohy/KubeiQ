@@ -54,8 +54,8 @@ def app(client: TestClient, vendor: Vendor, clock: Clock) -> Iterator[TestClient
     plan.use(None)
 
 
-def license_(app: TestClient, vendor: Vendor, *features: str) -> None:
-    key = vendor.license(plan="enterprise", features=list(features))
+def license_(app: TestClient, vendor: Vendor, *features: str, plan: str = "enterprise") -> None:
+    key = vendor.license(plan=plan, features=list(features))
     assert app.put("/api/v1/settings/license", json={"key": key}).status_code == 200
 
 
@@ -117,7 +117,7 @@ def test_every_tool_call_of_an_investigation_is_recorded_with_its_identity(
 
 
 def test_without_the_feature_nothing_more_is_recorded(app: TestClient, vendor: Vendor) -> None:
-    license_(app, vendor, "audit-export")
+    license_(app, vendor, plan="pro")  # the record of tool calls comes with Enterprise
     assert app.portal
     app.portal.call(investigate)
     assert tool_events(app) == []

@@ -24,12 +24,12 @@ from kubeiq_ee.licensing.manager import LicenseManager
 API = "/api/v1/compliance/evidence"
 
 
-def _app(vendor: Vendor, clock: Clock, features: list[str]) -> TestClient:
+def _app(vendor: Vendor, clock: Clock, features: list[str], plan: str = "enterprise") -> TestClient:
     manager = LicenseManager(vendor.trusted, today=clock)
     extensions = Extensions(plan_source=manager, routers=[build_router(manager)])
     evidence.register(extensions)
     client = TestClient(create_app(extensions=extensions), headers=AUTH).__enter__()
-    key = vendor.license(plan="enterprise", features=features)
+    key = vendor.license(plan=plan, features=features)
     assert client.put("/api/v1/settings/license", json={"key": key}).status_code == 200
     return client
 
@@ -141,7 +141,7 @@ def test_the_pack_holds_the_evidence_and_says_what_it_is(
 def test_without_the_feature_you_can_look_but_not_export(
     client: TestClient, vendor: Vendor, clock: Clock
 ) -> None:
-    app = _app(vendor, clock, ["custom-roles"])
+    app = _app(vendor, clock, [], plan="pro")  # evidence packs come with Enterprise
     try:
         seen = app.get(API).json()
         assert seen["licensed"] is False and len(seen["frameworks"]) == 3
