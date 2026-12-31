@@ -39,3 +39,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0035](0035-security-phase-3.md) | Cluster Security phase 3: scheduled scans, node checks, runtime alerts | Accepted |
 | [0036](0036-permissions-and-custom-roles.md) | Permissions as verbs, and custom roles | Accepted |
 | [0037](0037-product-flags.md) | Turning products on and off | Accepted |
+| [0060](0060-cluster-cost.md) | Cluster Cost: a module that prices a cluster from what Kubernetes already says | Accepted |

@@ -184,6 +184,14 @@ export const ShieldIcon = (props: IconProps) => (
   </Icon>
 );
 
+export const CostIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M14.8 9.3c-.5-.9-1.5-1.4-2.8-1.4-1.7 0-2.9.8-2.9 2 0 2.9 5.9 1.3 5.9 4.2 0 1.2-1.3 2-3 2-1.4 0-2.5-.6-3-1.5" />
+    <path d="M12 6.2v1.7M12 16.1v1.7" />
+  </Icon>
+);
+
 export const TimelineIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M3.5 12h3.5l2.5-6.5 5 13 2.5-6.5h3.5" />

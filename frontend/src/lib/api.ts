@@ -772,7 +772,7 @@ export type Roles = {
 export type RoleInput = { name: string; permissions: Permission[] };
 
 /** The product modules (ADR 0006). An install may run only some of them. */
-export type ProductId = "doctor" | "map" | "manager" | "security";
+export type ProductId = "doctor" | "map" | "manager" | "security" | "cost";
 
 export type Me = {
   username: string;
@@ -1365,6 +1365,109 @@ export type FindingFix = {
   caution: string | null;
 } & AnsweredBy;
 
+// --- Cluster Cost (ADR 0060). Money is a monthly run-rate in the price sheet's currency. ---
+
+/** What a price rests on: a public list price, generic per-resource rates, the admin's own sheet. */
+export type CostBasis = "list" | "generic" | "custom" | "opencost" | "mixed";
+export type CostGroup = "namespace" | "workload" | "label" | "node";
+
+export type CostRow = {
+  key: string;
+  name: string;
+  namespace: string | null;
+  kind: string | null;
+  monthly: number;
+  cpu_monthly: number;
+  memory_monthly: number;
+  gpu_monthly: number;
+  storage_monthly: number;
+  network_monthly: number;
+  cpu_request: number;
+  cpu_usage: number | null;
+  memory_request: number;
+  memory_usage: number | null;
+  pods: number;
+  basis: CostBasis;
+};
+
+export type CostNode = {
+  name: string;
+  instance: string | null;
+  region: string | null;
+  provider: string | null;
+  spot: boolean;
+  basis: CostBasis;
+  cores: number;
+  memory: number;
+  gpus: number;
+  monthly: number;
+  idle_monthly: number;
+  pods: number;
+  cpu_requested: number;
+  memory_requested: number;
+};
+
+export type CostReport = {
+  cluster_id: string;
+  at: string;
+  currency: string;
+  source: "kubeiq" | "opencost";
+  group: CostGroup;
+  label: string | null;
+  whole: boolean;
+  monthly: number;
+  compute_monthly: number | null;
+  storage_monthly: number;
+  network_monthly: number;
+  idle_monthly: number | null;
+  idle_share: number | null;
+  accuracy: Partial<Record<CostBasis, number>>;
+  metrics: boolean;
+  gaps: Record<string, string>;
+  rows: CostRow[];
+  nodes: CostNode[];
+  prices_updated: string;
+  notes: string[];
+};
+
+export type CostFleet = {
+  currency: string;
+  monthly: number;
+  idle_monthly: number;
+  prices_updated: string;
+  clusters: {
+    cluster_id: string;
+    name: string;
+    monthly: number | null;
+    idle_monthly: number | null;
+    idle_share: number | null;
+    nodes: number | null;
+    basis: CostBasis | null;
+    source: "kubeiq" | "opencost";
+    error: string | null;
+  }[];
+};
+
+export type CostTrend = { currency: string; points: { day: string; cost: number; hours: number; idle: number | null }[] };
+
+export type PriceSheet = {
+  currency: string;
+  usd_rate: number;
+  mode: "auto" | "custom";
+  cpu_core_hour: number;
+  memory_gb_hour: number;
+  gpu_hour: number;
+  storage_gb_month: number;
+  load_balancer_hour: number;
+  discount: number;
+  spot_discount: number;
+  instances: Record<string, number>;
+  storage_classes: Record<string, number>;
+};
+
+export type PriceTableInfo = { updated: string; prices: number; loaded: boolean; providers: Record<string, number> };
+export type CostPrices = { sheet: PriceSheet; table: PriceTableInfo; shipped: PriceTableInfo };
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -1536,6 +1639,16 @@ export const api = {
   securityPolicies: (clusterId: string) => request<PolicyRule[]>(`/api/v1/security/policies?${query({ cluster_id: clusterId })}`),
   securitySummary: (clusterId: string) => request<PostureSummary>("/api/v1/security/summary", json("POST", { cluster_id: clusterId })),
   securityFix: (clusterId: string, key: string) => request<FindingFix>("/api/v1/security/fix", json("POST", { cluster_id: clusterId, key })),
+  costReport: (clusterId: string, group: CostGroup, label?: string | null) =>
+    request<CostReport>(`/api/v1/cost/report?${query({ cluster_id: clusterId, group, label: group === "label" ? label : null })}`),
+  costLabels: (clusterId: string) => request<string[]>(`/api/v1/cost/labels?${query({ cluster_id: clusterId })}`),
+  costFleet: () => request<CostFleet>("/api/v1/cost/fleet"),
+  costTrend: (clusterId: string, days = 30) => request<CostTrend>(`/api/v1/cost/trend?${query({ cluster_id: clusterId, days })}`),
+  costPrices: () => request<CostPrices>("/api/v1/cost/prices"),
+  saveCostPrices: (sheet: PriceSheet) => request<CostPrices>("/api/v1/cost/prices", json("PUT", sheet)),
+  loadPriceTable: (file: File) =>
+    request<CostPrices>("/api/v1/cost/prices/table", { method: "POST", body: file, headers: { "content-type": "application/octet-stream" } }),
+  forgetPriceTable: () => request<CostPrices>("/api/v1/cost/prices/table", { method: "DELETE" }),
   distribution: (clusterId: string, namespace: string | null) =>
     request<Distribution>(`/api/v1/insights/distribution?${query({ cluster_id: clusterId, namespace })}`),
   workspace: () => request<WorkspaceSettings>("/api/v1/me/workspace"),
