@@ -98,6 +98,17 @@ main information the word is shown.
 - **Buttons, fields, text actions**: the class constants in `components/settings/fields.tsx`
   (`primaryButton`, `secondaryButton`, `input`, `control`, `textAction`, `dangerAction`) with
   `Field`, `Switch` and `Choice`. Every product uses them, not only Settings.
+- **Tabs**: `TabNav` (`components/ui.tsx`) for the views of a page, `SectionNav` (grey pills) for the
+  sections inside one tab, never a third level. More than about eight views is a sign to group them. Each
+  view keeps its own address, whatever tab it is in. On a phone the row scrolls with the current tab in view.
+- **A list you add to** (Settings: Git, Log Sources, MCP Sources, Image Registries, Runbooks): the rows,
+  then one outlined Add button that opens the form. With no rows the form is open. Add closes it.
+- **Preview** marks what has not run on the real thing: `PreviewNote` writes the sentence out in the head
+  of a page or section, `Preview` is the pill alone for a tight row (the sentence is its tooltip). `untried`
+  ends "Not yet tried ..." and must be true according to `user/verified-environments.md`. Remove the mark
+  once it has been tried.
+- **Say what was not read.** A count, "healthy" or "nothing found" never stands for something that could
+  not be read; name it instead.
 - **Pills**: `Pill` (`components/ui.tsx`) for a state as a word; `SeverityPill` for severity.
 - **Selects, checkboxes, selection, scrollbars** are themed once in `globals.css`. A plain
   `<select>` gets the app's chevron; do not add your own arrow.
@@ -161,8 +172,8 @@ main information the word is shown.
   above it. Compare: four pickers in a row, a one-line summary, then a card per object with a
   three-column table (setting, left, right). Cluster names and values are mono; "Not found",
   "Not known", "Not set" and "Differs, value hidden" are words, never an empty cell.
-- **Settings groups**: the area list has small group labels (Workspace, People, Intelligence,
-  Operations, System); Danger Zone is last, in red. Its actions are red-bordered cards with the
+- **Settings groups**: the area list has small group labels (Workspace, Diagnosis, Alerts,
+  Connections, You, System) and stays in view while the area scrolls; Danger Zone is last, in red. Its actions are red-bordered cards with the
   phrase to type in mono and a filled red button that stays disabled until the phrase matches.
 - **License** (Settings): the plan name with a state pill once there is a license (Active; amber
   "Ended, still on"; red "Ended"), the notice in an amber box, a meter per limit ("Unlimited" instead
@@ -174,8 +185,8 @@ main information the word is shown.
   amber. Without the license all of that is one subtle line under the log.
 - **Notifications** (Settings): Channels as bordered rows (name, type, then Send test, Pause, Edit,
   Remove as text actions; a failed last delivery in red under the row) and an Add Channel form with
-  type chips and the type's fields (secrets show "Configured"); "When to alert" as checkboxes with
-  inline parameters, cooldown and quiet hours, one Save. Edit Cluster has an Alerts tab (channels and
+  type chips and the type's fields (secrets show "Configured"); "When to Alert" as checkboxes in
+  groups (Clusters and Workloads, Investigations, Security, Cost, Workspace) with inline parameters, cooldown and quiet hours, one Save. Edit Cluster has an Alerts tab (channels and
   rules for that cluster; all checked means all).
 - **Alert Intake** (Settings): alert sources as bordered cards (name, tool, then Alerts, Setup, Edit, Pause,
   Remove as text actions that open one panel in the card). The line under the name says what it covers, the
@@ -297,8 +308,9 @@ main information the word is shown.
   workload's traffic, with a lock beside it (closed and cyan: "Limited", "Closed"; open and amber:
   "Open to all"; no lock and grey: "Node network", "Not known"). A strip under the toolbar has the count
   and why it may be less than certain; the details panel gets Incoming, Outgoing and Mutual TLS.
-- **Cluster Security**: tabs Overview, Findings, Vulnerabilities, Compliance, Network, Runtime, Manifests; the row
-  of tabs scrolls on a phone. Network coverage uses the same words and locks as the map
+- **Cluster Security**: five tabs, all but Overview with sections: Risks (Findings, Vulnerabilities, Accepted),
+  Compliance (Frameworks, Policies), Workloads (Network, Runtime, AI Workloads), Supply Chain (Images,
+  Manifests). Network coverage uses the same words and locks as the map
   (`lib/network.ts`, `shared/coverage.tsx`). Manifests: a dark textarea that also takes a dropped file,
   Check YAML and Upload a File, then problems per file with the object and the line, and "Not Checked"
   with the reason for each file that was skipped. Images that were not scanned are a closed amber line above

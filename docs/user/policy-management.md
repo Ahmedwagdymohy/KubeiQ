@@ -2,7 +2,7 @@
 
 *Preview: new, and tried on a test cluster only. It may still change.*
 
-Find it under **Cluster Security**, tab **Policies**. It shows the admission policies a cluster
+Find it under **Cluster Security › Compliance › Policies**. It shows the admission policies a cluster
 has, what breaks them, which exceptions are open, and writes new policies for you to review.
 
 KubeiQ reads policies. It never installs a policy engine and never applies a policy.

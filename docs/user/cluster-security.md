@@ -27,6 +27,19 @@ time zone, or every few hours. It is off until you do, and set for each cluster.
 **What is kept:** the last 10 scans in full. From older ones, the last scan of each day stays for 90 days
 with its score and counts only. Their findings and vulnerabilities are removed.
 
+## Find Your Way
+
+| Tab | Sections |
+|-----|----------|
+| Overview | The score, what to fix first and what changed |
+| Risks | Findings, Vulnerabilities, Accepted |
+| Compliance | Frameworks, Policies |
+| Workloads | Network, Runtime, AI Workloads |
+| Supply Chain | Images, Manifests |
+
+Each section has its own address, such as `/security#vulnerabilities`, so you can share or bookmark it.
+Runtime, AI Workloads, Policies, Images and Manifests need no scan. The others appear after the first one.
+
 ## See What Is New
 
 **Since the Last Scan** on **Overview** shows what is new and what is fixed or gone. In **Findings** and
@@ -119,7 +132,7 @@ Clusters connected before this version need the role updated first:
 
 ## Network
 
-**Network** lists every workload and what limits its traffic, as of the last scan. The
+**Network**, under **Workloads**, lists every workload and what limits its traffic, as of the last scan. The
 [Cluster Map](map-and-manager.md#show-what-limits-network-traffic) shows the same, read live.
 
 - Kubernetes allows all traffic until a network policy selects a pod. Incoming and outgoing are
@@ -182,7 +195,7 @@ kubectl apply -f https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/de
 
 *Preview: new, and tried on a test cluster only. It may still change.*
 
-**Supply chain** lists the images of the pods running now: how many pods use each, whether the
+**Images**, under **Supply Chain**, lists the images of the pods running now: how many pods use each, whether the
 spec names it by digest or by a tag that can move, and the digest the node pulled. It needs no scan.
 
 ### Signatures
@@ -233,7 +246,7 @@ statement that names no product is refused: a statement never comes to mean ever
 
 *Preview: new, and tried on a test cluster only. It may still change.*
 
-**AI workloads** lists the agents, MCP servers, model servers and GPU workloads in the cluster,
+**AI Workloads**, under **Workloads**, lists the agents, MCP servers, model servers and GPU workloads in the cluster,
 and what each could reach. An agent acts on the text it reads, so what it can reach is what
 someone who controls that text can reach. It needs no scan.
 
@@ -258,13 +271,13 @@ Open a workload to see its checks, worst first:
 | Secrets are in its environment | An agent made to print its environment gives them away |
 | An MCP or model server can be reached from outside the cluster | These often have no sign-in of their own |
 
-To stop new agents from getting these, open **Policies**, choose a policy under **AI workloads**
+To stop new agents from getting these, open **Compliance › Policies**, choose a policy under **AI workloads**
 and limit it to pods with the label `kubeiq.io/ai-role=agent`.
 
 ## Gatekeeper
 
-With OPA Gatekeeper installed, **Compliance** lists its rules, what each does and how many objects
-break it. The objects are in **Findings**, area **Policies**. Gatekeeper reports only the first
+With OPA Gatekeeper installed, **Compliance › Policies** lists its rules, what each does and how many
+objects break it. The objects are in **Findings**, area **Policies**. Gatekeeper reports only the first
 objects of each rule (20 unless you changed it), so the count can be higher than the list.
 
 ## Check the Nodes
@@ -272,7 +285,7 @@ objects of each rule (20 unless you changed it), so the count can be higher than
 kube-bench compares the files and settings of the nodes with the CIS Benchmark. It must run on the nodes, so
 KubeiQ does not start it: you install it, and KubeiQ reads the result at the next scan.
 
-1. Open **Compliance** and select **Install** under **Node Checks**. You need access to the whole cluster.
+1. Open **Compliance › Frameworks** and select **Install** under **Node Checks**. You need access to the whole cluster.
 2. Look up the image's digest and enter the image with it, `docker.io/aquasec/kube-bench@sha256:...`:
 
    ```bash
@@ -302,7 +315,7 @@ To remove it: `kubectl delete namespace kubeiq-node-checks`.
 
 Scans look at settings and images. Falco watches what containers do while they run, such as a shell opened
 in a container. KubeiQ does not install Falco. If you run it, add it under
-[Alert Intake](alert-intake.md#falco), and its alerts show under **Runtime**.
+[Alert Intake](alert-intake.md#falco), and its alerts show under **Workloads › Runtime**.
 
 - An alert says that something happened. It does not end by itself, and it is not part of the score.
 - Open one to see what Falco said, the pod, the process and the user, and a link to the workload.
@@ -315,7 +328,7 @@ You see alerts about the namespaces you may read. Alerts about a node need acces
 
 ## Check Manifests
 
-**Manifests** checks files before they reach a cluster. It needs no scan and no cluster.
+**Manifests**, under **Supply Chain**, checks files before they reach a cluster. It needs no scan and no cluster.
 
 - Paste Kubernetes YAML and select **Check YAML**, or select **Upload a File** (or drop one): YAML, JSON,
   Terraform (`.tf`), or a `.zip`, `.tar.gz` or `.tgz` with any of them, such as a Helm chart.
