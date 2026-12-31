@@ -6,8 +6,10 @@ Each test breaks one thing and checks that no customer was deleted, exposed or o
 
 import os
 import shutil
+import socket
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -23,6 +25,7 @@ DOCKER = r"""#!/usr/bin/env bash
 printf 'docker %s\n' "$*" | tr '\n' ' ' >>"$FAKE/calls.log"; echo >>"$FAKE/calls.log"
 [ "$1" = --context ] && shift 2
 case "$1" in
+  cp) cat "${3%/.}"/sites/*.caddy >>"$FAKE/sites.log" 2>/dev/null; echo ---- >>"$FAKE/sites.log" ;;
   info) cat "$FAKE/docker-id" ;;
   context) echo default ;;
   compose) exit 0 ;;
@@ -33,6 +36,17 @@ case "$1" in
     while [ "${1#-}" != "$1" ]; do case "$1" in -e) shift 2 ;; *) shift ;; esac; done
     container="$1"; shift
     case "$1" in
+      psql)
+        case "$*" in
+          *"SELECT oid"*kubeiq_restore*) echo 111 ;;
+          *"SELECT oid"*kubeiq_before_restore*) ;;
+          *"SELECT oid"*)
+            # "oid-changes-later": right after the swap, and different when it is asked again.
+            n=$(($(cat "$FAKE/asked" 2>/dev/null || echo 0) + 1)); echo "$n" >"$FAKE/asked"
+            if [ -f "$FAKE/oid-changes-later" ] && [ "$n" -gt 1 ]; then echo 222; exit 0; fi
+            cat "$FAKE/oid" ;;
+          *RENAME*) [ -f "$FAKE/fail-rename" ] && { echo "it is in use" >&2; exit 3; } ;;
+        esac ;;
       pg_dump) [ -f "$FAKE/fail-dump" ] && exit 1; printf 'DUMP-OF-%s' "$container" ;;
       pg_restore)
         cat >/dev/null
@@ -86,6 +100,7 @@ class Host:
         (self.fake / "docker-id").write_text("DAEMON-ONE\n")
         (self.fake / "hosted").write_text("true")
         (self.fake / "egress").write_text("closed\n")
+        (self.fake / "oid").write_text("111\n")
         (root / "pass").write_text("a long passphrase for the test\n")
         self.passphrase = root / "pass"
         self.env = {
@@ -411,3 +426,182 @@ def test_a_restore_checks_its_version_too(acme: Host) -> None:
     backup = acme.home / "backups" / "acme" / acme.backups("acme")[0]
     done = acme.run("restore-tenant", "acme", str(backup), "--version", "x/y", "--confirm", "acme")
     assert done.returncode != 0 and "not a version" in done.stderr
+
+
+# ---------- Second round of the review ----------
+
+
+def restore_of(acme: Host) -> tuple[str, bytes]:
+    acme.ok("backup-tenant", "acme")
+    archive = str(acme.home / "backups" / "acme" / acme.backups("acme")[0])
+    secrets = acme.home / "tenants" / "acme" / "secrets.env"
+    # The backup's keys differ from the ones the customer has now.
+    secrets.write_text(secrets.read_text().replace("KUBEIQ_SECRET_KEY=", "KUBEIQ_SECRET_KEY=now"))
+    acme.forget_calls()
+    return archive, secrets.read_bytes()
+
+
+@pytest.mark.parametrize("broken", ["fail-rename", "another-database"])
+def test_a_switch_that_fails_changes_neither_the_data_nor_the_keys(acme: Host, broken: str) -> None:
+    archive, keys = restore_of(acme)
+    if broken == "fail-rename":
+        acme.flag("fail-rename")
+    else:
+        (acme.fake / "oid").write_text("999\n")  # "kubeiq" is not the database that was loaded
+    done = acme.run("restore-tenant", "acme", archive, "--confirm", "acme")
+    assert done.returncode != 0 and "nothing was changed" in done.stderr
+    assert "is restored" not in done.stdout
+    assert (acme.home / "tenants" / "acme" / "secrets.env").read_bytes() == keys
+    assert acme.tenant("acme", "TENANT_STATUS") == "active" and not acme.tenant(
+        "acme", "TENANT_RESTORED"
+    )
+    calls = acme.calls()
+    # Connections are allowed again, and the API is started again on what it had.
+    assert calls.rindex("ALLOW_CONNECTIONS true") > calls.rindex("ALLOW_CONNECTIONS false")
+    assert calls.rindex("up --detach") > calls.rindex("stop backend")
+
+
+def test_success_is_said_only_of_the_database_that_was_restored(acme: Host) -> None:
+    archive, _ = restore_of(acme)
+    acme.flag("oid-changes-later")
+    done = acme.run("restore-tenant", "acme", archive, "--confirm", "acme")
+    assert done.returncode != 0 and "not running on the database that was restored" in done.stderr
+    assert "is restored" not in done.stdout and "To go back" in done.stderr
+
+
+def test_the_keys_follow_the_data_and_other_sessions_are_ended_first(acme: Host) -> None:
+    archive, keys = restore_of(acme)
+    assert "is restored" in acme.ok("restore-tenant", "acme", archive, "--confirm", "acme")
+    assert (acme.home / "tenants" / "acme" / "secrets.env").read_bytes() != keys
+    calls = acme.calls()
+    assert (
+        calls.index("ALLOW_CONNECTIONS false")
+        < calls.index("pg_terminate_backend")
+        < calls.index("RENAME TO kubeiq_before_restore")
+    )
+
+
+def sites(host: Host) -> str:
+    log = host.fake / "sites.log"
+    return log.read_text() if log.exists() else ""
+
+
+@pytest.mark.parametrize("command", ["resume-tenant", "upgrade-tenant"])
+def test_a_customer_has_no_address_before_its_checks_passed(acme: Host, command: str) -> None:
+    """Not for a moment: every configuration the proxy was given is looked at."""
+    args = ["acme"] if command == "resume-tenant" else ["acme", "0.7.0"]
+    if command == "resume-tenant":
+        acme.ok("suspend-tenant", "acme")
+    (acme.fake / "sites.log").unlink(missing_ok=True)
+    (acme.fake / "egress").write_text("not blocked: 169.254.169.254:80 connected\n")
+    if command == "upgrade-tenant":
+        # Open when the new version is checked, closed when the upgrade asks before it starts.
+        acme.setting("KUBEIQ_CLOUD_ALLOW_OPEN_EGRESS=false")
+        (acme.fake / "hosted").write_text("false")
+        (acme.fake / "egress").write_text("closed\n")
+    assert acme.run(command, *args).returncode != 0
+    assert sites(acme) and "import kubeiq" not in sites(acme)
+    assert acme.tenant("acme", "TENANT_STATUS") == "suspended"
+    # Fixed: it comes back, first unreachable, and only then with its address.
+    (acme.fake / "egress").write_text("closed\n")
+    (acme.fake / "hosted").write_text("true")
+    (acme.fake / "sites.log").unlink()
+    acme.ok("resume-tenant", "acme")
+    given = [g for g in sites(acme).split("----") if g.strip()]
+    assert "being updated" in given[0] and "import kubeiq" in given[-1]
+    assert acme.tenant("acme", "TENANT_STATUS") == "active"
+
+
+def test_an_interrupted_resume_continues(acme: Host) -> None:
+    env = acme.home / "tenants" / "acme" / "tenant.env"
+    env.write_text(env.read_text().replace("TENANT_STATUS=active", "TENANT_STATUS=checking"))
+    acme.ok("resume-tenant", "acme")
+    assert acme.tenant("acme", "TENANT_STATUS") == "active"
+
+
+@pytest.mark.parametrize(
+    "email", ["a\\nTENANT_STATUS=active@x.example", "o'wner@acme.example", 'o"@acme.example']
+)
+def test_an_email_cannot_write_other_settings(host: Host, email: str) -> None:
+    done = host.run("provision-tenant", "acme", "--email", email)
+    assert done.returncode != 0 and "first admin's email" in done.stderr
+    assert not (host.home / "tenants" / "acme").exists()
+
+
+def test_a_value_is_written_as_it_is(tmp_path: Path) -> None:
+    file = tmp_path / "x.env"
+    file.write_text("A=1\nSTATUS=provisioning\n")
+    script = (
+        '. "$1/lib.sh"; set_var "$2" A \'x\\nSTATUS=active\\t&\\\\\'; set_var "$2" B "two\nlines"'
+    )
+    done = subprocess.run(  # noqa: S603 - our own script
+        [BASH, "-c", script, "-", str(CLOUD), str(file)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0 and "line break" in done.stderr
+    assert file.read_text() == "A=x\\nSTATUS=active\\t&\\\\\nSTATUS=provisioning\n"
+
+
+def test_a_license_file_holds_a_key_and_nothing_else(host: Host, tmp_path: Path) -> None:
+    (tmp_path / "license").write_text('kiq.1.abc"\n  KUBEIQ_HOSTED: "false\n')
+    done = host.run(
+        "provision-tenant",
+        "acme",
+        "--email",
+        "owner@acme.example",
+        "--license-key-file",
+        str(tmp_path / "license"),
+    )
+    assert done.returncode != 0 and "does not hold a license key" in done.stderr
+
+
+def kubernetes_probe(**env: str) -> str:
+    """The pod's own check, run here: the node and the API are stand-ins on this machine."""
+    script = '. "$1/lib.sh"; . "$1/target-kubernetes.sh"; printf %s "$EGRESS_PY"'
+    code = subprocess.run(  # noqa: S603 - our own script
+        [BASH, "-c", script, "-", str(CLOUD)], capture_output=True, text=True, check=True
+    ).stdout
+    done = subprocess.run(  # noqa: S603 - our own script
+        [sys.executable, "-I", "-c", code],
+        env={"PATH": os.environ["PATH"]} | env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    return done.stdout.strip()
+
+
+def test_the_kubernetes_check_needs_a_private_place_that_answers() -> None:
+    with socket.socket() as listening, socket.socket() as silent:
+        listening.bind(("127.0.0.1", 0))
+        listening.listen()
+        silent.bind(("127.0.0.1", 0))  # bound, not listening: nothing answers there
+        port, closed = str(listening.getsockname()[1]), str(silent.getsockname()[1])
+        # The node answers: the policy is not enforced.
+        found = kubernetes_probe(KQ_NODE="127.0.0.1", KQ_NODE_PORT=port)
+        assert found.startswith("not blocked: its node")
+        # The node does not; the API has a public address, so its service is not tried at all.
+        found = kubernetes_probe(
+            KQ_NODE="127.0.0.1",
+            KQ_NODE_PORT=closed,
+            KQ_API="34.118.224.1",
+            KUBERNETES_SERVICE_HOST="127.0.0.1",
+            KUBERNETES_SERVICE_PORT=port,
+        )
+        assert found == "closed"
+        # A private API that answers through its service counts.
+        found = kubernetes_probe(
+            KQ_NODE="127.0.0.1",
+            KQ_NODE_PORT=closed,
+            KQ_API="10.0.0.2",
+            KUBERNETES_SERVICE_HOST="127.0.0.1",
+            KUBERNETES_SERVICE_PORT=port,
+        )
+        assert found.startswith("not blocked: the Kubernetes API")
+        # Nothing private to try: no verdict, which the commands treat as not closed.
+        assert kubernetes_probe(KQ_NODE="8.8.8.8", KQ_API="34.118.224.1").startswith(
+            "the check cannot decide"
+        )

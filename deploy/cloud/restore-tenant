@@ -76,24 +76,27 @@ say "Loading the backup of $taken next to what is there"
 t_load_beside "$name" "$work/db.dump" ||
   fail "The backup could not be loaded. Nothing of $name was changed"
 
-# From here the customer changes. The keys that read the backup's data come with it; the
-# database on this host keeps its own password.
 say "Switching $name to the backup"
+t_switch "$name" ||
+  fail "Could not put the restored database in place. $name runs on what it had: nothing was changed"
+# From here the customer changed. The keys that read the backup's data come with it; the
+# database on this host keeps its own password.
+back="${before:+ To go back: $CLOUD_DIR/restore-tenant $name $before --confirm $name}"
 password="$(get_var "$secrets" POSTGRES_PASSWORD)"
 cp "$work/secrets.env" "$secrets.new"
 chmod 600 "$secrets.new"
 set_var "$secrets.new" POSTGRES_PASSWORD "$password"
 mv "$secrets.new" "$secrets"
 set_var "$env" TENANT_VERSION "$version"
-back="${before:+ To go back: $CLOUD_DIR/restore-tenant $name $before --confirm $name}"
 t_images "$name"
-t_switch "$name" || fail "Could not switch $name to the restored database.$back"
+t_switch_start "$name" || fail "KubeiQ did not start on the restored data: $(t_logs_hint "$name").$back"
 tries=0
 until t_ready "$name"; do
   tries=$((tries + 1))
   [ "$tries" -ge 120 ] && fail "KubeiQ did not become ready after the restore: $(t_logs_hint "$name").$back"
   sleep 2
 done
+restored "$name" || fail "$name is not running on the database that was restored.$back"
 # The same two checks as a new customer: an old image without hosted mode, or a host without
 # its egress rules, is stopped here and never exposed.
 guard "$name" "${back:-Fix the cause, then: resume-tenant $name}"

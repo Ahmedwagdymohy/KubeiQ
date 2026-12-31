@@ -9,14 +9,23 @@ name="$1"
 load_cloud
 t_requirements
 use_tenant "$name"
-[ "$(tenant "$name" TENANT_STATUS)" = suspended ] || fail "$name is $(tenant "$name" TENANT_STATUS), not suspended"
-set_var "$(tenant_env "$name")" TENANT_STATUS active
+# "checking" is where a resume or an upgrade that was interrupted left it: it continues here.
+case "$(tenant "$name" TENANT_STATUS)" in suspended | checking) ;; *) fail "$name is $(tenant "$name" TENANT_STATUS), not suspended" ;; esac
+# "checking": it starts, but its address answers 503 until both checks passed.
+set_var "$(tenant_env "$name")" TENANT_STATUS checking
+t_hide "$name"
 t_resume "$name"
 tries=0
 until t_ready "$name"; do
   tries=$((tries + 1))
-  [ "$tries" -ge 120 ] && fail "KubeiQ did not become ready: $(t_logs_hint "$name")"
+  if [ "$tries" -ge 120 ]; then
+    set_var "$(tenant_env "$name")" TENANT_STATUS suspended
+    t_suspend "$name" >/dev/null 2>&1 || true
+    fail "KubeiQ did not become ready: $(t_logs_hint "$name"). $name is still suspended"
+  fi
   sleep 2
 done
 guard "$name"
+set_var "$(tenant_env "$name")" TENANT_STATUS active
+t_expose "$name"
 say "$name is running again: $(t_url "$name") ($(t_health "$name"))"

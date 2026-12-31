@@ -35,11 +35,14 @@ random() {
 # get_var FILE KEY: the value of KEY in an env file (empty when unset)
 get_var() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1; }
 
-# set_var FILE KEY VALUE: replace KEY in an env file, or append it
+# set_var FILE KEY VALUE: replace KEY in an env file, or append it. The value is written as it
+# is (awk -v would read "\n" in it as a new line, and a new line is a new setting), and one
+# with a line break in it is refused.
 set_var() {
   local tmp="$1.tmp"
+  case "$3" in *$'\n'* | *$'\r'*) fail "A value for $2 may not contain a line break" ;; esac
   [ -f "$1" ] || : >"$1"
-  awk -v k="$2" -v v="$3" 'BEGIN { done = 0 }
+  KQ_KEY="$2" KQ_VALUE="$3" awk 'BEGIN { k = ENVIRON["KQ_KEY"]; v = ENVIRON["KQ_VALUE"]; done = 0 }
     index($0, k "=") == 1 { print k "=" v; done = 1; next }
     { print }
     END { if (!done) print k "=" v }' "$1" >"$tmp"
@@ -272,6 +275,47 @@ egress_or_reason() {
   fi
   printf 'its network is open to private addresses (%s). %s' "$found" "$(t_egress_fix)"
 }
+
+# ---- Restoring: the loaded database takes the live one's place ----
+# Both targets keep the data in a database "kubeiq"; a restore loads "kubeiq_restore" beside it.
+
+_db_oid() { _psql "$1" -At -c "SELECT oid FROM pg_database WHERE datname = '$2'" </dev/null 2>/dev/null | tr -d '[:space:]'; }
+
+# swap_databases NAME [closed]: two renames, with nobody connected. Returns 1 with the customer
+# back on what it had, unless "kubeiq" is now the very database that was loaded. With "closed"
+# the restored database accepts no connection yet (see open_database).
+swap_databases() {
+  local name="$1" oid
+  oid="$(_db_oid "$name" kubeiq_restore || true)"
+  [ -n "$oid" ] || return 1
+  if { [ "${2:-}" != closed ] || _psql "$name" -c "ALTER DATABASE kubeiq_restore WITH ALLOW_CONNECTIONS false" </dev/null >/dev/null; } &&
+    _psql "$name" \
+      -c "DROP DATABASE IF EXISTS kubeiq_before_restore WITH (FORCE)" \
+      -c "ALTER DATABASE kubeiq WITH ALLOW_CONNECTIONS false" \
+      -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('kubeiq', 'kubeiq_restore') AND pid <> pg_backend_pid()" \
+      -c "ALTER DATABASE kubeiq RENAME TO kubeiq_before_restore" \
+      -c "ALTER DATABASE kubeiq_restore RENAME TO kubeiq" </dev/null >/dev/null &&
+    [ "$(_db_oid "$name" kubeiq)" = "$oid" ]; then
+    RESTORED_OID="$oid"
+    return 0
+  fi
+  swap_back "$name"
+  return 1
+}
+
+# swap_back NAME: after a swap that stopped half way, "kubeiq" is what the customer had, and open.
+swap_back() {
+  if [ -z "$(_db_oid "$1" kubeiq)" ] && [ -n "$(_db_oid "$1" kubeiq_before_restore)" ]; then
+    _psql "$1" -c "ALTER DATABASE kubeiq_before_restore RENAME TO kubeiq" </dev/null >/dev/null ||
+      warn "Could not put the database of $1 back. In its Postgres: ALTER DATABASE kubeiq_before_restore RENAME TO kubeiq"
+  fi
+  open_database "$1" || warn "Could not open the database of $1 again. In its Postgres: ALTER DATABASE kubeiq WITH ALLOW_CONNECTIONS true"
+}
+
+open_database() { _psql "$1" -c "ALTER DATABASE kubeiq WITH ALLOW_CONNECTIONS true" </dev/null >/dev/null; }
+
+# restored NAME: the database KubeiQ runs on is the one swap_databases put there
+restored() { [ -n "${RESTORED_OID:-}" ] && [ "$(_db_oid "$1" kubeiq)" = "$RESTORED_OID" ]; }
 
 # guard NAME [WHAT TO DO]: both, for a KubeiQ that just started. On a failure it is stopped again and the
 # command ends: a customer is never left running in the open.

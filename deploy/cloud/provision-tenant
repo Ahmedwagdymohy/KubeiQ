@@ -41,10 +41,16 @@ if exists "$name"; then
   say "Continuing to set up $name"
   email="${email:-$(tenant "$name" TENANT_ADMIN)}"
 else
-  [[ "$email" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] ||
+  # No backslash, quote or control character: the address is written into files and commands.
+  [[ "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z0-9-]+$ ]] ||
     fail "Give the first admin's email: --email admin@example.com"
   case "$plan" in free | pro | enterprise) ;; *) fail "--plan is free, pro or enterprise" ;; esac
   [ -z "$license" ] || [ -r "$license" ] || fail "Cannot read the license key file $license"
+  key=""
+  if [ -n "$license" ]; then
+    key="$(tr -d '[:space:]' <"$license")"
+    [[ "$key" =~ ^[A-Za-z0-9._=+/-]+$ ]] || fail "$license does not hold a license key"
+  fi
   version="${version:-$(cloud KUBEIQ_CLOUD_VERSION)}"
   say "Creating $name"
   mkdir -p "$dir"
@@ -71,7 +77,7 @@ else
   set_var "$secrets" POSTGRES_PASSWORD "$(random 40)"
   set_var "$secrets" KUBEIQ_SECRET_KEY "$(random 64)"
   set_var "$secrets" KUBEIQ_MASTER_KEY "kiq-$(random 48)"
-  [ -z "$license" ] || set_var "$secrets" KUBEIQ_LICENSE_KEY "$(tr -d '[:space:]' <"$license")"
+  [ -z "$license" ] || set_var "$secrets" KUBEIQ_LICENSE_KEY "$key"
   t_allocate "$name"
 fi
 finished=""
