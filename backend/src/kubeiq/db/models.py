@@ -973,3 +973,53 @@ class SecurityItem(Base):
     namespace: Mapped[str | None] = mapped_column(String(253))
     severity: Mapped[str] = mapped_column(String(16))
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class AutofixPolicy(Base):
+    """One kind of fix an admin allowed to run on its own in one project (ADR 0070). No row: a
+    person applies it."""
+
+    __tablename__ = "autofix_policies"
+    __table_args__ = (
+        UniqueConstraint("org_id", "project_id", "kind", name="uq_autofix_policies_kind"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(32))  # a change type of detectors/changes.py
+    mode: Mapped[str] = mapped_column(String(16), default="approval")  # "auto" or "approval"
+    production: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    set_by: Mapped[str] = mapped_column(String(254))
+    set_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class AutofixRun(Base):
+    """One fix KubeiQ considered making on its own, and how it ended (ADR 0070)."""
+
+    __tablename__ = "autofix_runs"
+    __table_args__ = (
+        Index("ix_autofix_runs_workload", "org_id", "cluster_id", "workload", "created_at"),
+        Index("ix_autofix_runs_status", "org_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    project_id: Mapped[str] = mapped_column(String(36))
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str] = mapped_column(String(253))
+    workload: Mapped[str] = mapped_column(String(512))  # "Deployment/shop/web"
+    kind: Mapped[str] = mapped_column(String(32))
+    problem: Mapped[str] = mapped_column(String(64))  # the rule's name for it
+    summary: Mapped[str] = mapped_column(Text, default="")  # what the fix changes
+    mode: Mapped[str] = mapped_column(String(16))
+    production: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # pending | running | applied | fixed | reverted | stuck | refused | rejected | expired | gone
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    detail: Mapped[str | None] = mapped_column(Text)
+    investigation_id: Mapped[str | None] = mapped_column(String(36))
+    fix_id: Mapped[str | None] = mapped_column(String(36))
+    decided_by: Mapped[str | None] = mapped_column(String(254))  # who approved or rejected
+    decided_at: Mapped[datetime | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column()

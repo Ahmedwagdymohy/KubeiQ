@@ -1365,7 +1365,7 @@ export type FindingFix = {
   caution: string | null;
 } & AnsweredBy;
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -1399,12 +1399,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const encodeCluster = (id: string) => id.split("/").map(encodeURIComponent).join("/");
 
-const json = (method: string, body?: unknown): RequestInit => ({
+export const json = (method: string, body?: unknown): RequestInit => ({
   method,
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
-const query = (params: Record<string, string | number | boolean | null | undefined>) =>
+export const query = (params: Record<string, string | number | boolean | null | undefined>) =>
   Object.entries(params)
     .filter(([, v]) => v !== null && v !== undefined && v !== "")
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)

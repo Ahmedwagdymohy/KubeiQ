@@ -21,8 +21,8 @@ _SERVER_FIELDS = ("managedFields", "resourceVersion", "generation", "uid", "crea
 TYPED = "(the value you entered)"
 
 
-def get(api: ApiClient, path: str) -> dict[str, Any]:
-    return dict(request(api, "GET", path))
+def get(api: ApiClient, path: str, query: list[tuple[str, Any]] | None = None) -> dict[str, Any]:
+    return dict(request(api, "GET", path, query=query))
 
 
 def send(

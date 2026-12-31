@@ -16,6 +16,7 @@ from kubeiq.api.v1.router import create_router
 from kubeiq.auth import plan, providers
 from kubeiq.auth.deps import current_principal
 from kubeiq.auth.master import master_key
+from kubeiq.autofix import engine as autofix
 from kubeiq.clusters.registry import get_registry
 from kubeiq.core import manifest_checks, products
 from kubeiq.core.config import Settings, get_settings
@@ -85,6 +86,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
                 if product.prepare:
                     await product.prepare(session)
             await fixes.fail_interrupted(session)
+            unchecked = await autofix.interrupted(session)
             await sharing.forget_expired(session)
             await sync_uploaded_clusters(session)
             await sync_clouds(session)
@@ -107,6 +109,8 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             )
         if settings.watch:
             tasks.append(asyncio.create_task(watch.run_forever(get_registry())))
+        if unchecked:  # a restart never leaves an automatic change nobody checked (ADR 0070)
+            autofix.runner.start_resume(get_registry())
         for product in on:
             tasks += [asyncio.create_task(loop) for loop in product.background(settings)]
         extra = [asyncio.create_task(run()) for run in extensions.tasks]
@@ -124,6 +128,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
                 await product.shutdown()
         if extra:  # they may finish what they are in the middle of
             await asyncio.wait(extra, timeout=EXTENSION_STOP_SECONDS)
+        await autofix.runner.shutdown()
         await checker.shutdown()
         await app.state.intake.shutdown()
         await get_hub().stop()

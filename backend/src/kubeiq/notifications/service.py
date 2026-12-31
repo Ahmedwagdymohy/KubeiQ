@@ -11,6 +11,7 @@ from kubeiq.core import products
 from kubeiq.db.models import DEFAULT_ORG, ClusterSetting
 from kubeiq.notifications import channels
 from kubeiq.notifications.models import (
+    ALWAYS,
     REQUIRED,
     RULES,
     SECRET_FIELDS,
@@ -114,10 +115,11 @@ def routing(row: ClusterSetting | None) -> ClusterAlerts:
 def targets(doc: dict[str, Any], alert: Alert, row: ClusterSetting | None) -> list[dict[str, Any]]:
     """The enabled channels for this alert: its rule must be on globally and for its cluster."""
     rules = Rules(**doc["rules"])
-    if alert.rule not in rules.enabled:
+    always = alert.rule in ALWAYS
+    if alert.rule not in rules.enabled and not always:
         return []
     route = routing(row) if alert.cluster_id else ClusterAlerts()
-    if route.events is not None and alert.rule not in route.events:
+    if route.events is not None and alert.rule not in route.events and not always:
         return []
     return [
         c
