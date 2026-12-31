@@ -25,6 +25,14 @@ type server struct {
 	started  []map[string]any
 	report   report
 	failWith string
+	asked    []string // what was looked up in the cluster, as "resource/namespace/name"
+	noLookup bool     // the cluster cannot be asked whether an object exists
+}
+
+// In the cluster: three Deployments in "shop", their pods, and one node.
+var inCluster = map[string]bool{
+	"deployments/shop/payment": true, "deployments/shop/cart": true, "deployments/shop/search": true,
+	"pods/shop/payment-7f9c-x": true, "nodes//worker-1": true,
 }
 
 func newServer(t *testing.T) *server {
@@ -68,6 +76,32 @@ func newServer(t *testing.T) *server {
 			}
 		}
 		_ = json.NewEncoder(w).Encode(inv)
+	}))
+	mux.HandleFunc("GET /api/v1/manager/object", authed(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		key := q.Get("resource") + "/" + q.Get("namespace") + "/" + q.Get("name")
+		s.asked = append(s.asked, key)
+		switch {
+		case s.noLookup:
+			w.WriteHeader(http.StatusBadGateway)
+			fmt.Fprint(w, `{"detail":"The cluster did not answer\u001b[2J"}`)
+		case inCluster[key]:
+			fmt.Fprint(w, `{"object":{}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"detail":"Not found in the cluster"}`)
+		}
+	}))
+	mux.HandleFunc("GET /api/v1/manager/search", authed(func(w http.ResponseWriter, r *http.Request) {
+		s.asked = append(s.asked, "search/"+r.URL.Query().Get("q"))
+		hits := []map[string]any{}
+		for key := range inCluster {
+			parts := strings.Split(key, "/")
+			if strings.Contains(parts[2], r.URL.Query().Get("q")) {
+				hits = append(hits, map[string]any{"kind": "Deployment", "namespace": parts[1], "name": parts[2]})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(hits)
 	}))
 	s.Server = httptest.NewServer(mux)
 	t.Cleanup(s.Close)
@@ -199,6 +233,132 @@ func TestAHealthyResultExitsZero(t *testing.T) {
 	r = other.cli(t, nil, "diagnose", "deploy/search", "--cluster", "Production")
 	if r.code != exitOK || !strings.Contains(r.out.String(), "2 problems elsewhere in the namespace") {
 		t.Fatalf("exit %d, out %q", r.code, r.out.String())
+	}
+}
+
+func TestANameNothingHasIsNotAHealthyResult(t *testing.T) {
+	s := newServer(t)
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"deploy/paymnet"}, "Deployment/paymnet was not found in namespace shop of cluster Production"},
+		{[]string{"deploy/payment", "-n", "bank"}, "Deployment/payment was not found in namespace bank"},
+		{[]string{"node/worker-9"}, "Node/worker-9 was not found in cluster Production"},
+		{[]string{"serach"}, "serach was not found in namespace shop"},
+	}
+	for _, c := range cases {
+		r := s.cli(t, nil, append([]string{"diagnose", "--cluster", "Production", "-q"}, c.args...)...)
+		if r.code != exitError || !strings.Contains(r.err.String(), c.want) {
+			t.Errorf("%v: exit %d, stderr %q, want %q", c.args, r.code, r.err.String(), c.want)
+		}
+		if strings.Contains(r.out.String(), "No problems found") {
+			t.Errorf("%v: a typing mistake was called healthy: %q", c.args, r.out.String())
+		}
+	}
+	// What exists and is fine is still a clean result, by kind and by name alone.
+	for _, args := range [][]string{{"deploy/search"}, {"search"}, {"node/worker-1"}} {
+		r := s.cli(t, nil, append([]string{"diagnose", "--cluster", "Production", "-q"}, args...)...)
+		if r.code != exitOK || !strings.Contains(r.out.String(), "No problems found for") {
+			t.Errorf("%v: exit %d, out %q, err %q", args, r.code, r.out.String(), r.err.String())
+		}
+	}
+	// A problem was found: nothing more is asked of the cluster.
+	s.asked = nil
+	if r := s.cli(t, nil, "diagnose", "deploy/payment", "--cluster", "Production", "-q"); r.code != exitProblems || len(s.asked) != 0 {
+		t.Errorf("exit %d, looked up %v", r.code, s.asked)
+	}
+	// When the cluster cannot be asked, that is said, and it is not a clean result either.
+	s.noLookup = true
+	r := s.cli(t, nil, "diagnose", "deploy/search", "--cluster", "Production", "-q")
+	if r.code != exitError || !strings.Contains(r.err.String(), "could not check that it exists: The cluster did not answer") {
+		t.Errorf("exit %d, stderr %q", r.code, r.err.String())
+	}
+	if strings.ContainsAny(r.err.String(), "\x1b") {
+		t.Errorf("the server's words drove the terminal: %q", r.err.String())
+	}
+}
+
+func TestWhatCouldNotBeReadIsNotAHealthyResult(t *testing.T) {
+	s := newServer(t)
+	s.report.Diagnoses = nil
+	s.report.Gaps = []gap{{Collector: "events", Error: "forbidden"}}
+	r := s.cli(t, nil, "diagnose", "--cluster", "Production", "-q")
+	out := r.out.String()
+	if r.code != exitError || strings.Contains(out, "No problems found") {
+		t.Fatalf("exit %d, out %q", r.code, out)
+	}
+	for _, want := range []string{"Nothing found in what KubeiQ could read (Production)", "Could not read events: forbidden"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(r.err.String(), "could not read 1 part of the cluster, so this is not a clean result") {
+		t.Errorf("stderr %q", r.err.String())
+	}
+	r = s.cli(t, nil, "diagnose", "--cluster", "Production", "-o", "json")
+	var got struct {
+		Healthy bool  `json:"healthy"`
+		Gaps    []gap `json:"gaps"`
+	}
+	if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || got.Healthy || len(got.Gaps) != 1 || r.code != exitError {
+		t.Errorf("exit %d, %+v, %v", r.code, got, err)
+	}
+	// With a problem found, the exit code says so; the gap is still printed.
+	other := newServer(t)
+	other.report.Gaps = s.report.Gaps
+	r = other.cli(t, nil, "diagnose", "--cluster", "Production", "-q")
+	if r.code != exitProblems || !strings.Contains(r.out.String(), "Could not read events") {
+		t.Errorf("exit %d, out %q", r.code, r.out.String())
+	}
+}
+
+func TestCleanRemovesWhatReordersOrDrivesTheScreen(t *testing.T) {
+	for _, text := range []string{"a\u009bb", "a\u0085b", "a\u202eb", "a\u2066b\u2069", "a\u200fb", "a\x1b[31mb\x07"} {
+		if got := oneLine(text); strings.ContainsAny(got, "\u009b\u0085\u202e\u2066\u2069\u200f\x1b\x07") {
+			t.Errorf("%q became %q", text, got)
+		}
+	}
+	if got := oneLine("café  ünï\tcode 日本"); got != "café ünï code 日本" {
+		t.Errorf("ordinary text was changed: %q", got)
+	}
+	s := newServer(t)
+	s.report.Diagnoses[0].Severity = "critical\x1b[2J\u202e"
+	s.failWith = ""
+	r := s.cli(t, nil, "diagnose", "--cluster", "Production", "-q")
+	if strings.ContainsAny(r.out.String(), "\x1b\u202e") {
+		t.Errorf("the severity drove the terminal: %q", r.out.String())
+	}
+	s.failWith = "boom\x1b]0;owned\x07"
+	r = s.cli(t, nil, "diagnose", "--cluster", "Production", "-q")
+	if r.code != exitError || strings.ContainsAny(r.err.String(), "\x1b\x07") {
+		t.Errorf("exit %d, the failure text drove the terminal: %q", r.code, r.err.String())
+	}
+}
+
+func TestASavedTokenGoesOnlyToTheServerItWasSavedFor(t *testing.T) {
+	s := newServer(t)
+	dir := t.TempDir()
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte("kiq_good\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := cliIn(t, dir, map[string]string{}, nil, "login", "--url", s.URL, "--token-file", file); r.code != exitOK {
+		t.Fatalf("login: exit %d, %q", r.code, r.err.String())
+	}
+	var seen string
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = r.Header.Get("Authorization") }))
+	defer other.Close()
+	r := cliIn(t, dir, map[string]string{"KUBEIQ_URL": other.URL}, nil, "clusters")
+	if r.code != exitError || seen != "" || !strings.Contains(r.err.String(), "your saved login is for "+s.URL) {
+		t.Fatalf("exit %d, token seen by the other server: %q, stderr %q", r.code, seen, r.err.String())
+	}
+	// The same server, written with a trailing slash, and a token given for the other one, work.
+	if r := cliIn(t, dir, map[string]string{"KUBEIQ_URL": s.URL + "/"}, nil, "clusters"); r.code != exitOK {
+		t.Errorf("same server: exit %d, %q", r.code, r.err.String())
+	}
+	if r := cliIn(t, dir, map[string]string{"KUBEIQ_URL": other.URL, "KUBEIQ_TOKEN": "kiq_other"}, nil, "clusters"); seen != "Bearer kiq_other" {
+		t.Errorf("exit %d, the other server saw %q", r.code, seen)
 	}
 }
 

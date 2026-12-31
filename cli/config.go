@@ -108,6 +108,13 @@ func (a *app) connection() (config, error) {
 		c.URL = saved.URL
 	}
 	if c.Token == "" {
+		// A saved token is for the server it was saved with, and for no other address.
+		if saved.Token != "" && strings.TrimRight(c.URL, "/") != strings.TrimRight(saved.URL, "/") {
+			return c, fmt.Errorf(
+				"KUBEIQ_URL is %s, and your saved login is for %s. Set KUBEIQ_TOKEN for that server, or run \"%s login --url %s\"",
+				c.URL, saved.URL, a.name, c.URL,
+			)
+		}
 		c.Token = saved.Token
 	}
 	c.URL = strings.TrimRight(c.URL, "/")
