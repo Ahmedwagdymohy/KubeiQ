@@ -48,6 +48,8 @@ paid model.
   number nobody can accuse of being graded by its own author's model.
 
 ## Limits, stated plainly
+- The result files carry the two sets apart (`sets`) and no figure that adds them up, in the
+  page and in the JSON.
 - Single injected faults on a one-node kind cluster. Real incidents overlap.
 - Several scenarios print their error from a shell script.
 - ITBench is not run. Its SRE tasks need their own environment and licence review; a column for it

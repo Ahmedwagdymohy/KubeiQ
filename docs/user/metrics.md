@@ -86,7 +86,11 @@ the cluster needs the Service way.
 
 - KubeiQ only reads. It calls the two query endpoints and nothing else.
 - An answer is cut to 50 series and 240 points per series. Long ranges use a wider step.
-- Metrics are extra evidence. If the endpoint is slow or down, the scan goes on without it.
+- Metrics are extra evidence. If the endpoint is slow or down, the scan goes on without it. One
+  read has 15 seconds for the whole answer.
+- The Services KubeiQ suggests are those that look like Prometheus, from the usual namespaces first,
+  50 at most. On a cluster with many look-alikes yours may not be among them: type its namespace and
+  name instead.
 - People limited to some namespaces see history for those namespaces only.
 
 ## Without Prometheus

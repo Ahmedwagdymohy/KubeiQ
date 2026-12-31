@@ -8,6 +8,7 @@ other path.
 import asyncio
 import json
 import math
+import time
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
@@ -185,7 +186,10 @@ class UrlTransport:
             raise MetricsError(f"Could not find {host}") from None
         base, named, extensions = _pinned(self._base, found[0])
         try:
+            # One limit for the whole read: httpx's own is for each step, and an endpoint that
+            # sends a byte now and then would never pass it.
             async with (
+                asyncio.timeout(TIMEOUT),
                 httpx.AsyncClient(
                     timeout=TIMEOUT, follow_redirects=False, transport=self._transport
                 ) as client,
@@ -212,7 +216,7 @@ class UrlTransport:
                 if response.status_code >= 500 and not body.lstrip().startswith(b"{"):
                     raise MetricsError(f"The endpoint answered {response.status_code}")
                 return bytes(body)
-        except httpx.TimeoutException:
+        except (httpx.TimeoutException, TimeoutError):
             raise MetricsError(
                 f"The endpoint did not answer within {TIMEOUT:.0f} seconds"
             ) from None
@@ -233,6 +237,8 @@ class ServiceTransport:
         )
 
     async def get(self, path: str, params: list[tuple[str, str]]) -> bytes:
+        until = time.monotonic() + TIMEOUT  # for the whole answer, however slowly it comes
+
         def read() -> bytes:
             # Streamed, so an answer that is too large is dropped at the limit, not after it
             # was all in memory.
@@ -245,6 +251,8 @@ class ServiceTransport:
                     body += chunk
                     if len(body) > MAX_BYTES:
                         raise MetricsError("The answer is too large. Narrow the query")
+                    if time.monotonic() > until:  # this thread too stops, not only its caller
+                        raise TimeoutError
                 return bytes(body)
             finally:
                 kube.abandon(raw)  # read to its end or not, it is not used again

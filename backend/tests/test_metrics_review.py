@@ -1,8 +1,10 @@
 """Metrics: queries Prometheus accepts, addresses the install may call, secrets that stay put."""
 
+import asyncio
 import ipaddress
 import json
 import re
+import time
 from collections.abc import Iterator
 from typing import Any
 
@@ -10,6 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from kubernetes.client import ApiClient
+from sqlalchemy import update
 
 from kubeiq.clusters import kube
 from kubeiq.core import addresses, config
@@ -337,6 +340,75 @@ def test_a_saved_token_is_never_sent_to_another_address(
         "https://prom.example.com/tenant-a",
         "https://evil.example.com",
     }
+
+
+async def test_a_token_whose_saved_address_cannot_be_read_goes_nowhere(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client.post("/api/v1/settings/kubeconfigs", json={"name": "staging", "content": KUBECONFIG})
+    where = {"cluster_id": CLUSTER}
+    assert client.put("/api/v1/metrics/source", params=where, json=SOURCE).status_code == 200
+    async with get_sessionmaker()() as session:
+        await session.execute(update(MetricsSourceRow).values(config={"mode": "nonsense"}))
+        await session.commit()
+    built: list[str | None] = []
+
+    def build(source: MetricsConfig, secret: str | None, api: Any) -> PromSource:
+        built.append(secret)
+        raise MetricsError("stop here")
+
+    monkeypatch.setattr(service, "build", build)
+    moved = {"config": {**SOURCE["config"], "url": "https://evil.example.com"}}
+    tried = client.post("/api/v1/metrics/source/test", params=where, json=moved).json()
+    assert tried["ok"] is False and "Enter the token again" in tried["detail"]
+    saved = client.put("/api/v1/metrics/source", params=where, json=moved)
+    assert saved.status_code == 422 and built == []
+    # Typed again it is saved, and the old token is gone with the old record.
+    assert (
+        client.put(
+            "/api/v1/metrics/source", params=where, json=moved | {"secret": "new-token"}
+        ).status_code
+        == 200
+    )
+    client.post("/api/v1/metrics/source/test", params=where, json=moved)
+    assert built == ["new-token"]
+
+
+class _Trickle(httpx.AsyncByteStream):
+    async def __aiter__(self) -> Any:
+        while True:
+            await asyncio.sleep(0.05)
+            yield b" "
+
+
+async def test_an_answer_that_never_ends_is_left_at_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A byte now and then passes every per-read timeout. The whole read has its own."""
+    resolves_to(monkeypatch, "93.184.216.34")
+    monkeypatch.setattr(metrics_client, "TIMEOUT", 0.3)
+    slow = httpx.MockTransport(lambda request: httpx.Response(200, stream=_Trickle()))
+    source = MetricsConfig(mode="url", url="https://prom.example.com")
+    began = time.monotonic()
+    with pytest.raises(MetricsError, match="did not answer within"):
+        await UrlTransport(source, None, slow).get("/api/v1/query", [("query", "up")])
+    assert time.monotonic() - began < 3
+
+    class Slow(_Raw):
+        def stream(self, size: int, decode_content: bool = True) -> Iterator[bytes]:
+            while True:
+                time.sleep(0.05)
+                self.read += 1
+                yield b" "
+
+    raw = Slow(chunks=0)
+    monkeypatch.setattr(kube, "open_stream", lambda *a, **k: raw)
+    inside = MetricsConfig(mode="service", namespace="monitoring", service="prom", port=9090)
+    with pytest.raises(MetricsError, match="did not answer within"):
+        await ServiceTransport(ApiClient(), inside).get("/api/v1/query", [("query", "up")])
+    reads = raw.read
+    await asyncio.sleep(0.3)
+    assert raw.read <= reads + 1 and raw.released  # the reading thread stopped as well
 
 
 async def test_header_values_are_stored_encrypted_and_never_returned(

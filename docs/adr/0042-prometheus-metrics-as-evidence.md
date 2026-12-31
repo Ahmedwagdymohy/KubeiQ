@@ -64,6 +64,12 @@ kept 7 days.
 - A user limited to some namespaces gets no free PromQL anywhere, by design.
 
 ## Limits, stated plainly
+- The suggested Services are 50 at most, usual namespaces first and unmarked. Enough look-alikes
+  can keep the real one off the list; it can always be typed.
+- With `KUBEIQ_ALLOW_PRIVATE_SOURCES` off only addresses of the public internet are called: no
+  loopback, private, carrier-NAT (100.64/10), benchmark or 6to4-relay range, and no IPv6 prefix
+  that carries an IPv4 address inside (NAT64, 6to4, Teredo). One read has one deadline for the
+  whole answer. A token whose saved address cannot be read is sent nowhere until typed again.
 - Checked against a real Prometheus in kind only. Thanos, Mimir, VictoriaMetrics and Grafana Cloud
   follow the same API and are covered by tests with recorded shapes, not by a run against the real
   service.

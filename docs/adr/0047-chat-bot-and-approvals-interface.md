@@ -36,10 +36,16 @@ decided now, because the bot is the part that will carry it.
 7a. **Starting a scan needs a linked KubeiQ user; reading does not.** (Changed after an independent
    review.) A scan costs cluster work and model money, and "anyone in the channel" is whoever
    Slack lets in. The scan is recorded under the linked user's name. Guests and people from other
-   organisations (Slack Connect) only read, unless an admin allows more.
+   organisations (Slack Connect) only read, unless an admin allows more. This covers scans,
+   decisions on requests and questions in a thread. Slack is asked who someone is after its
+   request was answered (it waits three seconds), in the task that does the work, and what it
+   said is kept ten minutes. When Slack does not say (no bot token, no `users:read` scope, not
+   reachable) nothing is started and the person is told why: not knowing is a no.
 7b. **Limits are per channel and counted in the database**: 6 scans a minute, 12 an hour and 60 a
    day; 20, 60 and 300 questions. The hourly and daily numbers are settings. In Teams the key is
-   the channel's id, not the conversation id, which also names the thread.
+   the channel's id, not the conversation id, which also names the thread. A request is written
+   first and counted after, so a burst never passes a limit; some of a burst may be refused that
+   would just have fitted.
 7c. **One workspace, one app.** The Slack workspace id and app id are saved (entered, or learned
    from the first signed request) and any other is refused. A signing secret alone does not say
    which workspace a request is from when an app is distributed.
@@ -90,6 +96,13 @@ Nothing registers a handler in this release, so nothing can be approved from cha
   outbound connection and is not built.
 
 ## Limits, stated plainly
+- An app installed in several Slack workspaces: the first workspace to send a signed request is
+  the one saved, until an admin changes the Workspace ID in Settings.
+- Slack and Teams turn a bare address in a message into a link. KubeiQ removes addresses the
+  evidence never showed, and cannot stop the chat tool from linking the ones that remain.
+- Teams has no notion of a guest in what it sends an outgoing webhook, so the guests setting is
+  Slack's only. In Teams a scan still needs a linked KubeiQ user.
+
 Tested with requests signed the way Slack and Teams document, and the Teams path was run against a
 real KubeiQ and a real kind cluster. Not installed in a real Slack workspace or Teams team. Slack's
 answers to `chat.postMessage` and to `response_url` were stood in for in tests.

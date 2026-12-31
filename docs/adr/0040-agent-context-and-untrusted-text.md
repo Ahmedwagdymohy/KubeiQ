@@ -41,13 +41,23 @@ text as untrusted; nothing did the same for the cluster's own text.
    model must see what the engineer sees, so they are left as they are and only counted.
 6. **The answer is checked on the way out**, because a fence is a request and a model may still obey
    the text. After the reply is parsed, in code the model cannot reach:
-   - commands are kept only when they pass an allowlist (`agent/vetting.py`): `kubectl` with the
-     verbs and flags a fix or a check needs (and `helm status|history|list|get|rollback`), joined
-     only by `&&`, piped only into `grep`, `head`, `tail`, `wc`, `cut` or `uniq` with no file.
-     Never `exec`, `debug`, `cp`, `run`, a binding or a role, a namespace or node deleted, a flag
-     that chooses the cluster or the user (`--server`, `--token`, `--kubeconfig`, `--as`,
-     `--context`), a remote or piped `-f`, `--from-file`, a `$`, backtick or backslash outside
-     single quotes, or an address that the evidence never showed;
+   - commands are kept only when they are a sentence of a small grammar (`agent/vetting.py`),
+     written as what is allowed and not as what is refused (changed after a second review, which
+     got past the first list with brace expansion). Each `kubectl` verb has the flags it may
+     carry and the kinds it may name. Verbs that read may name anything. Verbs that change
+     (`patch`, `edit`, `label`, `annotate`, `set`, `scale`, `rollout`) name one object of a
+     namespace's own kinds: never a namespace, a node, a role, a binding, a CRD or a webhook, and
+     never `--all`. `delete` checks every object it names, takes a selector of `key=value` only,
+     and never a PVC or a Secret. `helm` only reads (`status`, `history`, `list`, `get manifest|
+     notes|hooks|metadata`): `get values` can print secrets and `rollback` is a change. Sentences
+     are joined only by `&&` and piped only into `grep`, `head`, `tail`, `wc`, `cut` or `uniq`
+     with no file. Outside quotes a word holds letters, digits and `_ . / : = , @ % + -`: no
+     braces, no `* ? [ ] ~`, no `$`, backtick, backslash or redirection, so the words KubeiQ
+     checks are the words a shell runs. An image is kept only when the evidence showed it, and
+     so is an address. A placeholder (`<database-url>`) stands as a whole word or after `=`, and
+     is shown inside single quotes, because a shell reads a bare `<name> word` as two
+     redirections. A test feeds some 40,000 commands made of shell characters and expansions
+     through it and compares what is kept with `shlex`;
    - when any fenced text looked like an instruction, none of the model's commands is kept. The
      commands built by the rules (`detectors/commands.py`) are code, not a model's words, and stay;
    - addresses the evidence never showed are removed from the prose;
@@ -72,10 +82,19 @@ text as untrusted; nothing did the same for the cluster's own text.
   adding a verb or flag with a test.
 - The same fence is used by every caller that sends cluster or alert text to a model: the
   investigation agent, chat, log analysis, the Cluster Security fix (whose patch is not offered
-  when the object addresses the model, and whose command passes the same allowlist), runtime
+  when the object addresses the model, may set only the fields the scanner named and the few a
+  hardening change needs, each to its safer value, and whose command passes the same grammar),
+  runtime
   alert triage and the alert sentence (dropped when the alert addresses the model).
 
+- One reply of a model may ask for eight tool calls, in an investigation and in every chat
+  (assistant, log questions, follow-ups). The rest are answered "not run".
+
 ## Limits, stated plainly
+- A model that proposes a new image tag (the fix for a mistyped tag) gets that command left out,
+  since the tag was not in the evidence. The rules' own command for that case is not affected.
+- A security fix for a Role, a binding or another kind without a pod spec is given as steps: a
+  patch for those is shown only where the scanner named the fields.
 - The instruction patterns are a list. Text that steers a model without matching any of them is
   fenced but not counted, so the cap on confidence and the stricter rule for addresses do not apply.
 - An address that appears in the evidence may be used in an answer. An attacker who writes a URL into

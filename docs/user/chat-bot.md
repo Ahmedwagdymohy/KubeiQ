@@ -27,6 +27,12 @@ read results and cannot start scans or ask questions in a thread. An admin can a
 **Guests and other organisations**. KubeiQ can tell a guest apart only with the bot token and the
 `users:read` scope; people from other organisations are recognised without it.
 
+When KubeiQ cannot ask Slack who someone is, it starts nothing and says so: with no bot token, without
+the `users:read` scope, or when Slack does not answer. So without a bot token, scans start only when
+**Guests and other organisations** is allowed. The first scan a person asks for is answered with
+"Checking with Slack that you may start scans here", and the scan's own message follows; Slack's answer
+is remembered for ten minutes.
+
 ## Commands
 
 | Command | What it does |
@@ -174,6 +180,7 @@ linked their account, and that KubeiQ user is allowed to make the change. Every 
 | The result comes as one message, with no thread | There is no bot token, or the bot is not in the channel. Invite it with `/invite @KubeiQ` |
 | Nothing answers a question in the thread | Mention `@KubeiQ` in the thread of a result. Needs the bot token, and the event address in the Slack app |
 | "KubeiQ does not know who you are yet" | Link your chat account under **Settings › Account** |
+| "KubeiQ could not check with Slack whether you are a member" | The bot has no token, lacks the `users:read` scope, or Slack did not answer. Add them, or allow guests under **Settings › Chat Bot** |
 | "This channel has used its scans for an hour" | The channel reached its limit. Results already posted can still be read |
 | "This KubeiQ is set up for another Slack workspace" | The Workspace ID or App ID saved in KubeiQ is not the one the request came from |
 | "Namespace ... is not in this channel's project" | The project does not cover it. Change the project, or use another channel |

@@ -5,8 +5,9 @@
 #   HELM=/path/to/helm        the helm to use                            (default: helm)
 #   KUBECONFORM=/path/to/it   also validate against the Kubernetes and Gateway API schemas when it is
 #                             installed                                  (default: kubeconform)
-#   SERVER_DRY_RUN=1          also let the cluster of the current kubectl context validate the objects.
-#                             Nothing is created
+#   SERVER_DRY_RUN=<context>  also let the cluster of this kubectl context validate the objects. Nothing
+#                             is created. The context is named, never the current one: that may be
+#                             a production cluster
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,10 +28,11 @@ for values in "$chart"/ci/*-values.yaml; do
       -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
       "$out/$name.yaml"
   fi
-  if [ "${SERVER_DRY_RUN:-0}" = 1 ]; then
+  if [ -n "${SERVER_DRY_RUN:-}" ]; then
+    [ "$SERVER_DRY_RUN" != 1 ] || { echo "SERVER_DRY_RUN takes the name of a kubectl context" >&2; exit 1; }
     # In "default", which exists on every cluster.
     "$HELM" template kubeiq "$chart" --namespace default -f "$values" |
-      kubectl apply --dry-run=server -n default -f - >/dev/null
+      kubectl --context "$SERVER_DRY_RUN" apply --dry-run=server -n default -f - >/dev/null
   fi
   echo "ok  $name"
 done
