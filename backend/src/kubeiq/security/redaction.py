@@ -408,7 +408,34 @@ _COMMAND_STEPS: list[_Finder] = [
     # mysql -psecret. A number is a port.
     _find(r"(?P<pre>\s-p)(?![\d:./]+(?:\s|$)|\[REDACTED\])[^\s=-][^\s]*"),
 ]
-_COMMAND_MORE: list[_Finder] = []
+# "sshpass -p x" and "redis-cli ... -a x" one inside the other. The pattern above reads the
+# text once, left to right: a "redis-cli" that takes an "sshpass" on its way to "-a" leaves
+# that password in place, and the value of "sshpass -p" can hold the "redis-cli" whose "-a"
+# then goes unseen. Here each is looked for on its own, and inside the value of the one before.
+_SSHPASS = re.compile(r"(?i)(?P<pre>\bsshpass\s+-p\s*)[^\s]+")
+_REDIS = re.compile(r"(?i)\bredis-cli\b")
+
+
+def _option_passwords_inside_another(text: str) -> Iterator[_Span]:
+    at = 0
+    while found := _SSHPASS.search(text, at):
+        yield _after_pre(found)
+        at = found.end("pre")
+    at = 0
+    no_password_before = -1  # as in ``_option_passwords``
+    while found := _REDIS.search(text, at):
+        rest = found.end()
+        known = rest <= no_password_before
+        password = None if known else _REDIS_PASSWORD.match(text, rest)
+        at = found.start() + 1
+        if password:
+            yield _after_pre(password)
+            at = max(at, password.end("pre"))  # a "redis-cli" before this "-a" has the same one
+        elif not known and (command := _REDIS_COMMAND.match(text, rest)):
+            no_password_before = command.end()
+
+
+_COMMAND_MORE: list[_Finder] = [_option_passwords_inside_another]
 
 
 def redact_command(text: str) -> str:

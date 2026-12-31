@@ -689,6 +689,7 @@ DIFFERS: dict[str, int] = {
     "cut_private_keys": 50,
     "url_passwords_after_a_word": 164,
     "random_after_equals": 2,
+    "option_passwords_inside_another": 4,
 }
 
 

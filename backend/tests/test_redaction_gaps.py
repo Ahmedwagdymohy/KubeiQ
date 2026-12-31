@@ -7,7 +7,7 @@ patterns mask (``_MORE`` in the module), so nothing they hide can come back:
 
 import pytest
 
-from kubeiq.security.redaction import MASK, redact, redact_object
+from kubeiq.security.redaction import MASK, redact, redact_command, redact_object
 from kubeiq.security.text import clean
 from tests import redaction_frozen as old
 
@@ -230,3 +230,69 @@ def test_what_is_not_random_stays_after_equals(text: str) -> None:
     assert redact(text) == old.redact(text) == text
     spaced = text.replace("=", " ", 1)
     assert redact(spaced) == spaced
+
+
+# --- sshpass inside a redis-cli command, and the other way round --------------------------------
+
+
+@pytest.mark.parametrize(
+    ("command", "before", "masked"),
+    [
+        (
+            "redis-cli -h r sshpass -p hunter2 -a s3cret get k",
+            f"redis-cli -h r sshpass -p hunter2 -a {MASK} get k",
+            f"redis-cli -h r sshpass -p {MASK} -a {MASK} get k",
+        ),
+        (
+            "sshpass -p redis-cli -a s3cret",
+            f"sshpass -p {MASK} -a s3cret",
+            f"sshpass -p {MASK} -a {MASK}",
+        ),
+        (
+            "sshpass -p hunter2;redis-cli -h r -a s3cret",
+            f"sshpass -p {MASK} -h r -a s3cret",
+            f"sshpass -p {MASK} -h r -a {MASK}",
+        ),
+        (
+            "redis-cli -a hunter2;redis-cli -a s3cret",
+            f"redis-cli -a {MASK} -a s3cret",
+            f"redis-cli -a {MASK} -a {MASK}",
+        ),
+        (
+            "sshpass -p sshpass -p hunter2 ssh host",
+            f"sshpass -p {MASK} -p hunter2 ssh host",
+            f"sshpass -p {MASK} -p {MASK} ssh host",
+        ),
+        (
+            "redis-cli -h a redis-cli -h b sshpass -p hunter2 ssh x -a s3cret",
+            f"redis-cli -h a redis-cli -h b sshpass -p hunter2 ssh x -a {MASK}",
+            f"redis-cli -h a redis-cli -h b sshpass -p {MASK} ssh x -a {MASK}",
+        ),
+    ],
+)
+def test_one_option_inside_the_command_of_another(command: str, before: str, masked: str) -> None:
+    assert old.redact_command(command) == before
+    assert redact_command(command) == masked
+    text = f"Shell spawned (user=root command={command} pid=7)"
+    assert "hunter2" not in redact_command(text) and "s3cret" not in redact_command(text)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "redis-cli -h r get k",
+        "redis-cli -h r | grep -a pattern",
+        "redis-cli -h r; tar -a -cf x.tar .",
+        "sshpass -e ssh host",
+        "ssh -p 2222 root@10.0.0.4",
+        "echo sshpass redis-cli",
+        "xredis-cli -a word",
+    ],
+)
+def test_commands_without_those_passwords_stay(command: str) -> None:
+    assert redact_command(command) == old.redact_command(command) == command
+
+
+def test_only_command_lines_are_read_for_options() -> None:
+    line = "redis-cli -h r sshpass -p hunter2 -a s3cret"
+    assert redact(line) == old.redact(line) == line
