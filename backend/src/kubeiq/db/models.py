@@ -1024,6 +1024,11 @@ class AutofixRun(Base):
     decided_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(default=_now)
     finished_at: Mapped[datetime | None] = mapped_column()
+    # The exact change the rules proposed, as JSON: what an approver said yes to. A run applies
+    # this change or nothing.
+    change: Mapped[str | None] = mapped_column(Text)
+    # When the process that runs it last said so. A run without a recent one was cut short.
+    heartbeat_at: Mapped[datetime | None] = mapped_column()
 
 
 class SupplySigner(Base):

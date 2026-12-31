@@ -109,11 +109,17 @@ async def decide(
     await session.refresh(run)
     if approve and not await policy.is_on(session):
         raise HTTPException(status_code=409, detail="Automatic fixes are turned off")
+    if approve and run.project_id in (await policy.load(session)).paused:
+        raise HTTPException(
+            status_code=409,
+            detail="Automatic fixes are paused for this project. An admin resumes them in Settings",
+        )
     if run.status != "pending" or not await engine.claim(
         session, run, "pending", "running" if approve else "rejected"
     ):
         raise HTTPException(status_code=409, detail=f"This request is already {run.status}")
     run.decided_by, run.decided_at = approver.username, datetime.now(UTC)
+    run.heartbeat_at = run.decided_at
     await session.commit()
     if approve:
         await audit.record(

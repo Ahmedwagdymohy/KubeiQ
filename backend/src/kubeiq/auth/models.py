@@ -3,12 +3,15 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from kubeiq.auth.plan import LicenseInfo
 from kubeiq.core.products import ProductId, enabled
 
 USERNAME = r"^[a-z0-9]([a-z0-9._@+-]*[a-z0-9])?$"  # an email address works too
+# The names the activity log gives to what KubeiQ does by itself (automatic fixes, its own
+# investigations). Nobody may be called that, or a record could be read as theirs or as its.
+RESERVED_USERNAMES = frozenset({"kubeiq", "kubeiq-autofix"})
 
 
 # "oidc", "saml" and "ldap" accounts belong to the company's identity provider (ADR 0031).
@@ -125,6 +128,13 @@ class UserIn(BaseModel):
     username: str = Field(min_length=2, max_length=254, pattern=USERNAME)
     role: Literal["admin", "user"] = "user"
     password: str | None = Field(default=None, min_length=8, max_length=256)
+
+    @field_validator("username")
+    @classmethod
+    def _not_the_platform(cls, value: str) -> str:
+        if value in RESERVED_USERNAMES:
+            raise ValueError("This name is kept for what KubeiQ does by itself")
+        return value
 
 
 EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
