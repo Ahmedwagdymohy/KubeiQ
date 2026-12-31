@@ -761,6 +761,10 @@ def test_a_field_for_a_name_takes_only_names_of_the_investigation() -> None:
     ):
         assert outside._refused(tool, fine | {field: value}, known) == outside.NOT_KNOWN, field
     assert outside._refused(tool, {"namespace": "shop"}) == outside.NOT_KNOWN  # nothing known
+    for field in ("POD_NAME", "nodename", "k8s.namespace", "targetPods", "ns", "clusterId"):
+        assert outside._own(field), field
+    for field in ("service", "podcast", "since", "anode", "imagery", "q", "limit"):
+        assert not outside._own(field), field
     assert outside._refused(tool, {"node_names": None, "limit": 5}, known) is None
     # With any text allowed for the server, only the schema and the secrets check apply.
     free = outside._Tool("1", "M", "https://x", {}, "search", "p", schema, "", identifiers=False)

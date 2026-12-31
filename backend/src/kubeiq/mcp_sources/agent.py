@@ -64,7 +64,7 @@ _OWN = frozenset(
     {"cluster", "namespace", "ns", "workload", "deployment", "statefulset", "daemonset"}
     | {"pod", "container", "image", "node"}
 )
-_WORDS = re.compile(r"[A-Za-z][a-z]*")
+_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Za-z][a-z]*")  # "podName", "POD_NAME", "node-names"
 _TIME = re.compile(
     r"\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?( ?(Z|UTC|[+-]\d{2}:?\d{2}))?)?"
 )
@@ -261,10 +261,12 @@ def _declared(schema: Any, key: str) -> Any:
 
 
 def _own(field: str) -> bool:
-    """Whether a field takes a name of the investigation: "namespace", "podName", "node_names"."""
-    return any(
-        w.lower() in _OWN or w.lower().removesuffix("s") in _OWN for w in _WORDS.findall(field)
-    )
+    """Whether a field takes a name of the investigation: "namespace", "podName", "nodenames"."""
+    for word in _WORDS.findall(field[:200]):
+        low = word.lower()
+        if {low, low.removesuffix("s"), low.removesuffix("name"), low.removesuffix("names")} & _OWN:
+            return True
+    return False
 
 
 def _beyond(
