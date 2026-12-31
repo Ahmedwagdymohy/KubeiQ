@@ -32,12 +32,12 @@ export type Competitor = {
 const GAPS = {
   desktop: "No. KubeiQ is a web app on a server you run",
   helm: "Reads releases: status, revisions and objects. It does not install or upgrade them",
-  metrics: "CPU and memory from metrics-server. No Prometheus charts",
-  gitops: "No Argo CD or Flux view",
-  pullRequest: "No. It gives the fix as a command, and can apply it after a review, with undo",
-  chat: "Alerts to Slack, Microsoft Teams, Discord, Telegram, email or a webhook. No bot to ask questions in chat",
-  sources: "The Kubernetes API, metrics-server, alerts from other tools and its security scanners",
-  cost: "No cost or right-sizing advice",
+  metrics: "CPU, memory, throttling and restarts over time, from a Prometheus you connect. No custom charts",
+  gitops: "Shows the Flux app and commit behind a workload. It does not sync. Tested against stand-ins",
+  pullRequest: "In Preview, on GitHub and GitLab. Tested against stand-ins, not yet the real services",
+  chat: "Alerts to Slack, Microsoft Teams, Discord, Telegram, email or a webhook. A bot for Slack and Teams is in Preview",
+  sources: "The Kubernetes API, Prometheus, three log stores, Argo CD, Flux, GitHub, GitLab, and MCP servers an admin allows. Several are in Preview, and it is far fewer than HolmesGPT",
+  cost: "In Preview: estimates from list prices, your own price sheet or OpenCost",
 };
 
 export const COMPETITORS: Competitor[] = [
@@ -47,7 +47,7 @@ export const COMPETITORS: Competitor[] = [
     kind: "A desktop Kubernetes IDE, proprietary, priced per seat",
     summary: [
       "Lens is a desktop app with paid plans per seat. KubeiQ is a web app a whole team signs in to, and its main job is telling you why a workload fails.",
-      "If you want a polished desktop browser with Helm and Prometheus charts built in, Lens does more. If you want root causes, a shared server and AI with your own key in the free plan, that is KubeiQ.",
+      "If you want a polished desktop browser that installs Helm charts and has Prometheus charts built in, Lens does more. If you want root causes, a shared server and AI with your own key in the free plan, that is KubeiQ.",
     ],
     rows: [
       { topic: "License", kubeiq: "Apache-2.0 core, with a commercial part for Pro and Enterprise features", other: "Proprietary" },
@@ -63,7 +63,7 @@ export const COMPETITORS: Competitor[] = [
         other: "Organizations above $10M in revenue or funding must pay",
       },
       { topic: "AI help", kubeiq: "In the free core, with your own model or a local one. Known failures need no model", other: "In paid plans" },
-      { topic: "MCP server", kubeiq: "In the free core, read-only", other: "In paid plans" },
+      { topic: "MCP server", kubeiq: "In the free core. It reads, and may propose a change that a person approves", other: "In paid plans" },
       { topic: "Security scans", kubeiq: "In the free core: Trivy and Kubescape in one ranked list", other: "Security Center, in paid plans" },
       { topic: "Helm", kubeiq: GAPS.helm, other: "Yes" },
       { topic: "Prometheus metrics", kubeiq: GAPS.metrics, other: "Yes" },
@@ -72,7 +72,7 @@ export const COMPETITORS: Competitor[] = [
     pickOther: [
       "You want a desktop app that uses the kubeconfig already on your laptop",
       "You install and upgrade Helm charts from the tool",
-      "You want Prometheus charts next to each resource",
+      "You want full Prometheus charts next to each resource",
     ],
     pickKubeiq: [
       "You want to know why a workload fails, with the evidence and the fix command",
@@ -92,19 +92,19 @@ export const COMPETITORS: Competitor[] = [
     rows: [
       { topic: "License", kubeiq: "Apache-2.0 core, with a commercial part for Pro and Enterprise features", other: "Apache-2.0, all of it" },
       { topic: "Price and limits", kubeiq: "Free for any number of users, 1 project and 5 clusters. Pro lifts the limits", other: "Free, with no limits" },
-      { topic: "Form", kubeiq: "Web app on your own server", other: "Desktop app, or in the cluster" },
+      { topic: "Form", kubeiq: "Web app on your own server or in the cluster", other: "Desktop app, or in the cluster" },
       { topic: "Sign-in for a team", kubeiq: "Users, projects, viewers and editors, Google sign-in, two-factor", other: "OIDC" },
       { topic: "Relationship map", kubeiq: "Yes, with health from its own checks", other: "Yes" },
       { topic: "Root cause and fix command", kubeiq: "Yes, with no AI model for known failures", other: "A dashboard for state and events. No root cause feature on the pages we read" },
       { topic: "AI", kubeiq: "Investigations and an assistant, with your own model", other: "An AI Assistant plugin (Kubernetes blog, August 2025)" },
       { topic: "Flux", kubeiq: GAPS.gitops, other: "A Flux plugin" },
       { topic: "Prometheus metrics", kubeiq: GAPS.metrics, other: "A plugin" },
-      { topic: "Extending it", kubeiq: "An API, personal tokens and an MCP server. No plugin system", other: "A plugin system" },
+      { topic: "Extending it", kubeiq: "Detector packs in YAML, an API and an MCP server. No plugin system", other: "A plugin system" },
     ],
     pickOther: [
       "You want a free dashboard with no limits at all and a fully open license",
       "You want to extend the dashboard with your own plugins",
-      "You use Flux and want its state in the dashboard",
+      "You use Flux and want to work with it from the dashboard",
     ],
     pickKubeiq: [
       "You want the tool to tell you why a workload fails, not only show that it does",
@@ -134,13 +134,12 @@ export const COMPETITORS: Competitor[] = [
       { topic: "Chat", kubeiq: GAPS.chat, other: "A Slack bot" },
       { topic: "Fix as a pull request", kubeiq: GAPS.pullRequest, other: "Yes, through GitHub" },
       { topic: "Changing the cluster", kubeiq: "Apply Fix after a review, with undo. Off until an admin turns it on", other: "A remediation toolset you opt in to" },
-      { topic: "MCP", kubeiq: "A server: other AI tools read KubeiQ's diagnosis", other: "A client: it uses MCP servers as data sources" },
+      { topic: "MCP", kubeiq: "Both: other AI tools read its diagnosis, and it reads MCP servers an admin allows", other: "A client: it uses MCP servers as data sources" },
       { topic: "Map, cluster browser and security scans", kubeiq: "In the same install", other: "HolmesGPT is an investigation engine, not a cluster browser" },
     ],
     pickOther: [
       "Your evidence lives in many systems: metrics, logs, traces, tickets. HolmesGPT reads far more of them",
-      "You want fixes opened as pull requests today",
-      "You want to ask questions from Slack",
+      "You want fixes as pull requests, or a Slack bot. KubeiQ has both only in Preview",
     ],
     pickKubeiq: [
       "You want answers for common failures with no model and no model bill",
@@ -157,7 +156,7 @@ export const COMPETITORS: Competitor[] = [
     name: "Komodor",
     kind: "A closed source SaaS platform for Kubernetes operations",
     summary: [
-      "Komodor is a commercial SaaS platform with an agent in your clusters, sold by quote. It covers more ground than KubeiQ, cost and right-sizing included, and it is run for you.",
+      "Komodor is a commercial SaaS platform with an agent in your clusters, sold by quote. It covers more ground than KubeiQ, with right-sizing that can apply itself, and it is run for you.",
       "KubeiQ is open source and runs on your own server, with a public price. It suits a team that wants to read the code, keep its data and start today without a sales call.",
     ],
     rows: [
@@ -169,13 +168,13 @@ export const COMPETITORS: Competitor[] = [
         other: "By quote. Its AWS Marketplace listing shows $150,000 a year for the first 1,000 vCPUs",
       },
       { topic: "Cost per namespace and workload", kubeiq: GAPS.cost, other: "Yes" },
-      { topic: "Right-sizing", kubeiq: GAPS.cost, other: "Yes, with automated apply" },
+      { topic: "Right-sizing", kubeiq: "In Preview: a recommendation per container. You review and apply it, and it is put back if pods fail", other: "Yes, with automated apply" },
       { topic: "Root cause with no AI model", kubeiq: "Yes, from rules, for known failures", other: "Not stated on the pages we read" },
       { topic: "Your own or a local model", kubeiq: "Yes", other: "Not stated on the pages we read" },
     ],
     pickOther: [
       "You want a vendor to run the platform and support it",
-      "You need cost and right-sizing in the same tool today",
+      "You want right-sizing that applies itself. KubeiQ's is in Preview and asks first",
       "You have the budget and the procurement path for an enterprise contract",
     ],
     pickKubeiq: [

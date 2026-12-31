@@ -1,13 +1,14 @@
 import { Action, rise, TextLink } from "@/components/ui";
-import { CHECKOUT_URL, FREE_LIMITS, PRO_LIMITS, PRO_PRICE } from "@/lib/site";
+import { CHECKOUT_URL, FREE_LIMITS, ON_SALE, PRO_LIMITS, PRO_PRICE } from "@/lib/site";
 
 /** What the free core includes. Paid plans add room and organization features, never these. */
 export const FREE_FEATURES = [
-  "Cluster Doctor, Cluster Map, Cluster Manager, Cluster Security, Timeline and Pod Distribution",
-  "Watch: scheduled scans and alerts",
-  "The assistant, with any AI model or none",
+  "All six products: Doctor, Map, Manager, Security, Cost and Upgrade Advisor",
+  "Scheduled scans and alerts",
+  "AI investigations and the assistant, with your own model. Known failures need none",
+  "Metrics, log stores and Git as evidence",
   "The activity log, with search",
-  "API tokens and an MCP server",
+  "A command line, API tokens and an MCP server",
   "Sign in with Google, one company sign-in provider (OIDC) and two-factor sign-in",
   `As many users as you like, ${FREE_LIMITS.projects} project and ${FREE_LIMITS.clusters} clusters`,
 ];
@@ -26,6 +27,7 @@ export const ENTERPRISE_FEATURES = [
   "Everything in Pro",
   "Any number of clusters",
   "Activity export, retention rules and a live activity stream",
+  "A record of every AI tool call, and evidence sorted by NIS2, DORA and Cyber Resilience Act requirement",
   "A contract and an invoice",
 ];
 
@@ -42,7 +44,7 @@ const name = "font-extrabold leading-[0.9] tracking-[-0.04em]";
 
 /**
  * Pricing as colour fields meeting at hard edges. Free is the wide dark-on-light field, Pro is the
- * cyan one (the plan on sale), Enterprise and KubeiQ Cloud share the quiet column.
+ * cyan one, Enterprise and KubeiQ Cloud share the quiet column.
  *
  * Two arrangements of the same fields. On the home page each field is a tall poster with the price
  * at its foot. On the pricing page (`lead`) the name, the price and the button come first, so all
@@ -95,7 +97,7 @@ export function Plans({ heading = true, lead = false }: { heading?: boolean; lea
           For a team that has outgrown one project. One price, not per user and not per node
         </p>
         <p data-rise style={rise(2)} className="max-w-[44ch] text-lg font-medium leading-relaxed">
-          {sentence(PRO_FEATURES)}. A license key switches it on in the installation you already run
+          {sentence(PRO_FEATURES)}. {ON_SALE ? "A license key switches it on in the installation you already run" : "Not on sale yet: ask, and we write to you when it is"}
         </p>
       </>
     ),
