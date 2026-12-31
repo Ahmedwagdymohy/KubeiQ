@@ -68,7 +68,7 @@ export function ScanStages() {
                 aria-expanded={on}
                 onClick={() => setOpen(i)}
                 className={`press flex w-full items-center px-5 text-left text-lg font-extrabold md:absolute md:inset-0 md:items-end md:p-6 ${
-                  on ? "h-16 md:pointer-events-none md:opacity-0" : "h-16 md:h-full"
+                  on ? "h-16 md:invisible" : "h-16 md:h-full"
                 }`}
               >
                 <span className={on ? "md:hidden" : "md:origin-bottom-left md:-rotate-90 md:translate-x-[1.6em] md:whitespace-nowrap md:text-xl"}>

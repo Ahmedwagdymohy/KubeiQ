@@ -94,7 +94,7 @@ export function ChartTable() {
                   href={`/products/${p.slug}`}
                   className="shrink-0 text-base font-bold text-accent underline decoration-transparent decoration-2 underline-offset-4 hover:decoration-current"
                 >
-                  Learn more
+                  Learn more<span className="sr-only"> about {p.name}</span>
                 </Link>
               </figcaption>
             </figure>
