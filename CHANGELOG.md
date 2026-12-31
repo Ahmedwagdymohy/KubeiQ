@@ -8,8 +8,8 @@ Two new products (Cluster Cost and Upgrade Advisor), KubeiQ on Kubernetes with H
 investigations that read your metrics, logs, Git and runbooks. Read
 [Upgrading from 0.6](docs/user/backup-and-upgrade.md#upgrading-from-06).
 
-**Not tried on the real service yet:** the Helm chart and Upgrade Advisor on GKE, EKS and AKS; GitHub, GitLab,
-Argo CD and Flux; Loki, Elasticsearch and OpenSearch; Thanos, Mimir, VictoriaMetrics and Grafana Cloud; the chat
+**Not tried on the real service yet:** the Helm chart and Upgrade Advisor on GKE, EKS and AKS; GitHub and
+GitLab; Argo CD and Flux beyond one small local cluster; Loki, Elasticsearch and OpenSearch in production; Thanos, Mimir, VictoriaMetrics and Grafana Cloud; the chat
 bot in a real Slack workspace or Teams team; the new alert senders; OpenCost; Kyverno and Kubescape's node agent.
 They pass tests against stand-ins, and the app marks the newest ones Preview.
 [Verified Environments](docs/user/verified-environments.md) lists where KubeiQ has run. Please open an issue if
