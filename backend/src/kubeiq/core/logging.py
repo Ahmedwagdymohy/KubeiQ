@@ -7,8 +7,9 @@ import sys
 
 from loguru import logger
 
-# Sign-in answers come back in the query string (?code=...&state=...).
-_SIGN_IN_QUERY = re.compile(r"(/api/v1/auth/[^\s?\"]*)\?[^\s\"]*")
+# Sign-in answers come back in the query string (?code=...&state=...), and the Agent's install
+# manifest is asked for with its one-time code (?code=kqi_...).
+_SIGN_IN_QUERY = re.compile(r"(/api/v1/(?:auth|agent)/[^\s?\"]*)\?[^\s\"]*")
 
 
 class InterceptHandler(logging.Handler):
