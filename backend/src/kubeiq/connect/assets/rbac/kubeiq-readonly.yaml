@@ -113,6 +113,13 @@ rules:
   - apiGroups: [openreports.io]
     resources: [reports, clusterreports]
     verbs: [get, list, watch]
+  # AI workloads (ADR 0076): agents and model servers declared to kagent and KServe.
+  - apiGroups: [kagent.dev]
+    resources: [agents, toolservers, mcpservers, remotemcpservers]
+    verbs: [get, list, watch]
+  - apiGroups: [serving.kserve.io]
+    resources: [inferenceservices]
+    verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

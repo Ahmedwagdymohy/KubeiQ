@@ -104,6 +104,30 @@ def test_verify_command_cannot_be_given_options_by_an_image() -> None:
     assert "--insecure-ignore-tlog=true" not in command
 
 
+def test_a_signed_tag_does_not_make_another_digest_verified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An image loaded onto a node (kind) or a moved tag: the registry's signature is for other
+    bytes than the ones that run. Seen on a real cluster with the Kubernetes release images."""
+    seen: list[str] = []
+
+    async def process(command: list[str], env: dict[str, str], seconds: float) -> tuple[int, str]:
+        seen.append(command[-1])
+        return (1, "Error: no signatures found") if "@" in command[-1] else (0, "")
+
+    monkeypatch.setattr(runner, "run_process", process)
+    monkeypatch.setattr(tools, "resolve", lambda name: tmp_path / name)
+    images = [
+        supply.RunningImage(image="ghcr.io/acme/web:1.4", digest=DIGEST),
+        supply.RunningImage(image=f"ghcr.io/acme/web@{DIGEST}", digest=DIGEST),
+    ]
+    first, second = asyncio.run(supply.verify(images, [signer()]))
+    assert (first.state, first.signer) == ("other_digest", "Acme")
+    assert "different digest" in (first.detail or "")
+    assert second.state == "unsigned"  # named by digest: there is no tag to ask about
+    assert seen.count("ghcr.io/acme/web:1.4") == 1
+
+
 def test_verify_reads_cosigns_answers(
     cluster: FakeApi, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -18,7 +18,7 @@ export const securityApi = {
 };
 
 /** Supply chain (ADR 0073): running images, their signatures, SBOMs and VEX. */
-export type SignatureState = "verified" | "unsigned" | "untrusted" | "no_signer" | "unreadable";
+export type SignatureState = "verified" | "unsigned" | "other_digest" | "untrusted" | "no_signer" | "unreadable";
 export type SignatureCheck = { state: SignatureState; signer: string | null; detail: string | null; checked_at: string };
 export type RunningImage = { image: string; digest: string | null; pinned: boolean; namespaces: string[]; pods: number; check: SignatureCheck | null };
 export type Supply = { images: RunningImage[]; problem: string | null; signers: number; can_verify: boolean; cosign: string; statements: number };
