@@ -201,6 +201,14 @@ body {
   :root:not([data-theme="light"]) .show-in-light { display: none; }
 }
 
+/* Command blocks are dark in both themes, so status colours used as text inside them take the
+   dark theme's values. */
+.bg-terminal {
+  --accent-text: #39c1db;
+  --healthy-text: #39c1db;
+  --warning-text: #f0b43c;
+}
+
 /* The parts of the page the browser draws: selection, caret, native checkboxes and radios,
    scrollbars. */
 ::selection {

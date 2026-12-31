@@ -26,7 +26,7 @@ layer, so the fixes are few and reach every page.
 
 | # | Severity | Where | Finding | Before shot |
 |---|----------|-------|---------|-------------|
-| 1 | High | Light theme, everywhere | Status colours used as text fall under 4.5:1. Measured: "Running" pill 3.38, healthy words ("Ready", "Yes") 3.81, links on a settings panel 4.39, activity pills 4.09, links in the amber notice 4.25, "Pending" pill 4.46 | `manager-pods-light-1440`, `settings-activity-light-1440`, `settings-license-light-1440` |
+| 1 | High | Light theme, everywhere | Status colours used as text fall under 4.5:1. Measured: "Running" pill 3.38, healthy words ("Ready", "Yes") 3.81, links on a settings panel 4.39, activity pills 4.09, links in the amber notice 4.25, "Pending" pill 4.46 | `manager-pods-dark-1440` (same pills), `settings-activity-light-1440`, `settings-license-light-1440` |
 | 2 | High | Every control | The focus rule set its own `border-radius`, so a focused control changed shape: buttons went from 8px to 4px corners and inputs turned square | `login-light-500`, `focus-settings-input-light-1440`, `focus-doctor-button-light-1440` |
 | 2b | Medium | Every control with `transition-colors` | The ring faded in from the text colour over 150ms, so a focused control flashed a near-black ring first | `focus-settings-input-light-1440`, `focus-doctor-select-light-1440` |
 | 3 | High | Cluster Manager with an object open, 1280 to 1440px | "Filter by name" ran under the details panel | `manager-logs-light-1440`, `manager-logs-dark-1280` |
@@ -48,6 +48,7 @@ layer, so the fixes are few and reach every page.
 | # | File | Change | Check in |
 |---|------|--------|----------|
 | 1 | `frontend/src/app/globals.css` | Text-only tokens `--accent-text`, `--healthy-text`, `--warning-text`, mapped to `text-accent`, `text-healthy`, `text-warning`. Fills, borders and dots keep the brand hues. No call site changed. Lowest measured ratio in light is now 4.61 | `manager-pods-light-1440`, `settings-activity-light-1440` |
+| 1b | `globals.css` | Command blocks are dark in both themes, so `text-accent` and `text-warning` inside `.bg-terminal` use the dark values (the `$` prompt, the copied tick) | `doctor-result-light-1440` |
 | 2 | `globals.css` | The focus ring no longer sets a radius; on fields it sits on the border. Its colour is set at rest, so it appears in the accent at once | `login-light-500`, `focus-*` |
 | 3 | `manager/resource-table.tsx` | The toolbar and the filter shrink inside a narrow list | `manager-logs-light-1440`, `manager-logs-dark-1280` |
 | 4 | `globals.css` | Every plain `<select>` gets the app's chevron and room beside it | `doctor-result-*`, `settings-ai-*`, `distribution-*` |
@@ -85,7 +86,9 @@ layer, so the fixes are few and reach every page.
   the server, not a UI issue.
 - **Next.js prints "Could not validate that a segment has instant navigation"** in the dev console
   on every route. Not visible to users; not a design matter.
-- **Not seen with data**: Cluster Security after a scan, an AI answer in Ask KubeiQ, and the
+- **Cluster Security while the first scan runs** shows an empty Overview tab under the progress
+  line (`security-light-1440` in the after set). It should say what is being checked there.
+- **Not seen with data**: Cluster Security after a scan (the first scan took over 20 minutes and finished after the screenshots were taken), an AI answer in Ask KubeiQ, and the
   welcome flow after the first project exists. They were reviewed in code and in earlier shots only.
 
 ## What a New Page Must Do to Match
