@@ -8,7 +8,7 @@ again. Tools the server does not mark read-only cannot be ticked at all.
 import json
 import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, SecretStr
@@ -36,7 +36,12 @@ _NOT_OURS = {
     "mcp-session-id",
     "mcp-protocol-version",
     "user-agent",
+    "accept-encoding",
 }
+# What the agent may put in a call's arguments. "identifiers": names, namespaces, kinds, times
+# and numbers. "text": anything, so also lines of a log or a message read in a cluster.
+ArgumentMode = Literal["identifiers", "text"]
+IDENTIFIERS: ArgumentMode = "identifiers"
 
 
 class SourceIn(BaseModel):
@@ -45,6 +50,8 @@ class SourceIn(BaseModel):
     # Write-only. None keeps what is saved; an empty one removes them.
     headers: dict[str, SecretStr] | None = Field(default=None, max_length=MAX_HEADERS)
     enabled: bool = True
+    # None keeps what is saved. A new server starts with identifiers only.
+    argument_mode: ArgumentMode | None = None
 
 
 class TickIn(BaseModel):
@@ -69,6 +76,7 @@ class SourceOut(BaseModel):
     url: str
     header_names: list[str]
     enabled: bool
+    argument_mode: ArgumentMode
     checked_at: datetime | None
     problem: str | None
     tools: list[ToolOut]
@@ -105,6 +113,11 @@ def headers_of(row: McpSource) -> dict[str, str]:
         raise SourceError("The saved headers can no longer be read. Enter them again") from None
 
 
+def mode_of(row: McpSource) -> ArgumentMode:
+    """Anything that is not a clear "text" is the careful side."""
+    return "text" if row.argument_mode == "text" else IDENTIFIERS
+
+
 def _host(url: str) -> str:
     parts = urlsplit(url)
     return f"{parts.scheme}://{parts.netloc}".lower()
@@ -139,6 +152,7 @@ async def view(session: AsyncSession, row: McpSource) -> SourceOut:
         url=row.url,
         header_names=list(row.header_names or []),
         enabled=row.enabled,
+        argument_mode=mode_of(row),
         checked_at=row.checked_at,
         problem=row.problem,
         tools=[
@@ -189,11 +203,15 @@ async def save(session: AsyncSession, body: SourceIn, saved: McpSource | None) -
         row.headers = encrypt(json.dumps(headers)) if headers else None
         row.header_names = sorted(headers)
     row.name, row.enabled = name, body.enabled
+    if body.argument_mode is not None or saved is None:
+        row.argument_mode = body.argument_mode or IDENTIFIERS
     if saved is not None and saved.url != url:
         # Another address is another server: nothing reviewed there carries over.
         for tool in await tools_of(session, saved.id):
             await session.delete(tool)
         row.checked_at, row.problem = None, None
+        if body.argument_mode is None:
+            row.argument_mode = IDENTIFIERS
     row.url = url
     session.add(row)
     await session.commit()

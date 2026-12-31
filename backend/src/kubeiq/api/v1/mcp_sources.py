@@ -27,6 +27,9 @@ async def _row(session: AsyncSession, source_id: str) -> McpSource:
     return row
 
 
+_MODES = {"identifiers": "identifiers only", "text": "any text, also read in a cluster"}
+
+
 def _refuse(exc: SourceError) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
 
@@ -63,7 +66,10 @@ async def add_source(body: SourceIn, session: Session, user: AdminUser) -> Sourc
     except IntegrityError as exc:
         await session.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "This name is taken") from exc
-    detail = f"{row.url}, headers: {', '.join(row.header_names or []) or 'none'}"
+    detail = (
+        f"{row.url}, headers: {', '.join(row.header_names or []) or 'none'}, "
+        f"arguments: {_MODES[service.mode_of(row)]}"
+    )
     await audit.record(
         session, user.username, "settings.mcp_source.add", target=row.name, detail=detail
     )
@@ -77,6 +83,7 @@ async def edit_source(
 ) -> SourceOut:
     saved = await _row(session, source_id)
     moved = saved.url != body.url.strip()
+    mode = service.mode_of(saved)
     try:
         row = await service.save(session, body, saved)
     except SourceError as exc:
@@ -88,6 +95,7 @@ async def edit_source(
         f"{row.url}, headers: {', '.join(row.header_names or []) or 'none'}"
         f"{'' if body.headers is not None else ' (same values)'}"
         f"{'' if row.enabled else ', turned off'}"
+        f"{'' if service.mode_of(row) == mode else ', arguments: ' + _MODES[service.mode_of(row)]}"
         f"{', new address: every tool has to be allowed again' if moved else ''}"
     )
     await audit.record(

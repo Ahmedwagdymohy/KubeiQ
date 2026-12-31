@@ -49,15 +49,22 @@ class InvestigationRunner:
         self._slots = asyncio.Semaphore(settings.max_concurrent_investigations)
         self._tasks: set[asyncio.Task[None]] = set()
         self._sequences: dict[str, itertools.count[int]] = {}
+        # The person who started each running investigation, for the activity log. Not kept
+        # across a restart: an investigation picked up again then runs as nobody's.
+        self._started_by: dict[str, str] = {}
         # Told the id of every investigation that ended (Alert Intake waits for its own).
         self.on_finish: Callable[[str], None] | None = None
 
-    def start(self, investigation: Investigation) -> None:
+    def start(self, investigation: Investigation, started_by: str | None = None) -> None:
+        investigation_id = investigation.id
+        if started_by:
+            self._started_by[investigation_id] = started_by
         task = asyncio.create_task(
-            self._run(investigation.id), name=f"investigation-{investigation.id}"
+            self._run(investigation_id), name=f"investigation-{investigation_id}"
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(lambda _: self._started_by.pop(investigation_id, None))
 
     async def shutdown(self) -> None:
         for task in self._tasks:
@@ -101,7 +108,11 @@ class InvestigationRunner:
                 )
                 # Read-only tools of other systems an admin allowed: only with a model.
                 external = (
-                    await outside.load_quietly(session, f"investigation {investigation.id}")
+                    await outside.load_quietly(
+                        session,
+                        f"investigation {investigation.id}",
+                        self._started_by.get(investigation_id),
+                    )
                     if llm is not None
                     else None
                 )

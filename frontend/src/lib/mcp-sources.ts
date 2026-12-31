@@ -12,6 +12,9 @@ export type McpSourceTool = {
   seen: string;
 };
 
+/** What the AI may put in a call: names and times only, or any text read in a cluster. */
+export type McpArgumentMode = "identifiers" | "text";
+
 export type McpSource = {
   id: string;
   name: string;
@@ -19,6 +22,7 @@ export type McpSource = {
   /** Names of the saved headers. Their values are never returned. */
   header_names: string[];
   enabled: boolean;
+  argument_mode: McpArgumentMode;
   checked_at: string | null;
   problem: string | null;
   tools: McpSourceTool[];
@@ -30,6 +34,8 @@ export type McpSourceIn = {
   /** Left out: keep what is saved. Empty: remove them. */
   headers?: Record<string, string>;
   enabled: boolean;
+  /** Left out: keep what is saved. A new server gets "identifiers". */
+  argument_mode?: McpArgumentMode;
 };
 
 const BASE = "/api/v1/settings/mcp-sources";

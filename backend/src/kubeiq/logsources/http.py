@@ -1,7 +1,9 @@
 """One HTTP request to a log store an admin named (ADR 0056).
 
 Log stores are usually inside the network, so private addresses and this machine are allowed,
-as for AI endpoints (ADR 0026). Cloud metadata services never are. The connection goes to the
+as for AI endpoints (ADR 0026), unless ``KUBEIQ_ALLOW_PRIVATE_SOURCES`` is false: then only
+public addresses are called and the text of a refusal is dropped. Cloud metadata services never
+are. ``core.addresses.check_source_address`` makes that decision. The connection goes to the
 very address that was checked: looking the name up again to connect would let its owner answer
 differently the second time. Redirects are never followed, so the credentials reach only the
 host they were saved for. Every request has one deadline for all of it and a cap on the answer.
@@ -61,18 +63,13 @@ def _default_port(scheme: str) -> int:
 
 
 def check(url: str) -> addresses.IPAddress:
-    """The address to connect to. Refuses what no log store can be at. Blocks on DNS."""
-    parts = parse(url)
+    """The address to connect to. Refuses what no log store can be at, and what this install
+    does not call (``core.addresses.check_source_address`` decides). Blocks on DNS."""
+    parse(url)
     try:
-        found = addresses.resolve(url)
-    except (OSError, UnicodeError, ValueError):
-        raise SourceError(f"The name {parts.hostname} could not be found") from None
-    if not found:
-        raise SourceError(f"The name {parts.hostname} could not be found")
-    for address in found:
-        if addresses.is_metadata(address) or address.is_multicast or address.is_unspecified:
-            raise SourceError(f"{parts.hostname} is not an address a log store can be at")
-    return found[0]
+        return addresses.check_source_address(url, "A log store")[0]
+    except ValueError as exc:  # AddressError; its text is ready to show
+        raise SourceError(str(exc)) from None
 
 
 class _Pinned(http.client.HTTPConnection):
@@ -145,6 +142,10 @@ def call(
                 raise SourceError("Its answer is too large")
         if time.monotonic() >= deadline:
             raise SourceError("It took too long to answer")
+        if response.status != 200 and not addresses.private_sources_allowed():
+            # What a refusal says is shown to whoever tests the source. Not on an install that
+            # stands in somebody else's network.
+            data.clear()
         return Answer(response.status, bytes(data))
     except ssl.SSLCertVerificationError:
         raise SourceError(
