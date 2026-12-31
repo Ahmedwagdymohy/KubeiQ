@@ -236,7 +236,7 @@ func (a *app) localStart(ctx context.Context, args []string) error {
 		return err
 	}
 
-	fmt.Fprintf(a.stderr, "Starting KubeiQ %s on this machine. The first start downloads its images\n", state.Version)
+	fmt.Fprintf(a.stderr, "Starting KubeiQ %s on this machine (preview). The first start downloads its images\n", state.Version)
 	// The data volume is created owned by root; the API runs as you.
 	owner := strconv.Itoa(uid) + ":" + strconv.Itoa(gid)
 	if err := a.compose(ctx, dir, "run", "--rm", "-T", "--no-deps", "--user", "0", "--entrypoint", "chown", "backend", "-R", owner, "/data"); err != nil {

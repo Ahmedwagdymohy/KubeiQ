@@ -506,14 +506,24 @@ export type WatchIncident = {
 
 export type ChatChannel = { channel_id: string; project_id: string };
 export type ChatBot = {
-  slack: { enabled: boolean; signing_secret_set: boolean; bot_token_set: boolean; channels: ChatChannel[] };
+  slack: {
+    enabled: boolean;
+    signing_secret_set: boolean;
+    bot_token_set: boolean;
+    channels: ChatChannel[];
+    team_id: string | null; // the one workspace and app it listens to, learned from the first signed request
+    app_id: string | null;
+    allow_guests: boolean;
+  };
   teams: { enabled: boolean; security_token_set: boolean; project_id: string | null };
   /** Where Slack and Teams post to. Null until KubeiQ knows its own address. */
   address: string | null;
 };
 /** A secret left out keeps the saved one; an empty one removes it. */
+/** One of the signed-in user's own chat accounts. */
+export type ChatLink = { id: string; platform: "slack" | "teams"; name: string; linked_at: string };
 export type ChatBotInput = {
-  slack: { enabled: boolean; signing_secret?: string; bot_token?: string; channels: ChatChannel[] };
+  slack: { enabled: boolean; signing_secret?: string; bot_token?: string; channels: ChatChannel[]; team_id?: string; app_id?: string; allow_guests: boolean };
   teams: { enabled: boolean; security_token?: string; project_id: string | null };
 };
 export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie" | "falco" | "grafana" | "incidentio" | "rootly" | "jsm" | "betterstack";
@@ -1430,7 +1440,7 @@ export type UpgradeReport = {
     command: string | null;
   }[];
   api_calls: { level: UpgradeLevel; api_version: string; resource: string; removed_in: string | null; replacement: string | null }[];
-  addons: { level: UpgradeLevel; id: string; name: string; version: string | null; image: string; where: string; summary: string; link: string }[];
+  addons: { level: UpgradeLevel; id: string; name: string; version: string | null; image: string; where: string; summary: string; link: string | null }[];
   nodes: { level: UpgradeLevel; summary: string; nodes: string[]; count: number }[];
   support: {
     provider: string | null;
@@ -1440,11 +1450,12 @@ export type UpgradeReport = {
     extended_until: string | null;
     extra_per_month: number | null;
     link: string | null;
-    checked: string | null;
+    as_of: string | null; // set only when the bundled provider dates are turned on
   };
   unknown: { what: string; why: string }[];
   apis_cover: string;
-  data_checked: string;
+  data_checked: string; // the day the list was read against apis_source
+  apis_source: string;
   scanned_objects: number;
   truncated: boolean;
 };
@@ -1638,6 +1649,8 @@ export const api = {
   chatBot: () => request<ChatBot>("/api/v1/settings/chat-bot"),
   saveChatBot: (body: ChatBotInput) => request<ChatBot>("/api/v1/settings/chat-bot", json("PUT", body)),
   chatLinkCode: () => request<{ code: string; command: string; expires_in_seconds: number }>("/api/v1/chat/link-code", json("POST")),
+  chatLinks: () => request<ChatLink[]>("/api/v1/chat/links"),
+  removeChatLink: (id: string) => request<void>(`/api/v1/chat/links/${encodeURIComponent(id)}`, { method: "DELETE" }),
   alertSources: () => request<AlertSource[]>("/api/v1/settings/alert-sources"),
   createAlertSource: (body: AlertSourceInput) => request<AlertSource>("/api/v1/settings/alert-sources", json("POST", body)),
   saveAlertSource: (id: string, body: AlertSourceInput) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}`, json("PUT", body)),

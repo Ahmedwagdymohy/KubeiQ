@@ -80,7 +80,12 @@ The CLI changes nothing in the cluster. It prints the fix; you run it.
 |---|---|
 | 0 | Nothing is wrong |
 | 1 | Problems were found |
-| 2 | The scan could not run |
+| 2 | The scan could not run, part of the cluster could not be read, or the object you named does not exist |
+
+A scan that found nothing but could not read everything is not a clean result: it prints what
+it could not read and exits with 2. In JSON, `healthy` is then `false` and `gaps` says why.
+
+`kubeiq diagnose deploy/paymnet` says the Deployment was not found, instead of "no problems".
 
 `-o json` prints the report as JSON and keeps progress lines off. `-q` hides progress in text
 output. `--timeout 10m` waits longer.
@@ -91,7 +96,8 @@ kubeiq diagnose -n shop -o json | jq '.diagnoses[].root_cause'
 
 ## Try KubeiQ on Your Machine
 
-No server yet? `kubeiq local` runs the full KubeiQ on your machine with Docker.
+No server yet? `kubeiq local` runs the full KubeiQ on your machine with Docker. It is a
+**preview**: it was tested with a stand-in for Docker and has not been started for real.
 
 ```bash
 kubeiq local            # starts it at http://localhost:3900
@@ -127,6 +133,10 @@ Linux, a cluster on its own Docker network may need linking: see
 - The token is saved readable by you only. `kubeiq logout` removes it; revoke it in KubeiQ too.
 - The CLI warns when the server address is plain HTTP on another machine.
 - It never follows a redirect, so the token cannot be sent to another host.
+- A saved login is used only with the server it was saved for. With `KUBEIQ_URL` set to another
+  address, set `KUBEIQ_TOKEN` too.
+- Text that came out of a cluster is printed without control characters or marks that reorder
+  text on screen.
 - It never reads credentials from your kubeconfig.
 
 ## Not Tried on the Real Thing

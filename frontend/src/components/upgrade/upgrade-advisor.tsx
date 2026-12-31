@@ -6,7 +6,7 @@ import { useState, type ReactNode } from "react";
 
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
-import { Dot, Terminal } from "@/components/ui";
+import { Dot, Preview, Terminal } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { api, type UpgradeLevel, type UpgradeReport } from "@/lib/api";
 
@@ -59,7 +59,10 @@ export function UpgradeAdvisor() {
   return (
     <div className="flex flex-col gap-8 p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-2xl font-semibold tracking-tight">Upgrade Advisor</h1>
+        <h1 className="mr-auto flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          Upgrade Advisor
+          <Preview />
+        </h1>
         {r && (
           <label className="flex items-center gap-2 text-sm text-muted">
             Upgrade to
@@ -163,7 +166,7 @@ function Report({ report: r, stale }: { report: UpgradeReport; stale: boolean })
             ))}
           </ul>
         )}
-        {r.truncated && <p className="text-[13px] text-subtle">The list is cut. Fix these and check again to see the rest</p>}
+        {r.truncated && <p className="text-[13px] text-subtle">The list is cut after the most urgent ones. Fix these and check again to see the rest</p>}
       </Section>
 
       {r.api_calls.length > 0 && (
@@ -206,10 +209,15 @@ function Report({ report: r, stale }: { report: UpgradeReport; stale: boolean })
                 </div>
                 <p className="text-sm text-muted">{a.summary}</p>
                 <p className="text-[13px] text-subtle">
-                  <span className="font-mono">{a.where}</span> ·{" "}
-                  <a href={a.link} target="_blank" rel="noreferrer" className="text-accent hover:underline">
-                    Supported versions
-                  </a>
+                  <span className="font-mono">{a.where}</span>
+                  {a.link && (
+                    <>
+                      {" · "}
+                      <a href={a.link} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                        Where this is written
+                      </a>
+                    </>
+                  )}
                 </p>
               </li>
             ))}
@@ -245,15 +253,15 @@ function Report({ report: r, stale }: { report: UpgradeReport; stale: boolean })
         )}
       </Section>
 
-      <Section title="Support and Cost" count={r.support.provider ?? undefined}>
+      <Section title="Support" count={r.support.provider ?? undefined}>
         <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface px-4 py-3">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <p className="min-w-0 flex-1 text-sm">{r.support.summary}</p>
             {r.support.level !== "info" && <Level level={r.support.level} />}
           </div>
-          {(r.support.link || r.support.checked) && (
+          {(r.support.link || r.support.as_of) && (
             <p className="text-[13px] text-subtle">
-              {r.support.checked && `Dates and prices as KubeiQ knew them in ${r.support.checked}. `}
+              {r.support.as_of && `Dates and prices as of ${r.support.as_of}. They change, so check your provider. `}
               {r.support.link && (
                 <a href={r.support.link} target="_blank" rel="noreferrer" className="text-accent hover:underline">
                   {r.support.provider ? "The provider’s calendar" : "Kubernetes releases"}
@@ -278,8 +286,11 @@ function Report({ report: r, stale }: { report: UpgradeReport; stale: boolean })
       )}
 
       <p className="text-[13px] text-subtle">
-        KubeiQ&apos;s list of removed APIs covers Kubernetes up to {r.apis_cover}, checked in {r.data_checked}. It reads object metadata only, and changes
-        nothing
+        KubeiQ&apos;s list of removed APIs follows the{" "}
+        <a href={r.apis_source} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+          Kubernetes deprecation guide
+        </a>{" "}
+        as of {r.data_checked} and covers Kubernetes up to {r.apis_cover}. Read the guide for anything newer. KubeiQ reads object metadata only, and changes nothing
       </p>
     </div>
   );

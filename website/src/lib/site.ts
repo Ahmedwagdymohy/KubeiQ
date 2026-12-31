@@ -28,11 +28,6 @@ export const RELEASE_TAG = "v0.6.0";
 export const INSTALL_COMMAND =
   "curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/install.sh | sh";
 
-/** The same platform inside a Kubernetes cluster (deploy/helm/kubeiq, docs/user/helm.md). */
-export const HELM_COMMAND =
-  "helm install kubeiq oci://ghcr.io/ahmedwagdymohy/charts/kubeiq -n kubeiq-system --create-namespace";
-export const HELM_GUIDE_URL = `${GITHUB_URL}/blob/main/docs/user/helm.md`;
-
 /** Removes everything the installer set up, and nothing else (it asks first). */
 export const UNINSTALL_COMMAND =
   "curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/uninstall.sh | sh";

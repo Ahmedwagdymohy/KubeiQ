@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -296,21 +297,29 @@ def test_the_secret_opens_nothing_else_and_nothing_else_opens_the_intake(kit: Ki
 
 def test_pagerduty_signatures(kit: Kit, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service, "STALE", timedelta(days=36500))
-    source = kit.source("pagerduty", signing_secret="pd-signing")  # noqa: S106
-    assert source["signed"] and "pd-signing" not in json.dumps(source)
+    source = kit.source("pagerduty", signing_secret="pd-signing-secret-0001")  # noqa: S106
+    assert source["signed"] and "pd-signing-secret-0001" not in json.dumps(source)
     (row,) = database(select(AlertSource))
-    assert "pd-signing" not in str(row.signing_secret)
+    assert "pd-signing-secret-0001" not in str(row.signing_secret)
     raw = json.dumps(payload("pagerduty")).encode()
 
     def sign(secret: str, body: bytes = raw) -> str:
         return "v1=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
-    for header in (None, "", "v1=", sign("other"), sign("pd-signing", b"{}"), "v1=\u00e9", ","):
+    for header in (
+        None,
+        "",
+        "v1=",
+        sign("other"),
+        sign("pd-signing-secret-0001", b"{}"),
+        "v1=\u00e9",
+        ",",
+    ):
         extra = {} if header is None else {"X-PagerDuty-Signature": header.encode("latin-1")}
         assert kit.send(source, raw, **extra).status_code == 401, header  # type: ignore[arg-type]
     assert database(select(IntakeAlert)) == []
     # While PagerDuty replaces a secret it sends one signature per secret.
-    both = {"X-PagerDuty-Signature": f"{sign('old')},{sign('pd-signing')}"}
+    both = {"X-PagerDuty-Signature": f"{sign('old')},{sign('pd-signing-secret-0001')}"}
     assert kit.send(source, raw, **both).status_code == 202
     (alert,) = kit.settled(source)
 
@@ -328,7 +337,7 @@ def test_pagerduty_signatures(kit: Kit, monkeypatch: pytest.MonkeyPatch) -> None
     old["event"]["occurred_at"] = (datetime.now(UTC) - timedelta(days=3)).isoformat()
     old["event"]["data"]["id"] = "POTHER1"
     raw = json.dumps(old).encode()
-    signed = {"X-PagerDuty-Signature": sign("pd-signing", raw)}
+    signed = {"X-PagerDuty-Signature": sign("pd-signing-secret-0001", raw)}
     assert kit.send(source, raw, **signed).status_code == 202
     assert [a["title"] for a in kit.alerts(source)] == ["kept"]
 
@@ -1008,7 +1017,8 @@ def test_a_storm_about_one_workload_is_one_investigation(kit: Kit, sent: list[Al
     letters = "bcdfghjklmnpqrstvwxz"  # what Kubernetes names pods with
     pods = [f"payment-7f9c6d5b4x-{letters[i // 20]}{letters[i % 20]}dfg" for i in range(50)]
     for start in range(0, 50, 10):
-        batch = [firing(f"PodDown{i}", pod=pods[i]) for i in range(start, start + 10)]
+        # One rule, firing for each pod: what a storm is.
+        batch = [firing("PodDown", pod=pods[i]) for i in range(start, start + 10)]
         assert kit.send(source, group(*batch)).status_code == 202
         kit.settled(source)
         # Later than any scan is reused for (engine.REUSE): only the grouping holds now.
@@ -1019,6 +1029,9 @@ def test_a_storm_about_one_workload_is_one_investigation(kit: Kit, sent: list[Al
     assert len({r["investigation_id"] for r in rows}) == 1
     assert {r["root_cause"] for r in rows} == {"Environment variable DATABASE_URL is missing"}
     assert len(kit.posted(sent, 1)) == 1  # said once
+    # The ones that joined say so, and why; the one that was looked at does not.
+    said = [r["reason"] for r in rows if r["reason"]]
+    assert len(said) == 40 and set(said) == {engine.JOINED}
 
     # Another workload in the same namespace is another problem.
     kit.scans.found = [diagnosis("Deployment/shop/web")]
@@ -1029,16 +1042,62 @@ def test_a_storm_about_one_workload_is_one_investigation(kit: Kit, sent: list[Al
     # An hour on, KubeiQ looks again instead of repeating an old answer.
     database(update(IntakeAlert).values(investigated_at=datetime.now(UTC) - timedelta(hours=2)))
     kit.scans.found = [diagnosis()]
-    kit.send(source, group(firing("PodDownLate", pod="payment-7f9c6d5b4x-zzzz9")))
+    kit.send(source, group(firing("PodDown", pod="payment-7f9c6d5b4x-zzzz9")))
     kit.settled(source)
     assert len(kit.scans.asked) == 3
 
     # And when the alert that led to the diagnosis is over, the next one is looked at.
     database(update(IntakeAlert).values(status="resolved"))
     database(update(Investigation).values(created_at=datetime.now(UTC) - timedelta(minutes=20)))
-    kit.send(source, group(firing("PodDownAfter", pod="payment-7f9c6d5b4x-xxxx9")))
+    kit.send(source, group(firing("PodDown", pod="payment-7f9c6d5b4x-xxxx9")))
     kit.settled(source)
     assert len(kit.scans.asked) == 4
+
+
+def test_a_second_or_worse_failure_on_a_diagnosed_workload_is_looked_at(kit: Kit) -> None:
+    """Grouping must not hide news: another alert rule, or the same one turned critical."""
+    source = kit.source()
+    past = update(Investigation).values(created_at=datetime.now(UTC) - timedelta(minutes=20))
+
+    def arrives(alert: Any) -> dict[str, Any]:
+        database(past)  # later than any scan is reused for: only the grouping could hold it back
+        assert kit.send(source, group(alert)).status_code == 202
+        rows = kit.settled(source)
+        new = next(r for r in rows if r["id"] not in seen)
+        seen.add(new["id"])
+        return new
+
+    seen: set[str] = set()
+    first = arrives(firing("HighMemory", pod="payment-7f9c6d5b4x-bbdfg", severity="warning"))
+    assert first["state"] == "diagnosed" and first["reason"] is None
+    assert len(kit.scans.asked) == 1
+
+    same = arrives(firing("HighMemory", pod="payment-7f9c6d5b4x-ccdfg", severity="warning"))
+    assert same["reason"] == engine.JOINED and len(kit.scans.asked) == 1
+    lower = arrives(firing("HighMemory", pod="payment-7f9c6d5b4x-dddfg", severity="info"))
+    assert lower["reason"] == engine.JOINED and len(kit.scans.asked) == 1
+
+    # Another rule about the same workload: a second failure, not a repeat.
+    kit.scans.found = [diagnosis(root_cause="The database refuses the password")]
+    other = arrives(firing("ErrorRateHigh", pod="payment-7f9c6d5b4x-fgdfg", severity="warning"))
+    assert len(kit.scans.asked) == 2 and other["reason"] is None
+    assert other["root_cause"] == "The database refuses the password"
+
+    # The first rule again, now critical: it got worse.
+    worse = arrives(firing("HighMemory", pod="payment-7f9c6d5b4x-ghdfg", severity="critical"))
+    assert len(kit.scans.asked) == 3 and worse["reason"] is None
+    # From here on a critical HighMemory is known, and joins.
+    again = arrives(firing("HighMemory", pod="payment-7f9c6d5b4x-hjdfg", severity="critical"))
+    assert again["reason"] == engine.JOINED and len(kit.scans.asked) == 3
+
+
+@pytest.mark.parametrize(
+    ("word", "rank"),
+    [("critical", 4), ("P1", 4), ("SEV-1", 4), ("error", 3), ("High", 3), ("warning", 2),
+     ("info", 1), ("low", 1), (None, 0), ("", 0), ("purple", 0)],
+)  # fmt: skip
+def test_severities_of_different_tools_compare(word: str | None, rank: int) -> None:
+    assert engine.severity_rank(word) == rank
 
 
 def _unsigned(kit: Kit, source: dict[str, Any], raw: bytes, **headers: str) -> int:
@@ -1052,7 +1111,7 @@ def _unsigned(kit: Kit, source: dict[str, Any], raw: bytes, **headers: str) -> i
 
 
 def test_rootly_signs_in_place_of_the_secret(kit: Kit) -> None:
-    source = kit.source("rootly", signing_secret="rootly-signing")  # noqa: S106
+    source = kit.source("rootly", signing_secret="rootly-signing-secret-0001")  # noqa: S106
     raw = json.dumps(payload("rootly")).encode()
 
     def sign(secret: str, at: float, body: bytes = raw) -> dict[str, str]:
@@ -1067,38 +1126,38 @@ def test_rootly_signs_in_place_of_the_secret(kit: Kit) -> None:
         {"X-Rootly-Signature": "t=,v1="},
         {"X-Rootly-Signature": f"t={int(now)},v1=00"},
         sign("other", now),
-        sign("rootly-signing", now, b"{}"),
-        sign("rootly-signing", now - 3600),  # a copy of an old delivery
-        sign("rootly-signing", now + 3600),
+        sign("rootly-signing-secret-0001", now, b"{}"),
+        sign("rootly-signing-secret-0001", now - 3600),  # a copy of an old delivery
+        sign("rootly-signing-secret-0001", now + 3600),
     ]
     for headers in wrong:
         assert _unsigned(kit, source, raw, **headers) == 401, headers
     assert database(select(IntakeAlert)) == []
 
-    assert _unsigned(kit, source, raw, **sign("rootly-signing", now)) == 202
+    assert _unsigned(kit, source, raw, **sign("rootly-signing-secret-0001", now)) == 202
     (alert,) = kit.settled(source)
     assert alert["state"] == "diagnosed" and alert["severity"] == "sev1"
     assert alert["workload"] == "Deployment/shop/payment"
 
     # The secret of ours still works, and then the signature is checked as well.
     assert kit.send(source, raw).status_code == 401
-    assert kit.send(source, raw, **sign("rootly-signing", now)).status_code == 202
+    assert kit.send(source, raw, **sign("rootly-signing-secret-0001", now)).status_code == 202
 
     # Resolved, by the event and by the incident's own fields.
     over = payload("rootly")
     over["event"]["type"] = "incident.resolved"
     over["data"] |= {"status": "resolved", "resolved_at": datetime.now(UTC).isoformat()}
     raw = json.dumps(over).encode()
-    assert _unsigned(kit, source, raw, **sign("rootly-signing", now, raw)) == 202
+    assert _unsigned(kit, source, raw, **sign("rootly-signing-secret-0001", now, raw)) == 202
     assert kit.alerts(source)[0]["status"] == "resolved"
 
     # Without a saved signing secret nothing but our secret opens the source, and a tool that
     # can send our header is never let in by a signature alone.
     plain = kit.source("rootly", name="Plain")
-    assert _unsigned(kit, plain, raw, **sign("rootly-signing", now, raw)) == 401
-    pager = kit.source("pagerduty", name="Pager", signing_secret="pd-signing")  # noqa: S106
+    assert _unsigned(kit, plain, raw, **sign("rootly-signing-secret-0001", now, raw)) == 401
+    pager = kit.source("pagerduty", name="Pager", signing_secret="pd-signing-secret-0001")  # noqa: S106
     body = json.dumps(payload("pagerduty")).encode()
-    header = "v1=" + hmac.new(b"pd-signing", body, hashlib.sha256).hexdigest()
+    header = "v1=" + hmac.new(b"pd-signing-secret-0001", body, hashlib.sha256).hexdigest()
     assert _unsigned(kit, pager, body, **{"X-PagerDuty-Signature": header}) == 401
     assert (
         kit.client.post(
@@ -1189,10 +1248,10 @@ def test_incident_io_signs_the_standard_way(kit: Kit) -> None:
 
 
 def test_grafana_and_better_stack_and_jira(kit: Kit) -> None:
-    source = kit.source("grafana", signing_secret="grafana-signing")  # noqa: S106
+    source = kit.source("grafana", signing_secret="grafana-signing-secret-0001")  # noqa: S106
     raw = json.dumps(payload("grafana")).encode()
     assert kit.send(source, raw).status_code == 401  # a saved signing secret is always checked
-    header = hmac.new(b"grafana-signing", raw, hashlib.sha256).hexdigest()
+    header = hmac.new(b"grafana-signing-secret-0001", raw, hashlib.sha256).hexdigest()
     assert kit.send(source, raw, **{"X-Grafana-Alerting-Signature": header}).status_code == 202
     assert _unsigned(kit, source, raw, **{"X-Grafana-Alerting-Signature": header}) == 401
     (alert,) = kit.settled(source)
@@ -1200,7 +1259,7 @@ def test_grafana_and_better_stack_and_jira(kit: Kit) -> None:
     over = payload("grafana")
     over["alerts"][0] |= {"status": "resolved", "endsAt": "2026-12-21T09:30:00Z"}
     raw = json.dumps(over).encode()
-    header = hmac.new(b"grafana-signing", raw, hashlib.sha256).hexdigest()
+    header = hmac.new(b"grafana-signing-secret-0001", raw, hashlib.sha256).hexdigest()
     kit.send(source, raw, **{"X-Grafana-Alerting-Signature": header})
     assert kit.alerts(source)[0]["status"] == "resolved"
 
@@ -1242,3 +1301,40 @@ def test_grafana_and_better_stack_and_jira(kit: Kit) -> None:
                 continue
             with pytest.raises(senders.PayloadError):
                 senders.parse(kind, json.dumps(body).encode(), NOW)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("kind", "secret"),
+    [
+        ("incidentio", "whsec_"),  # an empty key: anyone could sign with it
+        ("incidentio", "whsec_" + base64.b64encode(b"short").decode()),
+        ("incidentio", "not base64 at all !!"),
+        ("rootly", "abc"),
+        ("grafana", "x" * 15),
+        ("pagerduty", "1234"),
+    ],
+)
+def test_a_signing_secret_too_short_to_prove_anything_is_not_saved(
+    kit: Kit, kind: str, secret: str
+) -> None:
+    body = {"name": "S", "kind": kind, "scopes": [{"cluster_id": CLUSTER}]}
+    refused = kit.client.post(SOURCES, json=body | {"signing_secret": secret})
+    assert refused.status_code == 422, refused.text
+    assert senders.signing_secret_problem(kind, secret)
+    # And one that somehow is saved never verifies anything.
+    stamp = str(int(time.time()))
+    headers = {"webhook-id": "m1", "webhook-timestamp": stamp}
+    forged = base64.b64encode(
+        hmac.new(b"", f"m1.{stamp}.".encode() + b"{}", hashlib.sha256).digest()
+    ).decode()
+    headers["webhook-signature"] = f"v1,{forged}"
+    assert not senders.signed("incidentio", "whsec_", b"{}", headers, datetime.now(UTC))
+
+
+def test_a_field_name_chosen_by_the_sender_comes_back_cleaned() -> None:
+    hostile = {"data": {"<script>alert(1)</script>\u202e": "x"}, "event": []}
+    for kind in ("rootly", "incidentio", "betterstack", "grafana", "jsm"):
+        try:
+            senders.parse(kind, json.dumps(hostile).encode(), datetime.now(UTC))  # type: ignore[arg-type]
+        except senders.PayloadError as exc:
+            assert re.fullmatch(r"[A-Za-z0-9_.()\[\]? -]+", str(exc)), str(exc)

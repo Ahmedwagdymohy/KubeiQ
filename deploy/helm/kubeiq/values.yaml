@@ -22,6 +22,10 @@ images:
 # KubeiQ creates its two keys itself, once, on its volume. Helm never sees them, so no upgrade and no
 # re-render (helm template, Argo CD, Flux) can change them. To bring your own, name an existing Secret
 # before the first install. To move a generated key later, see "Keys" in the chart's README.
+#
+# For production, bring your own (existingSecret): a key in a Secret is backed up and rotated with
+# your other Secrets, and is not lost with the volume. A generated key lives on the volume next to
+# the database.
 keys:
   # Encrypts saved AI keys, kubeconfigs and tokens. Losing it makes them unreadable.
   encryption:
@@ -52,6 +56,14 @@ cluster:
   name: in-cluster
   # Also grant what cluster changes need (scale, restart, edit, terminal, ...). They stay off until
   # an admin turns on Cluster Changes in Settings as well.
+  #
+  # WARNING: this binds a cluster-wide role that can create pods and open a terminal in any
+  # namespace. Whoever KubeiQ lets edit a namespace then acts there with KubeiQ's rights, which
+  # can be more than their own in the cluster: a pod they create may run under any service account
+  # of that namespace. KubeiQ refuses changes, terminals and file browsing in its own namespace
+  # (it holds KubeiQ's keys), and no project should give editors kube-system or other namespaces
+  # with powerful service accounts. Leave this off unless you need it, and use
+  # keys.*.existingSecret in production.
   changes: false
 
 serviceAccount:

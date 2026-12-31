@@ -109,6 +109,18 @@ export function Terminal({ commands }: { commands: string[] }) {
   );
 }
 
+/** Marks a feature that works in our tests but has not yet run against the real outside service. */
+export function Preview({ className = "" }: { className?: string }) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded-full bg-surface-2 px-2 py-0.5 align-middle text-[11px] font-medium text-muted ${className}`}
+      title="New. It passes our tests, and has not yet been run against the real service"
+    >
+      Preview
+    </span>
+  );
+}
+
 export function Spinner() {
   return <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent" />;
 }

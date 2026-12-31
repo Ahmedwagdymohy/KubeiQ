@@ -1,6 +1,7 @@
 """Alert intake (ADR 0024): the public endpoint alerts are delivered to, the sources behind it
 (admins), and the alerts themselves (everyone, within their access)."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -105,7 +106,8 @@ async def deliver(
 
     now = datetime.now(UTC)
     try:
-        items, left_out = senders.parse(kind, raw, now)  # type: ignore[arg-type]
+        # In a thread: the largest body allowed takes long enough to parse to hold others up.
+        items, left_out = await asyncio.to_thread(senders.parse, kind, raw, now)  # type: ignore[arg-type]
     except senders.PayloadError as exc:
         await service.refused(session, source, "payload", str(exc))
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc

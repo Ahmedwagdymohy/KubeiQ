@@ -1,16 +1,21 @@
 """What Upgrade Advisor knows about Kubernetes and its add-ons.
 
 Written from the projects' own pages, named beside each table. Facts only: nothing here is copied
-from another tool. Each table says when it was last checked, and the product shows that date, so a
-reader knows how far to trust it. When a table does not cover a version, the product says "not in
-KubeiQ's data" and never guesses.
+from another tool. Each table says the day it was read against its source, and the product shows
+that day with a link to the source, so a reader knows how far to trust it. When a table does not
+cover a version, the product says so and never guesses.
+
+What nobody read against its source is not shown as a fact: the providers' support calendars and
+prices stay hidden unless ``KUBEIQ_UPGRADE_PROVIDER_DATES`` is on, and add-ons KubeiQ has no rule
+for carry no link.
 """
 
 from dataclasses import dataclass
 
 # --- Kubernetes APIs that were removed --------------------------------------------------------
-# Source: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
-APIS_CHECKED = "2026-06"
+# Read against the guide on the day below: its newest "removed APIs" section was v1.32.
+APIS_SOURCE = "https://kubernetes.io/docs/reference/using-api/deprecation-guide/"
+APIS_CHECKED = "2026-12-31"
 APIS_COVER = (1, 32)  # removals up to and including this release are listed
 
 
@@ -79,6 +84,21 @@ REMOVED_APIS: tuple[RemovedApi, ...] = (
         "certificates.k8s.io/v1",
     ),
     RemovedApi("coordination.k8s.io", "v1beta1", ("Lease",), (1, 22), "coordination.k8s.io/v1"),
+    RemovedApi(
+        "authentication.k8s.io", "v1beta1", ("TokenReview",), (1, 22), "authentication.k8s.io/v1"
+    ),
+    RemovedApi(
+        "authorization.k8s.io",
+        "v1beta1",
+        (
+            "LocalSubjectAccessReview",
+            "SelfSubjectAccessReview",
+            "SubjectAccessReview",
+            "SelfSubjectRulesReview",
+        ),
+        (1, 22),
+        "authorization.k8s.io/v1",
+    ),
     RemovedApi("scheduling.k8s.io", "v1beta1", ("PriorityClass",), (1, 22), "scheduling.k8s.io/v1"),
     RemovedApi(
         "storage.k8s.io",
@@ -89,6 +109,7 @@ REMOVED_APIS: tuple[RemovedApi, ...] = (
     ),
     RemovedApi("batch", "v1beta1", ("CronJob",), (1, 25), "batch/v1"),
     RemovedApi("discovery.k8s.io", "v1beta1", ("EndpointSlice",), (1, 25), "discovery.k8s.io/v1"),
+    RemovedApi("events.k8s.io", "v1beta1", ("Event",), (1, 25), "events.k8s.io/v1"),
     RemovedApi("autoscaling", "v2beta1", ("HorizontalPodAutoscaler",), (1, 25), "autoscaling/v2"),
     RemovedApi("policy", "v1beta1", ("PodDisruptionBudget",), (1, 25), "policy/v1"),
     RemovedApi("policy", "v1beta1", ("PodSecurityPolicy",), (1, 25), None, _PSP),
@@ -151,6 +172,12 @@ KIND_HOME: dict[str, tuple[str, str, bool]] = {
     "APIService": ("apiregistration.k8s.io", "apiservices", False),
     "PriorityClass": ("scheduling.k8s.io", "priorityclasses", False),
     "CSIDriver": ("storage.k8s.io", "csidrivers", False),
+    "CSINode": ("storage.k8s.io", "csinodes", False),
+    "CSIStorageCapacity": ("storage.k8s.io", "csistoragecapacities", True),
+    "VolumeAttachment": ("storage.k8s.io", "volumeattachments", False),
+    "CertificateSigningRequest": ("certificates.k8s.io", "certificatesigningrequests", False),
+    "Lease": ("coordination.k8s.io", "leases", True),
+    "EndpointSlice": ("discovery.k8s.io", "endpointslices", True),
     "StorageClass": ("storage.k8s.io", "storageclasses", False),
     "CronJob": ("batch", "cronjobs", True),
     "HorizontalPodAutoscaler": ("autoscaling", "horizontalpodautoscalers", True),
@@ -164,15 +191,52 @@ KIND_HOME: dict[str, tuple[str, str, bool]] = {
     ),
 }
 
+# Kinds that no version serves any more. Where one still exists, every object of it is in the
+# way: kind -> (group, last version, resource, namespaced).
+GONE: dict[str, tuple[str, str, str, bool]] = {
+    "PodSecurityPolicy": ("policy", "v1beta1", "podsecuritypolicies", False),
+}
+# Kinds with no objects to read: a review is asked and answered, never stored, and events are
+# written by components and gone within the hour. Old clients of these show in the API server's
+# count of calls to deprecated APIs, which the advisor reads; when it cannot, it says so.
+COUNTED_ONLY = frozenset(
+    {
+        "Event",
+        "TokenReview",
+        "LocalSubjectAccessReview",
+        "SelfSubjectAccessReview",
+        "SubjectAccessReview",
+        "SelfSubjectRulesReview",
+    }
+)
+COUNTED_RESOURCES: dict[str, str] = {
+    "Event": "events",
+    "TokenReview": "tokenreviews",
+    "LocalSubjectAccessReview": "localsubjectaccessreviews",
+    "SelfSubjectAccessReview": "selfsubjectaccessreviews",
+    "SubjectAccessReview": "subjectaccessreviews",
+    "SelfSubjectRulesReview": "selfsubjectrulesreviews",
+}
+
 # --- Version skew -----------------------------------------------------------------------------
 # Source: https://kubernetes.io/releases/version-skew-policy/
-# A kubelet may be up to three minor versions older than the API server (two before 1.28), and
-# never newer. The control plane is upgraded one minor version at a time.
-KUBELET_SKEW = 3
-KUBELET_SKEW_BEFORE_1_28 = 2
+# Read against that page on 2026-12-31. A kubelet or kube-proxy may be up to three minor versions
+# older than the API server, one older than 1.25 only two, and neither may be newer. The control
+# plane is upgraded one minor version at a time.
+SKEW_SOURCE = "https://kubernetes.io/releases/version-skew-policy/"
+NODE_SKEW = 3
+NODE_SKEW_OLD = 2  # for a kubelet or kube-proxy older than ...
+NODE_SKEW_SINCE = (1, 25)
+
+
+def node_skew(component: tuple[int, int]) -> int:
+    """How many minor versions this kubelet or kube-proxy may be behind the API server."""
+    return NODE_SKEW if component >= NODE_SKEW_SINCE else NODE_SKEW_OLD
+
 
 # --- Add-ons ----------------------------------------------------------------------------------
-ADDONS_CHECKED = "2026-06"
+# The four rules below were read against their links on 2026-12-31.
+ADDONS_CHECKED = "2026-12-31"
 
 
 @dataclass(frozen=True)
@@ -182,9 +246,9 @@ class Addon:
     images: tuple[str, ...]  # a part of the image repository that identifies it
     # "match_minor": its minor version must equal the cluster's. "skew": a node component under
     # the version skew policy. "minimum": see ``minimum``. "retired": no longer maintained.
-    # "check": KubeiQ has no rule; the page links to the project's own table.
+    # "check": KubeiQ has no rule, and says only that it found it.
     rule: str
-    link: str
+    link: str | None  # where the rule is written. None: KubeiQ has not read a page for it
     note: str = ""
     # For "minimum": (add-on version, oldest Kubernetes it supports), newest first.
     minimum: tuple[tuple[tuple[int, int], tuple[int, int]], ...] = ()
@@ -197,9 +261,9 @@ ADDONS: tuple[Addon, ...] = (
         ("ingress-nginx/controller",),
         "retired",
         "https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/",
-        "The Kubernetes project retired ingress-nginx in March 2026: no more releases and no "
-        "security fixes. Plan a move to Gateway API or another ingress controller before you "
-        "upgrade further",
+        "The Kubernetes project stopped maintaining ingress-nginx in March 2026: no further "
+        "releases, bug fixes or security updates. It keeps working, and the project recommends "
+        "moving to Gateway API or another ingress controller",
     ),
     Addon(
         "cluster-autoscaler",
@@ -216,7 +280,8 @@ ADDONS: tuple[Addon, ...] = (
         ("/kube-proxy",),
         "skew",
         "https://kubernetes.io/releases/version-skew-policy/#kube-proxy",
-        "It must not be newer than the API server and may be up to three minor versions older",
+        "It must not be newer than the API server, and may be up to three minor versions older "
+        "(two for a kube-proxy older than 1.25)",
     ),
     Addon(
         "metrics-server",
@@ -224,82 +289,84 @@ ADDONS: tuple[Addon, ...] = (
         ("metrics-server/metrics-server", "/metrics-server"),
         "minimum",
         "https://github.com/kubernetes-sigs/metrics-server#compatibility-matrix",
-        minimum=(((0, 8), (1, 31)), ((0, 7), (1, 27)), ((0, 6), (1, 19))),
+        minimum=(((0, 9), (1, 34)), ((0, 8), (1, 31)), ((0, 7), (1, 27)), ((0, 6), (1, 25))),
     ),
     Addon(
         "cert-manager",
         "cert-manager",
         ("jetstack/cert-manager-controller", "cert-manager/cert-manager-controller"),
         "check",
-        "https://cert-manager.io/docs/releases/#kubernetes-supported-versions",
+        None,
     ),
     Addon(
         "aws-load-balancer-controller",
         "AWS Load Balancer Controller",
         ("aws-load-balancer-controller",),
         "check",
-        "https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/deploy/installation/#supported-kubernetes-versions",
+        None,
     ),
     Addon(
         "karpenter",
         "Karpenter",
         ("karpenter/controller", "/karpenter"),
         "check",
-        "https://karpenter.sh/docs/upgrading/compatibility/",
+        None,
     ),
     Addon(
         "external-dns",
         "ExternalDNS",
         ("external-dns/external-dns", "/external-dns"),
         "check",
-        "https://github.com/kubernetes-sigs/external-dns#kubernetes-version-compatibility",
+        None,
     ),
     Addon(
         "argo-cd",
         "Argo CD",
         ("argoproj/argocd", "/argocd"),
         "check",
-        "https://argo-cd.readthedocs.io/en/stable/operator-manual/installation/#tested-versions",
+        None,
     ),
     Addon(
         "istio",
         "Istio",
         ("istio/pilot",),
         "check",
-        "https://istio.io/latest/docs/releases/supported-releases/#support-status-of-istio-releases",
+        None,
     ),
     Addon(
         "cilium",
         "Cilium",
         ("cilium/cilium", "cilium/operator"),
         "check",
-        "https://docs.cilium.io/en/stable/network/kubernetes/compatibility/",
+        None,
     ),
     Addon(
         "calico",
         "Calico",
         ("calico/node",),
         "check",
-        "https://docs.tigera.io/calico/latest/getting-started/kubernetes/requirements#kubernetes-requirements",
+        None,
     ),
     Addon(
         "kube-state-metrics",
         "kube-state-metrics",
         ("kube-state-metrics/kube-state-metrics",),
         "check",
-        "https://github.com/kubernetes/kube-state-metrics#compatibility-matrix",
+        None,
     ),
     Addon(
         "keda",
         "KEDA",
         ("kedacore/keda",),
         "check",
-        "https://keda.sh/docs/latest/operate/cluster/#kubernetes-compatibility",
+        None,
     ),
 )
 
 # --- Managed Kubernetes: support windows and what staying behind costs ------------------------
-SUPPORT_CHECKED = "2026-06"
+# Not read against the providers' pages by anyone: written from memory in 2026-06. The product
+# shows none of it unless KUBEIQ_UPGRADE_PROVIDER_DATES is on, and then says "as of" that month.
+SUPPORT_AS_OF = "2026-06"
 
 
 @dataclass(frozen=True)

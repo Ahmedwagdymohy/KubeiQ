@@ -1,13 +1,16 @@
-"""The bot's settings and what it remembers: which thread is about which investigation, and
-which chat account is which KubeiQ user."""
+"""The bot's settings and what it remembers: which thread is about which investigation, which
+chat account is which KubeiQ user, and how much each channel asked for lately. All of it is in
+the database, so it is the same on every replica and after a restart."""
 
+import hashlib
 import secrets
-import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.auth import repository as users
 from kubeiq.auth.access import Access, Grant
 from kubeiq.chatbot.models import (
     BotIn,
@@ -15,22 +18,31 @@ from kubeiq.chatbot.models import (
     ChannelLink,
     ChatActor,
     LinkCode,
+    LinkedAccount,
     Platform,
     SlackOut,
     TeamsOut,
 )
 from kubeiq.core.config import get_settings
-from kubeiq.db.models import DEFAULT_ORG, ChatIdentity, ChatThread, Project
+from kubeiq.db.models import (
+    DEFAULT_ORG,
+    ChatEvent,
+    ChatIdentity,
+    ChatLinkCode,
+    ChatThread,
+    Project,
+    User,
+)
 from kubeiq.settings import repository
 from kubeiq.settings.crypto import SecretError, decrypt, encrypt
 
 KEY = "chatbot"
 CODE_SECONDS = 600
 LAST = "last"  # the thread id of "the scan this conversation asked for last"
+THREADS_KEPT = timedelta(days=30)  # a result's thread can be asked about this long
+EVENTS_KEPT = timedelta(days=2)  # the longest limit is a day
 _SECRETS = {"slack": ("signing_secret", "bot_token"), "teams": ("security_token",)}
-# One-time codes that tie a chat account to the signed-in user who asked for one. Kept in this
-# process: a code is typed within minutes, and a restart only means asking for another.
-_codes: dict[str, tuple[str, float]] = {}
+_PINS = ("team_id", "app_id")  # Slack: None keeps what is saved
 
 
 async def load(session: AsyncSession) -> dict[str, Any]:
@@ -47,6 +59,9 @@ def view(doc: dict[str, Any]) -> BotOut:
             signing_secret_set=bool(slack.get("signing_secret")),
             bot_token_set=bool(slack.get("bot_token")),
             channels=[ChannelLink.model_validate(c) for c in slack.get("channels") or []],
+            team_id=slack.get("team_id") or None,
+            app_id=slack.get("app_id") or None,
+            allow_guests=bool(slack.get("allow_guests", False)),
         ),
         teams=TeamsOut(
             enabled=bool(teams.get("enabled", True)),
@@ -69,6 +84,11 @@ async def save(session: AsyncSession, body: BotIn) -> dict[str, Any]:
                 doc[part][name] = encrypt(value.strip())
             else:
                 doc[part].pop(name, None)
+        if part == "slack":
+            for name in _PINS:
+                value = given[part].pop(name)
+                if value is not None:
+                    doc[part][name] = value
         doc[part] |= given[part]
     await repository.put_value(session, KEY, doc)
     await session.commit()
@@ -84,6 +104,81 @@ def secret(doc: dict[str, Any], part: Platform, name: str) -> str | None:
         return decrypt(stored)
     except SecretError:
         return None
+
+
+async def pinned(session: AsyncSession, doc: dict[str, Any], team_id: str, app_id: str) -> bool:
+    """Is this request from the one Slack workspace and app this KubeiQ listens to? The first
+    signed request decides which they are, unless an admin entered them."""
+    slack = doc["slack"]
+    learned = False
+    for name, given in (("team_id", team_id), ("app_id", app_id)):
+        if not given:
+            continue
+        if not slack.get(name):
+            slack[name] = given
+            learned = True
+        elif slack[name] != given:
+            return False
+    if learned:
+        fresh = await load(session)
+        for name in _PINS:
+            fresh["slack"].setdefault(name, slack.get(name))
+            if not fresh["slack"][name]:
+                fresh["slack"][name] = slack.get(name)
+        await repository.put_value(session, KEY, fresh)
+        await session.commit()
+    return True
+
+
+# --- How much was asked for ---------------------------------------------------------------------
+
+Limits = list[tuple[int, timedelta, str]]  # (how many, in how long, how to say it)
+
+
+async def allow(session: AsyncSession, kind: str, key: str, limits: Limits) -> str | None:
+    """Count one more of ``kind`` for ``key``, unless a limit is used up: then the words for that
+    limit ("an hour") and nothing is counted. Counted in the database, across replicas. Two
+    requests at the same instant may both pass the last place; a limit is not a lock."""
+    now = datetime.now(UTC)
+    key = key[:160]
+    for most, window, words in sorted(limits, key=lambda limit: limit[1], reverse=True):
+        used = await session.scalar(
+            select(func.count())
+            .select_from(ChatEvent)
+            .where(
+                ChatEvent.org_id == DEFAULT_ORG,
+                ChatEvent.kind == kind,
+                ChatEvent.key == key,
+                ChatEvent.created_at >= now - window,
+            )
+        )
+        if (used or 0) >= most:
+            return words
+    session.add(ChatEvent(kind=kind, key=key, created_at=now))
+    await session.execute(delete(ChatEvent).where(ChatEvent.created_at < now - EVENTS_KEPT))
+    await session.commit()
+    return None
+
+
+def scan_limits() -> Limits:
+    settings = get_settings()
+    return [
+        (6, timedelta(minutes=1), "a minute"),
+        (settings.chat_scans_per_hour, timedelta(hours=1), "an hour"),
+        (settings.chat_scans_per_day, timedelta(days=1), "a day"),
+    ]
+
+
+def question_limits() -> Limits:
+    settings = get_settings()
+    return [
+        (20, timedelta(minutes=1), "a minute"),
+        (settings.chat_questions_per_hour, timedelta(hours=1), "an hour"),
+        (settings.chat_questions_per_day, timedelta(days=1), "a day"),
+    ]
+
+
+LINK_TRIES: Limits = [(5, timedelta(minutes=5), "five minutes")]  # codes are short
 
 
 # --- What a channel may see --------------------------------------------------------------------
@@ -147,6 +242,10 @@ async def remember_thread(
         row = ChatThread(platform=platform, channel_id=channel_id, thread_id=thread_id)
         session.add(row)
     row.investigation_id, row.project_id, row.focus = investigation_id, project_id, focus
+    row.created_at = datetime.now(UTC)
+    await session.execute(
+        delete(ChatThread).where(ChatThread.created_at < datetime.now(UTC) - THREADS_KEPT)
+    )
     await session.commit()
 
 
@@ -167,28 +266,56 @@ async def thread(
 # --- Who is who --------------------------------------------------------------------------------
 
 
-def new_code(username: str) -> LinkCode:
-    now = time.monotonic()
-    for old in [c for c, (_, until) in _codes.items() if until < now]:
-        del _codes[old]
-    code = secrets.token_hex(4)
-    _codes[code] = (username, now + CODE_SECONDS)
+def _hashed(code: str) -> str:
+    return hashlib.sha256(code.strip().lower().encode()).hexdigest()
+
+
+async def new_code(session: AsyncSession, user_id: str, username: str) -> LinkCode:
+    """A one-time code for this user. Only its hash is stored; older codes of theirs end."""
+    now = datetime.now(UTC)
+    await session.execute(
+        delete(ChatLinkCode).where(
+            (ChatLinkCode.expires_at < now) | (ChatLinkCode.kubeiq_user_id == user_id)
+        )
+    )
+    code = secrets.token_hex(5)
+    session.add(
+        ChatLinkCode(
+            code_hash=_hashed(code),
+            kubeiq_user_id=user_id,
+            username=username,
+            expires_at=now + timedelta(seconds=CODE_SECONDS),
+        )
+    )
+    await session.commit()
     return LinkCode(code=code, command=f"/kubeiq link {code}", expires_in_seconds=CODE_SECONDS)
 
 
 async def link(session: AsyncSession, actor: ChatActor, code: str) -> str | None:
     """Tie the chat account to the user who made ``code``. The user's name, or None when the
-    code is wrong, used or too old."""
-    username, until = _codes.pop(code.strip().lower(), ("", 0.0))
-    if not username or until < time.monotonic():
+    code is wrong, used or too old. A code works once, whichever replica takes it."""
+    taken = await session.execute(
+        delete(ChatLinkCode)
+        .where(
+            ChatLinkCode.org_id == DEFAULT_ORG,
+            ChatLinkCode.code_hash == _hashed(code),
+            ChatLinkCode.expires_at >= datetime.now(UTC),
+        )
+        .returning(ChatLinkCode.kubeiq_user_id, ChatLinkCode.username)
+    )
+    found = taken.first()
+    if found is None:
+        await session.commit()
         return None
+    user_id, username = found
     row = await _identity(session, actor)
     if row is None:
         row = ChatIdentity(platform=actor.platform, team_id=actor.team_id, user_id=actor.user_id)
         session.add(row)
-    row.username = username
+    row.username, row.kubeiq_user_id, row.name = username, user_id, actor.name[:80]
+    row.created_at = datetime.now(UTC)
     await session.commit()
-    return username
+    return str(username)
 
 
 async def _identity(session: AsyncSession, actor: ChatActor) -> ChatIdentity | None:
@@ -204,6 +331,42 @@ async def _identity(session: AsyncSession, actor: ChatActor) -> ChatIdentity | N
 
 
 async def who(session: AsyncSession, actor: ChatActor) -> ChatActor:
-    """The actor with the KubeiQ user they linked, when they did."""
+    """The actor with the KubeiQ user they linked: only while that very user exists (the same
+    id, not only the same name) and may still sign in."""
     row = await _identity(session, actor)
-    return actor.model_copy(update={"username": row.username if row else None})
+    username = None
+    if row is not None and row.kubeiq_user_id:
+        user = await session.get(User, row.kubeiq_user_id)
+        if user is not None and user.username == row.username and not users.access_ended(user):
+            username = user.username
+    return actor.model_copy(update={"username": username})
+
+
+async def linked(session: AsyncSession, user_id: str) -> list[LinkedAccount]:
+    found = await session.scalars(
+        select(ChatIdentity)
+        .where(ChatIdentity.org_id == DEFAULT_ORG, ChatIdentity.kubeiq_user_id == user_id)
+        .order_by(ChatIdentity.created_at)
+    )
+    return [
+        LinkedAccount(
+            id=row.id,
+            platform="teams" if row.platform == "teams" else "slack",
+            name=row.name or row.user_id,
+            linked_at=row.created_at,
+        )
+        for row in found.all()
+    ]
+
+
+async def unlink(session: AsyncSession, user_id: str, identity_id: str | None = None) -> int:
+    """Remove the user's chat accounts (one, or all). How many were removed."""
+    query = delete(ChatIdentity).where(
+        ChatIdentity.org_id == DEFAULT_ORG, ChatIdentity.kubeiq_user_id == user_id
+    )
+    if identity_id is not None:
+        query = query.where(ChatIdentity.id == identity_id)
+    done = await session.execute(query.returning(ChatIdentity.id))
+    removed = len(done.all())
+    await session.commit()
+    return removed

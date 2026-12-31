@@ -11,7 +11,8 @@
 # never written to the record. The kubeconfig and context must be named: this script never falls
 # back to the current context, so it cannot describe one cluster while KubeiQ scans another.
 #
-# It only reads: `kubectl get` on the cluster, and KubeiQ's read-only API.
+# On the cluster it only reads (`kubectl get`). In KubeiQ it reads, and with --namespace it also
+# starts one investigation of that namespace, which reads the cluster and stays in KubeiQ.
 set -euo pipefail
 
 kubeconfig="" context="" cluster="" url="" name="" namespace="" note="" out="docs/verified"

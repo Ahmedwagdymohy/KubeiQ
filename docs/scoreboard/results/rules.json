@@ -5,17 +5,27 @@
   "kubeiq": "0.6.0",
   "kubernetes": "v1.37.0",
   "date": "2026-12-31",
-  "settle_seconds": 344,
-  "canary_seconds": 5.3,
+  "settle_seconds": 472,
+  "canary_seconds": 5.1,
   "valid": true,
+  "sets": {
+    "gate": {
+      "scenarios": 18,
+      "found": 18
+    },
+    "scoreboard": {
+      "scenarios": 38,
+      "found": 25
+    }
+  },
   "summary": {
     "scenarios": 56,
-    "found": 46,
+    "found": 43,
     "answered_by_rules": 56,
     "answered_by_model": 0,
     "found_by_model": 0,
     "no_diagnosis": 0,
-    "scan_seconds": 65.7,
+    "scan_seconds": 112.0,
     "model_calls": 0,
     "tokens": 0,
     "cost_usd": 0.0,
@@ -315,7 +325,7 @@
       "truth": "Required pod anti-affinity needs a second node and the cluster has one",
       "found": false,
       "source": "rules",
-      "root_cause": "Pod ledger-fb9fc49bc-9k477 cannot be scheduled on any node",
+      "root_cause": "Pod ledger-fb9fc49bc-sz6zv cannot be scheduled on any node",
       "confidence": 30,
       "tool_calls": 0
     },
@@ -359,7 +369,7 @@
       "truth": "The container's command /app/start.sh is not in the image",
       "found": false,
       "source": "rules",
-      "root_cause": "Container 'app' keeps crashing (8 restarts, last exit code 128)",
+      "root_cause": "Container 'app' keeps crashing (6 restarts, last exit code 128)",
       "confidence": 30,
       "tool_calls": 0
     },
@@ -370,7 +380,7 @@
       "truth": "The container's command /etc/hostname is not an executable file",
       "found": false,
       "source": "rules",
-      "root_cause": "Container 'app' keeps crashing (8 restarts, last exit code 128)",
+      "root_cause": "Container 'app' keeps crashing (6 restarts, last exit code 128)",
       "confidence": 30,
       "tool_calls": 0
     },
@@ -414,7 +424,7 @@
       "truth": "The liveness probe's command takes 5 seconds and its timeout is 1 second",
       "found": false,
       "source": "rules",
-      "root_cause": "Container 'app' keeps crashing (9 restarts, last exit code 0)",
+      "root_cause": "Container 'app' keeps crashing (7 restarts, last exit code 0)",
       "confidence": 30,
       "tool_calls": 0
     },
@@ -467,7 +477,7 @@
       "set": "scoreboard",
       "workload": "Deployment/kubeiq-eval-read-only-filesystem/cache-warmer",
       "truth": "The root file system is read-only and the app writes to /var/cache",
-      "found": true,
+      "found": false,
       "source": "rules",
       "root_cause": "Permission denied on a file or directory",
       "confidence": 72,
@@ -478,7 +488,7 @@
       "set": "scoreboard",
       "workload": "Deployment/kubeiq-eval-missing-file/geo",
       "truth": "The app reads /etc/geo/regions.yaml, which is not in the container",
-      "found": true,
+      "found": false,
       "source": "rules",
       "root_cause": "Expected file is missing in the container",
       "confidence": 50,
@@ -555,7 +565,7 @@
       "set": "scoreboard",
       "workload": "Deployment/kubeiq-eval-nginx-missing-config/static-site",
       "truth": "nginx is started with /etc/nginx/site.conf, which is not in the image",
-      "found": true,
+      "found": false,
       "source": "rules",
       "root_cause": "Expected file is missing in the container",
       "confidence": 50,

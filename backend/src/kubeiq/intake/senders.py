@@ -604,7 +604,9 @@ def parse(kind: SenderKind, raw: bytes, now: datetime) -> tuple[list[Incoming], 
         return _PARSERS[kind](body, now)
     except ValidationError as exc:
         # Which field, never its value: the answer goes back to whoever sent it.
+        # A key of the body is the sender's text: only what a field name is made of is kept.
         where = ".".join(str(part) for part in exc.errors()[0]["loc"][:4])[:80]
+        where = re.sub(r"[^A-Za-z0-9_.\[\]-]", "?", where)
         raise PayloadError(
             f"This is not {_NAMES[kind]} webhook" + (f" (check {where})" if where else "")
         ) from exc
@@ -649,6 +651,24 @@ def _grafana_signed(secret: str, raw: bytes, headers: Mapping[str, str]) -> bool
     return _same(expected, headers.get("x-grafana-alerting-signature", ""))
 
 
+MIN_SIGNING_KEY = 16  # bytes, or characters where the tool's secret is plain text
+
+
+def signing_secret_problem(kind: str, secret: str) -> str | None:
+    """Why this signing secret cannot be saved, in words for the form. None when it can."""
+    secret = secret.strip()
+    if kind == "incidentio":
+        try:
+            key = base64.b64decode(secret.removeprefix("whsec_"), validate=True)
+        except (binascii.Error, ValueError):
+            return "This is not an incident.io signing secret. It starts with whsec_"
+        if len(key) < MIN_SIGNING_KEY:
+            return "The signing secret is incomplete. Copy all of it, starting with whsec_"
+    elif len(secret) < MIN_SIGNING_KEY:
+        return f"A signing secret has at least {MIN_SIGNING_KEY} characters. Copy all of it"
+    return None
+
+
 def _rootly_signed(secret: str, raw: bytes, headers: Mapping[str, str], now: datetime) -> bool:
     """``X-Rootly-Signature: t=<unix time>,v1=<hex HMAC-SHA256 of the time and the body>``."""
     parts = dict(
@@ -673,6 +693,8 @@ def _standard_signed(secret: str, raw: bytes, headers: Mapping[str, str], now: d
         key = base64.b64decode(secret.strip().removeprefix("whsec_"), validate=True)
     except (binascii.Error, ValueError):
         return False
+    if len(key) < MIN_SIGNING_KEY:
+        return False  # "whsec_" alone is an empty key, which anyone can sign with
     signed = ident.encode("utf-8", "replace") + b"." + stamp.encode() + b"." + raw
     expected = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest())
     given = [

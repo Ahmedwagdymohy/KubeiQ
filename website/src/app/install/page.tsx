@@ -9,8 +9,6 @@ import {
   CONNECT_SCRIPT_URL,
   DOCS_URL,
   GITHUB_URL,
-  HELM_COMMAND,
-  HELM_GUIDE_URL,
   INSTALL_COMMAND,
   READONLY_ROLE_URL,
   RELEASE_TAG,
@@ -20,7 +18,7 @@ import {
 export const metadata = pageMeta({
   title: "Install",
   description:
-    "Install KubeiQ with one command on a laptop, a server or in a Kubernetes cluster, connect a cluster, and keep it backed up and up to date.",
+    "Install KubeiQ with one command on a laptop or a server, connect a cluster, and keep it backed up and up to date.",
   path: "/install",
 });
 
@@ -69,13 +67,7 @@ export default function InstallPage() {
         <div className="md:col-span-5">
           <div className="flex flex-col gap-4 md:sticky md:top-8">
             <Screen dark="/screens/fact-open.jpg" alt="The KubeiQ Overview with the cluster ledger and the failing workloads" />
-            <p className="text-base text-muted">
-              Five steps to the Overview, the same on a laptop or a server. Or{" "}
-              <a href="#helm" className="font-semibold underline decoration-2 underline-offset-4">
-                run it in a cluster
-              </a>{" "}
-              with Helm
-            </p>
+            <p className="text-base text-muted">Five steps to the Overview, the same on a laptop or a server</p>
           </div>
         </div>
 
@@ -167,61 +159,10 @@ export default function InstallPage() {
         </ol>
       </section>
 
-      <section id="helm" data-reveal className="frame flex scroll-mt-8 flex-col gap-14 pt-[clamp(96px,12vw,200px)]">
-        <div className="grid gap-5 md:grid-cols-12">
-          <h2 data-rise className={`${h2} md:col-span-6`}>
-            Or Run It in a Cluster
-          </h2>
-          <p data-rise style={rise(1)} className="max-w-[46ch] text-lg leading-relaxed md:col-span-5 md:col-start-8 md:self-end">
-            The Helm chart installs the same platform as one pod with one volume. The cluster it runs in is
-            connected from the start, read-only and with no access to Secrets. It needs Kubernetes 1.29
-            and Helm 3.8 or newer
-          </p>
-        </div>
-
-        <div data-rise className="min-w-0">
-          <CommandBlock commands={[HELM_COMMAND]} />
-        </div>
-
-        <div className="grid gap-x-6 gap-y-14 md:grid-cols-2">
-          <div data-rise className="flex min-w-0 flex-col gap-4">
-            <h3 className={h3}>Open It and Sign In</h3>
-            <p className="max-w-[52ch] text-lg leading-relaxed">
-              Forward a port, or turn on the ingress in the values. The second command prints the master key
-              for <Code>admin</Code>. KubeiQ makes its keys itself, on its volume, so no upgrade can
-              change them
-            </p>
-            <CommandBlock
-              commands={[
-                "kubectl -n kubeiq-system port-forward service/kubeiq 3000:80",
-                "kubectl -n kubeiq-system exec kubeiq-0 -c backend -- cat /data/.kubeiq-master-key",
-              ]}
-            />
-          </div>
-          <div data-rise style={rise(1)} className="flex min-w-0 flex-col gap-4">
-            <h3 className={h3}>Upgrade and Uninstall</h3>
-            <p className="max-w-[52ch] text-lg leading-relaxed">
-              Uninstalling keeps the volume with the database and the keys. Install again under the same name
-              and KubeiQ is back as it was. The{" "}
-              <a href={HELM_GUIDE_URL} className="font-semibold underline decoration-2 underline-offset-4">
-                Helm guide
-              </a>{" "}
-              covers HTTPS, your own Postgres and backups
-            </p>
-            <CommandBlock
-              commands={[
-                "helm upgrade kubeiq oci://ghcr.io/ahmedwagdymohy/charts/kubeiq -n kubeiq-system",
-                "helm uninstall kubeiq -n kubeiq-system",
-              ]}
-            />
-          </div>
-        </div>
-      </section>
-
       <section data-reveal className="frame flex flex-col gap-14 pt-[clamp(96px,12vw,200px)]">
         <div className="grid gap-5 md:grid-cols-12">
           <h2 data-rise className={`${h2} md:col-span-6`}>
-            Running It on a Server
+            Running It for Real
           </h2>
           <p data-rise style={rise(1)} className="max-w-[46ch] text-lg leading-relaxed md:col-span-5 md:col-start-8 md:self-end">
             The installer sets up the same stack on a laptop and on a server: one proxy in front of the app
@@ -323,14 +264,11 @@ export default function InstallPage() {
         </div>
         <div className="frame flex flex-col gap-4 bg-surface-2 py-12 md:py-16">
           <h2 data-rise className={h3}>
-            Next to Your Clusters or in One
+            Docker Compose Today
           </h2>
           <p data-rise className="max-w-[44ch] text-lg leading-relaxed">
-            With Docker, KubeiQ runs on a laptop or a server and reads your clusters from there. With{" "}
-            <a href="#helm" className="font-semibold underline decoration-2 underline-offset-4">
-              Helm
-            </a>
-            , it runs in one of them and can read the others too
+            KubeiQ runs next to your clusters, on a laptop or a server with Docker, and reads them from
+            there. There is no Helm chart yet
           </p>
           <p data-rise className="max-w-[44ch] text-lg leading-relaxed">
             Stuck on a step? The{" "}

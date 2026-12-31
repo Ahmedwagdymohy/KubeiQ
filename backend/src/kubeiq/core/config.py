@@ -58,6 +58,19 @@ class Settings(BaseSettings):
     # Notification webhooks may point into private networks (10.x, 192.168.x, ...). Off by
     # default; loopback and cloud metadata addresses are refused either way.
     allow_private_webhooks: bool = False
+    # Sources an admin adds (a metrics address) may be on this machine or its private network:
+    # that is where a self-hosted Prometheus lives. KubeiQ Cloud turns it off, because there
+    # the private network is the host's. Cloud metadata addresses are refused either way.
+    # Upgrade Advisor: show the bundled support calendars and prices of EKS, GKE and AKS. Off
+    # until someone has read them against the providers' pages; the page links there instead.
+    upgrade_provider_dates: bool = False
+    allow_private_sources: bool = True
+    # The chat bot (ADR 0047): scans and thread questions one channel may ask for, on top of a
+    # few a minute. A scan is real work on the cluster, and a question may cost AI tokens.
+    chat_scans_per_hour: int = 12
+    chat_scans_per_day: int = 60
+    chat_questions_per_hour: int = 60
+    chat_questions_per_day: int = 300
 
     # Ask public registries for existing tags when an image's tag does not exist (ADR 0030). The
     # switch in Settings overrides this once an admin has used it.

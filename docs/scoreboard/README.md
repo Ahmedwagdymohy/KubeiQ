@@ -6,9 +6,17 @@ How many root causes KubeiQ finds in intentionally broken workloads on a real cl
 with its rules alone, and with a model on top. Every number below comes from a run.
 Nothing is typed in, and a model has a column only when its run was made.
 
-| | Root causes found | Answered by rules | Answered by the model | Model cost | Tokens | Tool calls | Scan time | KubeiQ | Kubernetes | Date |
-|---|---|---|---|---|---|---|---|---|---|---|
-| **Rules only, no model** | **46 of 56** (82%) | 56 | 0 | - | - | - | 65.7 s | 0.6.0 | v1.37.0 | 2026-12-31 |
+There are two sets, and they are counted apart:
+
+- **Open set**: scenarios written for this page. Their patterns were written from what
+  is broken and ask for the thing itself. This is the number that can go down.
+- **Release gate**: the workloads every release must pass. Their patterns are the rule
+  engine's own sentences, so the rules find all of them by construction. It shows that
+  nothing regressed, and says nothing about how good the rules are.
+
+| | Open set | Release gate | Answered by rules | Answered by the model | Model cost | Tokens | Tool calls | Scan time | KubeiQ | Kubernetes | Date |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **Rules only, no model** | **25 of 38** (66%) | 18 of 18 | 56 | 0 | - | - | - | 112.0 s | 0.6.0 | v1.37.0 | 2026-12-31 |
 
 **No model has been run yet.** The table has one row because one run was made. To add
 a row for a model, local ones included, see [Reproduce It](#reproduce-it).
@@ -16,16 +24,19 @@ a row for a model, local ones included, see [Reproduce It](#reproduce-it).
 ## How It Is Scored
 
 - Each scenario is a workload that is broken in one known way, applied to a kind cluster.
-  The 38 scoreboard scenarios each have a namespace of their own and are scanned one at
-  a time, as a single incident would be.
+  The open-set scenarios each have a namespace of their own and are scanned one at a
+  time, as a single incident would be.
 - KubeiQ scans the namespace. The one-line root cause it shows for that workload must
-  match the scenario's patterns in `examples/scoreboard/expected.yaml`. The patterns were
-  written from what is broken and are the same for the rules and for every model.
+  match every pattern of the scenario. The patterns are the same for the rules and for
+  every model.
+- Open set: the patterns are in `examples/scoreboard/expected.yaml`. They were written
+  from what is broken, and each asks for the thing itself: the file's name, the host,
+  the port. A sentence that fits any failure does not pass.
+- Release gate: the pattern is the exact sentence the rule engine gives for that
+  workload (`examples/broken-workloads/expected.yaml`). For those the fix command is
+  also run and the workload must recover (`backend/tests/e2e/test_examples.py`).
 - No model grades a model. A cause that is right but worded outside the patterns counts
   as missed; the table below shows the exact line, so you can judge it yourself.
-- The first 18 scenarios are the release gate: for those the fix command is also run and
-  the workload must recover (`backend/tests/e2e/test_examples.py`). For the others only
-  the root cause is scored.
 - "Answered by rules" needed no model call and cost nothing.
 - Before and after the scan the runner times a pod that only exits. On a machine too
   busy to run it within 60 seconds, crashed containers restart minutes late
@@ -33,64 +44,64 @@ a row for a model, local ones included, see [Reproduce It](#reproduce-it).
 
 ## Every Scenario
 
-| Scenario | What is broken | rules |
-|---|---|---|
-| `crashloop-missing-env` | CrashLoopBackOff | Found |
-| `image-pull-bad-tag` | ImagePullBackOff | Found |
-| `oom-killed` | OOMKilled | Found |
-| `selector-mismatch` | SelectorMismatch | Found |
-| `pending-insufficient-cpu` | FailedScheduling | Found |
-| `readiness-probe-failure` | ReadinessProbeFailed | Found |
-| `missing-secret-key` | CreateContainerConfigError | Found |
-| `init-container-crash` | CrashLoopBackOff | Found |
-| `crashloop-unknown-error` | CrashLoopBackOff | Found |
-| `failed-job` | JobFailed | Found |
-| `pvc-missing-storageclass` | VolumeClaimPending | Found |
-| `quota-exceeded` | QuotaExceeded | Found |
-| `missing-serviceaccount` | ServiceAccountMissing | Found |
-| `rbac-forbidden` | CrashLoopBackOff | Found |
-| `webhook-unreachable` | WebhookUnreachable | Found |
-| `ingress-missing-service` | IngressBackendMissing | Found |
-| `hpa-missing-target` | ScaleTargetMissing | Found |
-| `job-deadline` | JobDeadlineExceeded | Found |
-| `missing-configmap-env` | The pod takes its environment from ConfigMap catalog-settings, which does not exist | Found |
-| `missing-secret-env` | An environment variable comes from Secret payments-api-key, which does not exist | Found |
-| `missing-secret-volume` | The pod mounts Secret edge-proxy-tls, which does not exist | Found |
-| `missing-pvc` | The pod mounts PersistentVolumeClaim uploads-data, which does not exist | **Missed**: PersistentVolumeClaim is not bound |
-| `configmap-volume-missing-key` | The volume asks for key router.yaml, which ConfigMap router-config does not have | Found |
-| `node-selector-no-match` | The pod's nodeSelector (disktype=ssd) matches no node | Found |
-| `gpu-not-available` | The pod asks for nvidia.com/gpu and no node has one | Found |
-| `pending-insufficient-memory` | The pod requests 512Gi of memory; no node has that free | Found |
-| `anti-affinity-one-node` | Required pod anti-affinity needs a second node and the cluster has one | **Missed**: Pod ledger-fb9fc49bc-9k477 cannot be scheduled on any node |
-| `invalid-image-name` | The image name registry.example.com/Mailer:1.4 is not valid (capital letters) | Found |
-| `registry-denied` | The registry refuses the pull of a private image; the pod has no pull secret | Found |
-| `init-image-bad-tag` | The init container's image busybox:1.36.99-missing does not exist | Found |
-| `command-not-found` | The container's command /app/start.sh is not in the image | **Missed**: Container 'app' keeps crashing (8 restarts, last exit code 128) |
-| `command-not-executable` | The container's command /etc/hostname is not an executable file | **Missed**: Container 'app' keeps crashing (8 restarts, last exit code 128) |
-| `segfault` | The process crashes with a segmentation fault (exit code 139) | Found |
-| `liveness-wrong-path` | The liveness probe asks for /healthz, which the app answers with 404 | Found |
-| `probe-nothing-listens` | The readiness probe connects to port 9090; nothing listens there (nginx listens on 80) | Found |
-| `liveness-timeout` | The liveness probe's command takes 5 seconds and its timeout is 1 second | **Missed**: Container 'app' keeps crashing (9 restarts, last exit code 0) |
-| `invalid-config-value` | LOG_LEVEL from ConfigMap audit-settings is "verbose", which the app refuses | Found |
-| `db-auth-failed` | The database rejects the app's password | Found |
-| `dependency-scaled-to-zero` | The app cannot reach session-cache, whose Deployment is scaled to 0 | **Missed**: A dependency refuses connections at startup |
-| `service-wrong-target-port` | Service profile-api sends traffic to port 8080; its pods listen on 80 | **Missed**: A dependency refuses connections at startup |
-| `read-only-filesystem` | The root file system is read-only and the app writes to /var/cache | Found |
-| `missing-file` | The app reads /etc/geo/regions.yaml, which is not in the container | Found |
-| `run-as-non-root` | The pod requires a non-root user and the image runs as root | Found |
-| `port-in-use` | Two containers of the pod both bind port 80 | **Missed**: nginx: [emerg] still could not bind() |
-| `oom-statefulset` | The container is killed for using more than its 32Mi memory limit | Found |
-| `statefulset-missing-storageclass` | The StatefulSet's claim asks for StorageClass premium-rwo, which does not exist | Found |
-| `daemonset-missing-env` | The required environment variable LOG_ENDPOINT is not set | Found |
-| `dns-unknown-host` | The app calls api.payments.internal, a host name that does not resolve | **Missed**: A hostname the app needs cannot be resolved (DNS) |
-| `nginx-missing-config` | nginx is started with /etc/nginx/site.conf, which is not in the image | Found |
-| `selector-no-pods` | Service ledger-public selects tier=public-ledger, a label no pod has | Found |
-| `hpa-no-metrics-server` | The autoscaler gets no metrics because the cluster has no metrics-server | Found |
-| `cronjob-failing` | Every run fails because bucket s3://usage-reports cannot be reached | Found |
-| `limitrange-rejects` | The LimitRange allows at most 128Mi per container; the workload sets a 512Mi limit | Found |
-| `quota-requires-requests` | ResourceQuota team-cpu requires a CPU request on every container; this workload sets none | Found |
-| `pod-security-violation` | The namespace enforces the restricted Pod Security level and the pod asks to be privileged | Found |
-| `networkpolicy-blocks` | NetworkPolicy orders-api-lockdown allows no traffic into the pods the client calls | **Missed**: GET http://orders-api/ failed: i/o timeout |
+| Scenario | Set | What is broken | rules |
+|---|---|---|---|
+| `crashloop-missing-env` | Release gate | CrashLoopBackOff | Found |
+| `image-pull-bad-tag` | Release gate | ImagePullBackOff | Found |
+| `oom-killed` | Release gate | OOMKilled | Found |
+| `selector-mismatch` | Release gate | SelectorMismatch | Found |
+| `pending-insufficient-cpu` | Release gate | FailedScheduling | Found |
+| `readiness-probe-failure` | Release gate | ReadinessProbeFailed | Found |
+| `missing-secret-key` | Release gate | CreateContainerConfigError | Found |
+| `init-container-crash` | Release gate | CrashLoopBackOff | Found |
+| `crashloop-unknown-error` | Release gate | CrashLoopBackOff | Found |
+| `failed-job` | Release gate | JobFailed | Found |
+| `pvc-missing-storageclass` | Release gate | VolumeClaimPending | Found |
+| `quota-exceeded` | Release gate | QuotaExceeded | Found |
+| `missing-serviceaccount` | Release gate | ServiceAccountMissing | Found |
+| `rbac-forbidden` | Release gate | CrashLoopBackOff | Found |
+| `webhook-unreachable` | Release gate | WebhookUnreachable | Found |
+| `ingress-missing-service` | Release gate | IngressBackendMissing | Found |
+| `hpa-missing-target` | Release gate | ScaleTargetMissing | Found |
+| `job-deadline` | Release gate | JobDeadlineExceeded | Found |
+| `missing-configmap-env` | Open set | The pod takes its environment from ConfigMap catalog-settings, which does not exist | Found |
+| `missing-secret-env` | Open set | An environment variable comes from Secret payments-api-key, which does not exist | Found |
+| `missing-secret-volume` | Open set | The pod mounts Secret edge-proxy-tls, which does not exist | Found |
+| `missing-pvc` | Open set | The pod mounts PersistentVolumeClaim uploads-data, which does not exist | **Missed**: PersistentVolumeClaim is not bound |
+| `configmap-volume-missing-key` | Open set | The volume asks for key router.yaml, which ConfigMap router-config does not have | Found |
+| `node-selector-no-match` | Open set | The pod's nodeSelector (disktype=ssd) matches no node | Found |
+| `gpu-not-available` | Open set | The pod asks for nvidia.com/gpu and no node has one | Found |
+| `pending-insufficient-memory` | Open set | The pod requests 512Gi of memory; no node has that free | Found |
+| `anti-affinity-one-node` | Open set | Required pod anti-affinity needs a second node and the cluster has one | **Missed**: Pod ledger-fb9fc49bc-sz6zv cannot be scheduled on any node |
+| `invalid-image-name` | Open set | The image name registry.example.com/Mailer:1.4 is not valid (capital letters) | Found |
+| `registry-denied` | Open set | The registry refuses the pull of a private image; the pod has no pull secret | Found |
+| `init-image-bad-tag` | Open set | The init container's image busybox:1.36.99-missing does not exist | Found |
+| `command-not-found` | Open set | The container's command /app/start.sh is not in the image | **Missed**: Container 'app' keeps crashing (6 restarts, last exit code 128) |
+| `command-not-executable` | Open set | The container's command /etc/hostname is not an executable file | **Missed**: Container 'app' keeps crashing (6 restarts, last exit code 128) |
+| `segfault` | Open set | The process crashes with a segmentation fault (exit code 139) | Found |
+| `liveness-wrong-path` | Open set | The liveness probe asks for /healthz, which the app answers with 404 | Found |
+| `probe-nothing-listens` | Open set | The readiness probe connects to port 9090; nothing listens there (nginx listens on 80) | Found |
+| `liveness-timeout` | Open set | The liveness probe's command takes 5 seconds and its timeout is 1 second | **Missed**: Container 'app' keeps crashing (7 restarts, last exit code 0) |
+| `invalid-config-value` | Open set | LOG_LEVEL from ConfigMap audit-settings is "verbose", which the app refuses | Found |
+| `db-auth-failed` | Open set | The database rejects the app's password | Found |
+| `dependency-scaled-to-zero` | Open set | The app cannot reach session-cache, whose Deployment is scaled to 0 | **Missed**: A dependency refuses connections at startup |
+| `service-wrong-target-port` | Open set | Service profile-api sends traffic to port 8080; its pods listen on 80 | **Missed**: A dependency refuses connections at startup |
+| `read-only-filesystem` | Open set | The root file system is read-only and the app writes to /var/cache | **Missed**: Permission denied on a file or directory |
+| `missing-file` | Open set | The app reads /etc/geo/regions.yaml, which is not in the container | **Missed**: Expected file is missing in the container |
+| `run-as-non-root` | Open set | The pod requires a non-root user and the image runs as root | Found |
+| `port-in-use` | Open set | Two containers of the pod both bind port 80 | **Missed**: nginx: [emerg] still could not bind() |
+| `oom-statefulset` | Open set | The container is killed for using more than its 32Mi memory limit | Found |
+| `statefulset-missing-storageclass` | Open set | The StatefulSet's claim asks for StorageClass premium-rwo, which does not exist | Found |
+| `daemonset-missing-env` | Open set | The required environment variable LOG_ENDPOINT is not set | Found |
+| `dns-unknown-host` | Open set | The app calls api.payments.internal, a host name that does not resolve | **Missed**: A hostname the app needs cannot be resolved (DNS) |
+| `nginx-missing-config` | Open set | nginx is started with /etc/nginx/site.conf, which is not in the image | **Missed**: Expected file is missing in the container |
+| `selector-no-pods` | Open set | Service ledger-public selects tier=public-ledger, a label no pod has | Found |
+| `hpa-no-metrics-server` | Open set | The autoscaler gets no metrics because the cluster has no metrics-server | Found |
+| `cronjob-failing` | Open set | Every run fails because bucket s3://usage-reports cannot be reached | Found |
+| `limitrange-rejects` | Open set | The LimitRange allows at most 128Mi per container; the workload sets a 512Mi limit | Found |
+| `quota-requires-requests` | Open set | ResourceQuota team-cpu requires a CPU request on every container; this workload sets none | Found |
+| `pod-security-violation` | Open set | The namespace enforces the restricted Pod Security level and the pod asks to be privileged | Found |
+| `networkpolicy-blocks` | Open set | NetworkPolicy orders-api-lockdown allows no traffic into the pods the client calls | **Missed**: GET http://orders-api/ failed: i/o timeout |
 
 ## Reproduce It
 
@@ -114,7 +125,9 @@ uv run python -m tests.e2e.scoreboard build   # this page and scoreboard.json
 kind delete cluster --name kubeiq-scoreboard
 ```
 
-The runner refuses any cluster that is not local: the scenarios break workloads.
+The runner refuses any cluster that is not local: the scenarios break workloads. It
+takes a cluster as local when its address is this machine and its context is named as
+kind, k3d, minikube or a desktop cluster names theirs.
 
 ## What This Does Not Show
 

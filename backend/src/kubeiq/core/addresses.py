@@ -1,13 +1,16 @@
 """Where an address someone typed really leads, before the server calls it.
 
-Two callers with different rules: alert webhooks go to public services
+Callers with different rules: alert webhooks go to public services
 (``notifications/channels.py``), AI endpoints are often on this machine or network
-(``settings/ai.py``, ADR 0026).
+(``settings/ai.py``, ADR 0026), and sources of evidence an admin adds (metrics) follow
+``may_call``: the install's own network unless ``KUBEIQ_ALLOW_PRIVATE_SOURCES`` is off.
 """
 
 import ipaddress
 import socket
 from urllib.parse import urlsplit
+
+from kubeiq.core.config import get_settings
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -32,3 +35,30 @@ def resolve(url: str) -> list[IPAddress]:
 def is_metadata(address: IPAddress) -> bool:
     """A cloud's metadata service hands out the machine's own credentials."""
     return address.is_link_local or address in _METADATA
+
+
+class NotAllowedError(ValueError):
+    """The address leads somewhere this install may not call. The message is for a person."""
+
+
+def may_call(url: str) -> list[IPAddress]:
+    """May this install call this address? Returns the IPs that were checked, so the caller
+    connects to one of those and not to whatever the name says a moment later.
+
+    Never: cloud metadata, multicast, unspecified (0.0.0.0) and reserved addresses.
+    With ``KUBEIQ_ALLOW_PRIVATE_SOURCES`` off (KubeiQ Cloud): no loopback or private network
+    either, which is the host's own. Raises ``NotAllowedError``; ``OSError`` when the name has
+    no address. Blocks on DNS.
+    """
+    host = urlsplit(url).hostname or ""
+    found = resolve(url)
+    private_ok = get_settings().allow_private_sources
+    for address in found:
+        never = is_metadata(address) or address.is_multicast or address.is_unspecified
+        never = never or (address.is_reserved and not address.is_private)
+        inside = address.is_loopback or address.is_private
+        if never or (inside and not private_ok):
+            raise NotAllowedError(f"{host} is not an address this KubeiQ may call")
+    if not found:
+        raise NotAllowedError(f"{host} is not an address this KubeiQ may call")
+    return found

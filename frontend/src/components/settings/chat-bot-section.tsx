@@ -1,11 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
-import { dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Section, Switch } from "@/components/settings/fields";
+import { dangerAction, Field, input, primaryButton, QueryState, Section, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
-import { CodeBlock } from "@/components/ui";
+import { CodeBlock, Preview } from "@/components/ui";
 import { api, apiOrigin, type ChatBot, type ChatChannel } from "@/lib/api";
 import { GITHUB_URL } from "@/lib/products";
 
@@ -18,7 +19,8 @@ export function ChatBotSection() {
     <Section
       id="chat"
       title="Chat Bot"
-      description="Ask KubeiQ from Slack or Microsoft Teams. A channel sees what a viewer of its project sees, and nothing else. The bot only reads"
+      badge={<Preview />}
+      description="Ask KubeiQ from Slack or Microsoft Teams. A channel sees what a viewer of its project sees, and nothing else. Starting a scan needs a linked KubeiQ user. The bot only reads"
     >
       <QueryState query={bot} rows={4} title="The chat bot settings did not load" />
       {bot.data && <BotForm key={JSON.stringify(bot.data)} bot={bot.data} />}
@@ -34,6 +36,9 @@ function BotForm({ bot }: { bot: ChatBot }) {
   const [signing, setSigning] = useState("");
   const [token, setToken] = useState("");
   const [channels, setChannels] = useState<ChatChannel[]>(bot.slack.channels);
+  const [workspace, setWorkspace] = useState(bot.slack.team_id ?? "");
+  const [app, setApp] = useState(bot.slack.app_id ?? "");
+  const [guests, setGuests] = useState(bot.slack.allow_guests);
   const [teamsOn, setTeamsOn] = useState(bot.teams.enabled);
   const [teamsToken, setTeamsToken] = useState("");
   const [teamsProject, setTeamsProject] = useState(bot.teams.project_id ?? "");
@@ -47,6 +52,9 @@ function BotForm({ bot }: { bot: ChatBot }) {
           signing_secret: signing.trim() || undefined,
           bot_token: token.trim() || undefined,
           channels: channels.filter((c) => c.channel_id.trim() && c.project_id).map((c) => ({ ...c, channel_id: c.channel_id.trim() })),
+          team_id: workspace.trim(),
+          app_id: app.trim(),
+          allow_guests: guests,
         },
         teams: { enabled: teamsOn, security_token: teamsToken.trim() || undefined, project_id: teamsProject || null },
       }),
@@ -56,7 +64,6 @@ function BotForm({ bot }: { bot: ChatBot }) {
     },
     onError: (error) => toast.error(error.message),
   });
-  const code = useMutation({ mutationFn: api.chatLinkCode, onError: (error) => toast.error(error.message) });
   const submit = (event: FormEvent) => {
     event.preventDefault();
     save.mutate();
@@ -82,6 +89,23 @@ function BotForm({ bot }: { bot: ChatBot }) {
         <Field label="Bot token" hint={secretHint(bot.slack.bot_token_set, "Optional. In the Slack app, under OAuth & Permissions. With it, each result gets a thread and KubeiQ answers questions there")}>
           <input className={`${input} font-mono text-[13px]`} type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder={bot.slack.bot_token_set ? "Configured" : "xoxb-..."} maxLength={512} />
         </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Workspace ID" hint="KubeiQ listens to this workspace only. Left empty, it is taken from the first request Slack signs">
+            <input className={`${input} font-mono text-[13px]`} value={workspace} onChange={(e) => setWorkspace(e.target.value)} placeholder="T0123ABCD" pattern="[TEte][A-Za-z0-9]{2,23}" title="The workspace's ID, such as T0123ABCD" maxLength={24} />
+          </Field>
+          <Field label="App ID" hint="In the Slack app, under Basic Information. Left empty, it is taken the same way">
+            <input className={`${input} font-mono text-[13px]`} value={app} onChange={(e) => setApp(e.target.value)} placeholder="A0123ABCD" pattern="[Aa][A-Za-z0-9]{2,23}" title="The app's ID, such as A0123ABCD" maxLength={24} />
+          </Field>
+        </div>
+        <div className="flex items-start justify-between gap-3">
+          <span className="flex flex-col gap-0.5">
+            <span className="text-sm font-medium">Guests and other organisations</span>
+            <span className="text-[13px] text-subtle">Whether they may start scans and ask in threads. Off: guests of the workspace and people from other organisations (Slack Connect) only read results. Telling guests apart needs the bot token with the users:read scope</span>
+          </span>
+          <span className="shrink-0">
+            <Switch checked={guests} onChange={setGuests} label="Allow" />
+          </span>
+        </div>
         <div className="flex flex-col gap-2">
           <span className="text-sm font-medium">Channels</span>
           <p className="text-[13px] text-subtle">Everyone in a channel sees what a viewer of its project sees. The channel ID is at the bottom of the channel&apos;s details in Slack</p>
@@ -131,16 +155,9 @@ function BotForm({ bot }: { bot: ChatBot }) {
         </Field>
       </div>
 
-      <div className="flex flex-col gap-3 border-t border-border pt-6">
-        <h2 className="text-sm font-medium">Your Chat Account</h2>
-        <p className="text-sm text-muted">Tie your Slack or Teams account to your KubeiQ user, so KubeiQ knows who you are there. Send the command it shows within 10 minutes. In Teams, mention the bot and type the same words without the slash.</p>
-        {code.data && <CodeBlock text={code.data.command} />}
-        <div>
-          <button type="button" className={secondaryButton} onClick={() => code.mutate()} disabled={code.isPending}>
-            {code.data ? "Make Another Code" : "Link My Account"}
-          </button>
-        </div>
-      </div>
+      <p className="border-t border-border pt-6 text-sm text-muted">
+        To start a scan from chat, each person ties their chat account to their KubeiQ user once, under <Link href="/settings#account" className="text-accent hover:underline">Settings, Account</Link>. Reading a result needs nothing.
+      </p>
 
       <div>
         <button type="submit" className={primaryButton} disabled={save.isPending}>

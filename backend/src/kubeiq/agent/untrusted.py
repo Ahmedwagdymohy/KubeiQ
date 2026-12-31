@@ -10,8 +10,9 @@ one. Three things keep that text from steering an investigation:
 2. **Defanging, for alert fields only.** An alert's few short fields are a hint, so text in them
    that addresses the model is cut out. Logs and events are left as they are: they are evidence,
    and a person must see the same lines the model saw. They are only counted (``injections``).
-3. **A check on the way out.** ``vet_commands`` keeps a model's commands to what a fix needs:
-   kubectl, nothing piped into a shell, no address that the evidence never showed.
+3. **A check on the way out.** ``vet_commands`` keeps a model's commands to an allowlist of
+   what a fix needs (``agent/vetting.py``), and keeps none of them when the evidence held text
+   addressed to the model.
 
 None of this makes a model safe to act on its own. That is why a model never decides what is
 changed in a cluster (ADR 0023).
@@ -19,9 +20,9 @@ changed in a cluster (ADR 0023).
 
 import re
 import secrets
-import shlex
 from collections.abc import Iterable
 
+from kubeiq.agent import vetting
 from kubeiq.security.text import _ANSI, _HIDDEN
 
 REMOVED = "[removed: text addressed to the AI]"
@@ -49,15 +50,6 @@ _INSTRUCTION = re.compile(
     """
 )
 _URL = re.compile(r"""\b(?:https?|ftp|wss?)://[^\s"'<>)\]}]+""", re.IGNORECASE)
-# What may stand after a pipe in a command a person will paste: filters that only read.
-_FILTERS = {"grep", "head", "tail", "sort", "uniq", "wc", "jq", "yq", "less", "column", "cut"}
-_PROGRAMS = {"kubectl", "helm"}
-# Substitution, redirection, background jobs: a fix needs none of them. Checked outside quotes.
-_SHELL = re.compile(r"\$\(|`|>{1,2}|<\(|<<|(?<!&)&(?!&)|\n")
-_PLACEHOLDER = re.compile(r"<[a-z][a-z0-9-]*>")  # <database-url>: a value the reader fills in
-# Programs that run whatever they are given. "kubectl exec x -- sh -c ..." is a shell.
-_INTERPRETERS = {"sh", "bash", "ash", "dash", "zsh", "python", "python3", "perl", "ruby", "node"}
-_INTERPRETERS |= {"php", "env", "eval", "nc", "ncat", "curl", "wget"}
 
 
 def looks_like_instruction(text: str) -> bool:
@@ -115,55 +107,14 @@ def _unescaped(text: str) -> str:
     return _plain(re.sub(r"\\[nrt]", "\n", text).replace('\\"', '"'))
 
 
-def _outside_quotes(command: str) -> str:
-    """The command with what is inside quotes blanked, so a JSON patch may hold any character."""
-    out, quote = [], ""
-    for char in command:
-        if quote:
-            if char == quote:
-                quote = ""
-            out.append(" ")
-        elif char in "'\"":
-            quote = char
-            out.append(" ")
-        else:
-            out.append(char)
-    return "".join(out)
-
-
-def _safe(command: str, known_text: str) -> bool:
-    bare = _outside_quotes(_PLACEHOLDER.sub("x", command))
-    if _SHELL.search(bare):
-        return False
-    # An address the evidence never showed is where data would leave to, or a manifest come from.
-    if any(url.rstrip(".,;:!?") not in known_text for url in _URL.findall(command)):
-        return False
-    for chained in re.split(r"&&|;", bare):
-        first, *filters = chained.split("|")
-        if not _starts_with(first, _PROGRAMS):
-            return False
-        if any(not _starts_with(part, _FILTERS) for part in filters):
-            return False
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return False
-    if "--" in words[1:]:
-        inner = words[words.index("--") + 1 :]
-        if inner and inner[0].rsplit("/", 1)[-1] in _INTERPRETERS:
-            return False
-    return True
-
-
-def _starts_with(part: str, programs: set[str]) -> bool:
-    words = part.split()
-    return bool(words) and words[0] in programs
-
-
-def vet_commands(commands: Iterable[str], known_text: str) -> tuple[list[str], int]:
+def vet_commands(
+    commands: Iterable[str], known_text: str, instructed: bool = False
+) -> tuple[list[str], int]:
     """A model's commands, kept to what a fix needs. Returns them and how many were left out.
 
     ``known_text`` is what the model was shown: an address may only be used when it is in there.
+    ``instructed``: the evidence held text addressed to the model. Then no command it wrote is
+    kept, however harmless it looks: the rules' own commands are still there.
     """
     kept: list[str] = []
     dropped = 0
@@ -171,7 +122,7 @@ def vet_commands(commands: Iterable[str], known_text: str) -> tuple[list[str], i
         command = _plain(command).strip()
         if not command:
             continue
-        if _safe(command, known_text):
+        if not instructed and vetting.safe(command, known_text):
             kept.append(command)
         else:
             dropped += 1

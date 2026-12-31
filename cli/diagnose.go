@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -31,6 +32,68 @@ var kinds = map[string]string{
 	"ing": "Ingress", "ingress": "Ingress", "ingresses": "Ingress",
 	"pvc": "PersistentVolumeClaim", "persistentvolumeclaim": "PersistentVolumeClaim",
 	"node": "Node", "nodes": "Node", "no": "Node",
+}
+
+// homes says where KubeiQ reads an object of a kind: group, version, resource.
+var homes = map[string][3]string{
+	"Deployment": {"apps", "v1", "deployments"}, "StatefulSet": {"apps", "v1", "statefulsets"},
+	"DaemonSet": {"apps", "v1", "daemonsets"}, "Job": {"batch", "v1", "jobs"},
+	"CronJob": {"batch", "v1", "cronjobs"}, "Pod": {"", "v1", "pods"},
+	"Service": {"", "v1", "services"}, "Ingress": {"networking.k8s.io", "v1", "ingresses"},
+	"PersistentVolumeClaim": {"", "v1", "persistentvolumeclaims"}, "Node": {"", "v1", "nodes"},
+}
+
+// notInCluster is the server's answer for an object the cluster does not have. Any other 404
+// (an older server, a product turned off) is not proof of anything.
+const notInCluster = "Not found in the cluster"
+
+// searchFull is how many objects of one kind a search returns at most.
+const searchFull = 8
+
+// exists says whether the cluster has the target. A diagnosis of a name nobody has finds
+// nothing, and "no problems" would be a wrong thing to say about a typing mistake.
+func (a *app) exists(ctx context.Context, api *client, clusterID string, t target, namespace string) (bool, error) {
+	query := url.Values{"cluster_id": {clusterID}}
+	if home, ok := homes[t.Kind]; ok {
+		query.Set("group", home[0])
+		query.Set("version", home[1])
+		query.Set("resource", home[2])
+		query.Set("name", t.Name)
+		if t.Kind != "Node" {
+			query.Set("namespace", namespace)
+		}
+		err := api.do(ctx, "GET", "/manager/object?"+query.Encode(), nil, nil)
+		var refused *apiError
+		if errors.As(err, &refused) && refused.Status == http.StatusNotFound && refused.Detail == notInCluster {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	// Only a name: any kind that is called so, in the namespace.
+	if len(t.Name) > 100 {
+		return false, nil // longer than a search may be, and longer than most kinds allow
+	}
+	query.Set("q", t.Name)
+	var hits []struct {
+		Kind      string  `json:"kind"`
+		Namespace *string `json:"namespace"`
+		Name      string  `json:"name"`
+	}
+	if err := api.do(ctx, "GET", "/manager/search?"+query.Encode(), nil, &hits); err != nil {
+		return false, err
+	}
+	same := 0
+	for _, hit := range hits {
+		if hit.Name != t.Name {
+			continue
+		}
+		same++
+		if hit.Namespace == nil || namespace == "" || *hit.Namespace == namespace {
+			return true, nil
+		}
+	}
+	// So many objects have this name elsewhere that the search may have left this one out.
+	return same >= searchFull, nil
 }
 
 // target is the object a diagnosis is asked for: "deploy/api", or only "api".
@@ -216,6 +279,21 @@ func (a *app) diagnose(ctx context.Context, args []string) error {
 		}
 		other = len(done.Report.Diagnoses) - len(found)
 	}
+	if want != nil && len(found) == 0 {
+		there, err := a.exists(ctx, api, chosen.ID, *want, namespace)
+		if err != nil {
+			return fmt.Errorf("found nothing about %s, and could not check that it exists: %w", want, err)
+		}
+		if !there {
+			where := "cluster " + chosen.Name
+			if namespace != "" {
+				where = "namespace " + namespace + " of " + where
+			}
+			return fmt.Errorf("%s was not found in %s. Check the name, the kind and -n", want, where)
+		}
+	}
+	// What could not be read may hold the problem, so a result with gaps is never a clean one.
+	unsure := len(found) == 0 && len(done.Report.Gaps) > 0
 	link := fmt.Sprintf("%s/doctor?id=%s", api.base, url.QueryEscape(done.ID))
 	if output == "json" {
 		shown := *done.Report
@@ -223,7 +301,7 @@ func (a *app) diagnose(ctx context.Context, args []string) error {
 		if shown.Diagnoses == nil {
 			shown.Diagnoses = []diagnosis{}
 		}
-		shown.Healthy = len(found) == 0
+		shown.Healthy = len(found) == 0 && !unsure
 		enc := json.NewEncoder(a.stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(struct {
@@ -236,8 +314,11 @@ func (a *app) diagnose(ctx context.Context, args []string) error {
 	} else {
 		render(a.stdout, chosen.Name, namespace, want, found, other, done.Report, link)
 	}
-	if len(found) > 0 {
+	switch {
+	case len(found) > 0:
 		return errProblems
+	case unsure:
+		return fmt.Errorf("KubeiQ could not read %s, so this is not a clean result", count(len(done.Report.Gaps), "part")+" of the cluster")
 	}
 	return nil
 }
@@ -285,10 +366,11 @@ func progressLine(e progress) string {
 	return mark + oneLine(e.Detail)
 }
 
-var control = regexp.MustCompile(`[\x00-\x08\x0b-\x1f\x7f\x{9b}]`)
+// The C0 and C1 control characters, and the marks that reorder text on screen.
+var control = regexp.MustCompile(`[\x00-\x08\x0b-\x1f\x7f\x{80}-\x{9f}\x{61c}\x{200e}\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}]`)
 
 // clean removes control characters, so text that came out of a cluster (a log line, an event)
-// cannot move the cursor or recolour the terminal.
+// cannot move the cursor, recolour the terminal or show a command other than the one it is.
 func clean(text string) string { return control.ReplaceAllString(text, "") }
 
 func oneLine(text string) string { return strings.Join(strings.Fields(clean(text)), " ") }
@@ -298,7 +380,9 @@ func render(w io.Writer, clusterName, namespace string, want *target, found []di
 	if namespace != "" {
 		where += ", namespace " + namespace
 	}
-	if len(found) == 0 {
+	if len(found) == 0 && len(r.Gaps) > 0 {
+		fmt.Fprintf(w, "Nothing found in what KubeiQ could read (%s). It could not read everything\n", where)
+	} else if len(found) == 0 {
 		if want != nil {
 			fmt.Fprintf(w, "No problems found for %s (%s)\n", want, where)
 			if other > 0 {
@@ -311,7 +395,7 @@ func render(w io.Writer, clusterName, namespace string, want *target, found []di
 		fmt.Fprintf(w, "%s found (%s)\n", count(len(found), "problem"), where)
 	}
 	for i, d := range found {
-		fmt.Fprintf(w, "\n%d. %s  [%s]\n", i+1, oneLine(d.Workload), d.Severity)
+		fmt.Fprintf(w, "\n%d. %s  [%s]\n", i+1, oneLine(d.Workload), oneLine(d.Severity))
 		field(w, "Root cause", d.RootCause)
 		field(w, "Why", d.Explanation)
 		if len(d.Proof) > 0 {

@@ -32,7 +32,17 @@ decided now, because the bot is the part that will carry it.
 6. **Teams is an outgoing webhook.** No app registration, no Azure bot. The price: only what is
    answered within seconds is shown, so a slow scan answers with its link and `result` fetches it.
 7. **A scan from chat is a person's scan**, not an alert's: it has no origin, so Alert Intake neither
-   counts it nor joins it. Six a minute per channel.
+   counts it nor joins it.
+7a. **Starting a scan needs a linked KubeiQ user; reading does not.** (Changed after an independent
+   review.) A scan costs cluster work and model money, and "anyone in the channel" is whoever
+   Slack lets in. The scan is recorded under the linked user's name. Guests and people from other
+   organisations (Slack Connect) only read, unless an admin allows more.
+7b. **Limits are per channel and counted in the database**: 6 scans a minute, 12 an hour and 60 a
+   day; 20, 60 and 300 questions. The hourly and daily numbers are settings. In Teams the key is
+   the channel's id, not the conversation id, which also names the thread.
+7c. **One workspace, one app.** The Slack workspace id and app id are saved (entered, or learned
+   from the first signed request) and any other is refused. A signing secret alone does not say
+   which workspace a request is from when an app is distributed.
 
 ### Approving (the interface, `chatbot/approvals.py`)
 8. **Two halves with one seam.** A feature that wants something approved registers a kind with two
@@ -60,17 +70,22 @@ decided now, because the bot is the part that will carry it.
 12. **Identity is an explicit link.** A signed-in user makes a one-time code (10 minutes, one use)
     and sends `/kubeiq link <code>` from chat. No matching by email: it would need another Slack
     scope and would trust Slack's directory to say who a KubeiQ user is. A personal API token cannot
-    make a code.
+    make a code, and neither can the built-in admin, whose rights are the master key's. Codes are
+    kept in the database as hashes. A link points at the user's id as well as the name, so it ends
+    with the user, and a person can list and remove their own links.
 
 Nothing registers a handler in this release, so nothing can be approved from chat yet.
 
 ## Consequences
-- Anyone in a connected channel can start scans and read results of its project. That is intended
-  and said plainly in the guide and in Settings.
+- Anyone in a connected channel can read results of its project. That is intended and said plainly
+  in the guide and in Settings. Starting a scan takes a linked account.
 - Approvals work in Slack only: Teams outgoing webhooks have no buttons. A Teams approval needs a
   registered Teams app and is a later decision.
-- Link codes live in the API process. With several API replicas a code may land on another replica
-  and be refused; the person asks for another. To be moved to the database if replicas become usual.
+- Link codes, limits and wrong-code counts are rows (`chat_link_codes`, `chat_events`, migration
+  `p1_03`), so several API replicas agree. What Slack says a user is (member or guest) is kept in
+  each process for ten minutes.
+- A Teams outgoing webhook signs no time, so a captured message can be replayed. It can only ask
+  again what was asked, within the channel's limits.
 - KubeiQ must be reachable from Slack. Socket Mode, which would remove that, needs a long-lived
   outbound connection and is not built.
 

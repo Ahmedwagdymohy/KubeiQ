@@ -28,15 +28,22 @@ provider consoles and spreadsheets.
    because the API server names the removal release itself.
 4. **Add-ons get a verdict only where a rule is certain.** Cluster Autoscaler must match the
    cluster's minor version; kube-proxy and kubelets follow the version skew policy;
-   metrics-server has a short published table; ingress-nginx is reported as retired. For every
-   other known add-on the advisor shows the version it found and links to the project's own
-   compatibility table. It does not guess.
-5. **Support and cost come from a dated calendar.** Provider, standard and extended support dates
-   and the price difference are in `products/upgrades/data.py`, each table with the month it was
-   checked, and the page prints that month. A version outside the calendar gets "not in KubeiQ's
-   calendar" and a link, never an estimated date.
-6. **What could not be checked is listed**, under "Not Checked", and the verdict says so. A
-   forbidden list or an unreadable counter never reads as "fine".
+   metrics-server has a short published table; ingress-nginx is reported as information, with the
+   project's announcement. These four rules were read against their sources on 2026-12-31. For
+   every other known add-on the advisor shows the version it found and no link: a link stands
+   for a page somebody read. It does not guess. Of several workloads with an add-on's image, the
+   worst one is shown, so a look-alike image cannot answer for the real one.
+5. **Provider dates and prices are off by default.** The calendar and prices in
+   `products/upgrades/data.py` were written from memory and never read against the providers'
+   pages. The page names the provider and links to its calendar. `KUBEIQ_UPGRADE_PROVIDER_DATES`
+   shows the bundled table, worded "as of 2026-06, check your provider". Turn the default on
+   only after someone has read the table against those pages.
+6. **What could not be checked is listed**, under "Not Checked", and the verdict is not green
+   while that list has an entry. That covers a forbidden list, an unreadable counter, the
+   objects of a kind after the first 5,000 and workloads after the first 5,000. Every kind of
+   every removal is looked at one of three ways, and a test holds the table to it: listed where
+   it lives today, listed where it last lived (PodSecurityPolicy), or, for reviews and events
+   that leave no object, read from the counter.
 7. **Whole-cluster read access is required.** Upgrading is a matter of the whole cluster.
 8. **The data is our own.** The tables are written from the Kubernetes deprecation guide, the
    version skew policy and the providers' pages. No data or code is taken from Pluto or kubent.
@@ -53,5 +60,9 @@ provider consoles and spreadsheets.
 ## Limits, stated plainly
 - Run for real against kind only (one node, no deprecated writers, no managed provider). EKS, GKE
   and AKS detection and the support calendar are covered by tests, not by a run on those services.
-- Support dates and prices were written in June 2026 from the providers' public pages and must be
+- The removed-API table was read against the Kubernetes deprecation guide on 2026-12-31, whose
+  newest section was v1.32. The page shows that day.
+- A check is kept for a minute per cluster and target, in the API process. With several replicas
+  each keeps its own.
+- Support dates and prices were written in June 2026 from memory of the providers' pages and must be
   reviewed before they are quoted in marketing.

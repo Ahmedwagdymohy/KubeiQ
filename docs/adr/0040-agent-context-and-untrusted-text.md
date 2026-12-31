@@ -41,9 +41,15 @@ text as untrusted; nothing did the same for the cluster's own text.
    model must see what the engineer sees, so they are left as they are and only counted.
 6. **The answer is checked on the way out**, because a fence is a request and a model may still obey
    the text. After the reply is parsed, in code the model cannot reach:
-   - commands are kept only when they are `kubectl` or `helm`, chained only with `&&` or `;` to more
-     of the same, piped only into read-only filters, with no substitution, redirection or background
-     job, no interpreter after `--`, and no address that the evidence never showed;
+   - commands are kept only when they pass an allowlist (`agent/vetting.py`): `kubectl` with the
+     verbs and flags a fix or a check needs (and `helm status|history|list|get|rollback`), joined
+     only by `&&`, piped only into `grep`, `head`, `tail`, `wc`, `cut` or `uniq` with no file.
+     Never `exec`, `debug`, `cp`, `run`, a binding or a role, a namespace or node deleted, a flag
+     that chooses the cluster or the user (`--server`, `--token`, `--kubeconfig`, `--as`,
+     `--context`), a remote or piped `-f`, `--from-file`, a `$`, backtick or backslash outside
+     single quotes, or an address that the evidence never showed;
+   - when any fenced text looked like an instruction, none of the model's commands is kept. The
+     commands built by the rules (`detectors/commands.py`) are code, not a model's words, and stay;
    - addresses the evidence never showed are removed from the prose;
    - when any fenced text looked like an instruction, no address at all is kept, confidence is capped
      at 70, and the diagnosis carries a note that says so.
@@ -61,7 +67,13 @@ text as untrusted; nothing did the same for the cluster's own text.
   neighbourhood. The scoreboard (ADR 0041) measures it once a model column is run; no number is
   claimed here.
 - The Activity log grows by one line per tool call, at most the step limit per incident.
-- A model's legitimate command that uses a shell feature is left out, and the user sees that one was.
+- A model's legitimate command that uses a shell feature, `kubectl exec`, or a flag outside the
+  list is left out, and the user sees that one was. The list is short on purpose and grows by
+  adding a verb or flag with a test.
+- The same fence is used by every caller that sends cluster or alert text to a model: the
+  investigation agent, chat, log analysis, the Cluster Security fix (whose patch is not offered
+  when the object addresses the model, and whose command passes the same allowlist), runtime
+  alert triage and the alert sentence (dropped when the alert addresses the model).
 
 ## Limits, stated plainly
 - The instruction patterns are a list. Text that steers a model without matching any of them is

@@ -99,7 +99,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 	case errors.Is(err, errHelp):
 		return exitOK
 	default:
-		fmt.Fprintf(a.stderr, "%s: %v\n", a.name, err)
+		// The server's own words may be in it, and those may come out of a cluster.
+		fmt.Fprintf(a.stderr, "%s: %s\n", a.name, oneLine(err.Error()))
 		return exitError
 	}
 }
@@ -112,7 +113,7 @@ Usage:
   %[1]s clusters
   %[1]s login --url https://kubeiq.example.com
   %[1]s logout
-  %[1]s local [start|stop|status|password|remove]
+  %[1]s local [start|stop|status|password|remove]   (preview)
   %[1]s version
 
 Examples:
@@ -120,7 +121,8 @@ Examples:
   %[1]s diagnose -n shop              one namespace
   %[1]s diagnose deploy/api -n shop   one workload
 
-diagnose exits with 0 when nothing is wrong, 1 when it found problems and 2 when it could not run.
+diagnose exits with 0 when nothing is wrong, 1 when it found problems, and 2 when it could not
+run, could not read everything, or the object you named does not exist.
 
 Environment:
   KUBEIQ_URL, KUBEIQ_TOKEN   the server and an API token, instead of "login"

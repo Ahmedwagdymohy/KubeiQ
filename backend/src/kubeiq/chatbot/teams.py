@@ -37,6 +37,23 @@ def said(text: str) -> str:
     return " ".join(words[1:]) if words else ""
 
 
+_MARKS = re.compile(r"([\\`*_{}\[\]()#+!|~-])")
+
+
+def escape(text: str) -> str:
+    """Text from the cluster or a model, as Teams must show it: as the characters it is. Teams
+    renders Markdown and some HTML, so a log line could otherwise be a link, an image or a
+    mention under the bot's name."""
+    flat = " ".join(str(text).split())
+    return html.escape(_MARKS.sub(r"\\\1", flat), quote=False)
+
+
+def code(command: str) -> str:
+    """A command to copy, in a code span nothing can end early."""
+    flat = " ".join(str(command).split()).replace("`", "'")
+    return f"`{html.escape(flat, quote=False)}`"
+
+
 def message(text: str) -> dict[str, str]:
     return {"type": "message", "text": text}
 

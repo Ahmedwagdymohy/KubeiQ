@@ -1023,4 +1023,34 @@ class ChatIdentity(Base):
     team_id: Mapped[str] = mapped_column(String(64))
     user_id: Mapped[str] = mapped_column(String(64))
     username: Mapped[str] = mapped_column(String(254))
+    # The user's id, not only the name: someone created later under the same name is not them.
+    kubeiq_user_id: Mapped[str | None] = mapped_column(String(36))
+    name: Mapped[str | None] = mapped_column(String(80))  # as the chat tool calls them
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class ChatLinkCode(Base):
+    """A one-time code that ties a chat account to the signed-in user who asked for it. Only its
+    hash is kept, and in the database, so that any replica can take it."""
+
+    __tablename__ = "chat_link_codes"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    kubeiq_user_id: Mapped[str] = mapped_column(String(36))
+    username: Mapped[str] = mapped_column(String(254))
+    expires_at: Mapped[datetime]
+
+
+class ChatEvent(Base):
+    """Something the bot was asked to do, kept two days: the limits per channel and per person
+    are counted from these rows, so they hold across replicas and restarts."""
+
+    __tablename__ = "chat_events"
+    __table_args__ = (Index("ix_chat_events_counted", "org_id", "kind", "key", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    kind: Mapped[str] = mapped_column(String(16))  # scan, question, link
+    key: Mapped[str] = mapped_column(String(160))  # the channel, or the chat account
     created_at: Mapped[datetime] = mapped_column(default=_now)

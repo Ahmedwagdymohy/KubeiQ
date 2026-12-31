@@ -43,5 +43,6 @@ async def run_diagnosis(
         limits,
         llm,
         changes=ChangeFinder(scope.cluster_id),
+        about=f"diagnosis asked by {user.username}",  # so the model's tool calls are on record
         metrics=await metric_service.source_for(session, registry, scope.cluster_id),
     )

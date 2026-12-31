@@ -75,7 +75,7 @@ const GROUPS: { title: string; intro: string; rows: Row[] }[] = [
       { name: "GKE through the machine's Google identity", state: "yes", note: "When KubeiQ runs on a Google Cloud VM. No key is stored" },
       { name: "EKS and AKS through a cloud identity", state: "yes", note: "When KubeiQ runs in AWS or Azure. AKS needs Microsoft Entra ID. No key is stored. New in 0.5" },
       { name: "Private clusters KubeiQ cannot reach", state: "yes", note: "An agent in the cluster connects out to KubeiQ. No open port, no stored credentials. New in 0.6" },
-      { name: "A Helm chart to run KubeiQ in a cluster", state: "yes", note: "It connects the cluster it runs in by itself, read-only" },
+      { name: "A Helm chart to run KubeiQ in a cluster", state: "no", note: "Docker Compose only today" },
       { name: "A hosted service", state: "planned", note: "Managed hosting is planned for the Enterprise plan" },
     ],
   },
