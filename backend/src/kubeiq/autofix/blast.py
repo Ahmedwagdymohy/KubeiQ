@@ -62,15 +62,16 @@ def _controller(obj: dict[str, Any]) -> tuple[str, str]:
     return "", ""
 
 
-def owned(kind: str, obj: dict[str, Any], pods: list[str], read: Reader) -> str | None:
+def owned(kind: str, obj: dict[str, Any], affected: list[str], read: Reader) -> str | None:
     """Why the pods of a finding are not proven to be this workload's, or None.
 
     The rules tie a pod to its workload by name and labels, which anyone who may create a pod can
     imitate. Before KubeiQ changes a workload on its own, every pod the finding came from must be
     owned by it, by uid: Pod -> ReplicaSet -> Deployment, or Pod -> StatefulSet."""
     target = _uid(obj)
-    names = {ref.rsplit("/", 1)[-1] for ref in pods if ref.startswith("Pod/")}
-    if not target or not names or len(names) != len(pods):
+    # A finding also names the workload itself (its stalled rollout): only its pods are checked.
+    names = {ref.rsplit("/", 1)[-1] for ref in affected if ref.startswith("Pod/")}
+    if not target or not names:
         return "KubeiQ could not tie this problem to pods of the workload"
     live_pods = read("Pod", None, None)
     if live_pods is None:

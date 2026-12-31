@@ -87,7 +87,7 @@ def memory(cluster: FakeCluster) -> str:
 
 
 def report(change: Change | None = PROBE, source: str = "rules", **more: Any) -> DiagnosisReport:
-    more.setdefault("affected", [POD])
+    more.setdefault("affected", [REF, POD])  # as a real scan names them
     diagnosis = Diagnosis(
         incident_id=REF,
         title="web: Unhealthy",
@@ -716,6 +716,11 @@ def test_owner_chains_are_read_by_uid() -> None:
 
     mine = read([pod_of("a", "rs1"), pod_of("b", "rs2"), pod_of("c", "u1", "Deployment")])
     assert blast.owned("Deployment", web, ["Pod/shop/a"], mine) is None
+    # As a real scan names them: the workload itself beside its pod (seen on a kind cluster).
+    assert blast.owned("Deployment", web, ["Deployment/shop/web", "Pod/shop/a"], mine) is None
+    assert "not owned" in (
+        blast.owned("Deployment", web, ["Deployment/shop/web", "Pod/shop/b"], mine) or ""
+    )
     assert "not owned" in (blast.owned("Deployment", web, ["Pod/shop/b"], mine) or "")
     assert "not owned" in (blast.owned("Deployment", web, ["Pod/shop/c"], mine) or "")
     assert "not owned" in (blast.owned("Deployment", web, ["Pod/shop/zz"], mine) or "")
