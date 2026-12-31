@@ -48,11 +48,11 @@ def test_a_license_raises_the_limits_and_removing_it_brings_them_back(
     key = vendor.license()
     add(kubeiq, key)
     now = usage(kubeiq)
-    assert now["plan"] == "Pro" and now["features"] == ["custom-roles"]
+    assert now["plan"] == "Pro" and now["features"] == ["custom-roles", "sso"]
     assert now["users"] == {"used": 5, "max": None}  # never less than Free, whatever the key says
     assert now["projects"] == {"used": 1, "max": 2}
     assert now["clusters"] == {"used": 0, "max": None}
-    assert now["waitlist_url"] == ""
+    assert now["pricing_url"] == ""
     assert now["license"] == {
         "state": "active",
         "source": "settings",

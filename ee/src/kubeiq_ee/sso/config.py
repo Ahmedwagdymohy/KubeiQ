@@ -17,7 +17,7 @@ from kubeiq.auth.models import RoleId
 from kubeiq.settings import repository
 from kubeiq.settings.crypto import decrypt, encrypt
 
-FEATURE = "sso"  # the license feature (ee/tools/license_tool.py)
+FEATURE = "sso"  # the license feature (kubeiq/auth/plans.py)
 Kind = Literal["oidc", "saml", "ldap"]
 NAMES: dict[Kind, str] = {"oidc": "OpenID Connect", "saml": "SAML", "ldap": "LDAP"}
 LOCAL = ("localhost", "127.0.0.1", "::1")

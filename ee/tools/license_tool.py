@@ -27,23 +27,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
+from kubeiq.auth import plans
 from kubeiq.auth.plan import Limits
 from kubeiq_ee.licensing.keys import TRUSTED_KEYS
 from kubeiq_ee.licensing.token import KEY_ID, License, LicenseError, decode, encode
 
-# What each plan includes. Names are checked in code with ``plan.has_feature(name)``.
-PLAN_FEATURES = {
-    "pro": ["custom-roles"],
-    "enterprise": [
-        "custom-roles",
-        "sso",
-        "audit-export",
-        "audit-retention",
-        "audit-stream",
-        "team-ai-keys",
-        "managed-hosting",
-    ],
-}
+PLANS = ("pro", "enterprise")  # what each includes is in kubeiq/auth/plans.py
 
 
 class ToolError(Exception):
@@ -143,7 +132,7 @@ def sign(args: argparse.Namespace) -> None:
             customer=args.customer.strip(),
             plan=args.plan,
             limits=Limits(users=args.users, projects=args.projects, clusters=args.clusters),
-            features=PLAN_FEATURES[args.plan],
+            features=sorted(plans.flags(args.plan)),
             issued=issued,
             expires=expires,
         )
@@ -173,7 +162,7 @@ def parser() -> argparse.ArgumentParser:
     write.add_argument("--private-key", type=Path, required=True)
     write.add_argument("--key-id", type=_key_id, required=True)
     write.add_argument("--customer", required=True)
-    write.add_argument("--plan", choices=sorted(PLAN_FEATURES), required=True)
+    write.add_argument("--plan", choices=PLANS, required=True)
     for what in ("users", "projects", "clusters"):
         write.add_argument(f"--{what}", type=_limit, required=True, help="a number or unlimited")
     end = write.add_mutually_exclusive_group(required=True)

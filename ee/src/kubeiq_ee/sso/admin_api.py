@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.api.v1.connect import base_url
-from kubeiq.auth import plan, repository, roles
+from kubeiq.auth import plan, plans, repository, roles
 from kubeiq.auth.access import BUILT_IN
 from kubeiq.auth.deps import AdminUser, require_admin
 from kubeiq.auth.oauth import SignInError
@@ -67,7 +67,7 @@ def _need_license() -> None:
     if not plan.has_feature(config.FEATURE):
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
-            f"The {plan.plan_name()} plan does not include company sign-in. {plan.upgrade_hint()}",
+            f"{plans.needs(config.FEATURE, 'Company sign-in')}. {plan.upgrade_hint()}",
         )
 
 

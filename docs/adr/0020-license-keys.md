@@ -1,6 +1,6 @@
 # 0020 — Offline license keys and the extension point for `ee/`
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by ADR 0080: what each plan includes is in `auth/plans.py`, and a license gets its plan's features from there
 - **Date:** 2026-12-25
 - **Builds on:** ADR 0001 (open core), ADR 0006 (one platform), ADR 0012 (free plan limits)
 

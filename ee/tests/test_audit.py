@@ -96,7 +96,8 @@ class KubeiQ:
 
     def licensed(self, *features: str) -> TestClient:
         app = self.start()
-        key = self.vendor.license(plan="enterprise", features=list(features or ALL))
+        # Enterprise has all of them (auth/plans.py). Named ones: a Pro license with extras.
+        key = self.vendor.license(plan="pro" if features else "enterprise", features=list(features))
         assert app.put("/api/v1/settings/license", json={"key": key}).status_code == 200
         return app
 
@@ -255,7 +256,7 @@ def test_without_a_license_nothing_changes(kubeiq: KubeiQ) -> None:
     for method, url, body in (EVERYTHING[0], EVERYTHING[2], EVERYTHING[3], EVERYTHING[5]):
         refused = app.request(method, url, json=body)
         assert refused.status_code == 402
-        assert "is not in the Free plan" in refused.json()["detail"]
+        assert "is part of the Enterprise plan" in refused.json()["detail"]
     seen = app.get(SETTINGS).json()
     assert seen["can_export"] is False
     assert seen["retention"] == {"licensed": False, "days": None}

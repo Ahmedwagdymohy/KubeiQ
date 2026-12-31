@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from conftest import Clock, Start, Vendor
+from conftest import Start, Vendor
 from fake_oidc import FakeOidc
 from kubeiq.auth.access import INCLUDES, PERMISSIONS
 from kubeiq.db.models import CustomRole
@@ -188,7 +188,8 @@ def test_the_free_plan_has_no_custom_roles(start: Start) -> None:
     admin = start()
     assert admin.get(ROLES).json()["can_manage"] is False
     refused = admin.post(ROLES, json={"name": "On call", "permissions": ["read"]})
-    assert refused.status_code == 402 and "custom roles" in refused.json()["detail"]
+    assert refused.status_code == 402
+    assert "Custom roles are part of the Pro plan" in refused.json()["detail"]
 
 
 def test_after_the_license_people_keep_their_role_and_nobody_gets_more(office: Office) -> None:
@@ -214,12 +215,14 @@ def test_after_the_license_people_keep_their_role_and_nobody_gets_more(office: O
     assert office.admin.delete(url).status_code == 204
 
 
-def test_another_license_without_the_feature(start: Start, vendor: Vendor, clock: Clock) -> None:
-    office = Office(start, vendor, clock)
-    key = vendor.license(features=["sso"])
-    assert office.admin.put("/api/v1/settings/license", json={"key": key}).status_code == 200
+def test_the_plan_decides_not_the_list_in_the_key(start: Start, vendor: Vendor) -> None:
+    """A Pro key signed before a feature moved into Pro still gets it (auth/plans.py)."""
+    kubeiq = start()
+    key = vendor.license(plan="pro", features=[])
+    assert kubeiq.put("/api/v1/settings/license", json={"key": key}).status_code == 200
+    assert kubeiq.get("/api/v1/plan").json()["features"] == ["custom-roles", "sso"]
     body = {"name": "On call", "permissions": ["read"]}
-    assert office.admin.post(ROLES, json=body).status_code == 402
+    assert kubeiq.post(ROLES, json=body).status_code == 201
 
 
 # --- Company groups ------------------------------------------------------------------------------

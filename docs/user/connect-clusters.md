@@ -387,8 +387,8 @@ See [Users and Projects](users-and-projects.md).
 The free plan includes 5 clusters, counted as distinct clusters across all projects. A sixth
 cluster still connects, but stays outside the project, and the command says so:
 `The Free plan includes 5 clusters, so it is not in project <name> yet`. Removing or hiding a
-cluster frees its place. **Settings › License** shows the usage and the link to
-**Join the Waitlist** for a larger plan.
+cluster frees its place. **Settings › License** shows the usage and what a larger plan
+adds.
 
 ## What Can Go Wrong
 

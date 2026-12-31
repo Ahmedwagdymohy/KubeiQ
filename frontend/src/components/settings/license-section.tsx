@@ -5,14 +5,12 @@ import { useState, type FormEvent } from "react";
 
 import { useConfirm } from "@/components/dialog";
 import { dangerAction, Field, primaryButton, QueryState, Section, secondaryButton, textAction } from "@/components/settings/fields";
-import { Waitlist } from "@/components/settings/plan-usage";
+import { usePlans } from "@/components/settings/plan-usage";
 import { useToast } from "@/components/toast";
-import { api, atLimit, type License, type Plan, type Usage } from "@/lib/api";
+import { api, atLimit, type License, type Plan, type PlanInfo, type PlanLimits, type Usage } from "@/lib/api";
 
-const TIERS: [string, string][] = [
-  ["Pro", "More projects and clusters, and custom roles beyond viewer and editor"],
-  ["Enterprise", "SSO (OIDC, LDAP, SAML), audit export, retention and live stream, per-team AI keys, and managed hosting"],
-];
+const count = (most: number | null, one: string, many: string) => (most === null ? `Unlimited ${many}` : `${most} ${most === 1 ? one : many}`);
+const room = (limits: PlanLimits) => `${count(limits.projects, "project", "projects")}, ${count(limits.clusters, "cluster", "clusters").toLowerCase()}`;
 
 const STATES: Record<License["state"], [label: string, tone: string]> = {
   active: ["Active", "bg-accent/10 text-healthy"],
@@ -55,25 +53,60 @@ export function LicenseSection() {
             <Meter label="Projects" {...p.projects} />
             <Meter label="Clusters" {...p.clusters} />
           </div>
-          {p.waitlist_url && <Waitlist url={p.waitlist_url} emphasis={[p.users, p.projects, p.clusters].some(atLimit)} />}
           <LicenseKey plan={p} />
-          {!p.license && (
-            <div className="flex flex-col gap-3 border-t border-border pt-5">
-              <span className="text-sm font-medium">What a License Adds</span>
-              <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
-                {TIERS.map(([tier, text]) => (
-                  <div key={tier} className="contents">
-                    <dt className="font-medium">{tier}</dt>
-                    <dd className="text-muted">{text}</dd>
-                  </div>
-                ))}
-              </dl>
-              <span className="text-[13px] text-subtle">Scans, alerts, the assistant and the activity log are in every plan. Paid plans are not on sale yet</span>
-            </div>
-          )}
+          <LargerPlans current={p.plan} />
         </div>
       )}
     </Section>
+  );
+}
+
+/**
+ * What the plans above this one add, from the list the server checks. Nothing when this is the
+ * largest plan. A description with one link to the prices: no button, no countdown.
+ */
+function LargerPlans({ current }: { current: string }) {
+  const plans = usePlans();
+  if (!plans.data) return null;
+  const all = plans.data.plans;
+  const larger = all.slice(all.findIndex((plan) => plan.name === current) + 1);
+  if (larger.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-4 border-t border-border pt-5">
+      <span className="text-sm font-medium">What a Larger Plan Adds</span>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {larger.map((plan) => (
+          <PlanCard key={plan.id} plan={plan} />
+        ))}
+      </div>
+      <p className="text-[13px] text-subtle">
+        Every product, alerts, the assistant and the activity log are in every plan, and no plan limits users.{" "}
+        <a href={plans.data.pricing_url} target="_blank" rel="noreferrer" className="font-medium text-accent hover:underline">
+          See Plans and Prices
+        </a>
+      </p>
+    </div>
+  );
+}
+
+function PlanCard({ plan }: { plan: PlanInfo }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-border bg-bg p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="font-semibold">{plan.name}</span>
+        <span className="text-sm tabular-nums text-muted">{plan.price}</span>
+      </div>
+      <p className="text-[13px] text-muted">{plan.billing}</p>
+      <ul className="flex flex-col gap-1.5 text-sm">
+        <li>{room(plan.limits)}</li>
+        {plan.features.map((feature) => (
+          <li key={feature.id}>
+            {feature.name}
+            {feature.planned && <span className="text-subtle"> · planned</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

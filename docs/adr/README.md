@@ -40,3 +40,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0036](0036-permissions-and-custom-roles.md) | Permissions as verbs, and custom roles | Accepted |
 | [0037](0037-product-flags.md) | Turning products on and off | Accepted |
 | [0038](0038-free-plan-limits.md) | The free plan: no user limit, 1 project, 5 clusters | Accepted |
+| [0080](0080-plan-matrix.md) | One list says which plan has what; Pro at $30 a month per install | Accepted |

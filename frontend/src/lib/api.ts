@@ -711,11 +711,17 @@ export type Plan = {
   users: Usage;
   projects: Usage;
   clusters: Usage;
-  waitlist_url: string;
+  /** Where plans are compared and bought. Empty once there is a license. */
+  pricing_url: string;
   features: string[];
   license: License | null;
   accepts_keys: boolean;
 };
+export type PlanLimits = { users: number | null; projects: number | null; clusters: number | null };
+export type PlanFeature = { id: string; name: string; plan: string; area: string; flag: string | null; planned: boolean };
+/** One plan and what it adds to the one before it (`auth/plans.py` on the server). */
+export type PlanInfo = { id: string; name: string; price: string; billing: string; limits: PlanLimits; summary: string; features: PlanFeature[] };
+export type PlanMatrix = { plans: PlanInfo[]; pricing_url: string };
 /** Whether the plan has no room for one more. */
 export const atLimit = ({ used, max }: Usage) => max !== null && used >= max;
 
@@ -1473,6 +1479,7 @@ export const api = {
   /** Admins: every connected cluster, also those not in a project yet. */
   allClusters: () => request<Cluster[]>("/api/v1/clusters?all=true"),
   plan: () => request<Plan>("/api/v1/plan"),
+  plans: () => request<PlanMatrix>("/api/v1/plans"),
   saveLicense: (key: string) => request<License>("/api/v1/settings/license", json("PUT", { key })),
   removeLicense: () => request<void>("/api/v1/settings/license", json("DELETE")),
   /** Open incidents and the ones resolved in the last `hours`, within the caller's access. */
