@@ -24,7 +24,7 @@ const REFUSED: Record<string, string> = {
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="flex flex-col gap-2 rounded-lg border border-border p-4">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-subtle">{title}</h2>
+      <h2 className="text-sm font-medium text-muted">{title}</h2>
       {children}
     </section>
   );
@@ -167,7 +167,7 @@ export function OverviewView({
               )}
               {ai.quick_wins.length > 0 && (
                 <div className="flex flex-col gap-1 text-sm">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-subtle">Quick wins</span>
+                  <span className="text-sm font-medium text-muted">Quick Wins</span>
                   <ul className="ml-4 list-disc space-y-0.5 text-muted">
                     {ai.quick_wins.map((w) => (
                       <li key={w}>
@@ -198,9 +198,9 @@ export function OverviewView({
 
       <section className="flex flex-col rounded-lg border border-border">
         <div className="flex items-center justify-between px-4 py-3">
-          <h2 className="font-semibold">Highest risk</h2>
+          <h2 className="font-semibold">Highest Risk</h2>
           <button type="button" onClick={() => onTab("findings")} className="text-sm text-accent hover:underline">
-            All findings
+            All Findings
           </button>
         </div>
         <ul className="flex flex-col border-t border-border">

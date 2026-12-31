@@ -60,7 +60,7 @@ export default function ScorecardPage() {
         sentence={`${EXAMPLE_COUNT} workloads broken on purpose, one real cluster, no AI model. What KubeiQ found and whether its fix worked`}
         figure={
           <Screen
-            dark="/screens/stage-cause.jpg"
+            dark="/screens/stage-cause.webp"
             alt="Cluster Doctor naming the root cause of payment: environment variable DATABASE_URL is missing"
             priority
             sizes="(min-width: 768px) 44vw, 86vw"

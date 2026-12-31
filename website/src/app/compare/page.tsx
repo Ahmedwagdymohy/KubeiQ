@@ -4,15 +4,19 @@ import { Screen } from "@/components/blocks";
 import { FieldHero } from "@/components/field-hero";
 import { InstallBand } from "@/components/install-band";
 import { DataTable, Mark } from "@/components/table";
+import Link from "next/link";
+
 import { rise } from "@/components/ui";
 import { pageMeta } from "@/lib/meta";
-import { GITHUB_URL } from "@/lib/site";
+import { CHECKED, COMPETITORS } from "@/data/competitors";
+import { FREE_LIMITS, GITHUB_URL } from "@/lib/site";
 
 export const metadata = pageMeta({
-  title: "What KubeiQ Does and Does Not Do",
+  title: "Compared With Lens, Headlamp, HolmesGPT and Komodor",
   description:
-    "A plain list of what KubeiQ does today, what is planned and what it does not do, so you can tell whether it fits before you install it.",
+    "A plain list of what KubeiQ does today, what is planned and what it does not do, and honest side-by-side pages with Lens, Headlamp, HolmesGPT and Komodor.",
   path: "/compare",
+  share: "compare",
 });
 
 type Row = { name: string; state: "yes" | "planned" | "no"; note: ReactNode };
@@ -45,7 +49,7 @@ const GROUPS: { title: string; intro: string; rows: Row[] }[] = [
       { name: "Editing YAML with a diff", state: "yes", note: "Off until an admin turns cluster changes on" },
       { name: "Terminal and files in a container", state: "yes", note: "Off until an admin turns cluster changes on. Every session is recorded" },
       { name: "Scale, restart, delete, cordon and drain", state: "yes", note: "Off until an admin turns cluster changes on. Each one is confirmed" },
-      { name: "Several clusters in one place", state: "yes", note: "3 on the free plan" },
+      { name: "Several clusters in one place", state: "yes", note: `${FREE_LIMITS.clusters} on the free plan` },
       { name: "What a change affects, before you confirm it", state: "yes", note: "Blast Radius: Services, pods, disruption budgets and volume claims" },
       { name: "Port-forward", state: "yes", note: "KubeiQ gives you the ready kubectl command. You run it" },
       { name: "Helm releases", state: "yes", note: "Status, revisions and objects, with the commands for a stuck release. Values are never read" },
@@ -76,20 +80,21 @@ const GROUPS: { title: string; intro: string; rows: Row[] }[] = [
       { name: "EKS and AKS through a cloud identity", state: "yes", note: "When KubeiQ runs in AWS or Azure. AKS needs Microsoft Entra ID. No key is stored. New in 0.5" },
       { name: "Private clusters KubeiQ cannot reach", state: "yes", note: "An agent in the cluster connects out to KubeiQ. No open port, no stored credentials. New in 0.6" },
       { name: "A Helm chart to run KubeiQ in a cluster", state: "no", note: "Docker Compose only today" },
-      { name: "A hosted service", state: "planned", note: "Managed hosting is planned for the Enterprise plan" },
+      { name: "A hosted service", state: "planned", note: "KubeiQ Cloud is planned and has a waitlist" },
     ],
   },
   {
     title: "People and Access",
     intro: "Who can sign in and what they can do",
     rows: [
-      { name: "Users, projects, viewers and editors", state: "yes", note: "3 users and 1 project on the free plan" },
+      { name: "Users, projects, viewers and editors", state: "yes", note: `Any number of users and ${FREE_LIMITS.projects} project on the free plan` },
       { name: "Sign in with Google", state: "yes", note: "Invite only: an admin allows each email" },
       { name: "Activity log with search", state: "yes", note: "Sign-ins, changes and refused attempts" },
-      { name: "Custom roles", state: "planned", note: "For the Pro plan, which is not on sale yet" },
-      { name: "SSO with OIDC, LDAP and SAML", state: "planned", note: "For the Enterprise plan, which is not on sale yet" },
-      { name: "Audit export and retention", state: "planned", note: "For the Enterprise plan, which is not on sale yet" },
-      { name: "AI keys per team", state: "planned", note: "Planned for the Enterprise plan" },
+      { name: "Custom roles", state: "yes", note: "With the Pro plan" },
+      { name: "Company sign-in with OIDC", state: "yes", note: "One provider on the free plan" },
+      { name: "Company sign-in with SAML and LDAP", state: "yes", note: "With the Pro plan. Tested against stand-ins, not yet against a real provider" },
+      { name: "Activity export, retention and live stream", state: "yes", note: "With the Enterprise plan" },
+      { name: "AI keys per team", state: "planned", note: "Not built yet" },
       { name: "Two-factor sign-in", state: "yes", note: "An authenticator app and backup codes. An admin can require it for everyone with a password" },
     ],
   },
@@ -111,17 +116,48 @@ export default function ComparePage() {
     <>
       <FieldHero
         lines={["Plain", "Answers"]}
+        size="title"
         shape="screen"
         sentence="What KubeiQ does today, what is planned and what it does not do, so you can tell whether it fits before you install it"
         figure={
           <Screen
-            dark="/screens/fact-open.jpg"
+            dark="/screens/overview-dark.webp"
+            light="/screens/overview-light.webp"
             alt="The KubeiQ Overview with the cluster ledger and the failing workloads"
             priority
             sizes="(min-width: 768px) 44vw, 86vw"
           />
         }
       />
+
+      <section data-reveal className="frame flex flex-col gap-12 pt-[clamp(96px,12vw,200px)]">
+        <div className="grid gap-5 md:grid-cols-12">
+          <h2 data-rise className={`${h2} md:col-span-6`}>
+            Side by Side
+          </h2>
+          <p data-rise style={rise(1)} className="max-w-[46ch] text-lg leading-relaxed md:col-span-5 md:col-start-8 md:self-end">
+            KubeiQ next to four tools people ask about, with what each of them does better. Facts about
+            them come from their own pages, read in {CHECKED}
+          </p>
+        </div>
+        <ul className="flex flex-col">
+          {COMPETITORS.map((c, i) => (
+            <li key={c.slug} data-rise style={rise(i + 2)}>
+              <Link
+                href={`/compare/${c.slug}`}
+                className={`bleed group grid items-baseline gap-2 py-7 md:grid-cols-12 md:gap-6 md:py-9 ${i % 2 === 0 ? "bg-surface" : ""} hover:bg-surface-2`}
+              >
+                <span className="text-[clamp(26px,2.4vw,38px)] font-extrabold leading-[1.05] tracking-[-0.03em] md:col-span-6">
+                  KubeiQ and {c.name}
+                </span>
+                <span className="max-w-[46ch] text-lg leading-relaxed text-muted md:col-span-5 md:col-start-8">
+                  {c.kind}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {GROUPS.map((group) => (
         <section key={group.title} data-reveal className="frame flex flex-col gap-10 pt-[clamp(96px,12vw,200px)]">
@@ -154,8 +190,9 @@ export default function ComparePage() {
           </h2>
           <div data-rise style={rise(1)} className="flex max-w-[56ch] flex-col gap-4 text-lg leading-relaxed md:col-span-6 md:col-start-7">
             <p>
-              Every line is about KubeiQ only. Yes means it is in the release you install today. Planned
-              means it is intended for a paid plan and has no date. No means it is not there
+              Every line is about KubeiQ only. Yes means it is in the release you install today; the
+              note says when it needs a paid plan. Planned means it is intended and has no date. No
+              means it is not there
             </p>
             <p>
               Missing something you need?{" "}

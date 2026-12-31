@@ -56,7 +56,7 @@ export function RuntimeView({ cluster }: { cluster: string }) {
           aria-label="Lowest severity"
           value={min}
           onChange={(e) => setMin(e.target.value as SecuritySeverity)}
-          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm outline-none focus:border-accent"
+          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm transition-colors placeholder:text-subtle focus:border-accent"
         >
           <option value="low">All severities</option>
           <option value="medium">Medium and above</option>

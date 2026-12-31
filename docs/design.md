@@ -49,6 +49,12 @@ greys, never navy or slate.
 Never hard-code colors; use the Tailwind tokens (`bg-frame`, `bg-surface`, `text-muted`,
 `bg-accent`, `border-control`, ...).
 
+**Status colours as text.** In the light theme `text-accent`, `text-healthy` and `text-warning` use
+slightly darker values (`--accent-text` and `--healthy-text` `#0a7389`, `--warning-text` `#9c5309`)
+so links, pills and status words keep 4.5:1 on white, on `--surface`, on the frame and on their own
+tints. Fills, borders and dots (`bg-*`, `border-*`) keep the brand hues in the table. Dark uses the
+same value for both. Measured results are in `docs/design-review-2027.md`.
+
 ## Typography
 
 - **Manrope for everything users read**: headings, labels, lists, progress, history.
@@ -84,7 +90,17 @@ main information the word is shown.
 - **States**: every pane has a skeleton, an empty state that says what to do next and an error
   with Try Again (`components/states.tsx`). No blank panes and no lone "Loading".
 - **Time**: `TimeAgo` (relative, exact time on hover).
-- **Focus**: one global `:focus-visible` ring; `outline-none` is not used on anything reachable.
+- **Focus**: one global `:focus-visible` ring that follows the control's own corners;
+  `outline-none` is not used on anything reachable. The command palette's search row shows focus
+  as an accent line under it (`.focus-line`).
+- **Page title row**: `PageHeader` (`components/ui.tsx`): title, one plain line, actions.
+- **Buttons, fields, text actions**: the class constants in `components/settings/fields.tsx`
+  (`primaryButton`, `secondaryButton`, `input`, `control`, `textAction`, `dangerAction`) with
+  `Field`, `Switch` and `Choice`. Every product uses them, not only Settings.
+- **Pills**: `Pill` (`components/ui.tsx`) for a state as a word; `SeverityPill` for severity.
+- **Selects, checkboxes, selection, scrollbars** are themed once in `globals.css`. A plain
+  `<select>` gets the app's chevron; do not add your own arrow.
+- **Tables** use tabular figures by default; numeric columns are right-aligned.
 - **Hydration**: a screen that picks its first render from a query renders the server's version
   until `useHydrated()` is true.
 
@@ -376,9 +392,15 @@ Dressed as a chart room. Every page opens on a cyan poster field with a large
   (an archival engraving on the home page, the product's screenshot on product pages). Home: the
   **bearing finder** (steer the wheel to one of nine broken workloads from a real scan and read its log
   entry: position, observed root cause, action, check), how a scan runs as a dark-to-light accordion,
-  one incident as a plate with margin notes, the three products pinned on an 1894 Admiralty chart, the
-  failures band, two-field pricing, the one-word Install band and a footer with the name cropped by the
-  edge. Archival pictures are public domain, live in `website/public/found/` (credits in
+  one incident as a plate with margin notes, the four products pinned on an 1894 Admiralty chart, the
+  failures band, pricing as colour fields (Free on the inverse ground, Pro on cyan because it is the
+  plan on sale, Enterprise and KubeiQ Cloud in a quiet column), the one-word Install band and a footer
+  with the name cropped by the edge. The home hero's picture is a close crop of one Cluster Doctor
+  result, so the answer can be read in the first screen; the sentence, the proof line and the button
+  stay above the fold on a laptop and a phone. On the pricing page the poster is one short band and each plan leads with its name, price and button (`Plans lead`), so all four plans are in the first screen; the tall poster fields stay on the home page. Pages without a picture (KubeiQ Cloud, Contact,
+  Changelog, the comparisons) use `PlainHero`: the same field and wheel with the text on it. Forms
+  draw in the field's ink with 2px square inputs (`LeadForm`). Product screenshots are WebP, 1600 by
+  1000, from the demo cluster; each page's share picture is its own poster (`public/og`). Archival pictures are public domain, live in `website/public/found/` (credits in
   `credits.json`) and are credited in the footer; they show the helmsman's world, never the product.
   No eyebrows, gradients, glows, mono outside commands, or thin rules outside interface fragments.
 

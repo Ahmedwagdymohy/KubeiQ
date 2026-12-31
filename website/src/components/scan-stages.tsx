@@ -10,28 +10,28 @@ const STAGES = [
   {
     name: "Read the Cluster",
     text: `Pods, events, workloads, services, nodes and logs, read with the access your kubeconfig already has. Secret values are never read`,
-    picture: "/screens/stage-read.jpg",
+    picture: "/screens/stage-read.webp",
     alt: "Cluster Manager listing the pods of kubeiq-demo with their status and restarts",
     tone: "bg-tide-1 text-tide-ink",
   },
   {
     name: "Name the Cause",
-    text: "Known failures are recognized in seconds and their symptoms grouped under one root cause: 126 restarts of payment become one missing variable",
-    picture: "/screens/stage-cause.jpg",
+    text: "Known failures are recognized by rules, with no model, and their symptoms grouped under one root cause: 126 restarts of payment become one missing variable",
+    picture: "/screens/stage-cause.webp",
     alt: "Cluster Doctor naming the root cause of payment: environment variable DATABASE_URL is missing",
     tone: "bg-tide-2 text-tide-ink",
   },
   {
     name: "Dig Deeper",
     text: "When the cause is unclear, an AI agent reads previous logs, ConfigMaps and related resources with read-only tools. Passwords and tokens are masked first",
-    picture: "/screens/stage-dig.jpg",
+    picture: "/screens/stage-dig.webp",
     alt: "The investigation steps: evidence collected, problems found, and the agent checking orders and queue-worker",
     tone: "bg-tide-3 text-field-ink",
   },
   {
     name: "Fix and Check",
     text: "Commands with your real names, filled from the cluster, and the command that proves the fix rolled out. Changes stay off until an admin turns them on",
-    picture: "/screens/stage-fix.jpg",
+    picture: "/screens/stage-fix.webp",
     alt: "The fix command for payment and the commands that check the rollout",
     tone: "bg-tide-4 text-field-ink",
   },
@@ -68,7 +68,7 @@ export function ScanStages() {
                 aria-expanded={on}
                 onClick={() => setOpen(i)}
                 className={`press flex w-full items-center px-5 text-left text-lg font-extrabold md:absolute md:inset-0 md:items-end md:p-6 ${
-                  on ? "h-16 md:pointer-events-none md:opacity-0" : "h-16 md:h-full"
+                  on ? "h-16 md:invisible" : "h-16 md:h-full"
                 }`}
               >
                 <span className={on ? "md:hidden" : "md:origin-bottom-left md:-rotate-90 md:translate-x-[1.6em] md:whitespace-nowrap md:text-xl"}>

@@ -137,7 +137,7 @@ export function FindingPanel({
 
         {finding.reasons.length > 0 && (
           <section className="flex flex-col gap-1.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">Why it ranks here</h3>
+            <h3 className="text-sm font-medium text-muted">Why It Ranks Here</h3>
             <ul className="flex flex-wrap gap-1.5">
               {finding.reasons.map((r) => (
                 <li key={r} className="rounded-md bg-surface px-2 py-1 text-xs text-muted">
@@ -150,21 +150,21 @@ export function FindingPanel({
 
         {finding.description && (
           <section className="flex flex-col gap-1.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">What it means</h3>
+            <h3 className="text-sm font-medium text-muted">What It Means</h3>
             <p className="leading-relaxed text-muted">{finding.description}</p>
           </section>
         )}
 
         {finding.remediation && (
           <section className="flex flex-col gap-1.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">How to fix it</h3>
+            <h3 className="text-sm font-medium text-muted">How to Fix It</h3>
             <p className="whitespace-pre-line leading-relaxed text-muted">{finding.remediation}</p>
           </section>
         )}
 
         {finding.fixes.length > 0 && (
           <section className="flex flex-col gap-1.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">Fields to change</h3>
+            <h3 className="text-sm font-medium text-muted">Fields to Change</h3>
             <ul className="flex flex-col gap-1 font-mono text-xs">
               {finding.fixes.map((f) => (
                 <li key={f.path} className="break-all rounded-md bg-surface px-2.5 py-1.5">
@@ -178,7 +178,7 @@ export function FindingPanel({
         )}
 
         <section className="flex flex-col gap-1.5">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">Reported by</h3>
+          <h3 className="text-sm font-medium text-muted">Reported By</h3>
           <ul className="flex flex-col gap-1">
             {finding.checks.map((c) => (
               <li key={`${c.tool}:${c.id}`} className="flex items-baseline gap-2">

@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "website/**"
+      - "CHANGELOG.md" # the changelog page is built from it
       - ".github/workflows/website.yml"
   workflow_dispatch:
 
@@ -35,6 +36,11 @@ jobs:
           cache-dependency-path: website/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+        env:
+          # Optional repository variables (ADR 0090). Unset: the site falls back by itself.
+          NEXT_PUBLIC_KUBEIQ_CHECKOUT_URL: ${{ vars.KUBEIQ_CHECKOUT_URL }}
+          NEXT_PUBLIC_KUBEIQ_FORM_ENDPOINT: ${{ vars.KUBEIQ_FORM_ENDPOINT }}
+          NEXT_PUBLIC_KUBEIQ_CONTACT_EMAIL: ${{ vars.KUBEIQ_CONTACT_EMAIL }}
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

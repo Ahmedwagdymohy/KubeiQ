@@ -11,7 +11,7 @@ import { DOCS_URL, GITHUB_URL, PAGES, PRODUCTS } from "@/lib/site";
 const link = "underline decoration-transparent decoration-2 underline-offset-4 transition-colors hover:decoration-current";
 
 /** The pages the wide header names; the rest are in the phone menu and the footer. */
-const BAR = PAGES.filter((p) => p.href === "/pricing" || p.href === "/security");
+const BAR = PAGES.filter((p) => ["/pricing", "/security", "/compare"].includes(p.href));
 
 type Open = "products" | "menu" | null;
 
