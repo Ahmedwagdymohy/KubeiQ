@@ -34,6 +34,11 @@ of work. Selling "NIS2 compliance" would be a false promise: a tool cannot make 
    well. The feature is `evidence-packs` in the license; core does not import it, and it plugs
    in through `Extensions.routers`. Admins only. Every export is in the activity log.
 
+## Revised 2026-12-31, after an independent review
+The pack no longer carries `"secret_values_read": 0`. It looked like a measurement and was a
+constant. It now says, in words, that Secret values are never read by design and that this is
+not a measurement; the count beside it (requests the scanner proxy refused) is measured.
+
 ## Consequences
 - The mapping needs a review by someone qualified before it is sold as more than a starting
   point, and again when a regulator publishes implementing acts.

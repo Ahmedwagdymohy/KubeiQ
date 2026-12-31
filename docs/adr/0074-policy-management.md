@@ -45,6 +45,16 @@ pods: it is not something a tool should apply on its own.
    are listed with the count of what the reader may see. Proposing a pull request needs edit
    access to the whole cluster and is audited.
 
+## Revised 2026-12-31, after an independent review
+- **A CEL exception always carries its namespace as a condition.** It is matched by its
+  conditions, not by where it is stored. Pod names are exact, or a prefix when they end in
+  `*`, compared with the pod's name and with its `generateName` (a pod of a workload has no
+  name yet at admission). A name of only `*` is refused.
+- **"Allowed registries" compares up to a `/`**, so `ghcr.io/acme` is not `ghcr.io/acme-evil`.
+- **Debug containers are covered**: drafts match the `pods/ephemeralcontainers` subresource and
+  check those containers too, except where a debug container cannot comply.
+- The note of an enforcing draft says that it also refuses changes to a pod.
+
 ## Consequences
 - The read-only role gains `get, list, watch` on Kyverno's kinds, policy reports and
   ValidatingAdmissionPolicy. Clusters connected before need the role applied again; the tab says so.

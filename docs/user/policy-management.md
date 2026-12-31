@@ -1,5 +1,7 @@
 # Policy Management
 
+*Preview: new, and tried on a test cluster only. It may still change.*
+
 Find it under **Cluster Security**, tab **Policies**. It shows the admission policies a cluster
 has, what breaks them, which exceptions are open, and writes new policies for you to review.
 
@@ -47,6 +49,12 @@ To write one, choose **Exception** on a Kyverno policy and give the namespace, t
 and the number of days (90 at most). The file carries Kyverno's `cleanup.kyverno.io/ttl` label,
 so Kyverno deletes it on that day.
 
+Name the pods exactly (`web-0`), or give the start of a name followed by `*` (`web-*`). A pod
+made by a Deployment or a Job has no name yet when the policy checks it, only the start of one,
+so use the `*` form for those. `web` alone means the pod called `web` and nothing else. Leave the
+pods empty to cover every pod of the namespace; the draft then says so. An exception always
+names its one namespace: it never covers pods elsewhere.
+
 ## Draft a Policy
 
 Choose a policy, the engine to write it for, and whether it should refuse or only report:
@@ -59,12 +67,16 @@ Choose a policy, the engine to write it for, and whether it should refuse or onl
 | Every container has a memory limit | `resources.limits.memory` is set |
 | Images name a version | No image without a tag or tagged `latest` |
 | Images are named by digest | Every image is `name@sha256:...` |
-| Images come from your registries | Every image starts with one of the prefixes you give |
+| Images come from your registries | Every image is under one of the registries or folders you give. `ghcr.io/acme` means `ghcr.io/acme/...`, not `ghcr.io/acme-other/...` |
 | Pods carry your labels | The labels you name are present |
 
 - For Kyverno, KubeiQ writes a `ValidatingPolicy`. It does not write the older `ClusterPolicy`.
 - For Kubernetes itself, it writes a `ValidatingAdmissionPolicy` and its binding. No engine needed.
 - A draft only reports unless you choose otherwise, and leaves out system namespaces.
+- A refusing policy refuses new pods and changes to a pod that would break it. Pods that
+  already run keep running.
+- Debug containers (`kubectl debug`) are checked too, except by the rules they cannot meet: a
+  memory limit and a read-only root filesystem.
 
 Copy the file into the repository that holds your manifests. When a Git repository is connected
 to KubeiQ, **Open a pull request** does that for you. Start with reporting, read what the policy

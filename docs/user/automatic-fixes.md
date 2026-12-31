@@ -1,5 +1,7 @@
 # Automatic Fixes
 
+*Preview: new, and tried on a test cluster only. It may still change.*
+
 KubeiQ can apply some of Cluster Doctor's fixes without a click. It is off by default. An admin
 chooses, per project, which kinds of fix may run, and whether KubeiQ applies them or asks an editor
 first. Every fix is checked by the same rules that found the problem, and put back if they do not
@@ -14,15 +16,20 @@ it works the same with no AI model configured. The decision record is
 | Kind | When |
 |------|------|
 | Probe port | A readiness or liveness probe checks a port the container does not listen on |
-| Memory or CPU amount | A container is killed at its memory limit, or a request makes it unschedulable |
+| Memory limit | A container is killed at its memory limit. The limit is doubled, up to a ceiling (see Limits) |
 | Service selector | A Service selects no pods because one label value is wrong |
 | Autoscaler target | An autoscaler points at a workload that is not there |
 | Ingress backend | An Ingress sends traffic to a Service that is not there |
-| Image tag | A pod cannot pull its image, and the other pods of the workload run a tag that works |
 
-A fix that needs a value from a person (a missing environment variable, an image tag that is only
-a suggestion) never runs on its own. Restart, roll back and scale are not automatic fixes: use
-Cluster Manager.
+A fix that needs a value or a judgement from a person never runs on its own:
+
+- **An image tag.** Cluster Doctor can suggest the tag another pod runs, and says where it saw
+  it. Which version should run is a person's decision: a tag taken from another pod could be an
+  old or a debug build, and anyone who may create a pod could plant one.
+- A CPU or memory **request**. Setting one changes where pods fit and how an autoscaler counts.
+- A missing environment variable.
+
+Restart, roll back and scale are not automatic fixes either: use Cluster Manager.
 
 ## Turn It On
 
@@ -46,11 +53,13 @@ approved a few times without surprises.
 
 1. Watch finds a problem and its rule gives a complete fix.
 2. KubeiQ scans the namespace again, with the rules only. If the problem is gone, it stops.
-3. It checks what the change would touch (below) and stops if a person should decide.
-4. It reviews the change with a dry run in the cluster and applies it, as the account
+3. If the fix it would make now is not exactly the one it stored (and, with **Ask first**, the
+   one that was approved), it stops. A yes is for the change that was shown, nothing else.
+4. It checks what the change would touch (below) and stops if a person should decide.
+5. It reviews the change with a dry run in the cluster and applies it, as the account
    `kubeiq-autofix`. That account can fix in that one namespace and nothing else.
-5. For up to three minutes it watches the rollout and runs the rules again.
-6. **Fixed**: the change stays. Anything else, including "not known yet": the previous values are
+6. For up to three minutes it watches the rollout and runs the rules again.
+7. **Fixed**: the change stays. Anything else, including "not known yet": the previous values are
    put back.
 
 Each step is in **Activity** and is sent to the cluster's notification channels. The scan made in
@@ -61,13 +70,25 @@ evidence** next to each result in Settings.
 
 It leaves the fix to a person when:
 
-- Helm, Argo CD or Flux manages the object. The change belongs in Git.
+- Helm, Argo CD or Flux manages the object. The change belongs in Git. KubeiQ knows this from
+  the marks those tools leave on an object. A pipeline that runs a plain `kubectl apply` leaves
+  none KubeiQ can tell from a person's, so such an object can be fixed, and the pipeline's next
+  run puts the old value back. Leave those namespaces out of the projects you allow fixes in,
+  or use **Ask first** there.
 - The namespace is a system namespace (`kube-system` and other `kube-` namespaces).
 - The workload is a DaemonSet, is paused, uses `OnDelete` or a partition, is scaled to zero, or
   has more than 20 replicas.
 - The rollout would stop every pod first (`Recreate`) while some still serve.
 - A Service still reaches ready pods, or an Ingress's old Service exists again.
 - An autoscaler would resize its new target at once, or that target already has an autoscaler.
+- A pod that shows the problem is not owned by the workload. KubeiQ follows the owner references
+  by uid (pod, ReplicaSet, Deployment), so a pod that only carries the workload's labels cannot
+  steer a fix onto it.
+- A memory limit would go above its ceiling (see Limits).
+- The object changed while KubeiQ was checking it.
+- The namespace is also in another project that does not allow this kind of fix. When projects
+  overlap, the most careful one wins.
+- The project is paused.
 - The cluster is labelled `production` and **Also on production** is off for that kind.
 
 The reason is recorded and the fix stays available in Cluster Doctor.
@@ -88,6 +109,12 @@ API tokens and MCP clients cannot approve.
 | Automatic fixes per cluster per hour | 3 |
 | Automatic fixes per hour, all clusters | 10 |
 | Tries for the same problem on the same workload | 1 in 24 hours |
+| A memory limit, compared with the limit KubeiQ first found on that container | at most 4 times |
+| A memory limit, whatever it was | at most 8192 Mi (8 Gi) |
+
+Both memory ceilings are set in **Settings › Cluster Changes**. Doubling has no end of its own: a
+leak would be fed until the node is full. At the ceiling KubeiQ stops and says that a person
+should look at why the container needs so much.
 
 - **Stop All Automatic Fixes** turns the switch off at once and rejects every waiting request. A
   fix that was already applied is still checked and, if needed, put back.
@@ -107,4 +134,5 @@ revert rate, from your own clusters.
 | A fix was put back although it looked right | The rollout took longer than three minutes, so KubeiQ could not confirm it | Apply it yourself in Cluster Doctor; a person is not bound by the three minutes |
 | **Needs a look** | The fix did not work and something changed the object before KubeiQ could put it back | Open the workload. The project is paused until an admin resumes it |
 | Nothing ever runs | One of the three switches is off, Watch is off, or no kind is allowed in the project that holds the namespace | Check **Settings › Cluster Changes** |
+| A request ended as "the problem was no longer there" after you approved it | The rules proposed a different change than the one you saw | Wait for the next scan: it asks again for the new change |
 | "The cluster refused" in Activity | KubeiQ's account in the cluster lacks the changes role | Apply the changes role: see [Cluster Changes](cluster-changes.md) |

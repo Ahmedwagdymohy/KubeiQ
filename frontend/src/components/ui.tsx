@@ -36,6 +36,18 @@ export function Dot({ tone, pulse = false, label }: { tone: string; pulse?: bool
 }
 
 /** A relative time ("5m ago") whose tooltip and machine value are the exact time. */
+/** Beside the name of a feature that is new and has not been tried on many clusters yet. */
+export function Preview({ className = "" }: { className?: string }) {
+  return (
+    <span
+      title="New, and not yet tried on many clusters. It may still change"
+      className={`rounded border border-border px-1.5 py-px align-middle text-[11px] font-medium leading-4 text-muted ${className}`}
+    >
+      Preview
+    </span>
+  );
+}
+
 export function TimeAgo({ value, className = "" }: { value: string | number | Date | null | undefined; className?: string }) {
   if (!value) return null;
   return (

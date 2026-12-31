@@ -56,6 +56,8 @@ A policy that denies everything stops name lookups too.
 
 ## Loaded at Runtime
 
+*Preview: new, and not yet tried against a real Kubescape node agent. It may still change.*
+
 Most vulnerable packages in an image are never loaded by the workload. When a cluster runs the
 Kubescape operator with its node agent, KubeiQ reads which packages each workload loads and marks
 every vulnerability on **Vulnerabilities**:
@@ -63,8 +65,13 @@ every vulnerability on **Vulnerabilities**:
 | Mark | Meaning |
 |------|---------|
 | **Loaded** | A workload that runs the image loads the vulnerable package. These lead their severity |
-| **Not loaded** | Kubescape has a list for every workload that runs the image, and the package is on none. These come last |
-| No mark | Not known: the node agent has no result for a workload yet |
+| **Not loaded** | Kubescape has a finished, complete list for every workload that runs the image, and the package is on none. These come last |
+| No mark | Not known. These keep the place their severity gives them |
+
+"Not loaded" lowers a vulnerability, so KubeiQ says it only when it can. A workload stays not
+known while the node agent is still learning it, while any of its lists says it is unfinished,
+when a list is longer than KubeiQ reads (20,000 entries), or when the cluster has more lists than
+KubeiQ reads in one scan (400). The line above the list says how many workloads that is.
 
 The line above the list says how many are loaded, and **Only loaded at runtime** filters to them.
 Severity is not changed: a critical that is not loaded is still shown as critical, lower down.
@@ -83,6 +90,8 @@ kubectl apply -f https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/de
 
 ## Supply Chain
 
+*Preview: new, and tried on a test cluster only. It may still change.*
+
 **Supply chain** lists the images of the pods running now: how many pods use each, whether the
 spec names it by digest or by a tag that can move, and the digest the node pulled. It needs no scan.
 
@@ -93,7 +102,7 @@ An image counts as signed only when someone you trust signed it. An admin adds t
 
 | Field | Meaning |
 |-------|---------|
-| Images | One repository (`ghcr.io/acme/web`), or every repository under a path ending in a slash (`ghcr.io/acme/`) |
+| Images | One repository (`ghcr.io/acme/web`), every repository under a folder (`ghcr.io/acme` or `ghcr.io/acme/`), a whole registry (`ghcr.io`), or `*` for every image. A folder ends at a `/`: `ghcr.io/acme` does not cover `ghcr.io/acme-other` |
 | Public key | The contents of `cosign.pub`, for images signed with a key |
 | Keyless identity | The identity and issuer in the certificate, for images signed in CI without a key |
 
@@ -113,8 +122,10 @@ policy (see [Policy Management](policy-management.md)).
 
 ### SBOM
 
-**CycloneDX** and **SPDX** beside an image download its software bill of materials, read from the
-image's registry at that moment. It can take a minute for a large image.
+**CycloneDX** and **SPDX** beside an image make its software bill of materials, read from the
+image's registry at that moment, and download it. It can take minutes for a large image. Each
+person can have one being made at a time, and KubeiQ makes two at a time in all; an API token
+cannot ask for one.
 
 ### VEX
 
@@ -123,7 +134,13 @@ An image's maker can state that a vulnerability does not affect the image, in an
 **Vulnerabilities**, what a document settles is marked *Not affected (VEX)* or *Fixed (VEX)* and
 moves to the end of the list. Nothing is removed, and every upload is in the activity log.
 
+A statement counts only for the images it names, as an image reference or a package URL
+(`pkg:oci/...`). A product named another way (a CPE, a hash) is left out, and a document with a
+statement that names no product is refused: a statement never comes to mean every image.
+
 ## AI Workloads
+
+*Preview: new, and tried on a test cluster only. It may still change.*
 
 **AI workloads** lists the agents, MCP servers, model servers and GPU workloads in the cluster,
 and what each could reach. An agent acts on the text it reads, so what it can reach is what

@@ -49,6 +49,16 @@ KubeiQ embeds, adds the publisher's signature, and says where each check happens
    throwaway home, registry logins scoped to their own host, and no path to Secrets (ADR 0016,
    0032). Pinning lowers the chance of running bad code; isolation limits what it could reach.
 
+## Revised 2026-12-31, after an independent review
+- **The file that runs is checked, not only the download.** Before every use KubeiQ hashes the
+  installed binary again (only when its size or time changed) and compares it: Cosign, which is
+  its own download, with the digest pinned in the code; Trivy and Kubescape, which come out of
+  an archive, with the digest written beside them when the verified archive was unpacked. A
+  binary that does not match is installed again, never run. Someone who can rewrite both a
+  binary and the file beside it is not stopped by this: pinning the unpacked binaries' digests
+  in the code as well would, and is the next step.
+- **CI runs the verifier** when a pin changes: `.github/workflows/pins.yml`.
+
 ## Consequences
 - Updating a scanner is a reviewed code change: new version, new digests, `released`, `pinned`,
   a green `pins` run, parser tests.

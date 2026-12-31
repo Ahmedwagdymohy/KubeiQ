@@ -18,7 +18,7 @@ import { ScheduleLine } from "@/components/security/schedule";
 import { OverviewView } from "@/components/security/overview";
 import { VulnerabilitiesView } from "@/components/security/vulnerabilities";
 import { useScopedClusters } from "@/components/shell/status-bar";
-import { Spinner } from "@/components/ui";
+import { Preview, Spinner } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
@@ -36,6 +36,9 @@ const TABS: [Tab, string][] = [
   ["ai", "AI workloads"],
   ["manifests", "Manifests"],
 ];
+
+// New in this release and not yet tried on many clusters.
+const PREVIEW = ["supply", "policies", "ai"];
 
 // Links to what is new open a list that shows only that.
 const NEW: Record<string, Tab> = { new: "findings", "new-vulnerabilities": "vulnerabilities" };
@@ -137,6 +140,7 @@ export function ClusterSecurity() {
             }`}
           >
             {label}
+            {PREVIEW.includes(key) && <Preview className="ml-1.5" />}
           </button>
         ))}
       </nav>

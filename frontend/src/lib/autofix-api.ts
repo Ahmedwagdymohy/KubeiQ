@@ -5,7 +5,16 @@ export type AutofixMode = "auto" | "approval";
 export type AutofixKind = { id: string; name: string; when: string };
 export type AutofixPolicy = { kind: string; mode: AutofixMode; production: boolean; set_by?: string; set_at?: string };
 export type AutofixProject = { project_id: string; project: string; paused: string | null; policies: AutofixPolicy[] };
-export type AutofixLimits = { enabled: boolean; per_cluster_per_hour: number; per_hour: number; approval_minutes: number };
+export type AutofixLimits = {
+  enabled: boolean;
+  per_cluster_per_hour: number;
+  per_hour: number;
+  approval_minutes: number;
+  /** a memory limit is raised to at most this many times what it first was */
+  memory_times: number;
+  /** and never above this many Mi */
+  memory_max_mi: number;
+};
 export type Autofix = AutofixLimits & {
   /** false: the environment forbids it, whatever is saved */
   allowed: boolean;
