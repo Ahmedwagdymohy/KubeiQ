@@ -69,7 +69,8 @@ Each rollout shows what changed and, for a workload that Git delivers, the commi
 **Getting told.** In **Settings › Notifications** choose **A rollout made a workload worse** (on for
 new installs) and, if you want it, **A rollout finished and the workload stayed healthy**. When the
 Git connection has **May open pull requests** on, KubeiQ also posts the verdict as one comment on the
-pull request the rollout came from.
+pull request the rollout came from. What the comment repeats from the cluster is quoted and cannot
+mention people, link issues or run a bot command.
 
 **How fast.** Verdicts come from Watch's scans, every five minutes by default: a regression shows
 after one or two scans, "healthy" after two or three. The verdict is about pods, probes and restarts.
@@ -115,17 +116,22 @@ its token needs write access (see the table above).
 1. Open the issue in **Cluster Doctor** and select **Open Pull Request** (GitLab: **Open Merge
    Request**).
 2. If the fix needs a value only you know, such as the image tag, enter it.
-3. Review the change: the repository, the branch, the file and the exact lines.
+3. Review the change: the repository, the branch, the file, the exact lines, and the title and
+   text of the pull request as they will be posted.
 4. Select **Open Pull Request**. KubeiQ creates one branch named `kubeiq/fix-<workload>-<id>`, one
    commit and one pull request to the branch the app follows.
 
 The pull request describes the problem, the evidence, what the change affects and who asked for it.
+The diagnosis is shown as a quote and log lines as code, so nothing a pod printed can mention
+people, close an issue, run a merge bot's command or show a link or an image there.
 Your team reviews and merges it like any other. **KubeiQ never merges, never pushes to an existing
 branch and never deletes anything.** The fix reaches the cluster when the pull request is merged and
 the GitOps tool syncs.
 
 The issue then shows the pull request and whether it is waiting, merged or closed. While one is
-waiting, a new scan of the same workload shows it and does not offer a second.
+waiting, a new scan of the same workload shows it and does not offer a second, and KubeiQ refuses
+to open a second for that workload until the first is merged or closed. One person can open 10 in
+an hour.
 
 **Who can do it:** people with the changes role on the workload's namespace (see
 [Cluster Changes](cluster-changes.md)). Cluster changes do not have to be on: nothing in the cluster
@@ -140,7 +146,14 @@ changes. Every attempt is in the [Activity Log](activity-log.md).
 | "... does not hold what the cluster runs" | The file and the cluster differ: someone changed the cluster by hand, or an overlay sets the field |
 | "... follows v1.4.0, which is not a branch" | The app is pinned to a tag or a commit, so there is no branch to propose to |
 | "Git would hold this value as plain text" | The fix needs a value for an environment variable. Add it by hand, from a Secret |
-| "The repository changed since you reviewed this" | Someone pushed in between. Review again |
+| "What would be opened changed since you reviewed it" | Someone pushed in between, or the text of the pull request would differ. Review again |
+| "... already proposes a fix for ... and is still open" | KubeiQ opened one for this workload that nobody merged or closed yet |
+| "That was 10 pull requests in an hour" | The limit per person. Wait before opening another |
+| "KubeiQ did not read every file under ..." | The folder holds more than 40 YAML files, or one over 512 KB or that could not be read. The object could be defined a second time in a file KubeiQ did not see |
+| "... sets this value through a YAML anchor" | The value is shared with other places of the file through an anchor (`&name`, `*name`, `<<`). Changing it would change them too |
+| "... repeats its content through YAML aliases" | The file's aliases expand to more than KubeiQ reads. It is not opened |
+| "... took too long" | Reading the repository and writing the change has a time limit of 30 seconds. Try again |
+| "... follows a revision that is not a branch name KubeiQ can use" | The app's revision holds `..`, spaces or other characters KubeiQ does not send to the host |
 
 ## What Can Go Wrong
 
