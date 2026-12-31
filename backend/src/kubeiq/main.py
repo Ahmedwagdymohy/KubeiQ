@@ -40,6 +40,8 @@ from kubeiq.settings.service import (
     sync_uploaded_clusters,
 )
 from kubeiq.sharing import service as sharing
+from kubeiq.tunnel import service as agents
+from kubeiq.tunnel.hub import get_hub
 from kubeiq.usage.history import sample_forever
 from kubeiq.watch import engine as watch
 
@@ -87,6 +89,8 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             await sync_uploaded_clusters(session)
             await sync_clouds(session)
             await sync_token_clusters(session)
+            await agents.sync(session)
+        await get_hub().start()
         if interrupted:
             logger.warning("Marked {} interrupted investigation(s) as failed", interrupted)
         for investigation in resumed:
@@ -122,6 +126,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             await asyncio.wait(extra, timeout=EXTENSION_STOP_SECONDS)
         await checker.shutdown()
         await app.state.intake.shutdown()
+        await get_hub().stop()
         await get_runner().shutdown()
 
     app = FastAPI(title="KubeiQ", version=__version__, lifespan=lifespan)

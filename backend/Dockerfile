@@ -28,6 +28,9 @@ ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 \
 VOLUME ["/data"]
 USER kubeiq
 EXPOSE 8000
+# The tag this image is published under: the agent manifest KubeiQ serves uses the same one.
+ARG VERSION=main
+ENV KUBEIQ_IMAGE_TAG=${VERSION}
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz')"
 # Behind the proxy: trust X-Forwarded-* so cookies are marked Secure over HTTPS. The API port is
 # not published by docker-compose.yml, so only the proxy can reach it.

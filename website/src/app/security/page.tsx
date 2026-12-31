@@ -96,6 +96,10 @@ const MODEL = [
 
 const HARDENING: { title: string; text: ReactNode }[] = [
   {
+    title: "Private Clusters Open No Port",
+    text: "The KubeiQ Agent connects out from the cluster and uses its own read-only account there. KubeiQ stores no credentials for that cluster, and you can cut the agent off at any time",
+  },
+  {
     title: "Kubeconfigs Cannot Run Programs",
     text: "An uploaded kubeconfig that logs in through a plugin or points at files on disk is refused, at upload and again at connect",
   },

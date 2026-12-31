@@ -75,7 +75,7 @@ be in place before the first `docker compose up`.
    stack. Your env files, keys, port and domain are kept.
 
    ```bash
-   export KUBEIQ_REF=v0.5.0
+   export KUBEIQ_REF=v0.6.0
    curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/install.sh | sh
    ```
 
@@ -89,6 +89,11 @@ For an install made by hand: `git pull` (or check out the tag), then
 locally.
 
 Read the [changelog](../../CHANGELOG.md) before a major or minor upgrade.
+
+## Upgrading from 0.5
+
+Nothing has to be done before or after the upgrade. It adds one table, for clusters connected through
+the KubeiQ Agent. Going back to 0.5 needs the backup from before the upgrade.
 
 ## Upgrading from 0.4
 

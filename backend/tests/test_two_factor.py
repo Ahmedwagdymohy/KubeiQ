@@ -596,6 +596,15 @@ def test_only_admins_set_the_policy(client: TestClient, dev: Person) -> None:
     assert dev.browser.post(f"{MINE}/off", json=body).status_code == 409
 
 
+# Routes that take a secret of their own, not a session, and what they answer without it.
+OWN_KEY = {
+    "/api/v1/alerts/{source_id}": 401,  # the alert source's
+    "/api/v1/agent/install.yaml": 401,  # the agent's install code
+    "/api/v1/agent/register": 401,  # the agent's install code
+    "/api/v1/agent/uninstall.yaml": 200,  # the same static text for everyone
+}
+
+
 def test_required_users_can_do_nothing_until_they_set_it_up(
     client: TestClient, clock: Clock
 ) -> None:
@@ -625,8 +634,8 @@ def test_required_users_can_do_nothing_until_they_set_it_up(
         for method in methods:
             url = path.replace("{", "").replace("}", "")
             answer = browser.request(method, url, **({} if method == "get" else {"json": {}}))
-            if path == "/api/v1/alerts/{source_id}":  # takes an alert source's secret, no session
-                assert answer.status_code == 401
+            if path in OWN_KEY:
+                assert answer.status_code == OWN_KEY[path], path
                 continue
             if path == "/api/v1/shared-report":  # takes a public link's token, no session
                 assert answer.status_code == 422

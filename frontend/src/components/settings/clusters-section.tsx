@@ -68,6 +68,7 @@ export function ClustersSection() {
   };
   const removeFile = useMutation({ mutationFn: api.deleteKubeconfig, onSuccess: removed });
   const removeToken = useMutation({ mutationFn: api.deleteTokenCluster, onSuccess: removed });
+  const removeAgent = useMutation({ mutationFn: api.deleteAgentCluster, onSuccess: removed });
 
   const fileOf = (c: Cluster): StoredKubeconfig | undefined =>
     files.data?.find((f) => c.id.startsWith(`upload:${f.name}/`));
@@ -76,6 +77,11 @@ export function ClustersSection() {
     if (c.method === "token") {
       if (await confirm({ title: `Remove ${c.name}?`, text: "KubeiQ forgets its address and token. Nothing changes in the cluster.", action: "Remove" }))
         removeToken.mutate(c.context ?? c.name);
+      return;
+    }
+    if (c.method === "agent") {
+      if (await confirm({ title: `Remove ${c.name}?`, text: "Its agent can no longer connect. Uninstall the agent from the cluster too.", action: "Remove" }))
+        removeAgent.mutate(c.context ?? c.name);
       return;
     }
     const file = fileOf(c);
@@ -90,7 +96,7 @@ export function ClustersSection() {
     if (await confirm({ title: `Remove ${f.name}?`, text: `KubeiQ stops connecting to its ${count === 1 ? "cluster" : `${count} clusters`}. Nothing changes in the clusters.`, action: "Remove" }))
       removeFile.mutate(f.id);
   };
-  const error = hide.error ?? removeFile.error ?? removeToken.error;
+  const error = hide.error ?? removeFile.error ?? removeToken.error ?? removeAgent.error;
 
   return (
     <Section
@@ -131,7 +137,7 @@ export function ClustersSection() {
                 key={c.id}
                 cluster={c}
                 inProject={held.has(c.id)}
-                removable={c.method === "token" || Boolean(fileOf(c))}
+                removable={c.method === "token" || c.method === "agent" || Boolean(fileOf(c))}
                 onEdit={(tab) => setEditing({ cluster: c, tab })}
                 onHide={() => hide.mutate({ id: c.id, hidden: true })}
                 onRemove={() => remove(c)}

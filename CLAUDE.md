@@ -43,6 +43,7 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0014 | One command connects a cluster: a one-time code, KubeiQ serves `connect.sh`, tests the cluster before saving, links local Docker networks (minikube) |
 | 0015 | Usage history: a sample per cluster per minute in our own database, 10-minute averages after a day, 7 days; disk only from the kubelet, never guessed |
 | 0016 | Cluster Security runs Trivy and Kubescape as pinned, checksum-verified subprocesses through a local read-only proxy (no writes, no Secrets, no exec); results merged and ranked; AI explains and drafts fixes |
+| 0017 | KubeiQ Agent: in-cluster Go agent dials out over one WebSocket; byte streams multiplexed with flow control; a local gateway keeps `ApiClient` unchanged; the agent adds its own read-only token; one-time install codes, hashed revocable tokens |
 | 0018 | Personal API tokens (read-only, act as their user, enforced in `auth/deps.py`) and a stateless MCP server at `/api/v1/mcp` on the official SDK |
 | 0019 | What Changed: the cluster's own memory plus a journal of keyed fingerprints on Watch's schedule; "broke after" only when time, relation and earlier health support it |
 | 0020 | License keys: Ed25519-signed, checked offline against public keys in the code only (no setting can change them); `ee/` registers through `core/extensions.py`; after expiry and 14 days of grace only adding more is refused |
@@ -76,10 +77,12 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
                     (plan, routes, sign-in, background tasks);
                     addresses.py = resolve and classify addresses the server calls
     clusters/       ClusterSource abstraction: kubeconfig, uploaded kubeconfigs, GKE, EKS and AKS (cloud identity;
-                    shared base cloud.py, commands in cloud_commands.py), token;
+                    shared base cloud.py, commands in cloud_commands.py), token, agent (tunnel);
                     meta.py = per-cluster settings (display name, labels, default namespace, thresholds);
                     kube.py = raw Kubernetes requests with path validation, shared by products
     connect/        one-command connect: one-time codes, served copy of deploy/connect.sh + rbac (make sync-connect)
+    tunnel/         KubeiQ Agent (ADR 0017): tunnel protocol + mux, live agents and the local gateway (hub.py),
+                    install codes/tokens (service.py), served install manifest (assets/)
     usage/          cluster summary for the status bar and dashboard (node readiness, metrics-server usage),
                     history.py = usage samples for trend lines (ADR 0015)
     collectors/     read-only evidence collectors (pods, events, logs, deployments, network)
@@ -144,6 +147,8 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
   src/lib/columns.ts  column choices per kind; overview-layout.ts = the user's arrangement of Overview (a new
                       card goes in CARDS in components/overview/overview.tsx)
 website/            Marketing site (live at kubeiq.pages.dev): landing, product pages, pricing, install. Static export
+agent/              KubeiQ Agent (Go, standard library only): tunnel client, mux, reverse proxy to the API server.
+                    Dockerfile = multi-arch distroless image. `make check-agent` (skipped without Go)
 ee/                 Commercial features (separate license): src/kubeiq_ee (license keys, sso/ company sign-in,
                     audit/ activity export, retention, live stream, roles.py custom roles), tools/license_tool.py;
                     its packages are the "ee" dependency group
@@ -151,7 +156,7 @@ ee/                 Commercial features (separate license): src/kubeiq_ee (licen
 deploy/             install.sh (the one-line installer), uninstall.sh (removes only what it set up), connect.sh (read-only cluster access; edit here, then
                     `make sync-connect`), kube-bench.yaml (node checks; same), Caddyfile, rbac/
 examples/           Intentionally broken workloads; expected.yaml is the gate (root cause + working fix, no model)
-docs/               Architecture, roadmap, ADRs, agent.md (planned in-cluster agent),
+docs/               Architecture, roadmap, ADRs, agent.md (the KubeiQ Agent: how it works, install, troubleshooting),
                     requirements/ (planned product work, one file per area)
 ```
 
@@ -181,6 +186,10 @@ pnpm lint && pnpm build                 # static export to website/out
 docker compose up --build             # proxy, app, API and Postgres; everything on :3000
 make check                            # everything CI runs; run before every commit
 make check-ee                         # commercial code in ee/, with the backend's environment
+
+# KubeiQ Agent (Go; CI runs these, make check skips them without Go)
+cd agent && gofmt -l . && go vet ./... && go test ./...
+docker build --build-arg VERSION=dev -t kubeiq-agent:dev agent   # then KUBEIQ_AGENT_IMAGE=kubeiq-agent:dev
 make fmt                              # auto-format backend
 make sync-connect                     # after editing deploy/connect.sh, rbac or kube-bench.yaml (KubeiQ serves copies)
 cd backend && uv run alembic revision --autogenerate -m "..."   # new DB migration
