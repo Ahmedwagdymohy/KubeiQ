@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
@@ -10,6 +11,7 @@ from typing import Any
 from kubernetes.client import ApiClient, AppsV1Api, CoreV1Api, VersionApi
 from kubernetes.client.exceptions import ApiException
 from loguru import logger
+from urllib3.exceptions import ProtocolError, ReadTimeoutError
 
 from kubeiq.clusters import kube
 from kubeiq.core.config import get_settings
@@ -31,10 +33,12 @@ Minor = tuple[int, int]
 MAX_OBJECTS_PER_KIND = 5000
 MAX_WORKLOADS = 5000  # Deployments, and DaemonSets, read for their images
 PAGE = 500
-READERS = 6  # kinds listed at the same time
+READERS = 4  # kinds listed at the same time
 MAX_FINDINGS = 300
 APPLIED = "kubectl apply (last applied)"
-MAX_METRICS_BYTES = 32 * 1024 * 1024
+MAX_METRICS_BYTES = 64 * 1024 * 1024
+METRICS_SECONDS = 30  # for the whole of the API server's metrics page
+_COUNTER = b"apiserver_requested_deprecated_apis{"
 LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
 _VERSION = re.compile(r"v?(\d+)\.(\d+)")
 _TAG = re.compile(r":v?(\d+)\.(\d+)(?:\.(\d+))?[^@]*(?:@|$)")
@@ -284,7 +288,15 @@ def api_calls(api: ApiClient, target: Minor) -> tuple[list[ApiCall], Unknown | N
     """Deprecated APIs something still calls, from the API server's own counter. It covers
     clients no manifest shows: controllers, CI jobs, scripts."""
     try:
-        text = kube.request(api, "GET", "/metrics", accept="text/plain", raw=True, timeout=(5, 30))
+        text = _counter_lines(api)
+    except TimeoutError:
+        return [], Unknown(
+            what="Calls to deprecated APIs",
+            why=(
+                f"The API server's metrics did not arrive within {METRICS_SECONDS} seconds, so "
+                "KubeiQ stopped reading them"
+            ),
+        )
     except ApiException as exc:
         why = (
             "KubeiQ's account may not read the API server's metrics. Allow `get` on the "
@@ -295,7 +307,30 @@ def api_calls(api: ApiClient, target: Minor) -> tuple[list[ApiCall], Unknown | N
         return [], Unknown(what="Calls to deprecated APIs", why=why)
     except Exception as exc:
         return [], Unknown(what="Calls to deprecated APIs", why=type(exc).__name__)
-    return parse_api_calls(text[:MAX_METRICS_BYTES], target), None
+    return parse_api_calls(text, target), None
+
+
+def _counter_lines(api: ApiClient) -> str:
+    """The lines of the API server's metrics that count calls to deprecated APIs. The whole
+    page is megabytes, most of it histograms: it is read as it arrives, only these lines are
+    kept, and the reading ends at a size and at a time. ``TimeoutError`` when it took too long;
+    a page cut at the size limit is an error too, since the lines may lie after the cut."""
+    started = time.monotonic()
+    raw = kube.open_stream(api, "/metrics", accept="text/plain", read_timeout=METRICS_SECONDS)
+    kept: list[str] = []
+    read = 0
+    try:
+        for line in kube.lines(raw):
+            read += len(line) + 1
+            if line.startswith(_COUNTER):
+                kept.append(line.decode(errors="replace"))
+            if time.monotonic() - started > METRICS_SECONDS or read > MAX_METRICS_BYTES:
+                raise TimeoutError
+    except (ReadTimeoutError, ProtocolError) as exc:
+        raise TimeoutError from exc
+    finally:
+        kube.abandon(raw)  # read to its end or not: megabytes may still be on their way
+    return "\n".join(kept)
 
 
 def parse_api_calls(text: str, target: Minor) -> list[ApiCall]:
@@ -637,27 +672,6 @@ def scan(
 
     apis, missing, scanned, truncated = api_findings(api, current, aim)
     unknown += missing
-    calls, no_calls = api_calls(api, aim)
-    if no_calls:
-        unknown.append(no_calls)
-        # Reviews and events leave no object to read: the count of calls was their only check.
-        counted = sorted(
-            {
-                k
-                for r in data.REMOVED_APIS
-                if current < r.removed_in <= aim
-                for k in r.kinds
-                if k in data.COUNTED_ONLY
-            }
-        )
-        if counted:
-            unknown.append(
-                Unknown(
-                    what=f"Clients of {', '.join(counted)} in a version that {show(aim)} removes",
-                    why="These leave no object to read. Only the count of calls shows them",
-                )
-            )
-
     try:
         images, cut = _workload_images(api)
         addons = addon_findings(images, current, aim)
@@ -692,6 +706,28 @@ def scan(
         logger.info("Upgrade Advisor could not list nodes: {}", type(exc).__name__)
         unknown.append(Unknown(what="Node versions", why="KubeiQ could not list nodes"))
     nodes = node_findings(kubelets, current, aim)
+
+    # Last: the metrics page is large, and leaving it part-way must not slow another read.
+    calls, no_calls = api_calls(api, aim)
+    if no_calls:
+        unknown.append(no_calls)
+        # Reviews and events leave no object to read: the count of calls was their only check.
+        counted = sorted(
+            {
+                k
+                for r in data.REMOVED_APIS
+                if current < r.removed_in <= aim
+                for k in r.kinds
+                if k in data.COUNTED_ONLY
+            }
+        )
+        if counted:
+            unknown.append(
+                Unknown(
+                    what=f"Clients of {', '.join(counted)} in a version that {show(aim)} removes",
+                    why="These leave no object to read. Only the count of calls shows them",
+                )
+            )
 
     if aim > data.APIS_COVER:
         unknown.append(

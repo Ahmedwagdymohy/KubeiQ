@@ -247,7 +247,7 @@ class ServiceTransport:
                         raise MetricsError("The answer is too large. Narrow the query")
                 return bytes(body)
             finally:
-                raw.release_conn()
+                kube.abandon(raw)  # read to its end or not, it is not used again
 
         try:
             return await asyncio.wait_for(asyncio.to_thread(read), TIMEOUT + 5)

@@ -127,6 +127,15 @@ def open_stream(
     return raw
 
 
+def abandon(raw: Any) -> None:
+    """Stop reading a streaming response part-way. The connection is closed, not handed back:
+    one that still has an answer coming would give that answer to whoever used it next."""
+    try:
+        raw.close()
+    finally:
+        raw.release_conn()
+
+
 def lines(raw: Any) -> Iterator[bytes]:
     """Newline-separated chunks of a streaming response, as they arrive."""
     buffer = b""

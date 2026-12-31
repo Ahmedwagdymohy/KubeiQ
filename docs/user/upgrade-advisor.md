@@ -84,7 +84,8 @@ What ends up under Not Checked:
 - A kind KubeiQ may not list.
 - The objects of a kind after the first 5,000, and add-ons among Deployments or DaemonSets after
   the first 5,000.
-- The count of calls to deprecated APIs, when KubeiQ may not read it. Reviews and events leave no
+- The count of calls to deprecated APIs, when KubeiQ may not read it, or when the API server's
+  metrics page did not arrive within 30 seconds. Reviews and events leave no
   object behind, so for those the count is the only check, and the page says that too.
 
 An object whose only trace of an old version is the note `kubectl apply` left on it is shown as

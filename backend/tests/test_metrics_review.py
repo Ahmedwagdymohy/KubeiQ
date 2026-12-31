@@ -243,8 +243,13 @@ class _Raw:
             self.read += 1
             yield b"x" * (1024 * 1024)
 
+    closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
     def release_conn(self) -> None:
-        self.released = True
+        self.released = self.closed  # a connection with an answer still coming is not reused
 
 
 async def test_a_service_s_answer_is_dropped_at_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:

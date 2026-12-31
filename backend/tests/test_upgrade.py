@@ -29,6 +29,26 @@ def obj(
     return {"metadata": metadata}
 
 
+class Page:
+    """A streaming response: the API server's metrics page, in pieces."""
+
+    def __init__(self, text: str) -> None:
+        self.text, self.released, self.sent = text.encode(), False, 0
+
+    def stream(self, size: int, decode_content: bool = True) -> Any:
+        for at in range(0, len(self.text), size):
+            self.sent += 1
+            yield self.text[at : at + size]
+
+    def close(self) -> None:
+        self.closed = True
+
+    closed = False
+
+    def release_conn(self) -> None:
+        self.released = self.closed  # handed back only once it is closed
+
+
 class Cluster:
     """Answers ``kube.request`` from a dict of resource -> objects, and remembers the asks."""
 
@@ -49,6 +69,13 @@ class Cluster:
         if path.startswith("/apis/") and path.count("/") == 2:
             return {"preferredVersion": {"version": "v1"}}
         return {"items": self.objects.get(resource, []), "metadata": {}}
+
+    def open_stream(self, api: Any, path: str, **kw: Any) -> Page:
+        assert path == "/metrics"
+        if "metrics" in self.refuse:
+            raise ApiException(status=self.refuse["metrics"])
+        self.page = Page(self.objects.get("metrics", ""))
+        return self.page
 
 
 @pytest.fixture
@@ -172,9 +199,41 @@ def test_no_access_to_the_counter_is_said_with_what_to_allow(
     def refuse(*_: Any, **__: Any) -> Any:
         raise ApiException(status=403)
 
-    monkeypatch.setattr(kube, "request", refuse)
+    monkeypatch.setattr(kube, "open_stream", refuse)
     calls, unknown = scan.api_calls(object(), (1, 32))
     assert calls == [] and unknown is not None and "/metrics" in unknown.why
+
+
+def test_the_metrics_page_is_read_as_it_arrives_and_not_for_ever(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Found on a real cluster behind a slow link: the page is megabytes, and reading all of it
+    took minutes, so the whole check timed out."""
+    noise = "\n".join(
+        f'apiserver_request_duration_seconds_bucket{{le="{i}"}} 1' for i in range(9000)
+    )
+    fake = Cluster({"metrics": f"{noise}\n{METRICS}\n{noise}"})
+    monkeypatch.setattr(kube, "open_stream", fake.open_stream)
+    calls, unknown = scan.api_calls(object(), (1, 32))
+    assert unknown is None and [c.resource for c in calls] == [
+        "poddisruptionbudgets", "widgets", "endpoints",
+    ]  # fmt: skip
+    assert fake.page.released
+
+    # Too slow: it stops, lets the connection go, and says so. Nothing is guessed from a part.
+    ticks = iter(range(0, 10_000, 7))
+    monkeypatch.setattr(scan.time, "monotonic", lambda: float(next(ticks)))
+    calls, unknown = scan.api_calls(object(), (1, 32))
+    assert calls == [] and unknown is not None
+    assert f"did not arrive within {scan.METRICS_SECONDS} seconds" in unknown.why
+    assert fake.page.released and fake.page.sent < 10
+
+    # Too large: the same.
+    monkeypatch.undo()
+    monkeypatch.setattr(kube, "open_stream", fake.open_stream)
+    monkeypatch.setattr(scan, "MAX_METRICS_BYTES", 20_000)
+    calls, unknown = scan.api_calls(object(), (1, 32))
+    assert calls == [] and unknown is not None and fake.page.released
 
 
 def test_addons_are_judged_only_by_rules_kubeiq_has() -> None:
@@ -531,6 +590,7 @@ class Whole:
             spec=N(provider_id="kind://docker/x/n1"),
         )
         monkeypatch.setattr(kube, "request", self.kube.request)
+        monkeypatch.setattr(kube, "open_stream", self.kube.open_stream)
         monkeypatch.setattr(scan, "AppsV1Api", lambda api: self.apps)
         monkeypatch.setattr(
             scan, "VersionApi", lambda api: N(get_code=lambda **kw: N(git_version=version))
