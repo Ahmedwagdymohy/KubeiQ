@@ -49,6 +49,12 @@ greys, never navy or slate.
 Never hard-code colors; use the Tailwind tokens (`bg-frame`, `bg-surface`, `text-muted`,
 `bg-accent`, `border-control`, ...).
 
+**Status colours as text.** In the light theme `text-accent`, `text-healthy` and `text-warning` use
+slightly darker values (`--accent-text` and `--healthy-text` `#0a7389`, `--warning-text` `#9c5309`)
+so links, pills and status words keep 4.5:1 on white, on `--surface`, on the frame and on their own
+tints. Fills, borders and dots (`bg-*`, `border-*`) keep the brand hues in the table. Dark uses the
+same value for both. Measured results are in `docs/design-review-2027.md`.
+
 ## Typography
 
 - **Manrope for everything users read**: headings, labels, lists, progress, history.
@@ -84,7 +90,17 @@ main information the word is shown.
 - **States**: every pane has a skeleton, an empty state that says what to do next and an error
   with Try Again (`components/states.tsx`). No blank panes and no lone "Loading".
 - **Time**: `TimeAgo` (relative, exact time on hover).
-- **Focus**: one global `:focus-visible` ring; `outline-none` is not used on anything reachable.
+- **Focus**: one global `:focus-visible` ring that follows the control's own corners;
+  `outline-none` is not used on anything reachable. The command palette's search row shows focus
+  as an accent line under it (`.focus-line`).
+- **Page title row**: `PageHeader` (`components/ui.tsx`): title, one plain line, actions.
+- **Buttons, fields, text actions**: the class constants in `components/settings/fields.tsx`
+  (`primaryButton`, `secondaryButton`, `input`, `control`, `textAction`, `dangerAction`) with
+  `Field`, `Switch` and `Choice`. Every product uses them, not only Settings.
+- **Pills**: `Pill` (`components/ui.tsx`) for a state as a word; `SeverityPill` for severity.
+- **Selects, checkboxes, selection, scrollbars** are themed once in `globals.css`. A plain
+  `<select>` gets the app's chevron; do not add your own arrow.
+- **Tables** use tabular figures by default; numeric columns are right-aligned.
 - **Hydration**: a screen that picks its first render from a query renders the server's version
   until `useHydrated()` is true.
 
