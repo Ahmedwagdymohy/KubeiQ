@@ -49,6 +49,9 @@ from kubeiq.watch import service as watch
 MAX_RUNNING = 2  # of the runner's slots; the others stay free for people
 MAX_PER_HOUR = 20  # investigations one source may start
 REUSE = timedelta(minutes=10)  # a scan this recent answers for the same namespace
+# A storm: for this long, another alert about a workload whose diagnosed alert still fires takes
+# that answer. After it, KubeiQ looks again.
+SAME_PROBLEM = service.LOOK_AGAIN
 OWN_WINDOW = timedelta(days=2)
 BATCH = 200
 LOOK_BACK = timedelta(hours=1)  # runtime alerts older than this are only shown
@@ -350,6 +353,7 @@ class Intake:
             groups[(alert.cluster_id or "", alert.namespace or "")].append(alert)
         problems: dict[str, str | None] = {}  # cluster -> why it cannot be read, asked once
         for (cluster_id, namespace), alerts in groups.items():
+            alerts = await self._same_problem(session, cluster_id, namespace, alerts)
             alerts = await self._reuse(session, cluster_id, namespace, alerts)
             if not alerts:
                 continue
@@ -379,6 +383,58 @@ class Intake:
                 investigated_at=datetime.now(UTC),
             )
             self.runner.start(investigation)
+
+    async def _same_problem(
+        self, session: AsyncSession, cluster_id: str, namespace: str, alerts: list[IntakeAlert]
+    ) -> list[IntakeAlert]:
+        """Group a storm: fifty alerts about one broken workload are one investigation, however
+        long they keep coming. A new alert that names a workload KubeiQ diagnosed lately, while
+        the alert that led there still fires, joins it: same answer, no scan, no second message.
+        Returns the alerts that still need a look.
+
+        Only alerts KubeiQ has not looked at yet: one that went away and came back gets a look of
+        its own, because something changed. And only alerts that name a workload: "something in
+        this namespace" is not known to be the same problem."""
+        fresh = [a for a in alerts if a.investigated_at is None and a.target]
+        if not fresh:
+            return alerts
+        found = await session.scalars(
+            select(IntakeAlert)
+            .where(
+                IntakeAlert.org_id == DEFAULT_ORG,
+                IntakeAlert.cluster_id == cluster_id,
+                IntakeAlert.namespace == namespace,
+                IntakeAlert.state == "diagnosed",
+                IntakeAlert.status == "firing",
+                IntakeAlert.workload.is_not(None),
+                IntakeAlert.investigation_id.is_not(None),
+                IntakeAlert.investigated_at >= datetime.now(UTC) - SAME_PROBLEM,
+            )
+            .order_by(IntakeAlert.investigated_at.desc())
+            .limit(50)
+            .execution_options(populate_existing=True)
+        )
+        # Plain values: the rows are not to be read again after a commit.
+        known = [
+            {
+                "workload": k.workload or "",
+                "root_cause": k.root_cause,
+                "investigation_id": k.investigation_id,
+                "incident_id": k.incident_id,
+                # The first one's, so the hour does not start again with every alert.
+                "investigated_at": k.investigated_at,
+            }
+            for k in found.all()
+        ]
+        targets = [(a, service.target_of(a)) for a in fresh]
+        left = [a for a in alerts if a not in fresh]
+        for alert, target in targets:
+            first = next((k for k in known if target and about(target, k["workload"])), None)
+            if first is None:
+                left.append(alert)
+            else:
+                await _set(session, [alert], state="diagnosed", reason=None, **first)
+        return left
 
     async def _reuse(
         self, session: AsyncSession, cluster_id: str, namespace: str, alerts: list[IntakeAlert]

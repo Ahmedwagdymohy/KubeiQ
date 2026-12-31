@@ -504,7 +504,7 @@ export type WatchIncident = {
   resolution: Episode | null; // how this one ended, once resolved
 };
 
-export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie" | "falco";
+export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie" | "falco" | "grafana" | "incidentio" | "rootly" | "jsm" | "betterstack";
 /** An alert another tool delivered, and what KubeiQ made of it. */
 export type IntakeAlert = {
   id: string;

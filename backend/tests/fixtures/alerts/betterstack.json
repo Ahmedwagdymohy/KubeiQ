@@ -1,0 +1,36 @@
+{
+  "event": "started",
+  "data": {
+    "id": "7650123",
+    "type": "incident",
+    "attributes": {
+      "name": "Payment is down",
+      "url": "https://pay.example.com/health",
+      "http_method": "get",
+      "cause": "Status 503. namespace=shop deployment=payment",
+      "started_at": "2026-12-21T09:14:03.000Z",
+      "acknowledged_at": null,
+      "resolved_at": null,
+      "status": "Started",
+      "metadata": [
+        {
+          "key": "cluster",
+          "values": [
+            {
+              "type": "String",
+              "value": "staging"
+            }
+          ]
+        }
+      ]
+    },
+    "relationships": {
+      "monitor": {
+        "data": {
+          "id": "2",
+          "type": "monitor"
+        }
+      }
+    }
+  }
+}

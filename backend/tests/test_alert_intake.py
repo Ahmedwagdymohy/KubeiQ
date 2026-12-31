@@ -2,6 +2,7 @@
 about what it refuses; then one focused scan per problem, and who may see the answer."""
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -202,6 +203,11 @@ def database(statement: Any) -> Any:
         ("alertmanager", "KubePodCrashLooping"),
         ("pagerduty", "Payment is down: cluster=staging namespace=shop deployment=payment"),
         ("opsgenie", "Payment is down"),
+        ("grafana", "Payment is down"),
+        ("incidentio", "Payment is down"),
+        ("rootly", "Payment is down"),
+        ("jsm", "Payment is down"),
+        ("betterstack", "Payment is down"),
     ],
 )
 def test_an_alert_becomes_one_focused_diagnosis(
@@ -990,3 +996,249 @@ def test_a_workspace_reset_takes_the_sources_too(kit: Kit) -> None:
     answer = kit.client.post("/api/v1/settings/danger/reset", json={"confirm": "reset workspace"})
     assert answer.status_code == 204, answer.text
     assert database(select(IntakeAlert)) == [] and kit.client.get(SOURCES).json() == []
+
+
+# --- Grouping a storm, and the tools Opsgenie's users moved to ---------------------------------
+
+
+def test_a_storm_about_one_workload_is_one_investigation(kit: Kit, sent: list[Alert]) -> None:
+    """Fifty alerts about fifty pods of one broken Deployment, coming in for half an hour."""
+    kit.client.put("/api/v1/settings/alerts", json={"enabled": True, "intake": True})
+    source = kit.source()
+    letters = "bcdfghjklmnpqrstvwxz"  # what Kubernetes names pods with
+    pods = [f"payment-7f9c6d5b4x-{letters[i // 20]}{letters[i % 20]}dfg" for i in range(50)]
+    for start in range(0, 50, 10):
+        batch = [firing(f"PodDown{i}", pod=pods[i]) for i in range(start, start + 10)]
+        assert kit.send(source, group(*batch)).status_code == 202
+        kit.settled(source)
+        # Later than any scan is reused for (engine.REUSE): only the grouping holds now.
+        database(update(Investigation).values(created_at=datetime.now(UTC) - timedelta(minutes=20)))
+    rows = kit.settled(source)
+    assert len(rows) == 50 and {r["state"] for r in rows} == {"diagnosed"}
+    assert len(kit.scans.asked) == 1 and len(kit.investigations()) == 1
+    assert len({r["investigation_id"] for r in rows}) == 1
+    assert {r["root_cause"] for r in rows} == {"Environment variable DATABASE_URL is missing"}
+    assert len(kit.posted(sent, 1)) == 1  # said once
+
+    # Another workload in the same namespace is another problem.
+    kit.scans.found = [diagnosis("Deployment/shop/web")]
+    kit.send(source, group(firing("WebDown", pod="", deployment="web")))
+    kit.settled(source)
+    assert len(database(select(IntakeAlert))) == 51 and len(kit.scans.asked) == 2
+
+    # An hour on, KubeiQ looks again instead of repeating an old answer.
+    database(update(IntakeAlert).values(investigated_at=datetime.now(UTC) - timedelta(hours=2)))
+    kit.scans.found = [diagnosis()]
+    kit.send(source, group(firing("PodDownLate", pod="payment-7f9c6d5b4x-zzzz9")))
+    kit.settled(source)
+    assert len(kit.scans.asked) == 3
+
+    # And when the alert that led to the diagnosis is over, the next one is looked at.
+    database(update(IntakeAlert).values(status="resolved"))
+    database(update(Investigation).values(created_at=datetime.now(UTC) - timedelta(minutes=20)))
+    kit.send(source, group(firing("PodDownAfter", pod="payment-7f9c6d5b4x-xxxx9")))
+    kit.settled(source)
+    assert len(kit.scans.asked) == 4
+
+
+def _unsigned(kit: Kit, source: dict[str, Any], raw: bytes, **headers: str) -> int:
+    """As Rootly and incident.io post: a signature, and no secret of ours."""
+    response = kit.client.post(
+        f"/api/v1/alerts/{source['id']}",
+        content=raw,
+        headers={"Authorization": "", "Content-Type": "application/json"} | headers,
+    )
+    return int(response.status_code)
+
+
+def test_rootly_signs_in_place_of_the_secret(kit: Kit) -> None:
+    source = kit.source("rootly", signing_secret="rootly-signing")  # noqa: S106
+    raw = json.dumps(payload("rootly")).encode()
+
+    def sign(secret: str, at: float, body: bytes = raw) -> dict[str, str]:
+        stamp = str(int(at))
+        digest = hmac.new(secret.encode(), stamp.encode() + body, hashlib.sha256).hexdigest()
+        return {"X-Rootly-Signature": f"t={stamp},v1={digest}"}
+
+    now = time.time()
+    wrong = [
+        {},
+        {"X-Rootly-Signature": ""},
+        {"X-Rootly-Signature": "t=,v1="},
+        {"X-Rootly-Signature": f"t={int(now)},v1=00"},
+        sign("other", now),
+        sign("rootly-signing", now, b"{}"),
+        sign("rootly-signing", now - 3600),  # a copy of an old delivery
+        sign("rootly-signing", now + 3600),
+    ]
+    for headers in wrong:
+        assert _unsigned(kit, source, raw, **headers) == 401, headers
+    assert database(select(IntakeAlert)) == []
+
+    assert _unsigned(kit, source, raw, **sign("rootly-signing", now)) == 202
+    (alert,) = kit.settled(source)
+    assert alert["state"] == "diagnosed" and alert["severity"] == "sev1"
+    assert alert["workload"] == "Deployment/shop/payment"
+
+    # The secret of ours still works, and then the signature is checked as well.
+    assert kit.send(source, raw).status_code == 401
+    assert kit.send(source, raw, **sign("rootly-signing", now)).status_code == 202
+
+    # Resolved, by the event and by the incident's own fields.
+    over = payload("rootly")
+    over["event"]["type"] = "incident.resolved"
+    over["data"] |= {"status": "resolved", "resolved_at": datetime.now(UTC).isoformat()}
+    raw = json.dumps(over).encode()
+    assert _unsigned(kit, source, raw, **sign("rootly-signing", now, raw)) == 202
+    assert kit.alerts(source)[0]["status"] == "resolved"
+
+    # Without a saved signing secret nothing but our secret opens the source, and a tool that
+    # can send our header is never let in by a signature alone.
+    plain = kit.source("rootly", name="Plain")
+    assert _unsigned(kit, plain, raw, **sign("rootly-signing", now, raw)) == 401
+    pager = kit.source("pagerduty", name="Pager", signing_secret="pd-signing")  # noqa: S106
+    body = json.dumps(payload("pagerduty")).encode()
+    header = "v1=" + hmac.new(b"pd-signing", body, hashlib.sha256).hexdigest()
+    assert _unsigned(kit, pager, body, **{"X-PagerDuty-Signature": header}) == 401
+    assert (
+        kit.client.post(
+            SOURCES,
+            json={
+                "name": "Ops",
+                "kind": "opsgenie",
+                "scopes": [{"cluster_id": CLUSTER, "namespaces": []}],
+                "signing_secret": "x",
+            },
+        ).status_code
+        == 422
+    )
+
+
+def test_incident_io_signs_the_standard_way(kit: Kit) -> None:
+    key = b"0123456789abcdef0123456789abcdef"
+    secret = "whsec_" + base64.b64encode(key).decode()
+    source = kit.source("incidentio", signing_secret=secret)
+    raw = json.dumps(payload("incidentio")).encode()
+
+    def sign(with_key: bytes, at: float, body: bytes = raw, ident: str = "msg_1") -> dict[str, str]:
+        stamp = str(int(at))
+        text = ident.encode() + b"." + stamp.encode() + b"." + body
+        digest = base64.b64encode(hmac.new(with_key, text, hashlib.sha256).digest()).decode()
+        return {
+            "webhook-id": ident,
+            "webhook-timestamp": stamp,
+            "webhook-signature": f"v1,AAAA v1,{digest}",
+        }
+
+    now = time.time()
+    good = sign(key, now)
+    wrong = [
+        {},
+        sign(b"another key", now),
+        sign(key, now - 3600),
+        sign(key, now, b"{}"),
+        good | {"webhook-id": "msg_2"},
+        good | {"webhook-timestamp": "soon"},
+        good | {"webhook-signature": "v1,"},
+    ]
+    for headers in wrong:
+        assert _unsigned(kit, source, raw, **headers) == 401, headers
+    assert _unsigned(kit, source, raw, **good) == 202
+    (alert,) = kit.settled(source)
+    assert alert["state"] == "diagnosed" and alert["severity"] == "critical"
+    assert (alert["cluster_id"], alert["namespace"]) == (CLUSTER, "shop")
+
+    closed = payload("incidentio")
+    event = closed.pop("public_incident.incident_created_v2")
+    event["incident_status"]["category"] = "closed"
+    closed |= {
+        "event_type": "public_incident.incident_status_updated_v2",
+        "public_incident.incident_status_updated_v2": {"incident": event},
+    }
+    raw = json.dumps(closed).encode()
+    assert _unsigned(kit, source, raw, **sign(key, now, raw)) == 202
+    assert kit.alerts(source)[0]["status"] == "resolved"
+
+    # A private incident carries an id and nothing to read; an alert carries attributes.
+    private = {"event_type": "private_incident.incident_created_v2"}
+    private["private_incident.incident_created_v2"] = {"id": "01X"}  # type: ignore[assignment]
+    assert senders.parse("incidentio", json.dumps(private).encode(), NOW) == ([], 0)
+    alert_event = {
+        "event_type": "public_alert.alert_created_v1",
+        "public_alert.alert_created_v1": {
+            "id": "01A",
+            "deduplication_key": "pay-1",
+            "status": "firing",
+            "title": "Payment errors",
+            "attributes": [
+                {
+                    "attribute": {"id": "a", "name": "Namespace", "type": "String"},
+                    "value": {"literal": "shop"},
+                },
+                {
+                    "attribute": {"id": "b", "name": "Priority", "type": "String"},
+                    "value": {"label": "P1"},
+                },
+            ],
+            "created_at": "2026-12-21T09:14:03Z",
+        },
+    }
+    (item,), _ = senders.parse("incidentio", json.dumps(alert_event).encode(), NOW)
+    assert (item.title, item.status, item.severity) == ("Payment errors", "firing", "p1")
+    assert item.labels["namespace"] == "shop"
+
+
+def test_grafana_and_better_stack_and_jira(kit: Kit) -> None:
+    source = kit.source("grafana", signing_secret="grafana-signing")  # noqa: S106
+    raw = json.dumps(payload("grafana")).encode()
+    assert kit.send(source, raw).status_code == 401  # a saved signing secret is always checked
+    header = hmac.new(b"grafana-signing", raw, hashlib.sha256).hexdigest()
+    assert kit.send(source, raw, **{"X-Grafana-Alerting-Signature": header}).status_code == 202
+    assert _unsigned(kit, source, raw, **{"X-Grafana-Alerting-Signature": header}) == 401
+    (alert,) = kit.settled(source)
+    assert alert["state"] == "diagnosed" and alert["severity"] == "critical"
+    over = payload("grafana")
+    over["alerts"][0] |= {"status": "resolved", "endsAt": "2026-12-21T09:30:00Z"}
+    raw = json.dumps(over).encode()
+    header = hmac.new(b"grafana-signing", raw, hashlib.sha256).hexdigest()
+    kit.send(source, raw, **{"X-Grafana-Alerting-Signature": header})
+    assert kit.alerts(source)[0]["status"] == "resolved"
+
+    (item,), _ = senders.parse("betterstack", json.dumps(payload("betterstack")).encode(), NOW)
+    assert item.labels == {
+        "monitor": "Payment is down",
+        "cluster": "staging",
+        "namespace": "shop",
+        "deployment": "payment",
+    }
+    done = payload("betterstack")
+    done["event"] = "resolved"
+    done["data"]["attributes"]["resolved_at"] = "2026-12-21T09:30:00.000Z"
+    (item,), _ = senders.parse("betterstack", json.dumps(done).encode(), NOW)
+    assert item.status == "resolved"
+    said = payload("betterstack") | {"event": "comment_created"}
+    assert senders.parse("betterstack", json.dumps(said).encode(), NOW) == ([], 0)
+
+    closing = payload("jsm") | {"action": "Close"}
+    (item,), _ = senders.parse("jsm", json.dumps(closing).encode(), NOW)
+    assert item.status == "resolved"
+
+    # Shapes these tools may also send: a label less, never an error or a crash.
+    odd = [
+        ("rootly", {"event": {"type": "incident.created"}, "data": {"id": 7, "severity": "sev2"}}),
+        ("rootly", {"event": {"type": "pulse.created"}, "data": {"id": "p"}}),
+        ("rootly", {"event": {"type": "alert.created"}, "data": {"id": "a", "summary": "x" * 900}}),
+        ("incidentio", {"event_type": "public_incident.incident_created_v2"}),
+        ("incidentio", {"event_type": "x", "x": {"id": "1", "custom_field_entries": [1, {}]}}),
+        ("betterstack", {"data": {"id": 5, "attributes": {"metadata": {"a": 1}, "name": None}}}),
+        ("grafana", {"alerts": []}),
+    ]
+    for kind, body in odd:
+        items, _ = senders.parse(kind, json.dumps(body).encode(), NOW)  # type: ignore[arg-type]
+        assert len(items) <= 1, (kind, body)
+    for kind in ("grafana", "incidentio", "rootly", "betterstack", "jsm"):
+        for body in ([], "x", {"alerts": "no"}, {"event": 1, "data": 2}, {"data": {}}):
+            if kind == "incidentio" and body == {"data": {}}:
+                continue
+            with pytest.raises(senders.PayloadError):
+                senders.parse(kind, json.dumps(body).encode(), NOW)  # type: ignore[arg-type]
