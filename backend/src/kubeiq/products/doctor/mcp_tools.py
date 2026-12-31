@@ -12,6 +12,7 @@ from kubeiq.auth.deps import LoginThrottle, Principal, check
 from kubeiq.clusters.registry import get_registry
 from kubeiq.db.models import DEFAULT_ORG, Investigation, InvestigationStatus
 from kubeiq.db.session import get_sessionmaker
+from kubeiq.fixes import proposals
 from kubeiq.investigations import reading
 from kubeiq.investigations.models import InvestigationDetail, InvestigationRequest
 from kubeiq.investigations.runner import get_broker, get_runner
@@ -21,6 +22,7 @@ from kubeiq.products.doctor.investigations import start_investigation
 MAX_DIAGNOSES = 20
 WAIT_SECONDS = 45.0  # under the 60 seconds many clients allow a tool call
 starts = LoginThrottle(limit=20, window=600)  # investigations one user may start over MCP
+drafts = LoginThrottle(limit=10, window=600)  # proposals one user's tools may send
 
 
 class InvestigateArgs(Args):
@@ -34,6 +36,64 @@ class InvestigateArgs(Args):
 class InvestigationArgs(Args):
     investigation_id: Id
     workload: Workload | None = None
+
+
+class ProposeArgs(Args):
+    investigation_id: Id
+    incident_id: str = Field(min_length=1, max_length=512, description="From that investigation")
+    namespace: Namespace = Field(description="Namespace of the object to change")
+    change: proposals.Proposed
+    reason: str = Field(
+        min_length=10,
+        max_length=proposals.MAX_REASON,
+        description="Why this change fixes the incident, for the person who decides",
+    )
+
+
+class ProposalsArgs(Args):
+    status: proposals.Status | None = None
+
+
+async def propose_change(user: Principal, args: ProposeArgs) -> Any:
+    """Keep a typed change for a person to review. Nothing reaches the cluster from here."""
+    async with get_sessionmaker()() as session:
+        investigation = await reading.readable(session, user, args.investigation_id)
+        check(user, "investigate", investigation.cluster_id, args.namespace)
+        diagnosis = reading.find_diagnosis(investigation, args.incident_id)
+        if not drafts.allow(user.user_id):
+            raise ToolError("Too many proposals. Wait a few minutes")
+        try:
+            row = await proposals.propose(
+                session,
+                get_registry(),
+                user,
+                investigation,
+                diagnosis,
+                args.change,
+                args.namespace,
+                args.reason,
+            )
+        except proposals.ProposalError as exc:
+            raise ToolError(str(exc)) from None
+    return _proposal(row) | {
+        "next": "Nothing has changed. Tell the user to review this proposal in KubeiQ: Cluster "
+        "Doctor, the investigation, the incident. Only a signed-in person can apply it"
+    }
+
+
+def _proposal(row: Any) -> dict[str, Any]:
+    out = proposals.to_out(row)
+    return out.model_dump(
+        mode="json",
+        include={"id", "status", "summary", "target", "namespace", "decided_by", "expires_at"},
+        exclude_none=True,
+    ) | {"cluster": out.cluster_id, "investigation_id": out.investigation_id}
+
+
+async def list_proposals(user: Principal, args: ProposalsArgs) -> Any:
+    async with get_sessionmaker()() as session:
+        rows = await proposals.listed(session, user, status=args.status, mine=True)
+    return [_proposal(row) for row in rows[:30]]
 
 
 async def investigate(user: Principal, args: InvestigateArgs) -> Any:
@@ -164,5 +224,26 @@ TOOLS = [
         "The result of an investigation, waiting up to 45 seconds if it is still running.",
         InvestigationArgs,
         get_investigation,
+    ),
+    Tool(
+        "propose_change",
+        "Propose a change for a person to approve",
+        "Draft a fix for an incident of an investigation. KubeiQ checks it against the live "
+        "object and keeps it; it changes nothing. A signed-in person reviews the exact change in "
+        "KubeiQ and applies or rejects it. Only one field of the incident's own workload: an "
+        "image tag, a probe port, a CPU or memory request or limit, a Service selector value, an "
+        "autoscaler's target or an Ingress backend. Give the value the field holds now as `was`.",
+        ProposeArgs,
+        propose_change,
+        reads_only=False,  # it adds a proposal to KubeiQ; the cluster is only read
+        records_itself=True,
+    ),
+    Tool(
+        "list_proposals",
+        "List your proposals",
+        "The changes proposed with your access and what was decided: open, applied, rejected "
+        "or expired.",
+        ProposalsArgs,
+        list_proposals,
     ),
 ]

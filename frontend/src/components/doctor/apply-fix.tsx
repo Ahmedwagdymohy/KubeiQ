@@ -31,10 +31,12 @@ export function ApplyFix({
   investigationId: string;
   incidentId: string;
   clusterId: string;
-  target: { kind: string; namespace: string; name: string };
+  /** Where the rules' own fix goes. Null: they offer none, and only a fix made another way (a
+   * proposal from an AI tool) is shown here. */
+  target: { kind: string; namespace: string; name: string } | null;
 }) {
   const me = useMe();
-  const canFix = useAccess().can("fix", clusterId, target.namespace);
+  const access = useAccess();
   const [reviewing, setReviewing] = useState(false);
   const key = ["fixes", investigationId, incidentId];
   const offer = useQuery({
@@ -44,8 +46,11 @@ export function ApplyFix({
   });
   if (!offer.data) return null;
   const latest = offer.data.fixes[0];
-  const open = !latest || latest.status === "failed" || latest.status === "undone";
-  const where = `${target.kind} ${target.name} in ${target.namespace}`;
+  const namespace = target?.namespace ?? latest?.namespace;
+  if (!namespace) return null;
+  const canFix = access.can("fix", clusterId, namespace);
+  const open = offer.data.available && (!latest || latest.status === "failed" || latest.status === "undone");
+  const where = target ? `${target.kind} ${target.name} in ${target.namespace}` : `${latest.target} in ${namespace}`;
 
   return (
     <>
@@ -230,7 +235,7 @@ function ReviewDialog({
   );
 }
 
-function ProductionName({ name, typed, onTyped }: { name: string; typed: string; onTyped: (value: string) => void }) {
+export function ProductionName({ name, typed, onTyped }: { name: string; typed: string; onTyped: (value: string) => void }) {
   return (
     <label className="flex flex-col gap-1.5 rounded-lg bg-danger-soft p-3 text-sm">
       <span className="text-fg">

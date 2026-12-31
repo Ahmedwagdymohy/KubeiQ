@@ -19,6 +19,9 @@ from tests.test_settings import KUBECONFIG
 CLUSTER = "upload:staging/staging"
 # POST routes a token may call: they read the cluster and change nothing in it.
 OPEN_TO_TOKENS = {"/api/v1/investigations", "/api/v1/mcp"}
+# OAuth for the MCP endpoint (ADR 0054). A personal token gets nothing from them: registering
+# gives nothing without a person's consent, and the others need a code or the token to end.
+OAUTH_DOORS = {"/api/v1/oauth/register", "/api/v1/oauth/token", "/api/v1/oauth/revoke"}
 
 
 @pytest.fixture(autouse=True)
@@ -160,6 +163,9 @@ def test_no_write_route_is_open_to_tokens(client: TestClient) -> None:
                 continue
             if path == "/api/v1/agent/register":  # takes an agent's install code, no token
                 assert admin.post(path, json={}).status_code == 401
+                continue
+            if path in OAUTH_DOORS:  # take a one-time code or the token itself, whoever asks
+                assert admin.post(path, data={}).status_code in (400, 422, 200), path
                 continue
             if path == "/api/v1/shared-report":  # takes a link's token, whoever asks
                 assert admin.post(path, json={"token": "x"}).status_code == 404

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApplyFix } from "@/components/doctor/apply-fix";
 import { FixPullRequest } from "@/components/doctor/fix-pull-request";
 import { Evidence } from "@/components/doctor/evidence";
+import { Proposals } from "@/components/doctor/proposals";
 import { ShareReport } from "@/components/doctor/report";
 import { managerHref, mapHref, parseRef } from "@/components/doctor/resource-links";
 import { ProductLink } from "@/components/shared/product-link";
@@ -180,9 +181,9 @@ function IncidentRow({
             />
           )}
 
-          {diagnosis.change && (
-            <ApplyFix investigationId={investigationId} incidentId={diagnosis.incident_id} clusterId={clusterId} target={diagnosis.change.target} />
-          )}
+          <ApplyFix investigationId={investigationId} incidentId={diagnosis.incident_id} clusterId={clusterId} target={diagnosis.change?.target ?? null} />
+
+          <Proposals investigationId={investigationId} incidentId={diagnosis.incident_id} />
 
           {(diagnosis.verify ?? []).length > 0 && (
             <Block title="Check That It Worked">

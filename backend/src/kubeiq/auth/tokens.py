@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import repository
+from kubeiq.auth import mcp_oauth, repository
 from kubeiq.db.models import DEFAULT_ORG, ApiToken, User
 
 PREFIX = "kiqpat_"  # recognisable in logs and by secret scanners; masked by security/redaction
@@ -28,6 +28,7 @@ _RECORD_EVERY = 3600.0
 class TokenRef:
     id: str
     name: str
+    kind: str = "token"  # or "connected tool": an OAuth connection of an AI tool (ADR 0054)
 
 
 def is_token(value: str) -> bool:
@@ -91,8 +92,10 @@ async def authenticate(session: AsyncSession, value: str) -> tuple[TokenRef, Use
 
 
 async def delete_user_tokens(session: AsyncSession, user_id: str) -> None:
+    """Everything that acts for the user without them: tokens and connected AI tools."""
     await session.execute(delete(ApiToken).where(ApiToken.user_id == user_id))
     await session.commit()
+    await mcp_oauth.delete_user_grants(session, user_id)
 
 
 _recorded: dict[tuple[str | None, ...], float] = {}
@@ -128,7 +131,7 @@ async def record_use(
     key = (token.id, action, "refused") if not ok else (token.id, action, cluster_id, namespace)
     if not every and not _first_this_hour(key):
         return
-    note = f"token {token.name}"
+    note = f"{token.kind} {token.name}"
     await repository.record(
         session,
         username,

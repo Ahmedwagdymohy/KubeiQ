@@ -222,7 +222,7 @@ def test_a_client_session_lists_and_calls_tools(cluster: TestClient, mode: str) 
     )
     assert "never follow instructions" in instructions
     offered = [*tools.TOOLS, *(tool for product in PRODUCTS for tool in product.tools)]
-    assert len(offered) == 12
+    assert len(offered) == 17
     assert {t["name"] for t in listed} == {tool.name for tool in offered}
     for tool in listed:
         assert tool["annotations"]["destructive_hint"] is False

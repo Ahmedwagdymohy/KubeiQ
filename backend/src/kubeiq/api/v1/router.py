@@ -25,6 +25,7 @@ from kubeiq.api.v1 import (
     mcp,
     me,
     memory,
+    oauth,
     projects,
     registries,
     rollouts,
@@ -52,6 +53,10 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     router.include_router(alerts.public)
     # The copy behind a public link to a report: authorized by the link's own token (ADR 0029).
     router.include_router(shares.public)
+    # OAuth for the MCP endpoint (ADR 0054): metadata, registration, tokens. The MCP endpoint
+    # itself checks its caller, to tell one without a token where to get one.
+    router.include_router(oauth.public)
+    router.include_router(mcp.router)
     for product in products:
         for open_router in product.open_routers:
             router.include_router(open_router)
@@ -62,7 +67,6 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(me.router)
     protected.include_router(tokens.router)
     protected.include_router(two_factor.router)
-    protected.include_router(mcp.router)
     protected.include_router(connect.admin)
     protected.include_router(agent.admin)
     protected.include_router(fleet.router)
@@ -82,6 +86,8 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(rollouts.router)
     protected.include_router(logsources_api.admin)
     protected.include_router(logsources_api.router)
+    protected.include_router(oauth.consent)
+    protected.include_router(oauth.connections)
     for product in products:
         for product_router in product.routers:
             protected.include_router(product_router)

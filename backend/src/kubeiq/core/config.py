@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     # switch in Settings overrides this once an admin has used it.
     registry_lookup: bool = False
 
+    # OAuth on the MCP endpoint (ADR 0054): AI tools register themselves and a signed-in person
+    # agrees. False leaves personal API tokens as the only way in.
+    mcp_oauth: bool = True
+
     # Cluster Security scanners (ADR 0016). Unset: KubeiQ installs pinned, verified versions into
     # <data_dir>/scanners on first use. Set to use binaries you provide (air-gapped installs).
     trivy_path: str | None = None

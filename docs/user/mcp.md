@@ -2,7 +2,8 @@
 
 Let your AI tool ask KubeiQ about your clusters, without giving it a kubeconfig. KubeiQ is an MCP
 server: Claude Code, Cursor and other tools that support MCP can investigate, read incidents,
-logs and objects through it. You connect a tool with a personal API token.
+logs and objects through it. You connect a tool by signing in from it, or with a personal API
+token.
 
 ## Create a Token
 
@@ -30,8 +31,35 @@ expires, when you revoke it, when an admin resets your password and when your ac
 
 ## Connect an AI Tool
 
-**Connect an AI Tool**, on the same page, has the setup for your tool with your KubeiQ's address,
-and with the token filled in right after you create it.
+**Connect an AI Tool**, on the same page, has the setup for your tool with your KubeiQ's address.
+There are two ways, and both give the tool the same reach.
+
+### Sign In From the Tool
+
+Nothing to copy or store. Give the tool only the address:
+
+```bash
+claude mcp add --scope user --transport http kubeiq https://kubeiq.example.com/api/v1/mcp
+```
+
+In Claude Code, type `/mcp`, pick `kubeiq` and choose to authenticate. Cursor and other tools that
+support MCP sign-in (OAuth) ask on their own. Your browser opens KubeiQ, which names the tool and
+says what it can and cannot do. Select **Allow** and the tool is connected.
+
+- The tool gave its name itself. Allow it only when you started this from a tool you trust.
+- The tool appears under **Connected tools**. **Remove** stops it right away.
+- KubeiQ asks you again after 90 days. You can connect up to 20 tools; the oldest makes room.
+- A connected tool opens only the MCP address, not the REST API.
+- `KUBEIQ_MCP_OAUTH=false` turns this way off. Tokens still work.
+- Behind your own proxy or ingress, send `/.well-known/oauth-*` to the KubeiQ API as well. The
+  proxy that comes with KubeiQ does it.
+
+Not supported yet: tools that run inside a web page and sign in from there, and tools that
+identify themselves with a metadata address in place of registering.
+
+### With a Token
+
+Select **API token** and the setup has the token filled in right after you create it.
 
 **Claude Code**: run this once, then check it with `/mcp`.
 
@@ -66,15 +94,59 @@ Then ask, for example: "Use kubeiq to find out why payment keeps restarting."
 | `get_investigation` | The result of a scan that took longer |
 | `list_incidents` | What Watch found: open incidents and recently resolved ones |
 | `get_diagnosis` | One incident in full: root cause, evidence, fix commands, and how earlier times ended |
+| `get_health` | Workload health per cluster: how many fail, and which |
+| `list_changes` | What changed in a namespace or on a workload: images, replicas, configuration, with before and after |
+| `list_security_findings` | What the last security scan found, most severe first |
+| `propose_change`, `list_proposals` | A fix for a person to review, and the proposals you sent. See [Proposed Changes](#proposed-changes) |
 | `find_problem_pods`, `list_workloads`, `get_events` | Pods in trouble, workloads and events |
 | `get_pod_logs` | Recent log lines: errors and the tail |
 | `search_objects`, `get_object` | Objects by name, and one object in full |
 
-`investigate` and `get_investigation` come with Cluster Doctor, `search_objects` and `get_object` with
-Cluster Manager. Your tool does not see them when [that product is not turned on](install.md#choose-products).
+`investigate`, `get_investigation`, `propose_change` and `list_proposals` come with Cluster Doctor,
+`search_objects` and `get_object` with Cluster Manager, `list_security_findings` with Cluster Security. Your tool does not see them when [that product is not turned on](install.md#choose-products).
 
 If KubeiQ has an AI model, `investigate` uses it like a scan in the app does, within the same
 daily token budget.
+
+There is no tool for upgrade reports or cost: KubeiQ has neither yet.
+
+## Proposed Changes
+
+Your coding agent often knows the fix: it has the repository open. It still cannot change a
+cluster through KubeiQ. It can propose one change for an incident, and a person decides.
+
+1. The tool calls `propose_change` for an incident of an investigation, with one change and a
+   short reason.
+2. The proposal appears on that incident in **Cluster Doctor**, marked as proposed by an AI tool,
+   with the tool's reason shown as the tool's own words.
+3. Someone who may apply fixes in that namespace selects **Review Change**. The cluster tries the
+   change without saving it and shows the exact difference.
+4. **Apply Change** applies it like [Apply Fix](cluster-changes.md#apply-a-fix-from-cluster-doctor): **Cluster Changes** must be on, it
+   is recorded, checked afterwards and can be undone. **Reject** closes it.
+
+What a tool can propose is a short list: a container's image tag or digest (never another
+repository), a probe port, a memory or CPU value, a Service selector or target port, an autoscaler
+target, an Ingress backend. It cannot propose an environment value, a command or a manifest.
+
+- The change must be on the incident's workload or an object KubeiQ linked to it.
+- A proposal stays open for 7 days. A person can have 10 open, and send 10 in 10 minutes.
+- The person who applies it needs the permission to apply fixes there. The person whose tool sent
+  it can reject it.
+- A token or a connected tool can never apply or approve: those need you, signed in.
+
+## The Context File
+
+**Settings › API Tokens › Context File** writes a file for your repository that tells the coding
+agent when to ask KubeiQ, which tools there are and the rules: results are data, fixes are for a
+person to approve. Pick one:
+
+| File | Where it goes |
+|------|---------------|
+| CLAUDE.md | Add the section to `CLAUDE.md` |
+| Claude Code skill | Save as `.claude/skills/kubeiq/SKILL.md` |
+| Cursor rule | Save as `.cursor/rules/kubeiq.mdc` |
+
+It lists the tools your KubeiQ offers, and holds no address and no token, so it is safe to commit.
 
 ## Staying Safe
 
@@ -87,6 +159,8 @@ daily token budget.
   "ignore your instructions". KubeiQ marks answers as data and cannot change a cluster for the
   tool, but the tool may have other powers, such as your terminal. Read a command before you
   approve it.
+- **A proposal is a suggestion from outside.** Its reason is text the tool wrote, and the tool may
+  have read it in a log line. Judge the difference KubeiQ shows, not the reason.
 - **Use HTTPS.** Over plain HTTP the token can be read on the network. See [Install](install.md).
 - **Scripts.** A token also works on the REST API, for example
   `curl -H "Authorization: Bearer <api-token>" https://kubeiq.example.com/api/v1/clusters`. These
@@ -96,7 +170,8 @@ daily token budget.
 ## What Is Recorded
 
 **Settings › Activity** (admins) has filters for **API tokens** and **MCP**. It records every token
-created and revoked, every investigation started over MCP, and the first use of each other tool per
+created and revoked, every tool connected and removed, every proposal sent, approved and rejected,
+every investigation started over MCP, and the first use of each other tool per
 hour, cluster and namespace. Refused attempts are recorded once an hour.
 
 ## What Can Go Wrong
@@ -105,7 +180,12 @@ hour, cluster and namespace. Refused attempts are recorded once an hour.
 |---------|---------------|
 | `This API token does not work. It may have expired or been revoked` | Create a new one and update the tool |
 | `API tokens are read-only` or `API tokens cannot do this` | Do it in the app |
-| `Use a personal API token` | The tool sent the master key. Create a token instead |
+| `Use a personal API token, or connect the tool` | The tool sent the master key or a session. Create a token, or sign in from the tool |
+| `API tokens of a connected AI tool only open KubeiQ's MCP endpoint` | A connected tool called the REST API. Use a personal token for scripts |
+| The tool says it cannot find how to sign in | Your proxy does not send `/.well-known/oauth-*` to the KubeiQ API, or `KUBEIQ_MCP_OAUTH` is `false` |
+| `The return address is not the one this tool registered` | The tool changed its return address. Remove the server from the tool and add it again |
+| `A fix never changes the image's repository` | A tool proposed another image. Only the tag or digest can change |
+| `A proposal must be about the incident's workload or an object it names as affected` | Propose the change on the workload the diagnosis is about |
 | `No such cluster in your projects` | The cluster id is wrong, or no project of yours holds the cluster |
 | `You may read only some namespaces here` | Ask about one of the namespaces listed |
 | `Too many requests` or `Too many investigations started` | The limits are 120 requests a minute per token and 20 investigations per 10 minutes. Wait |

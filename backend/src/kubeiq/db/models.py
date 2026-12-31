@@ -1042,6 +1042,14 @@ class RolloutCheck(Base):
             "org_id", "cluster_id", "workload", "at", name="uq_rollout_checks_rollout"
         ),
         Index("ix_rollout_checks_cluster_at", "org_id", "cluster_id", "at"),
+class ChangeProposal(Base):
+    """A change an AI tool proposed over MCP for a person to review (ADR 0054). It changes
+    nothing by itself: a signed-in person turns it into an Apply Fix review, or rejects it."""
+
+    __tablename__ = "change_proposals"
+    __table_args__ = (
+        Index("ix_change_proposals_incident", "investigation_id", "incident_id"),
+        Index("ix_change_proposals_status", "org_id", "status", "created_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -1084,3 +1092,82 @@ class LogSource(Base):
     created_by: Mapped[str] = mapped_column(String(254))
     created_at: Mapped[datetime] = mapped_column(default=_now)
     updated_at: Mapped[datetime] = mapped_column(default=_now)
+    investigation_id: Mapped[str] = mapped_column(
+        ForeignKey("investigations.id", ondelete="CASCADE")
+    )
+    incident_id: Mapped[str] = mapped_column(String(512))
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str] = mapped_column(String(253))
+    target: Mapped[str] = mapped_column(String(512))  # "deployments/web", as in the activity log
+    change: Mapped[dict[str, Any]] = mapped_column(JSON)  # a typed change, never a command
+    summary: Mapped[str] = mapped_column(Text)  # KubeiQ's words for the change, from the plan
+    reason: Mapped[str] = mapped_column(Text, default="")  # the AI tool's words: untrusted text
+    user_id: Mapped[str] = mapped_column(String(36))  # whose token proposed it
+    username: Mapped[str] = mapped_column(String(254))
+    via: Mapped[str] = mapped_column(String(128))  # the token or connected tool it came through
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open | applied | rejected
+    fix_id: Mapped[str | None] = mapped_column(String(36))  # the review or fix made from it
+    decided_by: Mapped[str | None] = mapped_column(String(254))
+    decided_at: Mapped[datetime | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime] = mapped_column()
+
+
+class OAuthClient(Base):
+    """An AI tool registered to ask people for access to the MCP server (ADR 0054). A public
+    client: it has no secret, and PKCE protects the exchange."""
+
+    __tablename__ = "oauth_clients"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    name: Mapped[str] = mapped_column(String(64))  # what the tool calls itself: untrusted text
+    redirect_uris: Mapped[list[str]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    last_used_at: Mapped[datetime | None] = mapped_column()
+
+
+class OAuthCode(Base):
+    """An authorization code: one use, one minute, kept as a hash, bound to the client, the
+    redirect address and the PKCE challenge it was asked with."""
+
+    __tablename__ = "oauth_codes"
+    __table_args__ = (UniqueConstraint("code_hash", name="uq_oauth_codes_hash"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    client_id: Mapped[str] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    redirect_uri: Mapped[str] = mapped_column(String(2048))
+    challenge: Mapped[str] = mapped_column(String(128))  # S256
+    # Set when the code is used. Seeing the code again ends the connection it made.
+    used_grant_id: Mapped[str | None] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime] = mapped_column()
+
+
+class OAuthGrant(Base):
+    """One person's connection of one AI tool: the access token in use and the refresh token
+    that renews it, both as hashes. Read-only like a personal API token, and only for MCP."""
+
+    __tablename__ = "oauth_grants"
+    __table_args__ = (
+        UniqueConstraint("access_hash", name="uq_oauth_grants_access"),
+        UniqueConstraint("refresh_hash", name="uq_oauth_grants_refresh"),
+        Index("ix_oauth_grants_user", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    client_id: Mapped[str] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    client_name: Mapped[str] = mapped_column(String(64))  # as the person saw it when agreeing
+    access_hash: Mapped[str] = mapped_column(String(64))
+    access_expires_at: Mapped[datetime] = mapped_column()
+    refresh_hash: Mapped[str] = mapped_column(String(64))
+    # The refresh token before the last renewal: seeing it again means a copy was stolen.
+    previous_refresh_hash: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime] = mapped_column()  # the connection ends then, renewals too
+    last_used_at: Mapped[datetime | None] = mapped_column()

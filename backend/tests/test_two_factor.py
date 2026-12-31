@@ -623,6 +623,11 @@ def test_required_users_can_do_nothing_until_they_set_it_up(
     # Every route is closed unless marked, so one added tomorrow is closed too.
     allowed = {ME, MINE, f"{MINE}/setup", f"{MINE}/confirm"}
     public = (LOGIN, "/api/v1/auth/logout", "/api/v1/auth/google", "/api/v1/auth/providers")
+    # What an AI tool reads and sends before anybody is signed in (ADR 0054). Agreeing to it
+    # (/oauth/authorize) and the MCP endpoint itself are closed like everything else.
+    oauth = "/api/v1/oauth"
+    public += (f"{oauth}/resource", f"{oauth}/.well-known", f"{oauth}/register")
+    public += (f"{oauth}/token", f"{oauth}/revoke", "/.well-known/")
     # Ways to sign in that ee/ adds. Spelled out, so another route there is checked like any other.
     sso = "/api/v1/auth/sso"
     allowed |= {f"{sso}/{{kind}}/start", f"{sso}/oidc/callback", f"{sso}/ldap/login"}

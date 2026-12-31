@@ -65,8 +65,9 @@ async def offer(
     return Offer(
         available=change is not None,
         ask=plan.ask(change) if change else None,
+        # Also when only an applied proposal is listed: its undo asks for the same name.
         confirm_name=await production_name(session, registry, investigation.cluster_id)
-        if change
+        if change or fixes
         else None,
         fixes=[
             service.to_out(f)

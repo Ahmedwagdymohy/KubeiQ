@@ -12,6 +12,7 @@ from loguru import logger
 
 from kubeiq import __version__
 from kubeiq.api import health
+from kubeiq.api.v1 import oauth
 from kubeiq.api.v1.router import create_router
 from kubeiq.auth import plan, providers
 from kubeiq.auth.deps import current_principal
@@ -113,7 +114,8 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         # Before the resumed investigations end, so none of them ends unheard.
         app.state.intake = Intake(get_registry(), get_runner())
         await app.state.intake.start()
-        app.state.mcp = create_manager([*TOOLS, *(tool for p in on for tool in p.tools)])
+        app.state.mcp_tools = [*TOOLS, *(tool for p in on for tool in p.tools)]
+        app.state.mcp = create_manager(app.state.mcp_tools)
         async with app.state.mcp.run():
             yield
         logger.info("KubeiQ shutting down")
@@ -139,6 +141,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
     )
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health.router)
+    app.include_router(oauth.well_known)
     app.include_router(create_router(on))
     for router in extensions.public_routers:
         app.include_router(router, prefix="/api/v1")

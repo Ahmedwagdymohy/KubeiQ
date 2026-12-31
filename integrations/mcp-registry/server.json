@@ -1,0 +1,24 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ahmedwagdymohy/kubeiq",
+  "title": "KubeiQ",
+  "description": "Ask your self-hosted KubeiQ why a Kubernetes workload is broken. Read-only, secrets masked.",
+  "version": "0.6.0",
+  "websiteUrl": "https://kubeiq.pages.dev",
+  "repository": {
+    "url": "https://github.com/Ahmedwagdymohy/KubeiQ",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://{kubeiq_host}/api/v1/mcp",
+      "variables": {
+        "kubeiq_host": {
+          "description": "Host name of your own KubeiQ, for example kubeiq.example.com. KubeiQ is self-hosted: there is no shared address.",
+          "isRequired": true
+        }
+      }
+    }
+  ]
+}
