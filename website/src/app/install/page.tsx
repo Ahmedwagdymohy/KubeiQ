@@ -138,6 +138,14 @@ export default function InstallPage() {
               <Code>kubectl apply</Code> installs a small agent that connects out to KubeiQ, with the same
               read-only role. The cluster opens no port, and KubeiQ stores no credentials for it
             </p>
+            <figure className="ring-1 ring-border">
+              <Screen
+                dark="/screens/agent-dark.webp"
+                light="/screens/agent-light.webp"
+                alt="The Add a Cluster dialog in KubeiQ with five ways to connect: Command, Kubeconfig, Token, Cloud Identity and Agent"
+                sizes="(min-width: 1024px) 50vw, 100vw"
+              />
+            </figure>
             <p>
               Add <Code>--changes</Code> to also allow the changes Cluster Manager offers. Run the script
               with <Code>--remove</Code> to take the access away again
