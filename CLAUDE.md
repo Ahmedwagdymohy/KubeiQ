@@ -15,9 +15,10 @@ licensing. Never ship a product as a separate download. Paid tiers gate organiza
 features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 
 - **Core (OSS, Apache-2.0):** everything outside `ee/`.
-- **Pro / Enterprise (commercial, `ee/`):** more users, projects and clusters, custom roles, SSO
-  (generic OIDC/LDAP/SAML), audit export, retention and the live audit stream, per-team AI keys,
-  managed hosting. Sign in with Google is core (ADR 0013). The activity log itself (viewing and
+- **Pro / Enterprise (commercial, `ee/`):** Pro: unlimited projects, 25 clusters, custom roles, SAML, LDAP and
+  identity-provider groups. Enterprise: unlimited clusters, audit export, retention and the live audit stream,
+  evidence packs, the record of AI tool calls. `auth/plans.py` is the one list (ADR 0080). Google and one
+  OpenID Connect provider are core (ADR 0013, 0039). The activity log itself (viewing and
   search) is core: it is the safety record for ADR 0009. Scheduled scans, alerts and reports are
   core too.
   Enabled at runtime by a license key. Core must never import from `ee/`; `ee/` plugs into core
@@ -34,12 +35,12 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0005 | Hybrid diagnosis: deterministic detectors first, then tool-calling LLM agent; async investigations streamed over SSE |
 | 0007 | Cluster Map (`/map`): our own product reusing Headlamp's map logic (Apache-2.0, credited in `NOTICE`); health from our detectors |
 | 0006 | One platform, one install; products are modules (own route, API, enable flag). Marketing site in `website/` is separate from the app |
-| 0008 | Sign-in: master key admin (LiteLLM-style), users, sessions; projects scope clusters/namespaces (viewer/editor); free plan 3 users |
+| 0008 | Sign-in: master key admin (LiteLLM-style), users, sessions; projects scope clusters/namespaces (viewer/editor); limits now in 0038 |
 | 0009 | Cluster changes are off by default; admin switch, editors only, confirmed in UI, every attempt audited |
 | 0010 | Production: Caddy serves app + API on one origin (HTTPS with a domain), Postgres in Compose, images on GHCR |
 | 0011 | Connecting clusters: `deploy/connect.sh` read-only service account (any cluster); GKE through the machine's Google identity, nothing stored |
-| 0012 | Projects hold the clusters (lists show projects' clusters, admins too); first sign-in opens /welcome; free plan 3 users, 1 project, 3 clusters |
-| 0013 | Sign in with Google is free core (OIDC + PKCE on the server, invite only: admins allow emails with a role); generic OIDC/LDAP/SAML stay `ee/` |
+| 0012 | Projects hold the clusters (lists show projects' clusters, admins too); first sign-in opens /welcome; limits now in 0038 |
+| 0013 | Sign in with Google is free core (OIDC + PKCE on the server, invite only: admins allow emails with a role) |
 | 0014 | One command connects a cluster: a one-time code, KubeiQ serves `connect.sh`, tests the cluster before saving, links local Docker networks (minikube) |
 | 0015 | Usage history: a sample per cluster per minute in our own database, 10-minute averages after a day, 7 days; disk only from the kubelet, never guessed |
 | 0016 | Cluster Security runs Trivy and Kubescape as pinned, checksum-verified subprocesses through a local read-only proxy (no writes, no Secrets, no exec); results merged and ranked; AI explains and drafts fixes |
@@ -63,6 +64,20 @@ features (teams, SSO, RBAC, audit, more clusters), never core usefulness.
 | 0035 | Scheduled scans with the database as scheduler; "new" only against the same scanner version; an admin installs kube-bench and KubeiQ reads it; Falco through Alert Intake, never answered by a Doctor scan |
 | 0036 | Access is decided by named permissions (`auth/access.py`); Viewer, Editor and Admin are fixed sets; custom roles are made in `ee/` and resolved in core; unknown names give nothing; when the license ends people keep their role |
 | 0037 | `KUBEIQ_PRODUCTS` (env only) picks the products to run; `products/registry.py` says what each brings; off means its routes, MCP tools and loops do not exist; platform code asks `core/products.py`; the app learns it from `/auth/me` |
+| 0028 | Helm chart: one pod, exactly one replica (Watch, alerts and intake are loops in the API process) |
+| 0038 | Free plan: no user limit, 1 project, 5 clusters. Limits only stop adding, never remove |
+| 0039 | One OpenID Connect provider is core: by invitation, verified email only. SAML, LDAP and groups are Pro |
+| 0040 | Cluster text reaches a model fenced as data; model-written commands must pass the grammar in `agent/vetting.py` |
+| 0042 | Metrics: one optional Prometheus-compatible source per cluster, read only through `metrics/` |
+| 0044 | Upgrade Advisor: read-only, no model; never green when something could not be read |
+| 0050, 0051, 0052 | GitOps read from the cluster's objects; fixes as pull requests, never merged; every rollout gets a verdict |
+| 0054, 0055 | MCP: tools propose changes, a person approves; outside MCP servers over HTTP only, allowed tools only |
+| 0060-0066 | Cluster Cost: amounts are estimates and say what they rest on; right-sizing is watched and put back; sleep schedules never on production |
+| 0070 | Automatic fixes: off by default, five kinds, from rules only (never a model's), per project, checked and put back |
+| 0080, 0081 | Pro is $30 a month per install; license keys issued by hand at first |
+| 0085 | KubeiQ Cloud: one KubeiQ per customer (`KUBEIQ_HOSTED`, `deploy/cloud`), not multi-tenant |
+
+The rest (0041, 0043 to 0090) are in [`docs/adr/README.md`](docs/adr/README.md).
 
 Do not reverse an ADR silently — write a new ADR that supersedes it.
 
@@ -91,6 +106,11 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
                     scoped.py = assistant tools limited to the user's namespaces, log_analysis.py;
                     routing.py (get the client for a Task), llm.py (the only model call), budget.py, prices.py, usage.py
     fixes/          Apply Fix: plan (typed change to JSON patch), review, apply, undo, check with the detectors
+    autofix/        automatic fixes: policy.py decides whether KubeiQ may act, engine.py acts (ADR 0070)
+    rollouts/       a verdict for every rollout, after Watch's scans (ADR 0052)
+    gitops/, git/   what Argo CD and Flux deliver; GitHub and GitLab connections (fixes/pulls.py opens the pull requests)
+    metrics/, logsources/, mcp_sources/   evidence from outside the cluster, each optional
+    fleet/, runbooks/, chatbot/   search across clusters; the team's own steps; Slack and Teams
     memory/         Team Memory: signature (pinned by tests), what ended an incident, recall filtered by access, rule candidates
     relations/      what depends on what between objects (ported from Headlamp), shared by the map and
                     Cluster Manager
@@ -121,6 +141,7 @@ backend/            FastAPI service (Python 3.12, uv). Package: backend/src/kube
     products/manager/ Cluster Manager: kind discovery, Table API lists, YAML, events, logs, actions,
                     impact/ (what a change affects), namespace overview, helm/ (releases, from metadata),
                     forward.py (port-forward commands)
+    products/cost/, products/upgrades/   Cluster Cost and Upgrade Advisor
     products/insights/ Timeline (events + KubeiQ activity) and Pod Distribution, /api/v1/insights (platform pages, always on)
     products/security/ Cluster Security (ADR 0016, 0032, 0035): scanner installs (tools.py), the read-only scan proxy,
                     manifest check (uploads.py, confine.py, manifests.py), registry logins (registry_access.py),
@@ -149,13 +170,17 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
 website/            Marketing site (live at kubeiq.pages.dev): landing, product pages, pricing, install. Static export
 agent/              KubeiQ Agent (Go, standard library only): tunnel client, mux, reverse proxy to the API server.
                     Dockerfile = multi-arch distroless image. `make check-agent` (skipped without Go)
+cli/                `kubeiq` command line and kubectl plugin (Go, standard library only)
+integrations/       Headlamp plugin (own npm project: `make check-headlamp-plugin`), MCP registry entry
 ee/                 Commercial features (separate license): src/kubeiq_ee (license keys, sso/ company sign-in,
                     audit/ activity export, retention, live stream, roles.py custom roles), tools/license_tool.py;
                     its packages are the "ee" dependency group
                     (vendor signing tool), tests/
 deploy/             install.sh (the one-line installer), uninstall.sh (removes only what it set up), connect.sh (read-only cluster access; edit here, then
-                    `make sync-connect`), kube-bench.yaml (node checks; same), Caddyfile, rbac/
-examples/           Intentionally broken workloads; expected.yaml is the gate (root cause + working fix, no model)
+                    `make sync-connect`), kube-bench.yaml (node checks; same), Caddyfile, rbac/,
+                    helm/ (the chart), cloud/ (one KubeiQ per customer), verify/ (recorded runs)
+examples/           Intentionally broken workloads; expected.yaml is the gate (root cause + working fix, no model);
+                    scoreboard/ is the public open set, never added to the gate's numbers
 docs/               Architecture, roadmap, ADRs, agent.md (the KubeiQ Agent: how it works, install, troubleshooting),
                     requirements/ (planned product work, one file per area)
 ```
@@ -192,6 +217,9 @@ cd agent && gofmt -l . && go vet ./... && go test ./...
 docker build --build-arg VERSION=dev -t kubeiq-agent:dev agent   # then KUBEIQ_AGENT_IMAGE=kubeiq-agent:dev
 make fmt                              # auto-format backend
 make sync-connect                     # after editing deploy/connect.sh, rbac or kube-bench.yaml (KubeiQ serves copies)
+make sync-chart sync-cli              # after editing deploy/Caddyfile or deploy/rbac (the chart and the CLI hold copies)
+make check-chart                      # the Helm chart; needs helm, not part of make check
+cd backend && uv run python -m kubeiq.auth.plans --write ../docs/plans.md   # after editing auth/plans.py
 cd backend && uv run alembic revision --autogenerate -m "..."   # new DB migration
 
 # Local test cluster
@@ -221,6 +249,12 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
   detector's cause must keep its signature (`tests/test_memory_signature.py`).
 - **Redact before LLM.** All logs/evidence pass through `security/` redaction before being sent
   to any model.
+- **Model-written commands** are shown only through `agent/vetting.keep`. A model never decides what runs.
+- **Outside addresses.** A feature that calls an address an admin typed checks it with `core/addresses.py` and
+  `hosted.check_public`; one that uses the machine's own identity is closed with `hosted.self_hosted_only`.
+- **Git.** Pull requests go through `fixes.pulls.open_change_pull_request`. Never merge, force-push or delete.
+- **Never green by default.** When something could not be read, say so. A feature not yet tried on the real
+  service carries the Preview pill (`components/ui.tsx`).
 - **One way to a model.** New AI features add a `Task` in `agent/connection.py` and call
   `agent.routing.get_llm`; never call LiteLLM directly.
 - **Public routes are listed.** A field added to a report stays off public links until it is named in
@@ -241,7 +275,7 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
   fill values from evidence, named placeholders only for unknowable values, verify on the workload.
 - Products live in the app sidebar (the shell in `components/shell/app-shell.tsx`, mounted by
   `providers.tsx`): Cluster Doctor (`/doctor`), Cluster Map (`/map`), Cluster Manager (`/manager`),
-  Cluster Security (`/security`).
+  Cluster Security (`/security`), Cluster Cost (`/cost`), Upgrade Advisor (`/upgrades`).
   A new product = a new module using only shared platform code: an id in `core/products.py`, an entry in
   `products/registry.py` and one in `frontend/src/lib/products.ts`. Link to a product's page with
   `ProductLink` (or check `useProducts`), never a bare `Link`. `tests/test_products.py` fails when

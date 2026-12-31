@@ -93,6 +93,20 @@ locally.
 
 Read the [changelog](../../CHANGELOG.md) before a major or minor upgrade.
 
+## Upgrading from 0.6
+
+Back up first. The upgrade adds many tables, and going back to 0.6 needs that backup. Existing data is kept.
+
+- **`KUBEIQ_CORS_ORIGINS`.** If you set it, it may hold only full origins such as
+  `https://tools.example.com`. KubeiQ does not start with `*` or `null` in it. If you never set it, there is
+  nothing to do.
+- **`KUBEIQ_PRODUCTS`.** If you listed products, add `cost` and `upgrades` to get Cluster Cost and Upgrade
+  Advisor. If it is empty, both are on.
+- **The read-only role.** KubeiQ now also reads Argo CD, Flux, policy and add-on objects. To see them,
+  re-apply the role with the connect command from the cluster's **Connection** tab. Without it those pages say
+  what they could not read, and everything else works as before.
+- **Automatic fixes, the chat bot, Git, log and MCP sources** are off until an admin sets them up.
+
 ## Upgrading from 0.5
 
 Nothing has to be done before or after the upgrade. It adds one table, for clusters connected through

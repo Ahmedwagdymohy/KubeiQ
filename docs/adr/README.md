@@ -20,6 +20,7 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0014](0014-one-command-connect.md) | Connecting a cluster with one command | Accepted |
 | [0015](0015-usage-history.md) | Usage history for trend lines: measured samples in our own database | Accepted |
 | [0016](0016-security-scanners.md) | Cluster Security: pinned scanners behind a read-only proxy | Accepted |
+| [0017](0017-kubeiq-agent.md) | The KubeiQ Agent: an outbound tunnel for private clusters | Accepted |
 | [0018](0018-api-tokens-and-mcp.md) | Personal API tokens and a read-only MCP server | Accepted |
 | [0019](0019-change-journal.md) | What Changed: cluster memory plus a change journal without values | Accepted |
 | [0020](0020-license-keys.md) | Offline license keys and the extension point for ee/ | Accepted |
@@ -77,3 +78,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0080](0080-plan-matrix.md) | One list says which plan has what; Pro at $30 a month per install | Accepted |
 | [0081](0081-selling-paid-plans.md) | Selling paid plans: own keys, a merchant of record, issued by hand at first | Accepted; checkout proposed |
 | [0085](0085-kubeiq-cloud-one-instance-per-customer.md) | KubeiQ Cloud: one KubeiQ per customer, and hosted mode | Accepted |
+| [0090](0090-website-buying-path.md) | The website's buying path is configured when the site is built | Accepted |

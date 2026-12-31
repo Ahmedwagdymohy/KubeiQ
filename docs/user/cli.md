@@ -7,6 +7,9 @@ It talks to a KubeiQ server. You get the same answer as in the app, with a link 
 
 ## Install
 
+> The Homebrew tap, the krew entry and the archives appear with the first release that includes the command
+> line. Until then, build it with Go: `cd cli && go build -o kubeiq .`
+
 **Homebrew** (macOS and Linux):
 
 ```bash

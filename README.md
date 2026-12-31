@@ -81,7 +81,7 @@ $ kubectl rollout status deployment/payment -n kubeiq-demo --timeout=120s
 - **Your install.** Two-factor sign-in, several AI connections with costs and a daily budget, EKS and
   AKS through a cloud identity, and a choice of which products run.
 
-Company sign-in, custom roles and activity export are in [`ee/`](ee) for the Pro and Enterprise plans,
+SAML and LDAP sign-in, custom roles and activity export are in [`ee/`](ee) for the Pro and Enterprise plans,
 which are not on sale yet. Everything new is in the [changelog](CHANGELOG.md).
 
 Coming from 0.4? Read
@@ -104,7 +104,7 @@ pulls the images and starts everything with Docker Compose. When it finishes:
 1. Open **http://localhost:3000** (or this server's address) and sign in as `admin` with the
    master key the installer prints (it is also saved as `KUBEIQ_MASTER_KEY` in
    `~/kubeiq/backend/.env`). The first sign-in walks you through creating a project and adding
-   its clusters. The free plan includes 3 users, 1 project and 3 clusters.
+   its clusters. The free plan has no user limit and includes 1 project and 5 clusters.
 2. Open **Cluster Doctor**, pick a cluster and a namespace, and run an investigation.
 3. Optional: open **Settings** to add an AI model, connect more clusters, set up alerts and
    invite your team.
@@ -121,6 +121,8 @@ The full walk-through is in [Install](docs/user/install.md).
 | Stop | `cd ~/kubeiq && docker compose down` |
 | Uninstall | `curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/uninstall.sh \| sh` (asks first; `--keep-data` to come back later) |
 | Run from a clone | `docker compose up --build` |
+
+To run KubeiQ on Kubernetes instead, use the Helm chart: [Install on Kubernetes](docs/user/helm.md).
 
 ### Running in Production
 
@@ -228,6 +230,17 @@ editors, confirmed in the UI and recorded in the activity log. See
 Misconfigurations, risky permissions, vulnerable images and compliance in one list, ranked by what is
 reachable and what runs as root. Trivy and Kubescape do the checking, behind a proxy that refuses every
 write and every Secret. See [Cluster Security](docs/user/cluster-security.md).
+
+### Cluster Cost (Preview)
+
+What a cluster costs a month and what is wasted, by namespace and workload, with right-sizing you can apply
+and take back, budgets, and sleep schedules for namespaces that are not production. Every amount is an
+estimate and says what it rests on. See [Cluster Cost](docs/user/cluster-cost.md).
+
+### Upgrade Advisor
+
+What the next Kubernetes version would break in your cluster: removed API versions still in use, nodes too
+far behind, and add-ons that do not support it. See [Upgrade Advisor](docs/user/upgrade-advisor.md).
 
 ### Watch and Alerts
 
@@ -379,7 +392,8 @@ make check
 | [`frontend/`](frontend) | The self-hosted app (Next.js, Tailwind, React Query) |
 | [`website/`](website) | The marketing site |
 | [`deploy/`](deploy) | Installer and RBAC |
-| [`examples/`](examples) | Broken workloads for testing diagnoses, and the release gate |
+| [`cli/`](cli) | The `kubeiq` command line and kubectl plugin (Go) |
+| [`examples/`](examples) | Broken workloads: the release gate and the public scoreboard |
 | [`docs/`](docs) | The [user guide](docs/user/README.md), architecture, roadmap, ADRs, design system |
 | [`ee/`](ee) | Commercial features (separate license) |
 
@@ -395,9 +409,11 @@ Highlights from [docs/ROADMAP.md](docs/ROADMAP.md):
 - [x] Apply Fix, What Changed, Team Memory and Alert Intake
 - [x] API tokens and a read-only MCP server
 - [x] KubeiQ Agent for private clusters
-- [ ] Helm chart
+- [x] Helm chart, a command line and a kubectl plugin
+- [x] Cluster Cost and Upgrade Advisor
+- [x] Metrics, logs, Git and runbooks as evidence
 - [x] Sign in with Google
-- [ ] Pro and Enterprise plans on sale (SSO, custom roles and audit export are built)
+- [ ] Pro and Enterprise plans on sale (custom roles, SAML, LDAP and audit export are built)
 - [x] Scheduled scans (Watch) and alerts
 - [x] Incident reports: a Slack message, Markdown and PDF
 

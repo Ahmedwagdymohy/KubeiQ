@@ -4,6 +4,131 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+Two new products (Cluster Cost and Upgrade Advisor), KubeiQ on Kubernetes with Helm, a command line, and
+investigations that read your metrics, logs, Git and runbooks. Read
+[Upgrading from 0.6](docs/user/backup-and-upgrade.md#upgrading-from-06).
+
+**Not tried on the real service yet:** the Helm chart and Upgrade Advisor on GKE, EKS and AKS; GitHub, GitLab,
+Argo CD and Flux; Loki, Elasticsearch and OpenSearch; Thanos, Mimir, VictoriaMetrics and Grafana Cloud; the chat
+bot in a real Slack workspace or Teams team; the new alert senders; OpenCost; Kyverno and Kubescape's node agent.
+They pass tests against stand-ins, and the app marks the newest ones Preview.
+[Verified Environments](docs/user/verified-environments.md) lists where KubeiQ has run. Please open an issue if
+one misbehaves.
+
+**Not on sale yet:** Pro and Enterprise. No license key is accepted, and the published images do not contain
+their features.
+
+### Added
+
+**Cluster Cost**, a new product (Preview)
+
+- What a cluster costs a month as it runs now, by namespace, workload, label and node, with idle cost shown
+  separately and totals across clusters. Every amount is an estimate from public list prices, your own price
+  sheet or an OpenCost already in the cluster, and says which (ADR 0060, ADR 0061).
+- Savings: nine checks for things that cost money and do nothing, each with its evidence. Right-Sizing: the
+  request each container should have, from KubeiQ's own measurements, with how sure it is (ADR 0062).
+- Apply a right-sizing recommendation after a review. KubeiQ watches the new pods and puts the old values back
+  if they are killed for memory, keep restarting or do not fit. A ledger lists each change and its saving
+  (ADR 0063).
+- Budgets, cost anomaly alerts and a weekly digest, through your notification channels (ADR 0064).
+- Sleep schedules: a namespace that is not production scales to zero outside its hours and comes back, with
+  Wake Now. Never on a cluster labelled production (ADR 0065).
+- Who holds the GPUs and what they cost, and why an autoscaler does not scale. Both only read (ADR 0066).
+
+**Upgrade Advisor**, a new product
+
+- What blocks the next Kubernetes version: tools that still write removed API versions, node versions too far
+  behind, and add-ons that do not support it. When something could not be read, the report says so and is not
+  green (ADR 0044).
+
+**Cluster Doctor**
+
+- **Metrics as evidence.** Connect Prometheus or a compatible source per cluster. Diagnoses use CPU throttling
+  and memory close to its limit, and Cluster Manager shows a workload's history (ADR 0042).
+- **Log sources.** Earlier logs from Loki, Elasticsearch or OpenSearch, in a diagnosis and in a pod's logs
+  (ADR 0056).
+- **GitOps and Git.** Workloads, the map and incidents show the Argo CD or Flux app and the commit that delivered
+  them. With a GitHub or GitLab connection, an incident names the pull request behind it, and a fix can be opened
+  as a pull request. KubeiQ never merges (ADR 0050, ADR 0051).
+- **Deployment verification.** Each rollout gets a verdict (healthy, regressed or inconclusive), an alert rule
+  and one comment on its pull request (ADR 0052).
+- **Automatic fixes** (Preview). KubeiQ can apply five kinds of fix its rules know exactly: a probe port, a memory
+  limit, a Service selector, an autoscaler target and an Ingress backend. Off by default. An admin allows each kind
+  per project, as "ask first" or "apply". Each is checked before, verified after, put back if it did not help, and
+  recorded. Nothing an AI model suggests ever runs this way (ADR 0070).
+- **Runbooks.** Your team's own steps beside the diagnosis they belong to. **Detector packs** add rules in YAML,
+  without code (ADR 0058).
+- **MCP sources.** Investigations can read from other systems' MCP servers, through read-only tools an admin
+  allowed (ADR 0055).
+
+**Cluster Security**
+
+- **Accepted risks** with a reason and an end date. Nothing is hidden. Fixes that close many results are listed
+  first, and reports already in the cluster are read (ADR 0057).
+- **Loaded at runtime.** With Kubescape's node agent in the cluster, vulnerabilities whose package is really loaded
+  are marked and can be shown alone (ADR 0071).
+- **Supply chain.** Images that run, checked against the signers you name, an SBOM on request, and OpenVEX
+  statements (ADR 0073).
+- **Policies.** The Kyverno, Gatekeeper and Kubernetes admission policies in a cluster and what breaks them.
+  KubeiQ drafts new policies and time-limited exceptions; you apply them (ADR 0074).
+- **AI workloads.** Agents, MCP servers and model servers, and what each could reach (ADR 0076).
+
+**Alerts and chat**
+
+- **Chat bot.** `/kubeiq diagnose` in Slack and Microsoft Teams, with each channel tied to a project, and questions
+  in the result's thread on Slack (ADR 0047).
+- **Alert Intake** groups alerts about one problem into one investigation, and takes alerts from Grafana Alerting,
+  incident.io, Rootly, Jira Service Management and Better Stack. There is a guide for moving from Opsgenie
+  (ADR 0046).
+
+**Install, connect and see more**
+
+- **Helm chart** to run KubeiQ on Kubernetes, with an Ingress or Gateway and your own Postgres if you like
+  (ADR 0028). See [Install on Kubernetes](docs/user/helm.md).
+- **Command line.** `kubeiq diagnose` in a terminal or a pipeline, the same as a kubectl plugin, and `kubeiq local`
+  to try KubeiQ on your machine (ADR 0045).
+- **Fleet.** Every cluster at once: versions and add-ons, search by name, and how a namespace differs between two
+  clusters (ADR 0053).
+- **Cluster Manager** has readable views for cert-manager, KEDA, Karpenter, Gateway API and Argo Rollouts.
+- **Headlamp plugin** that shows KubeiQ's diagnosis inside Headlamp (ADR 0059).
+- **MCP server:** health, changes and security findings, sign-in from the AI tool (`KUBEIQ_MCP_OAUTH`, off by
+  default), and changes a tool may propose and a person approves in KubeiQ (ADR 0054).
+- **A public scoreboard** anyone can repeat. With rules only, KubeiQ finds the cause in 25 of 38 open scenarios,
+  and in all 18 of the release gate it was built against (ADR 0041).
+- **Sign in with your company's OpenID Connect provider**, on every plan. Admins allow people by email. Only an
+  address the provider has verified counts, unless an admin decides otherwise (ADR 0039).
+- **Hosted mode and `deploy/cloud`**, for running one KubeiQ per customer (ADR 0085).
+
+**Pro and Enterprise**
+
+- **Settings › License** shows what each plan adds and its price (ADR 0080).
+- **Compliance evidence packs** (Enterprise): what KubeiQ recorded, sorted by NIS2, DORA and Cyber Resilience Act
+  requirements. A mapping to evidence, never a verdict (ADR 0075).
+- **Record of every AI tool call** (Enterprise), with who made it, also as OpenTelemetry (ADR 0077).
+
+### Changed
+
+- **The free plan has no user limit and includes 5 clusters** (was 3 users and 3 clusters). It still has one
+  project (ADR 0038).
+- SAML, LDAP and groups at your identity provider are part of Pro (was Enterprise).
+- `KUBEIQ_CORS_ORIGINS` accepts only full origins. KubeiQ does not start with `*` or `null` in it.
+- The read-only role reads more kinds, for GitOps, policies and add-ons. Nothing breaks without it. Still no
+  Secrets.
+- Status words and links are easier to read in the light theme, and keyboard focus is clearer.
+
+### Security
+
+- Text from a cluster (logs, events, annotations) is marked as data before a model reads it, and a command a model
+  writes is shown only if a strict grammar accepts it. Commands that print a Secret are never shown (ADR 0040).
+- A security fix written by a model may change only what the finding is about.
+- On the cluster KubeiQ itself runs in, applied YAML may not ask for access to the node
+  (`KUBEIQ_ALLOW_HOST_PODS_ON_HOME_CLUSTER`).
+- Trivy and Kubescape are pinned by digest, and their signatures are checked when a version is pinned (ADR 0072).
+
+### Fixed
+
+- In Cluster Manager the name filter no longer slides under the details panel.
+
 ## 0.6.0 — 2026-12-31
 
 Connect clusters KubeiQ cannot reach. Nothing has to be done before the upgrade; existing data is kept.

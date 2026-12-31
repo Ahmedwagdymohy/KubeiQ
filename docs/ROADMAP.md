@@ -49,8 +49,8 @@ Update this file in the same commit that completes a task.
 - [x] Settings page: AI provider, model, endpoint and key; kubeconfig uploads; limits (secrets encrypted at rest)
 - [x] Sign-in: master key admin (generated at install), users, sessions, sign-in throttling (ADR 0008)
 - [x] Projects: access to clusters and namespaces with viewer and editor roles, enforced on every API route
-- [x] Free plan limit of 3 users; activity log of sign-ins, access and settings changes
-- [x] Projects hold the clusters; first sign-in sets up a project and its clusters; free plan of 1 project and 3 clusters (ADR 0012)
+- [x] Activity log of sign-ins, access and settings changes
+- [x] Projects hold the clusters; first sign-in sets up a project and its clusters; (ADR 0012). Free plan: no user limit, 1 project, 5 clusters (ADR 0038)
 - [x] Broken-workload scenarios in `examples/` (18) + kind-based e2e test: the release gate (`backend/tests/e2e`, `examples/broken-workloads/expected.yaml`)
 - [x] Watch (`watch/`): scheduled scans with rules only, incidents with a life (open, resolved, came back), an opt-in model within the daily budget; Overview shows since when and Resolved Recently
 - [x] Alerts from Watch's incidents: the failing-workload alert carries the root cause, the fix command and since when; alert state survives restarts
@@ -82,7 +82,7 @@ Update this file in the same commit that completes a task.
 - [x] Investigate and Show on map from any object
 - [x] Logs on Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and Services: pick one of their pods, problems first
 - [x] Phase B, opt-in changes: admin switch, scale, restart, delete, cordon/uncordon, editors only, confirmations, activity log
-- [x] Website product page and pricing (free up to 3 users)
+- [x] Website product page and pricing
 - [x] Phase C: exec into containers, edit YAML with a diff, files, drain, trigger and suspend jobs (behind the switch, audited)
 - [x] Helm releases (read-only, metadata only) and port-forward commands (ADR 0034)
 - [x] Node view with usage (metrics-server)
@@ -91,10 +91,10 @@ Update this file in the same commit that completes a task.
 - [x] Blast Radius: what a change affects, shown in its confirmation (ADR 0021)
 
 ## Phase 5 — Production & distribution
-- [ ] Helm chart
+- [x] Helm chart (ADR 0028); the OCI publish workflow has not run yet
 - [ ] KubeiQ Agent: in-cluster agent that connects out over WebSocket, for private and firewalled clusters (ADR 0017, [docs/agent.md](agent.md))
   - [x] Tunnel protocol and `AgentSource` (`ClusterSource`): concurrent and streamed requests, exec, reconnects
-  - [ ] Agent image (GHCR, multi-arch), install manifest served by KubeiQ, Helm chart. Done: Go agent, Dockerfile, publish job, served manifest. Open: first image build and publish, Helm chart
+  - [ ] Agent image (GHCR, multi-arch), install manifest served by KubeiQ, Helm chart. Done: Go agent, Dockerfile, publish job, served manifest. Open: a Helm chart of its own
   - [x] Settings › Clusters › Agent: install command with a one-time code, live status, revoke
   - [x] End-to-end test on kind with a KubeiQ that has no access to the API server (`backend/tests/e2e/test_agent.py`)
 - [x] Production Compose stack: one-origin proxy with automatic HTTPS, Postgres, generated secrets, readiness on the database
@@ -128,6 +128,51 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [ ] Try network coverage on real clusters with Calico, Cilium, Istio and Gatekeeper
 - [x] Cluster Security phase 3: scheduled scans, what is new since the last scan, node checks from kube-bench, runtime alerts from Falco (09, ADR 0035)
 
+## 2027 plan
+Built together on one branch at the end of 2026, waiting for release. Open parts are listed below each theme.
+
+**Prove and distribute**
+- [x] Verified environments page built from recorded runs (ADR 0043)
+- [x] Public scoreboard, rules-only column (ADR 0041)
+- [x] Command line, kubectl plugin and local mode (ADR 0045)
+- [x] Metrics as evidence (ADR 0042)
+- [x] Agent context and untrusted text (ADR 0040)
+- [x] Slack and Teams bot (ADR 0047)
+- [x] Alert grouping and five more senders (ADR 0046)
+- [x] Upgrade Advisor (ADR 0044)
+- [x] Plans in one list, one free OpenID Connect provider, selling guide (ADR 0038, 0039, 0080, 0081)
+- [x] Website buying path: pricing, compare pages, Cloud waitlist, contact, changelog (ADR 0090)
+- [ ] Record runs on GKE, EKS and AKS
+- [ ] Model columns of the scoreboard
+- [ ] Publish the Homebrew tap, the krew entry and the Slack app
+- [ ] Approving a fix from chat
+
+**Connect**
+- [x] GitOps awareness, Git connections, fixes as pull requests, deployment verification (ADR 0050 to 0052)
+- [x] Fleet search, inventory and compare (ADR 0053)
+- [x] MCP server v2 and MCP sources (ADR 0054, 0055)
+- [x] Log sources (ADR 0056)
+- [x] Accepted risks, add-on views, runbooks, detector packs, Headlamp plugin (ADR 0057 to 0059)
+- [ ] Try each with the real service: GitHub, GitLab, Argo CD, Flux, Loki, Elasticsearch, OpenSearch
+
+**Save**
+- [x] Cluster Cost: allocation, OpenCost prices, savings, right-sizing, budgets, sleep schedules, GPUs (ADR 0060 to 0066)
+- [ ] Right-sizing without a restart (in-place resize)
+- [ ] Budgets per label and digests per team
+- [ ] Use a connected metrics source for right-sizing
+
+**Automate and assure**
+- [x] Automatic fixes for five kinds, per project (ADR 0070)
+- [x] Runtime ranking, pinned scanners, supply chain, policies, AI workloads (ADR 0071 to 0074, 0076)
+- [x] Evidence packs and the record of AI tool calls (`ee/`, ADR 0075, 0077)
+- [ ] The 1.0 promises: open items in [1.0-promises.md](1.0-promises.md)
+- [ ] Policy drafts as pull requests
+
+**KubeiQ Cloud**
+- [ ] `deploy/cloud` on a Kubernetes target
+- [ ] A first instance on a real host with HTTPS and the egress firewall
+- [ ] Request limits at the proxy for hosted instances
+
 ## Later — Cluster Doctor features
 - [x] "Explain" chat on each incident: ask follow-up questions with the incident's evidence as context
 - [x] Incident reports: Slack message, Markdown post-mortem and PDF from the browser
@@ -154,4 +199,5 @@ Full requirements in [docs/requirements](requirements/README.md); items move her
 - [x] SSO: OpenID Connect, SAML, LDAP / Active Directory, group to role and project mapping (ADR 0031)
 - [ ] Try SSO with real providers: Entra ID, Okta, Keycloak, Active Directory, OpenLDAP
 - [x] Audit log export, retention and live stream (ADR 0033)
-- [ ] Managed multi-tenant hosting
+- [x] KubeiQ Cloud: one KubeiQ per customer, hosted mode, `deploy/cloud` for Compose (ADR 0085)
+- [ ] True multi-tenant hosting (steps in ADR 0085), only when the cost of an instance matters
