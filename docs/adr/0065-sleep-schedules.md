@@ -25,7 +25,13 @@ confirmed by a person, so the rule for an unattended one has to be written down.
    what KubeiQ holds and wakes it as part of the same confirmed action. If a namespace cannot
    be woken, the switch stays on (the cluster stays) and the answer names what is still at zero
    with the `kubectl scale` commands, from KubeiQ's record, that restore it; an admin may go on
-   anyway, and the commands go to the activity log. Running KubeiQ without Cluster Cost
+   anyway, and the commands go to the activity log. **The release cannot be undone by the
+   clock:** before it wakes anything, KubeiQ holds every schedule of those clusters awake for
+   30 minutes (the same hold as Wake Now, committed first and honoured by the loop under the
+   schedule's lease), so a schedule that is due is not put back to sleep between the wake and
+   the switch going off. Then it asks again what is held and refuses if there is anything. A
+   refused or abandoned turn-off therefore leaves those namespaces awake for half an hour.
+   Running KubeiQ without Cluster Cost
    (`KUBEIQ_PRODUCTS`) while something is held logs those commands as a warning at every start.
 3. **Never on a cluster labelled production.** A schedule cannot be set there, and one set before
    the label was added stops putting anything to sleep. There is no override. Namespaces that run
@@ -51,8 +57,9 @@ confirmed by a person, so the rule for an unattended one has to be written down.
 7. **Waking gives back only what is still at zero, and only to the same object** (by uid). A
    workload somebody started by hand during the night, deleted, or deleted and made again under
    the same name, is left as it is. One that cannot be woken stays on the list and is tried
-   again every minute; the schedule says why, and a notification goes out (rule `cost.sleep`),
-   as one does the first time a schedule puts its namespace to sleep.
+   again every minute; the schedule says why, and a notification goes out. That one needs a
+   person, so its rule (`cost.stuck`) is on by default. The first time a schedule puts its
+   namespace to sleep is told only when `cost.sleep` is turned on.
 8. **Wake Now** wakes a namespace and holds it awake for some hours, whatever the schedule says.
    Turning a schedule off, or removing it, wakes the namespace first; a schedule is not removed
    while something it scaled down is still at zero. **The page confirms before a schedule
@@ -62,7 +69,11 @@ confirmed by a person, so the rule for an unattended one has to be written down.
 9. **Every write is bound to the object as it was read** (uid and version), like every other
    change KubeiQ makes.
 10. **Savings are an estimate, and the low one:** what the pods of the workloads KubeiQ actually
-    scaled down cost an hour as they fell asleep, for the hours asleep. Not the namespace's whole
+    scaled down cost an hour as they fell asleep, for the hours KubeiQ saw them asleep. It looks
+    once an hour and when it wakes them, and counts a workload only when it finds it still at
+    zero, the same object it scaled; one that somebody started is counted nothing. A look
+    counts two hours at most, so time KubeiQ was down is not claimed, and with cluster changes
+    off (forced off over a sleeping namespace included) it does not look or count at all. Not the namespace's whole
     bill: its volumes and load balancers cost the same all night, and what was left running was
     not put to sleep. A right-sizing saving is not counted for the same hours (ADR 0063). It is
     capacity freed, and the bill falls when the cluster autoscaler removes the emptied nodes.
@@ -72,7 +83,9 @@ confirmed by a person, so the rule for an unattended one has to be written down.
 - The loop runs in the API process every minute, so a schedule is followed to the minute, not to
   the second. **Several API replicas are safe**: a lease in the database (`cost_leases`, ADR
   0063) lets one replica run the loop, and a lease per schedule keeps the loop and a person's
-  request (Wake Now, a removal) from acting on the same schedule at once. An earlier version of
+  request (Wake Now, a removal) from acting on the same schedule at once. A lease is renewed
+  while its work goes on, so a namespace of many workloads on a slow cluster does not lose
+  it halfway. An earlier version of
   this record relied on the object's version alone; two replicas could each read a workload
   already at zero and overwrite the record of what to give back.
 - A HorizontalPodAutoscaler stops adjusting a workload at zero replicas and resumes when the

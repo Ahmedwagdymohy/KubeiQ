@@ -77,8 +77,9 @@ estimate, as long as the page never pretends the estimate is the bill.
     Pods nobody owns and one-off Jobs come and go under new names, so they are kept as one series
     per namespace and container, not one each. The history is added up by the database (sums,
     peaks and the 95th percentile with a window function), never loaded row by row. One sample
-    of a cluster per interval is claimed in the database (`cost_leases`), so several API
-    replicas do not count the same minutes twice.
+    of a cluster per interval is claimed in the database (`cost_leases`), and the time a sample
+    stands for is measured from the last sample by any replica, kept there too, so several API
+    replicas taking turns do not count the same minutes twice.
 16. **`UsageHistory` is the one interface** right-sizing asks (`products/cost/usage.py`): what each
     container used over a window, and the cluster's use over time. Today one provider answers from
     KubeiQ's own tables. A Prometheus-compatible source becomes a second provider in the same list;

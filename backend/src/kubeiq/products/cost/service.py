@@ -17,6 +17,7 @@ from kubeiq.auth import repository as auth_repository
 from kubeiq.clusters import meta
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry
+from kubeiq.core.config import get_settings
 from kubeiq.db.models import (
     DEFAULT_ORG,
     CostBudget,
@@ -82,7 +83,9 @@ _cache: dict[str, Seen] = {}
 _sized: dict[tuple[str, int], Sized] = {}
 _history: dict[tuple[str, int], tuple[float, dict[usage.Series, usage.ContainerUsage], str]] = {}
 _locks: dict[str, asyncio.Lock] = {}
-_last_sample: dict[str, float] = {}
+# Per cluster: when GPU use was last read. A longer silence starts every quiet row again.
+_quiet_read: dict[str, datetime] = {}
+QUIET_GAP = timedelta(minutes=15)
 _gpus: dict[str, tuple[float, gpu.GpuReport]] = {}
 _advice: dict[str, tuple[float, advisor.Autoscaling]] = {}
 # Per cluster: since when each GPU pod's every reading was under the idle line (gpu.py).
@@ -100,6 +103,10 @@ def _keep(cache: dict[Any, Any], key: Any, value: Any) -> None:
         del cache[next(iter(cache))]
 
 
+def _sample_interval() -> timedelta:
+    return timedelta(seconds=max(get_settings().cost_sample_seconds, 0))
+
+
 def forget_cluster(cluster_id: str) -> None:
     """Something changed in this cluster just now: read it again for the next page."""
     _cache.pop(cluster_id, None)
@@ -115,7 +122,7 @@ def forget_cache() -> None:
     _cache.clear()
     _sized.clear()
     _history.clear()
-    _last_sample.clear()
+    _quiet_read.clear()
     _gpus.clear()
     _advice.clear()
 
@@ -239,6 +246,12 @@ async def gpus(session: AsyncSession, registry: ClusterRegistry, cluster_id: str
     # exporter every few minutes, so "idle" rests on many readings and never on one.
     now = datetime.now(UTC)
     quiet = _quiet.get(cluster_id, {})
+    # Readings come from the sampler, or with sampling off only when somebody opens the page.
+    # Two readings far apart say nothing about the time between them: the row starts again.
+    last_read = _quiet_read.get(cluster_id)
+    if last_read is None or now - last_read > max(QUIET_GAP, 2 * _sample_interval()):
+        quiet = {}
+    _keep(_quiet_read, cluster_id, now)
     quiet = {
         key: quiet.get(key, now) for key, r in readings.items() if r.percent < gpu.IDLE_PERCENT
     }
@@ -311,11 +324,11 @@ async def sample_once(registry: ClusterRegistry, interval: float) -> int:
             except Exception as exc:
                 logger.debug("Cost sample failed for {}: {}", cluster_id, describe_error(exc))
                 return
-            now = time.monotonic()
-            last = _last_sample.get(cluster_id)
+            # The time since the last sample by any copy of KubeiQ, from the database: two
+            # copies taking turns must not each count the time back to their own last sample.
             # A gap (KubeiQ was off, the cluster did not answer) is not filled in.
-            hours = min(now - last, 2 * interval) / 3600 if last else interval / 3600
-            _last_sample[cluster_id] = now
+            gap = await lease.since(f"sampled:{cluster_id}")
+            hours = (interval if gap is None else min(gap, 2 * interval)) / 3600
             await usage.record(session, cluster_id, seen.priced)
             await trend.record(session, cluster_id, seen.priced, hours)
             done += 1
@@ -430,6 +443,39 @@ async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
             f"longer wake it. By hand: {by_hand}"[:2000],
             ok=False,
         )
+    from kubeiq.products.cost import apply  # here: apply itself builds on this module
+
+    watched = (
+        await session.scalars(
+            select(CostChange).where(
+                CostChange.org_id == DEFAULT_ORG,
+                CostChange.cluster_id.in_(cluster_ids),
+                CostChange.status.in_(apply.WATCHED),
+            )
+        )
+    ).all()
+    for change in watched:
+        by_hand = "; ".join(apply.undo_commands(change)) or "set the old values again"
+        logger.warning(
+            "Cluster {} was removed while a right-sizing change of {}/{} was still watched. "
+            "KubeiQ no longer watches it. To put the old values back by hand: {}",
+            change.cluster_id,
+            change.namespace,
+            change.name,
+            by_hand,
+        )
+        await auth_repository.record(
+            session,
+            "KubeiQ",
+            apply.WATCH,
+            target=f"{change.kind.lower()}/{change.name}",
+            cluster_id=change.cluster_id,
+            namespace=change.namespace,
+            detail=f"The cluster was removed while this change was still watched: "
+            f"{change.summary}. KubeiQ no longer watches it or takes it back. By hand: "
+            f"{by_hand}"[:2000],
+            ok=False,
+        )
     for model in (CostUsage, CostDaily, CostBudget, CostChange, CostSleep):
         await session.execute(
             delete(model)
@@ -440,8 +486,8 @@ async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
     await sources.forget(session, cluster_ids)
     for cluster_id in cluster_ids:
         forget_cluster(cluster_id)
-        _last_sample.pop(cluster_id, None)
         _quiet.pop(cluster_id, None)
+        _quiet_read.pop(cluster_id, None)
         _locks.pop(cluster_id, None)
     for key in [k for k in _history if k[0] in cluster_ids]:
         _history.pop(key, None)

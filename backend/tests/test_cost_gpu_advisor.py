@@ -329,6 +329,12 @@ def test_idle_needs_readings_that_stayed_low(
     page[0] = DCGM_PAGE
     assert notebook() == ["notebook"]  # low again, and counted from now
 
+    # Sampling is off, so readings come only when somebody opens the page. Two looks an hour
+    # apart are two readings, not an hour of low use: the count starts again.
+    service._quiet[CLUSTER][("ml", "nb-0")] -= timedelta(hours=1)
+    service._quiet_read[CLUSTER] -= timedelta(hours=1)
+    assert notebook() == ["notebook"]
+
 
 # --- the autoscaler advisor ---------------------------------------------------------------
 

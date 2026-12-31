@@ -14,7 +14,7 @@ from kubeiq.clusters.registry import get_registry
 from kubeiq.db.models import AlertOutbox, CostChange, CostUsage
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes import live, plan
-from kubeiq.products.cost import apply, lease, usage
+from kubeiq.products.cost import apply, lease, service, usage
 from kubeiq.products.cost.rightsize import MIN_APPLY_HOURS, Amount, Recommendation
 from tests.fake_cluster import FakeCluster, refused
 from tests.fake_cost import Cluster
@@ -297,8 +297,12 @@ def test_a_sidecar_a_webhook_adds_is_not_in_the_template() -> None:
     cpu = Amount(request=0.5, limit=None, recommended=0.12)
     proxy = rec(cpu=Amount(request=0.1, limit=None, recommended=0.02))
     proxy = proxy.model_copy(update={"container": "istio-proxy"})
-    edits = apply.edits_for(deployment(), [proxy, rec(cpu=cpu)])
+    app = rec(cpu=cpu)
+    edits = apply.edits_for(deployment(), [proxy, app])
     assert [e.at[4] for e in edits] == ["name=app"]
+    # The ledger claims what was written, not what was recommended for the sidecar too.
+    proxy, app = proxy.model_copy(update={"monthly": 7.0}), app.model_copy(update={"monthly": 5.0})
+    assert apply.saving([proxy, app], edits) == 5.0
 
 
 def test_a_limit_without_a_request_is_what_the_pod_runs_with() -> None:
@@ -790,7 +794,7 @@ def outbox() -> list[str]:
     async def read() -> list[str]:
         async with get_sessionmaker()() as session:
             found = await session.scalars(select(AlertOutbox.key))
-            return sorted(k for k in found.all() if k.startswith("cost.revert"))
+            return sorted(k for k in found.all() if k.startswith("cost."))
 
     return asyncio.run(read())
 
@@ -831,6 +835,25 @@ def test_turning_changes_off_settles_what_is_watched(
     assert requests_of(workload) == {"cpu": "500m", "memory": "1Gi"}
 
 
+def test_a_removed_cluster_leaves_the_way_to_undo_a_watched_change_on_record(
+    client: TestClient, editor: TestClient, workload: FakeCluster, cost_cluster: Cluster
+) -> None:
+    """Removed anyway, while KubeiQ could not settle the change: the record goes, so the way to
+    put the old values back by hand is written down first."""
+    applied(editor)
+
+    async def forget() -> None:
+        async with get_sessionmaker()() as session:
+            await service.forget_clusters(session, {CLUSTER})
+            await session.commit()
+
+    asyncio.run(forget())
+    log = client.get("/api/v1/audit").json()
+    last = next(e for e in log if e["action"] == apply.WATCH and not e["ok"])
+    assert "The cluster was removed while this change was still watched" in last["detail"]
+    assert "kubectl -n shop set resources deployment/web -c app" in last["detail"]
+
+
 def test_with_changes_off_a_regression_goes_to_a_person(
     client: TestClient, editor: TestClient, workload: FakeCluster, cost_cluster: Cluster
 ) -> None:
@@ -858,7 +881,7 @@ def test_with_changes_off_a_regression_goes_to_a_person(
     line = status_of(editor)
     assert workload.writes == writes and requests_of(workload)["cpu"] == "120m"
     assert line["status"] == "failed" and "Cluster changes are turned off" in line["reason"]
-    assert outbox() == [f"cost.revert:{done['id']}:failed"]
+    assert outbox() == [f"cost.stuck:{done['id']}:failed"]  # on by default: it needs a person
     failed = [
         e for e in client.get("/api/v1/audit").json() if e["action"] == "cost.rightsize.revert"
     ]

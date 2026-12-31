@@ -45,7 +45,7 @@ from kubeiq.fixes import live, plan
 from kubeiq.fixes.live import Owner, RefusalError
 from kubeiq.fixes.plan import Edit
 from kubeiq.notifications import outbox
-from kubeiq.notifications.models import Alert
+from kubeiq.notifications.models import Alert, RuleId
 from kubeiq.products.cost import guard, lease
 from kubeiq.products.cost.prices import HOURS_PER_MONTH
 from kubeiq.products.cost.rightsize import Amount, Recommendation
@@ -55,7 +55,8 @@ from kubeiq.usage.quantity import parse
 APPLY = "cost.rightsize"
 REVERT = "cost.rightsize.revert"
 WATCH = "cost.rightsize.watch"  # what the watch found, when it changed nothing
-RULE = "cost.revert"
+RULE: RuleId = "cost.revert"  # the routine news: off until someone turns it on
+STUCK: RuleId = "cost.stuck"  # a change KubeiQ could not take back: on by default
 KUBEIQ = "KubeiQ"  # who took a change back when nobody did
 REVIEW_FOR = timedelta(minutes=10)
 WATCH_SECONDS = 60
@@ -224,6 +225,13 @@ def edits_for(obj: dict[str, Any], recs: list[Recommendation]) -> list[Edit]:
     return edits
 
 
+def saving(recs: list[Recommendation], edits: list[Edit]) -> float:
+    """What the change saves a month: only of containers it writes. One that is not in the
+    template (a sidecar a webhook adds) keeps its values, so its recommendation saves nothing."""
+    written = {part for e in edits for part in e.at if part.startswith("name=")}
+    return sum(r.monthly for r in recs if f"name={r.container}" in written)
+
+
 def lines_of(edits: list[Edit]) -> list[Line]:
     found = []
     for e in edits:
@@ -390,7 +398,7 @@ async def review(
         edits=[e.model_dump(mode="json") for e in edits],
         ops=ops,
         status="review",
-        monthly=sum(r.monthly for r in recs),
+        monthly=saving(recs, edits),
         currency=currency,
         healthy_before=healthy,
         username=user.username,
@@ -473,11 +481,13 @@ def _landed(row: CostChange, obj: dict[str, Any], now: datetime) -> None:
     row.accrued_at = now
 
 
-async def _tell(session: AsyncSession, row: CostChange, what: str, title: str, text: str) -> None:
+async def _tell(
+    session: AsyncSession, row: CostChange, what: str, title: str, text: str, rule: RuleId = RULE
+) -> None:
     """Leave a message for the notification channels."""
     alert = Alert(
-        key=f"{RULE}:{row.id}:{what}",
-        rule=RULE,
+        key=f"{rule}:{row.id}:{what}",
+        rule=rule,
         cluster_id=row.cluster_id,
         cluster=None,
         title=title,
@@ -671,6 +681,7 @@ async def _needs_person(session: AsyncSession, row: CostChange, why: str, now: d
         "failed",
         f"A right-sizing change of {row.name} needs a person",
         f"{why}. To put the old values back by hand: {by_hand}",
+        STUCK,
     )
     await _end(session, row, "failed", why, now, action=REVERT, ok=False)
 
@@ -836,6 +847,7 @@ async def check(
     if row.status == "applying":
         if plan.holds(obj, edits, "after"):
             _landed(row, obj, now)
+            sent = _aware(row.applied_at) or now  # the cluster's time of the change, not ours
             await _note(session, row, KUBEIQ, WATCH, f"{row.summary}. It went through", True)
             await session.commit()
         elif now - sent < SETTLE_AFTER:
@@ -988,9 +1000,9 @@ async def holding(session: AsyncSession, cluster_ids: set[str] | None = None) ->
     """Changes KubeiQ still watches and would take back, with the commands that do it by hand."""
     rows = (
         await session.scalars(
-            select(CostChange).where(
-                CostChange.org_id == DEFAULT_ORG, CostChange.status.in_(WATCHED)
-            )
+            select(CostChange)
+            .where(CostChange.org_id == DEFAULT_ORG, CostChange.status.in_(WATCHED))
+            .execution_options(populate_existing=True)  # as the database has it now
         )
     ).all()
     return [

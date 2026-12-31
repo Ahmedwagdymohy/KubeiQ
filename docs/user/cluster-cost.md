@@ -60,6 +60,10 @@ it**, and only where nothing in the cluster would need the thing again:
 
 - A claim that a Deployment, StatefulSet, Job or CronJob would mount again has no delete command.
   The finding names the owner and tells you to decide about that first.
+- A claim or load balancer that another object owns (an operator's database, a gateway) has none,
+  and neither has a load balancer whose selector picks any pod, ready or not.
+- When KubeiQ could not read a kind that makes pods, it cannot know who uses what, and offers no
+  delete command for claims and load balancers.
 - A load balancer in front of a workload that is at zero has none either.
 - A workload at zero has none. KubeiQ does not know who scaled it down or why.
 - What a namespace with a [sleep schedule](#put-a-namespace-to-sleep-outside-working-hours) needs
@@ -134,8 +138,8 @@ Restarts and scheduling count only if every pod was ready before the change; the
 when that is not so. If someone else rolls the workload out again during the watch (CI ships a new
 image), KubeiQ stops watching and leaves the values: those pods are no longer its change.
 
-A revert, and a revert KubeiQ could not make, are sent to your notification channels when you turn
-on the rule **KubeiQ took a right-sizing change back, or could not and needs a person**.
+A revert KubeiQ could not make needs a person, and is sent to your notification channels without
+any setup. To hear about every revert, turn on the rule **KubeiQ took a right-sizing change back**.
 
 **Changes KubeiQ made** lists every change, who made it, how it ended and what it has saved so far.
 Select **Take Back** to restore the old values yourself.
@@ -192,15 +196,18 @@ When the hours begin, each gets back the replicas it had.
 - A workload you start by hand during the night keeps the replicas you gave it.
 - A workload deleted and made again under the same name is a new one, and is left as it is.
 - Every sleep and wake is in the activity log.
-- Turn on the notification rule **A sleep schedule ran for the first time, or a namespace could
-  not be woken** to hear about both.
+- A namespace that could not be woken is sent to your notification channels without any setup.
+  To hear about a schedule's first night, turn on the rule **A sleep schedule put its namespace
+  to sleep for the first time**.
 
 KubeiQ writes down each workload's replicas before it scales it, one at a time. If the cluster or
 KubeiQ fails halfway, the next minute finishes the job, and waking gives back everything KubeiQ
 touched.
 
 **The saving shown is the low one:** what the pods of the workloads that sleep cost, for the hours
-asleep. Volumes and load balancers cost the same all night and are not in it.
+KubeiQ saw them at zero. It looks once an hour. A workload somebody started during the night
+counts nothing from then on, and neither does time KubeiQ was not running. Volumes and load
+balancers cost the same all night and are not in it.
 
 ### Before You Turn Cluster Changes Off or Remove a Cluster
 
@@ -211,6 +218,8 @@ therefore gives back what it holds first:
   right-sizing changes still being watched. Select **Restore and Turn Off**. KubeiQ wakes the
   namespaces, takes one last look at each watched change, and only then turns changes off.
 - Removing a cluster does the same for that cluster.
+- The namespaces KubeiQ gave back stay awake for 30 minutes whatever their schedule says, so
+  none falls asleep again while the switch is going off.
 - If a cluster does not answer, nothing is turned off or removed. The message names what is still
   held and the commands that restore it by hand. **Turn Off Anyway** (or **Remove Anyway**) goes
   on and writes those commands to the activity log.
@@ -298,7 +307,9 @@ Cost messages use the channels you already have. Under **Settings**, **Notificat
 A budget set in another currency than the price sheet's is shown as **Cannot be compared** and
 sends nothing: KubeiQ does not convert money. Remove it and set it again.
 
-All three are off until you turn them on. Quiet hours and the channels chosen per cluster apply.
+All three are off until you turn them on. One more rule is on from the start, because it means a
+person is needed: **KubeiQ could not take a right-sizing change back, or could not wake a
+namespace**. Quiet hours and the channels chosen per cluster apply.
 
 Under **Budgets**, **Alerts**, set how big a rise counts as an anomaly (30% and 5 a day to start
 with; both must be exceeded) and when the digest goes out. An anomaly needs three full days of
@@ -313,6 +324,10 @@ node and disk prices. You install nothing. Rows priced this way say **OpenCost**
 with their namespace. Select **Use This OpenCost** on yours. Until then KubeiQ reads none of them:
 anyone who may create a Service in the cluster could otherwise set the prices on the page. **Stop
 Using It** takes the confirmation back. Both are recorded in the activity log.
+
+What you confirm is a namespace and a Service name. Whoever may change Services or pods in that
+namespace controls the prices KubeiQ shows, so confirm one that only your platform team can change.
+The same holds for the namespace of the DCGM exporter under **GPUs**.
 
 KubeiQ reads OpenCost through the Kubernetes API with its own account. If that account may not read
 it, **Overview** says so and shows the command that allows it. The command grants access to that

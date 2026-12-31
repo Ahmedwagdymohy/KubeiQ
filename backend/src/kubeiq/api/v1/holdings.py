@@ -23,6 +23,9 @@ async def give_back(
     still held afterwards refuses the caller's action unless it is forced. Returns the commands
     that restore by hand what was left, for the activity log."""
     left = await products.release(session, cluster_ids, by)
+    # Asked again after the release: a loop or a person may have acted in between, and nothing
+    # is turned off or deleted over something KubeiQ holds (again).
+    left = left or await products.held(session, cluster_ids)
     commands = [command for h in left for command in h.restore]
     if left and not force:
         by_hand = "; ".join(commands[:SHOWN])

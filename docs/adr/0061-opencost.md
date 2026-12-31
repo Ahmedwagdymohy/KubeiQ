@@ -18,7 +18,9 @@ different number from KubeiQ. A team that does not have it must not be asked to 
    recorded in the activity log). Anyone who may create a Service in some namespace could
    otherwise pose as OpenCost, set every price on the page, and have the API server fetch a page
    from a backend they chose. A confirmed Service that is gone is said to be gone; nothing else
-   takes its place.
+   takes its place. **What is confirmed is a namespace and a Service name, not an identity:**
+   whoever may change Services or pods in that namespace decides the prices KubeiQ shows.
+   Confirm only a namespace whose access is as tight as the numbers matter.
 2. **KubeiQ takes prices from it, not sums.** It reads OpenCost's metrics page and uses
    `node_total_hourly_cost`, `node_cpu_hourly_cost`, `node_ram_hourly_cost`,
    `node_gpu_hourly_cost` and `pv_hourly_cost`. Allocation, idle cost, waste and right-sizing are
@@ -28,9 +30,10 @@ different number from KubeiQ. A team that does not have it must not be asked to 
    need no Prometheus query from KubeiQ. The allocation API answers a different question (what a
    past window cost) and would put a second model next to the run-rate.
 4. **Read through the API server's service proxy** with the account KubeiQ already uses. No
-   address, no port-forward, nothing exposed. At most 4 MB of the page are read, from the
-   connection itself: the body is never loaded whole. A mistake in KubeiQ's own reader is an
-   error, not "it did not answer".
+   address, no port-forward, nothing exposed. At most 8 MB of the page are read, from the
+   connection itself: the body is never loaded whole. A mistake in KubeiQ's own reader is
+   logged as an error and shown as "KubeiQ could not read its answer", not "it did not answer",
+   and like every other failure it leaves the page priced from KubeiQ's own table.
 5. **The read-only role is not widened for it.** `services/proxy` on every Service would let
    KubeiQ call any workload in the cluster. When KubeiQ may not read OpenCost, the page says so and
    shows one command that grants `get` on that one Service's proxy and nothing else.

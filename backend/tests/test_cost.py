@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kubeiq.clusters.registry import get_registry
+from kubeiq.db.models import CostLease
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.products.cost import collect, lease, prices, report, service, trend, usage
 from kubeiq.products.cost.allocate import Priced, price
@@ -457,6 +458,37 @@ def test_the_sampler_records_usage_and_cost(client: TestClient, cost_cluster: Cl
 
     asyncio.run(forget())
     assert client.get("/api/v1/cost/trend", params={"cluster_id": CLUSTER}).json()["points"] == []
+
+
+def test_two_copies_taking_turns_count_each_minute_once(
+    client: TestClient, cost_cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Copy A samples, then copy B, then A again. Each has its own memory; the time since the
+    last sample comes from the database, so A does not count the time B already counted."""
+    member(client, "dev", [])
+    took: list[float] = []
+
+    async def record(_session: Any, _cluster: str, _priced: Any, hours: float) -> None:
+        took.append(hours * 3600)
+
+    monkeypatch.setattr(trend, "record", record)
+
+    async def back(name: str, seconds: float) -> None:
+        async with get_sessionmaker()() as session:
+            row = await session.get(CostLease, name)
+            assert row is not None
+            row.until = datetime.now(UTC) - timedelta(seconds=seconds)
+            await session.commit()
+
+    async def run() -> None:
+        for _copy in ("a", "b", "a"):
+            assert await service.sample_once(get_registry(), 300) == 1
+            service.forget_cache()  # the other copy remembers nothing of this one
+            await back(f"sample:{CLUSTER}", 1)  # the claim on this interval has run out
+            await back(f"sampled:{CLUSTER}", 300)  # and 5 minutes went by
+
+    asyncio.run(run())
+    assert took == [pytest.approx(300), pytest.approx(300, abs=5), pytest.approx(300, abs=5)]
 
 
 def test_a_day_never_holds_more_than_24_hours_or_two_currencies(client: TestClient) -> None:

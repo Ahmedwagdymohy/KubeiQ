@@ -121,6 +121,7 @@ class Claim:
     volume: str | None
     mounted_by: list[Workload] = field(default_factory=list)
     created: str | None = None
+    owned: bool = False  # another object owns it (an operator's database, a hibernated one)
 
 
 @dataclass
@@ -144,6 +145,7 @@ class Balancer:
     labels: dict[str, str]
     selector: dict[str, str]
     created: str | None = None
+    owned: bool = False
 
 
 @dataclass
@@ -426,6 +428,7 @@ def price(
                 volume=spec.get("volumeName"),
                 mounted_by=mounted.get((str(meta.get("namespace")), str(meta.get("name"))), []),
                 created=meta.get("creationTimestamp"),
+                owned=bool(meta.get("ownerReferences")),
             )
         )
     volumes = []
@@ -456,6 +459,7 @@ def price(
             labels=(item.get("metadata") or {}).get("labels") or {},
             selector=(item.get("spec") or {}).get("selector") or {},
             created=(item.get("metadata") or {}).get("creationTimestamp"),
+            owned=bool((item.get("metadata") or {}).get("ownerReferences")),
         )
         for item in snapshot.of("services")
         if (item.get("spec") or {}).get("type") == "LoadBalancer"

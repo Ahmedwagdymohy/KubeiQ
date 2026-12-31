@@ -485,6 +485,67 @@ def test_a_load_balancer_with_nothing_behind_it() -> None:
     assert "idle_load_balancer:shop/Service/web" not in findings(cluster)
 
 
+def test_no_delete_command_when_kubeiq_cannot_know_who_needs_it() -> None:
+    """A delete command is offered only when KubeiQ read everything that could use the thing and
+    found nothing. Owned by another object (an operator's database), or a kind KubeiQ could
+    not read: the finding stays, the command does not."""
+    scratch = "unused_claim:shop/PersistentVolumeClaim/scratch"
+    assert findings(stored(shop()))[scratch].command  # nothing uses or owns it
+
+    owned = stored(shop())
+    claims = owned.answers["/api/v1/persistentvolumeclaims"]
+    next(c for c in claims if c["metadata"]["name"] == "scratch")["metadata"]["ownerReferences"] = [
+        {"kind": "Cluster", "name": "pg", "apiVersion": "postgresql.cnpg.io/v1"}
+    ]
+    one = findings(owned)[scratch]
+    assert one.command is None and not one.destructive
+    assert any("owns it" in line for line in one.evidence) and "Do not delete" in one.action
+
+    blind = stored(shop())
+    blind.put("cronjobs")
+    blind.refuse("/apis/batch/v1/cronjobs")
+    one = findings(blind)[scratch]
+    assert one.command is None and not one.destructive
+    assert any("could not read cronjobs" in line for line in one.evidence)
+
+
+def test_a_load_balancer_is_not_offered_for_deletion_when_something_is_meant_to_answer() -> None:
+    def lb(**meta: Any) -> dict[str, Any]:
+        return {
+            "metadata": {
+                "name": "front",
+                "namespace": "shop",
+                "creationTimestamp": "2026-11-01T00:00:00Z",
+                **meta,
+            },
+            "spec": {"type": "LoadBalancer", "selector": {"app": "front"}},
+        }
+
+    front = "idle_load_balancer:shop/Service/front"
+    alone = findings(shop().put("services", lb()))[front]
+    assert alone.command == "kubectl -n shop delete service front" and alone.confidence == "medium"
+
+    # Pods its selector picks, none of them ready (crash-looping, or an operator's pods that
+    # no template KubeiQ read makes): something is meant to answer.
+    cluster = shop().put("services", lb())
+    cluster.answers["/api/v1/pods"].append(
+        pod("front-0", owner=("Cluster", "front"), labels={"app": "front"}, ready=False)
+    )
+    picked = findings(cluster)[front]
+    assert picked.command is None and picked.confidence == "low"
+    assert any("picks 1 pods" in line for line in picked.evidence)
+
+    owner = [{"kind": "Gateway", "name": "edge"}]
+    owned = findings(shop().put("services", lb(ownerReferences=owner)))[front]
+    assert owned.command is None and any("owns it" in line for line in owned.evidence)
+
+    blind = shop().put("services", lb())
+    blind.put("daemonsets")
+    blind.refuse("/apis/apps/v1/daemonsets")
+    unknown = findings(blind)[front]
+    assert unknown.command is None and any("daemonsets" in line for line in unknown.evidence)
+
+
 def parked(cluster: Cluster) -> Cluster:
     cluster.put(
         "deployments",

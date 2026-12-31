@@ -1094,6 +1094,8 @@ class CostSleep(Base):
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     last_error: Mapped[str | None] = mapped_column(String(500))
     runs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # times it slept
+    # Up to when its saving was counted: only time KubeiQ saw the workloads at zero counts.
+    counted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     username: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(default=_now)
 
