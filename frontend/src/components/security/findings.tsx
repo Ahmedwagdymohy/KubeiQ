@@ -64,7 +64,7 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
           aria-label="Area"
           value={category}
           onChange={(e) => setCategory(e.target.value as typeof category)}
-          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm outline-none focus:border-accent"
+          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm transition-colors placeholder:text-subtle focus:border-accent"
         >
           {CATEGORIES.map(([key, label]) => (
             <option key={key} value={key}>
@@ -76,7 +76,7 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
           aria-label="Namespace"
           value={namespace}
           onChange={(e) => setNamespace(e.target.value)}
-          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm outline-none focus:border-accent"
+          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm transition-colors placeholder:text-subtle focus:border-accent"
         >
           <option value="">All namespaces</option>
           {namespaces.map((n) => (
@@ -91,7 +91,7 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
           onChange={(e) => setText(e.target.value)}
           placeholder="Find a finding or object"
           aria-label="Find a finding or object"
-          className="h-8 w-56 rounded-lg border border-control bg-bg px-2.5 text-sm outline-none focus:border-accent"
+          className="h-8 w-56 rounded-lg border border-control bg-bg px-2.5 text-sm transition-colors placeholder:text-subtle focus:border-accent"
         />
         <label className="flex items-center gap-2 text-sm text-muted">
           <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} className="accent-accent" />

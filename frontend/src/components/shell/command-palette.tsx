@@ -279,7 +279,7 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
       initialFocus="input"
       className="flex h-fit max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-xl border border-border bg-bg shadow-overlay"
     >
-      <div className="flex items-center gap-3 border-b border-border px-4">
+      <div className="flex items-center gap-3 border-b border-border focus-line px-4">
         <SearchIcon className="shrink-0 text-subtle" />
         <input
           value={text}
