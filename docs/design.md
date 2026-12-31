@@ -45,6 +45,7 @@ greys, never navy or slate.
 | `--warning` / `--warning-soft` | `#a8590a` / `#fdf3e2` | `#f0b43c` / `#241b0b` | degraded |
 | `--danger` / `--danger-soft` | `#c4242a` / `#fdecea` | `#f2706d` / `#2a1414` | failing, destructive |
 | `--terminal` | `#0f1418` | `#0b0e11` | command blocks (dark in both themes) |
+| `--terminal-pod-1` … `-8` | 8 colours | the same | the pod a line comes from, in logs of several pods. On the terminal ground only. No red or amber: those mean error and warning |
 
 Never hard-code colors; use the Tailwind tokens (`bg-frame`, `bg-surface`, `text-muted`,
 `bg-accent`, `border-control`, ...).
@@ -313,7 +314,11 @@ main information the word is shown.
   the diff lists the problems the edit adds; those that were there are folded, and Apply stays enabled. Logs have a
   controls row (container, lines, before last restart, Live / Resume · N new) and a tools row
   (search with "1 of 4" and arrows, Wrap, Timestamps, Copy, Download); error lines use
-  `--terminal-error`, warnings `--terminal-warn`. The terminal opens on request (sessions are
+  `--terminal-error`, warnings `--terminal-warn`. A workload's Logs open on **All pods**: one stream
+  in time order, each line led by its pod's name in that pod's colour (`--terminal-pod-N`, given in
+  the order pods appear, so a pod keeps its colour while the view is open); under the tools a line
+  "Following 3 of 3 pods with `app=web`" with Change, then a chip per pod (colour dot, mono name, a
+  status only when it is not Running) that hides or shows the pod. The terminal opens on request (sessions are
   audited) in xterm with the terminal tokens.
 - **Assistant**: "Assistant" with a cyan sparkle in the top bar opens a 460px panel on the right
   (full screen on a phone) for the cluster in scope: header with History and New, suggested questions
