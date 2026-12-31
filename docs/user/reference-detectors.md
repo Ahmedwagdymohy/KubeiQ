@@ -140,6 +140,16 @@ role. Expiry is read from the Certificate's status, never from the Secret.
 | HPA asks for a custom metric nobody serves | `The metric the autoscaler asks for is not served: <message>` | Guidance: check the metrics adapter |
 | HPA at its maximum | `Load asks for more than <max> replicas and the autoscaler may not add any` | `kubectl patch hpa <name> --type merge -p '{"spec":{"maxReplicas":<n>}}'`, raising the maximum by half |
 
+## From Metrics
+
+These run only when the cluster has a [metrics source](metrics.md). Each shows the query behind it.
+
+| What KubeiQ sees | Root cause it reports | Fix it offers |
+|---|---|---|
+| A container with a CPU limit, throttled in a quarter or more of its CPU periods over 10 minutes | `CPU limit <limit> is too low: container '<name>' is throttled <n>% of the time` | `kubectl set resources <workload> -c <container> --limits=cpu=<value>`: double the current limit, at least 200m |
+| 5xx answers at 5% or more, and at least three times what they were one minute before a rollout in the last hour (Istio or ingress-nginx counters) | `5xx answers rose from <n>% to <m>% after the rollout at <time> UTC` | `kubectl rollout undo <workload>`. Medium certainty: a model, when configured, looks further |
+| OOMKilled, and memory climbed for 10 minutes or more before the kill | The OOMKilled cause above, with the climb as evidence | The same command, and the advice to look for a leak: a higher limit only delays it |
+
 ## Cluster DNS
 
 | Failure | Root cause KubeiQ gives | Fix offered |

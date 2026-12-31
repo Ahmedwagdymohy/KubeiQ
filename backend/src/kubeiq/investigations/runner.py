@@ -31,6 +31,7 @@ from kubeiq.intake import service as intake
 from kubeiq.investigations import repository
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import EventOut
+from kubeiq.metrics import service as metric_service
 from kubeiq.settings.ai import effective_settings
 
 NOT_FOR_ALERTS = (
@@ -107,6 +108,9 @@ class InvestigationRunner:
                     brief=brief,
                     memory=True,
                     about=f"investigation {investigation.id}",
+                    metrics=await metric_service.source_for(
+                        session, self.registry, investigation.cluster_id
+                    ),
                 )
             except asyncio.CancelledError:
                 _count(investigation, llm)

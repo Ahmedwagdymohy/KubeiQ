@@ -852,6 +852,19 @@ class AIConnection(Base):
     created_at: Mapped[datetime] = mapped_column(default=_now)
 
 
+class MetricsSourceRow(Base):
+    """Where a cluster's Prometheus-compatible metrics are (ADR 0042). One per cluster."""
+
+    __tablename__ = "metrics_sources"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # metrics.MetricsConfig
+    secret: Mapped[str | None] = mapped_column(Text)  # a token or password, encrypted
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_by: Mapped[str | None] = mapped_column(String(254))
+
+
 class ModelUsage(Base):
     """What the models used per day: the daily caps count here."""
 

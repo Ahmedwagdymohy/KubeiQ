@@ -70,13 +70,17 @@ async def investigate(
     changes: list[Change] | None = None,
     alerts: list[dict[str, str]] | None = None,
     earlier: dict[str, Any] | None = None,
+    specs: list[dict[str, Any]] | None = None,
 ) -> tuple[AgentAnswer, list[ToolStep]]:
+    """``specs``: the tools on offer, when there are more than the standard ones (metrics)."""
+    specs = specs or TOOL_SPECS
+
     async def emit(detail: str) -> None:
         if on_progress:
             await on_progress(ProgressEvent(step="agent", status="started", detail=detail))
 
     name = incident.workload.split("/")[-1]
-    known_tools = {spec["function"]["name"] for spec in TOOL_SPECS}
+    known_tools = {spec["function"]["name"] for spec in specs}
     fence = Fence()
     context = build_incident_context(
         incident, bundle, changes, alerts, earlier, fence, neighbourhood(incident, bundle)
@@ -92,7 +96,7 @@ async def investigate(
         return _guard(answer, "\n".join(shown), fence)
 
     for _ in range(max_steps):
-        reply = await llm.complete(messages, TOOL_SPECS)
+        reply = await llm.complete(messages, specs)
         if not reply.tool_calls:
             return checked(await _finalize(llm, messages, reply.content)), steps
         messages.append(reply.as_message())
@@ -179,5 +183,8 @@ def describe_call(tool: str, args: dict[str, Any]) -> str:
         if args.get("namespace")
         else "Reading warning events",
         "list_workloads": f"Listing workloads in {args.get('namespace', '')}",
+        "workload_metrics": f"Reading {str(args.get('what', 'metrics')).replace('_', ' ')} history "
+        f"of {args.get('pod_prefix', '')}",
+        "query_metrics": "Querying metrics",
     }
     return phrases.get(tool, tool).strip()

@@ -8,6 +8,7 @@ import { Tabs } from "@/components/modal";
 import { AgentConnection, AgentPanel } from "@/components/settings/agent-panel";
 import { CLOUD_METHOD, CloudAccess, CloudPanel, useClouds } from "@/components/settings/cloud-connect";
 import { LabelEditor } from "@/components/settings/cluster-labels";
+import { MetricsTab } from "@/components/settings/cluster-metrics";
 import { connectUrl } from "@/components/settings/cluster-parts";
 import { ConnectPanel, FixPanel, PasteKubeconfig } from "@/components/settings/connect-panel";
 import { control, Field, input, primaryButton, QueryState, secondaryButton, Switch } from "@/components/settings/fields";
@@ -55,7 +56,7 @@ function useRefresh() {
   };
 }
 
-type EditTab = "general" | "connection" | "usage" | "alerts";
+type EditTab = "general" | "connection" | "usage" | "alerts" | "metrics";
 
 /** Edit a cluster: General (name, labels, namespace, project), Connection, Usage thresholds. */
 export function EditClusterDialog({
@@ -89,6 +90,7 @@ export function EditClusterDialog({
           ["connection", "Connection"],
           ["usage", "Usage"],
           ["alerts", "Alerts"],
+          ["metrics", "Metrics"],
         ]}
         active={tab}
         onChange={setTab}
@@ -98,8 +100,9 @@ export function EditClusterDialog({
         {tab === "connection" && <ConnectionTab cluster={cluster} onFixed={() => { refresh(); onClose(); }} />}
         {tab === "usage" && <UsageTab meta={meta} onChange={setMeta} />}
         {tab === "alerts" && <AlertsTab cluster={cluster} onSaved={onClose} />}
+        {tab === "metrics" && <MetricsTab cluster={cluster} onSaved={onClose} />}
       </div>
-      {tab !== "connection" && tab !== "alerts" && (
+      {tab !== "connection" && tab !== "alerts" && tab !== "metrics" && (
         <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-3 border-t border-border bg-bg px-5 py-3">
           {save.error && <span className="mr-auto text-sm text-danger">{(save.error as Error).message}</span>}
           <button type="button" className={secondaryButton} onClick={onClose}>

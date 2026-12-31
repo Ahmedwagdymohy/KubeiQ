@@ -16,6 +16,7 @@ from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.collectors.models import Scope
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.session import get_session
+from kubeiq.metrics import service as metric_service
 from kubeiq.settings.ai import effective_settings
 
 router = APIRouter(prefix="/diagnose", tags=["diagnose"])
@@ -36,4 +37,11 @@ async def run_diagnosis(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     llm = await get_llm(session, settings, Task.INVESTIGATION)
     limits = await effective_settings(session, settings)
-    return await diagnose(api, scope, limits, llm, changes=ChangeFinder(scope.cluster_id))
+    return await diagnose(
+        api,
+        scope,
+        limits,
+        llm,
+        changes=ChangeFinder(scope.cluster_id),
+        metrics=await metric_service.source_for(session, registry, scope.cluster_id),
+    )

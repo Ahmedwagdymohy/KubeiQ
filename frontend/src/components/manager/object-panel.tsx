@@ -7,6 +7,7 @@ import { CloseIcon } from "@/components/icons";
 import { INVESTIGABLE, ON_MAP, SELECTS_PODS } from "@/components/manager/kinds";
 import { ObjectActions } from "@/components/manager/object-actions";
 import { ObjectEvents } from "@/components/manager/object-events";
+import { ObjectHistory } from "@/components/manager/object-history";
 import { ObjectOverview } from "@/components/manager/object-overview";
 import { PodFiles } from "@/components/manager/pod-files";
 import { PodLogsView, WorkloadLogs } from "@/components/manager/pod-logs";
@@ -19,7 +20,7 @@ import { useAccess } from "@/hooks/use-access";
 import { api, type KindInfo } from "@/lib/api";
 import { NAMESPACE_OVERVIEW } from "@/lib/navigation";
 
-export type PanelTab = "overview" | "yaml" | "events" | "logs" | "terminal" | "files";
+export type PanelTab = "overview" | "yaml" | "events" | "logs" | "history" | "terminal" | "files";
 
 /**
  * One object: actions, then Overview, YAML, Events and (for pods and what runs pods) Logs,
@@ -59,12 +60,22 @@ export function ObjectPanel({
   const hasLogs = Boolean(namespace) && can("logs", cluster, namespace) && (isPod || SELECTS_PODS.has(`${kind.group}/${kind.resource}`));
   const shell = isPod && Boolean(namespace) && can("exec", cluster, namespace);
   const files = isPod && Boolean(namespace) && can("files", cluster, namespace);
+  // History needs a metrics source on the cluster (Settings, the cluster's Metrics tab).
+  const selectsPods = isPod || SELECTS_PODS.has(`${kind.group}/${kind.resource}`);
+  const metrics = useQuery({
+    queryKey: ["metrics", "status", cluster],
+    queryFn: () => api.metricsStatus(cluster),
+    enabled: Boolean(namespace) && selectsPods && kind.resource !== "services",
+    staleTime: 5 * 60_000,
+  });
+  const hasHistory = Boolean(metrics.data?.connected);
   const edited = draft !== null && draft.text !== draft.base;
   const tabs: [PanelTab, string][] = [
     ["overview", "Overview"],
     ["yaml", edited ? "YAML (edited)" : "YAML"],
     ["events", "Events"],
     ...(hasLogs ? ([["logs", "Logs"]] as [PanelTab, string][]) : []),
+    ...(hasHistory ? ([["history", "History"]] as [PanelTab, string][]) : []),
     ...(shell ? ([["terminal", "Terminal"]] as [PanelTab, string][]) : []),
     ...(files ? ([["files", "Files"]] as [PanelTab, string][]) : []),
   ];
@@ -144,6 +155,7 @@ export function ObjectPanel({
         )}
         {active === "terminal" && shell && namespace && <PodTerminal cluster={cluster} namespace={namespace} pod={name} />}
         {active === "files" && files && namespace && <PodFiles cluster={cluster} namespace={namespace} pod={name} />}
+        {active === "history" && hasHistory && namespace && <ObjectHistory cluster={cluster} namespace={namespace} pod={name} />}
         {active === "events" && <ObjectEvents cluster={cluster} kind={kind.kind} namespace={namespace} name={name} />}
         {active === "logs" &&
           namespace &&

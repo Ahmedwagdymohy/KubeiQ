@@ -72,6 +72,8 @@ const ACTIONS: Record<string, string> = {
   "settings.gke": "Changed Google Cloud projects",
   "settings.eks": "Changed AWS regions",
   "settings.aks": "Changed Azure subscriptions",
+  "metrics.source.save": "Connected metrics at",
+  "metrics.source.remove": "Disconnected metrics",
   "settings.registry.add": "Added image registry",
   "settings.registry.edit": "Changed image registry",
   "settings.registry.remove": "Removed image registry",
@@ -106,6 +108,7 @@ const ACTIONS: Record<string, string> = {
   "k8s.download": "Downloaded",
   "k8s.files": "Browsed files in",
   "k8s.logs": "Read logs of",
+  "ai.tool": "The AI model read",
 };
 
 const GROUPS: [string, string][] = [

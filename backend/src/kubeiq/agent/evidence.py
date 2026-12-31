@@ -24,6 +24,7 @@ _FACTS: dict[str, str] = {
     "message": "What Kubernetes says",
     "log_line": "Log line",
     "registry": "What the registry says",
+    "metric": "What the metrics say",
 }
 
 

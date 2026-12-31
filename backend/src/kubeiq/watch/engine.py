@@ -26,6 +26,7 @@ from kubeiq.db.session import get_sessionmaker
 from kubeiq.memory import service as memory
 from kubeiq.memory.conclusions import Concluded
 from kubeiq.memory.conclusions import record as record_conclusions
+from kubeiq.metrics import service as metric_service
 from kubeiq.settings.ai import effective_settings
 from kubeiq.watch import service
 
@@ -54,6 +55,7 @@ async def scan_cluster(
             llm = await get_llm(session, get_settings(), Task.WATCH)
             # The model looks at an incident once, when it is new.
             known = {i.workload for i in open_now}
+        metrics = await metric_service.source_for(session, registry, cluster_id)
     finder = ChangeFinder(cluster_id, record=True, known=looked)
     report = await asyncio.wait_for(
         diagnose(
@@ -65,6 +67,7 @@ async def scan_cluster(
             changes=finder,
             memory=True,
             about="Watch scan",
+            metrics=metrics,
         ),
         SCAN_TIMEOUT,
     )

@@ -368,7 +368,7 @@ def test_the_model_gets_a_redacted_hint_and_no_more_confidence(
 
     given: list[Any] = []
 
-    async def investigated_by_ai(*args: Any) -> tuple[AgentAnswer, list[Any]]:
+    async def investigated_by_ai(*args: Any, **_: Any) -> tuple[AgentAnswer, list[Any]]:
         given.append(args[-1])
         return AgentAnswer(root_cause="x", explanation="y", confidence=60), []
 
