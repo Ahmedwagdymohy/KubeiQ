@@ -175,7 +175,9 @@ pod's colour. Choose one pod in the first menu to read it alone, with **Before l
   example `app in (web, api)` or `tier=front,!canary`. Leave it empty to go back to the workload.
 - **Copy** and **Download** take what is shown, with the pod's name on each line.
 
-It needs the **Read logs** permission in that namespace.
+It needs the **Read logs** permission in that namespace. KubeiQ checks it again every 30 seconds
+while the view is open: when your role or project changes, or your session ends, the view closes
+and says so.
 
 | Limit | Value |
 |-------|-------|
@@ -184,7 +186,7 @@ It needs the **Read logs** permission in that namespace.
 | Lines kept in the page | 5,000; the oldest go first |
 | A pod that writes faster than a page can show | Its oldest lines are left out, and a note in the stream says how many. The other pods are not held up |
 | One line | 4,000 characters |
-| Views open at once | 4 per person, 16 for everyone |
+| Views open at once | 2 per person, 16 for everyone |
 
 Closing the tab or the panel closes the streams to the cluster. Lines of the same instant from
 different pods can come in either order: each node stamps its own lines.

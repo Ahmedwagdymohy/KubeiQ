@@ -36,7 +36,8 @@ BUFFER_BYTES = 256_000  # and their size
 MAX_LINE = 4_000  # characters of one line that are kept
 MAX_PENDING = 5_000  # lines held back to be put in order
 MAX_SESSIONS = 16  # views open at once, for everyone
-MAX_SESSIONS_EACH = 4  # and for one person
+MAX_SESSIONS_EACH = 2  # and for one person: it takes eight people to use up every place
+RECHECK_SECONDS = 30.0  # how often an open view asks whether its reader may still read
 TICK_SECONDS = 0.25
 RECONCILE_SECONDS = 5.0
 OPEN_GRACE_SECONDS = 3.0  # how long a stream that is still opening holds the others back
@@ -463,14 +464,15 @@ _sessions: dict[str, int] = {}
 _sessions_lock = threading.Lock()
 
 
-def _enter(user_id: str) -> bool:
+def _enter(user_id: str) -> str:
+    """Take a place. "" when there is one, else whose limit was reached: "yours" or "all"."""
     with _sessions_lock:
-        if sum(_sessions.values()) >= MAX_SESSIONS or _sessions.get(user_id, 0) >= (
-            MAX_SESSIONS_EACH
-        ):
-            return False
+        if _sessions.get(user_id, 0) >= MAX_SESSIONS_EACH:
+            return "yours"
+        if sum(_sessions.values()) >= MAX_SESSIONS:
+            return "all"
         _sessions[user_id] = _sessions.get(user_id, 0) + 1
-        return True
+        return ""
 
 
 def _leave(user_id: str) -> None:
@@ -480,6 +482,15 @@ def _leave(user_id: str) -> None:
             _sessions[user_id] = left
         else:
             _sessions.pop(user_id, None)
+
+
+async def _still(allowed: Callable[[], Awaitable[bool]]) -> bool:
+    """A check that fails counts as no: the view closes and the reader can open it again."""
+    try:
+        return await allowed()
+    except Exception as exc:
+        logger.warning("Checking who may still read a log view failed: {}", exc)
+        return False
 
 
 def _line(line: Line) -> dict[str, str]:
@@ -492,19 +503,31 @@ async def follow(
     tail: int,
     user_id: str,
     disconnected: Callable[[], Awaitable[bool]],
+    allowed: Callable[[], Awaitable[bool]] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """SSE events: "pods" when who is followed changes, "lines" batches in time order, "busy"
-    when too many views are open. Every stream is closed when the client leaves."""
-    if not _enter(user_id):
-        yield {"event": "busy", "data": "{}"}
+    when too many views are open, "denied" when the reader may no longer read these logs.
+    Every stream is closed when the client leaves.
+
+    ``allowed`` is asked again every ``RECHECK_SECONDS``: a view that was opened with the
+    permission does not outlive it (a role that changed, a project left, a session ended)."""
+    full = _enter(user_id)
+    if full:
+        yield {"event": "busy", "data": json.dumps({"limit": full, "most": MAX_SESSIONS_EACH})}
         return
     view = Tail(api, target, tail)
     last_pods = ""
     next_reconcile = 0.0
+    next_check = time.monotonic() + RECHECK_SECONDS
     # Listing the pods can take seconds on a slow cluster; the lines keep flowing meanwhile.
     listing: asyncio.Task[dict[str, Any]] | None = None
     try:
         while not await disconnected():
+            if allowed is not None and time.monotonic() >= next_check:
+                if not await _still(allowed):
+                    yield {"event": "denied", "data": "{}"}
+                    return
+                next_check = time.monotonic() + RECHECK_SECONDS
             if listing is None and time.monotonic() >= next_reconcile:
                 listing = asyncio.create_task(asyncio.to_thread(view.reconcile))
             if listing is not None and listing.done():
