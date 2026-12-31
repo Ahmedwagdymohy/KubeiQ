@@ -121,6 +121,41 @@ Select **Take Back** to restore the old values yourself.
 
 If Argo CD or Flux manages the workload, make the same change in Git, or the next sync undoes it.
 
+## Put a Namespace to Sleep Outside Working Hours
+
+A development or staging namespace that is awake on weekdays from 08:00 to 19:00 sleeps two
+thirds of the week. KubeiQ scales it to zero outside its hours and brings it back.
+
+This changes the cluster, so it needs [cluster changes](cluster-changes.md) turned on and a role
+that may scale workloads in that namespace. It is **not available on a cluster labelled
+production**.
+
+1. Under **Sleep**, select **Add Schedule**.
+2. Choose the namespace, the days it is awake, the hours and the time zone.
+3. Select **Set Schedule**. KubeiQ follows it from the next minute.
+
+Outside the hours, KubeiQ sets every Deployment and StatefulSet in the namespace to zero replicas.
+When the hours begin, each gets back the replicas it had.
+
+| Left running | Why |
+|--------------|-----|
+| CronJobs, Jobs, DaemonSets | Only Deployments and StatefulSets sleep |
+| Workloads Argo CD or Flux manages | They would start them again |
+| Workloads annotated `kubeiq.io/sleep: "never"` | Their owner opted out |
+
+- **Wake Now** wakes the namespace and keeps it awake for the time you choose.
+- **Turn Off** and **Remove** wake the namespace first.
+- A workload you start by hand during the night keeps the replicas you gave it.
+- Every sleep and wake is in the activity log.
+
+If KubeiQ is not running at wake time, the namespace stays asleep. Each sleeping workload carries
+the replicas to give back, so you can wake it yourself:
+
+```bash
+kubectl -n staging get deploy,sts -o custom-columns='NAME:.metadata.name,REPLICAS:.metadata.annotations.kubeiq\.io/sleep-replicas'
+kubectl -n staging scale deployment/web --replicas=2
+```
+
 ## Set a Budget
 
 1. Open **Budgets** and select **Add Budget**.

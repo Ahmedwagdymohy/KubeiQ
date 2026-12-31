@@ -1570,6 +1570,26 @@ export type LedgerEntry = {
 };
 export type CostLedger = { cluster_id: string; currency: string; in_effect_monthly: number; saved: number; entries: LedgerEntry[]; confirm_name: string | null };
 
+export type SleepHours = { days: number[]; wake_at: string; sleep_at: string; timezone: string; enabled: boolean };
+export type SleepSchedule = SleepHours & {
+  id: string;
+  cluster_id: string;
+  namespace: string;
+  state: "awake" | "asleep";
+  held: { kind: string; name: string; replicas: number }[];
+  skipped: { kind: string; name: string; reason: string }[];
+  next_change: string | null;
+  awake_until: string | null;
+  asleep_share: number;
+  monthly: number;
+  saved: number;
+  currency: string;
+  paused: string | null;
+  username: string;
+  created_at: string;
+};
+export type SleepSchedules = { cluster_id: string; production: boolean; changes: boolean; schedules: SleepSchedule[] };
+
 export type CostBudget = {
   id: string;
   name: string;
@@ -1792,6 +1812,12 @@ export const api = {
     request<LedgerEntry>(`/api/v1/cost/changes/${encodeURIComponent(id)}/apply`, json("POST", { watch_minutes: watchMinutes, confirm })),
   undoCostChange: (id: string, confirm?: string) => request<LedgerEntry>(`/api/v1/cost/changes/${encodeURIComponent(id)}/undo`, json("POST", { confirm })),
   costLedger: (clusterId: string) => request<CostLedger>(`/api/v1/cost/ledger?${query({ cluster_id: clusterId })}`),
+  costSleep: (clusterId: string) => request<SleepSchedules>(`/api/v1/cost/sleep?${query({ cluster_id: clusterId })}`),
+  addCostSleep: (body: SleepHours & { cluster_id: string; namespace: string }) => request<SleepSchedule>("/api/v1/cost/sleep", json("POST", body)),
+  saveCostSleep: (id: string, body: SleepHours & { cluster_id: string; namespace: string }) =>
+    request<SleepSchedule>(`/api/v1/cost/sleep/${encodeURIComponent(id)}`, json("PUT", body)),
+  wakeCostSleep: (id: string, hours: number) => request<SleepSchedule>(`/api/v1/cost/sleep/${encodeURIComponent(id)}/wake`, json("POST", { hours })),
+  removeCostSleep: (id: string) => request<void>(`/api/v1/cost/sleep/${encodeURIComponent(id)}`, { method: "DELETE" }),
   costBudgets: (clusterId: string) => request<CostBudget[]>(`/api/v1/cost/budgets?${query({ cluster_id: clusterId })}`),
   addCostBudget: (body: { name: string; cluster_id: string; namespace: string | null; monthly: number }) => request<CostBudget>("/api/v1/cost/budgets", json("POST", body)),
   removeCostBudget: (id: string) => request<void>(`/api/v1/cost/budgets/${encodeURIComponent(id)}`, { method: "DELETE" }),

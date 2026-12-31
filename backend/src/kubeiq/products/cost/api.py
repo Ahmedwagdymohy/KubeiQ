@@ -1,5 +1,6 @@
 """Cluster Cost API (ADR 0060). Every number is an estimate, and says what it rests on."""
 
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -7,15 +8,27 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import membership
 from kubeiq.auth import repository as audit
-from kubeiq.auth.changes import production_name
+from kubeiq.auth.changes import allow_change, production_name
 from kubeiq.auth.deps import AdminUser, CurrentUser, Principal, check
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
+from kubeiq.db.models import CostSleep
 from kubeiq.db.session import get_session
-from kubeiq.products.cost import apply, budgets, prices, report, rightsize, service, trend, waste
+from kubeiq.products.cost import (
+    apply,
+    budgets,
+    prices,
+    report,
+    rightsize,
+    service,
+    sleep,
+    trend,
+    waste,
+)
 from kubeiq.products.cost.models import Fleet, Group, PricesOut, Report, Trend
 from kubeiq.products.cost.prices import MAX_TABLE_BYTES, PriceSheet, TableError
+from kubeiq.settings.service import changes_enabled
 
 router = APIRouter(prefix="/cost", tags=["cost"])
 
@@ -208,6 +221,187 @@ async def get_ledger(
 
 def _may_see(namespaces: set[str] | None, namespace: str | None) -> bool:
     return namespaces is None or (namespace is not None and namespace in namespaces)
+
+
+async def _schedule(
+    session: AsyncSession, registry: ClusterRegistry, row: CostSleep
+) -> sleep.Schedule:
+    """One schedule as it stands. The cluster not answering leaves the money at zero."""
+    try:
+        hourly = trend.spent((await service.see(session, registry, row.cluster_id)).priced)
+    except Exception:
+        hourly = {}
+    why = await sleep.paused(session, registry, row.cluster_id) if row.enabled else None
+    return sleep.schedule(row, hourly.get(row.namespace, 0.0), why, datetime.now(UTC))
+
+
+@router.get("/sleep", response_model=sleep.Schedules)
+async def get_sleep(
+    session: Session, registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> sleep.Schedules:
+    """The sleep schedules of a cluster (ADR 0065). Someone with some namespaces sees those."""
+    namespaces = scope(user, cluster_id)
+    found = [r for r in await sleep.rows(session, cluster_id) if _may_see(namespaces, r.namespace)]
+    return sleep.Schedules(
+        cluster_id=cluster_id,
+        production=await production_name(session, registry, cluster_id) is not None,
+        changes=await changes_enabled(session),
+        schedules=[await _schedule(session, registry, row) for row in found],
+    )
+
+
+@router.post("/sleep", response_model=sleep.Schedule, status_code=201)
+async def add_sleep(
+    body: sleep.ScheduleIn, session: Session, registry: Registry, user: CurrentUser
+) -> sleep.Schedule:
+    """Set when a namespace is awake. KubeiQ scales its Deployments and StatefulSets to zero
+    outside those hours. Never on a production cluster."""
+    target = f"namespace/{body.namespace}"
+    await allow_change(
+        session,
+        registry,
+        user,
+        body.cluster_id,
+        body.namespace,
+        None,
+        sleep.SET,
+        target,
+        permission="scale",
+        ask_name=False,
+    )
+    sleep.allowed(body, await production_name(session, registry, body.cluster_id) is not None)
+    found = await seen(session, registry, body.cluster_id)
+    row = await sleep.create(session, body, found.priced.currency, user.username)
+    await audit.record(
+        session,
+        user.username,
+        sleep.SET,
+        target=target,
+        cluster_id=body.cluster_id,
+        namespace=body.namespace,
+        detail=f"Sleep schedule set: awake {sleep.hours(row)}",
+    )
+    return await _schedule(session, registry, row)
+
+
+@router.put("/sleep/{schedule_id}", response_model=sleep.Schedule)
+async def change_sleep(
+    schedule_id: str,
+    body: sleep.ScheduleIn,
+    session: Session,
+    registry: Registry,
+    user: CurrentUser,
+) -> sleep.Schedule:
+    """Change the hours, or turn the schedule off. Turned off, the namespace is woken."""
+    row = await sleep.row_of(session, schedule_id)
+    target = f"namespace/{row.namespace}"
+    await allow_change(
+        session,
+        registry,
+        user,
+        row.cluster_id,
+        row.namespace,
+        None,
+        sleep.SET,
+        target,
+        permission="scale",
+        ask_name=False,
+    )
+    if body.cluster_id != row.cluster_id or body.namespace != row.namespace:
+        raise HTTPException(status_code=422, detail="A schedule stays with its namespace")
+    row.days, row.wake_at, row.sleep_at = body.days, body.wake_at, body.sleep_at
+    row.timezone, row.enabled = body.timezone, body.enabled
+    await session.commit()
+    await audit.record(
+        session,
+        user.username,
+        sleep.SET,
+        target=target,
+        cluster_id=row.cluster_id,
+        namespace=row.namespace,
+        detail=f"Sleep schedule {'changed' if row.enabled else 'turned off'}: "
+        f"awake {sleep.hours(row)}",
+    )
+    await _settle(session, registry, row, user.username)
+    return await _schedule(session, registry, row)
+
+
+async def _settle(
+    session: AsyncSession, registry: ClusterRegistry, row: CostSleep, by: str
+) -> None:
+    """Act on the schedule now, and say so when the cluster would not."""
+    try:
+        await sleep.act(session, registry, row, datetime.now(UTC), by)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
+    service.forget_cache()
+
+
+@router.post("/sleep/{schedule_id}/wake", response_model=sleep.Schedule)
+async def wake_sleep(
+    schedule_id: str, body: sleep.WakeIn, session: Session, registry: Registry, user: CurrentUser
+) -> sleep.Schedule:
+    """Wake the namespace now and keep it awake for some hours, whatever the schedule says."""
+    row = await sleep.row_of(session, schedule_id)
+    await allow_change(
+        session,
+        registry,
+        user,
+        row.cluster_id,
+        row.namespace,
+        None,
+        sleep.WAKE,
+        f"namespace/{row.namespace}",
+        permission="scale",
+        ask_name=False,
+    )
+    row.awake_until = datetime.now(UTC) + timedelta(hours=body.hours)
+    await session.commit()
+    await _settle(session, registry, row, user.username)
+    if row.state == "asleep":
+        raise HTTPException(status_code=409, detail=row.last_error or "Some workloads did not wake")
+    return await _schedule(session, registry, row)
+
+
+@router.delete("/sleep/{schedule_id}", status_code=204)
+async def remove_sleep(
+    schedule_id: str, session: Session, registry: Registry, user: CurrentUser
+) -> None:
+    """Remove the schedule. A sleeping namespace is woken first, and the schedule stays if that
+    fails: KubeiQ never forgets what it scaled down."""
+    row = await sleep.row_of(session, schedule_id)
+    target = f"namespace/{row.namespace}"
+    await allow_change(
+        session,
+        registry,
+        user,
+        row.cluster_id,
+        row.namespace,
+        None,
+        sleep.SET,
+        target,
+        permission="scale",
+        ask_name=False,
+    )
+    row.enabled = False
+    await session.commit()
+    await _settle(session, registry, row, user.username)
+    if row.state == "asleep":
+        raise HTTPException(
+            status_code=409,
+            detail=row.last_error or "The namespace could not be woken, so the schedule stays",
+        )
+    await session.delete(row)
+    await session.commit()
+    await audit.record(
+        session,
+        user.username,
+        sleep.SET,
+        target=target,
+        cluster_id=row.cluster_id,
+        namespace=row.namespace,
+        detail="Sleep schedule removed",
+    )
 
 
 @router.get("/budgets", response_model=list[budgets.Budget])

@@ -18,6 +18,7 @@ from kubeiq.mcp.tools import Tool
 from kubeiq.products.cost import api as cost_api
 from kubeiq.products.cost import apply as cost_apply
 from kubeiq.products.cost import service as cost
+from kubeiq.products.cost import sleep as cost_sleep
 from kubeiq.products.doctor import diagnose, evidence, fixes, investigations, shares
 from kubeiq.products.doctor import mcp_tools as doctor_tools
 from kubeiq.products.manager import api as manager
@@ -56,7 +57,11 @@ def _security_loops(settings: Settings) -> list[Coroutine[Any, Any, None]]:
 def _cost_loops(settings: Settings) -> list[Coroutine[Any, Any, None]]:
     seconds = settings.cost_sample_seconds
     sampling = [cost.sample_forever(get_registry(), seconds)] if seconds > 0 else []
-    return [*sampling, cost_apply.watch_forever(get_registry())]
+    return [
+        *sampling,
+        cost_apply.watch_forever(get_registry()),
+        cost_sleep.run_forever(get_registry()),
+    ]
 
 
 PRODUCTS: tuple[Product, ...] = (
