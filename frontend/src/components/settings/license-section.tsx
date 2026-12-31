@@ -123,10 +123,11 @@ function Meter({ label, used, max }: Usage & { label: string }) {
         <span className="text-xs text-subtle">Unlimited</span>
       ) : (
         <span role="img" aria-label={`${label}: ${used} of ${max}${full ? ", limit reached" : ""}`} className="h-1.5 overflow-hidden rounded-full bg-surface-2">
-          <span className={`block h-full rounded-full ${full ? "bg-warning" : "bg-accent"}`} style={{ width: `${Math.min(100, (100 * used) / Math.max(1, max))}%` }} />
+          <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.min(100, (100 * used) / Math.max(1, max))}%` }} />
         </span>
       )}
-      {full && <span className="text-xs text-warning">{used > (max ?? 0) ? "Over the limit. Everything keeps working" : "Limit reached"}</span>}
+      {/* Not a warning: a free install always has its one project, and nothing stops working. */}
+      {full && <span className="text-xs text-subtle">{used > (max ?? 0) ? "Over the limit. Everything keeps working" : "Limit reached"}</span>}
     </div>
   );
 }
