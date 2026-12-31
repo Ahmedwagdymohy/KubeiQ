@@ -397,7 +397,7 @@ Dressed as a chart room. Every page opens on a cyan poster field with a large
   plan on sale, Enterprise and KubeiQ Cloud in a quiet column), the one-word Install band and a footer
   with the name cropped by the edge. The home hero's picture is a close crop of one Cluster Doctor
   result, so the answer can be read in the first screen; the sentence, the proof line and the button
-  stay above the fold on a laptop and a phone. Pages without a picture (KubeiQ Cloud, Contact,
+  stay above the fold on a laptop and a phone. On the pricing page the poster is one short band and each plan leads with its name, price and button (`Plans lead`), so all four plans are in the first screen; the tall poster fields stay on the home page. Pages without a picture (KubeiQ Cloud, Contact,
   Changelog, the comparisons) use `PlainHero`: the same field and wheel with the text on it. Forms
   draw in the field's ink with 2px square inputs (`LeadForm`). Product screenshots are WebP, 1600 by
   1000, from the demo cluster; each page's share picture is its own poster (`public/og`). Archival pictures are public domain, live in `website/public/found/` (credits in
