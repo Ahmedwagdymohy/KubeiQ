@@ -200,7 +200,7 @@ _ORDER: list[Part] = [
 ]
 
 
-def diff(before: Flat, after: Flat) -> list[ChangeDetail]:
+def diff(before: Flat, after: Flat, limit: int | None = MAX_DETAILS) -> list[ChangeDetail]:
     """What differs, the most telling first. A new or removed container is one line."""
     containers = [{p.split("/")[1] for p in flat if p[:2] == "c/"} for flat in (before, after)]
     details = [
@@ -229,7 +229,7 @@ def diff(before: Flat, after: Flat) -> list[ChangeDetail]:
             detail.before = detail.after = None
         details.append(detail)
     details.sort(key=lambda d: _ORDER.index(d.part) if d.part in _ORDER else len(_ORDER))
-    return details[:MAX_DETAILS]
+    return details[:limit]
 
 
 def tag_of(image: str) -> str:
