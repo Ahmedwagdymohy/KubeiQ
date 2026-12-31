@@ -1871,3 +1871,6 @@ export function askIncident(
     signal,
   );
 }
+
+/** For feature modules that keep their own types and calls beside this file (lib/log-sources.ts). */
+export { request as apiRequest, json as jsonBody };
