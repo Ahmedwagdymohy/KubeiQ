@@ -26,10 +26,21 @@ This is the first time KubeiQ holds a credential that can write somewhere outsid
    checked first and is then connected to directly: never a cloud metadata or loopback address,
    for github.com and gitlab.com only a public address, and no redirect is followed. A company's own
    server may be on a private network.
-4. **A connection can be limited** to organisations, groups or repositories. When several fit, the
-   narrowest is used.
-5. **KubeiQ decides which repository is read, never the caller.** A repository is only ever the
-   source of a GitOps app in a connected cluster. No API takes a repository address.
+4. **A connection lists what it is for**: the organisations, groups or repositories, and the
+   clusters (optionally the namespaces of the workloads) whose GitOps apps may use it. No cluster
+   listed means it is not used. "All repositories the token can see" is a separate, warned choice
+   that only reads: it never opens a pull request or writes a comment. When several connections fit,
+   the narrowest is used, and a write never falls back to a broader one. *(Amended 2026-12-31.)*
+5. **No API takes a repository address, and a cluster object alone never unlocks a token.** The
+   repository comes from a GitOps app, and whoever may write that app chooses it. So a connection is
+   used only when all of this holds: the app is in one of the cluster's trusted GitOps namespaces
+   (ADR 0050, decision 7a) and really delivers the workload; the connection lists that cluster (and
+   namespace); and the connection lists the repository or its owner. One function decides it,
+   `git.connections.for_app` (with `for_source` and `for_owner` for what was recorded of an app),
+   and every use of a token goes through it: commits, pull requests and comments.
+   *(Amended 2026-12-31. The first version said "KubeiQ decides which repository is read, never the
+   caller", which was not true in effect: the writer of an Application or a GitRepository decided,
+   and the only check was the host and an optional owner list.)*
 
 ### The commit behind a change
 6. **A change that was delivered from Git gets the commit's first line, its author, and the pull or
@@ -75,6 +86,21 @@ This is the first time KubeiQ holds a credential that can write somewhere outsid
     registry, Request(...), expect=None)`. It applies decisions 8 and 10 to 16 itself. The caller
     decides who may ask (decision 9) and passes `automatic=True` when no person clicked, which the
     pull request then says. `fixes.pulls.prepare` returns the same change without writing.
+
+## Amended 2026-12-31 (security review)
+- Decisions 4 and 5 were rewritten as above. Before, a Flux tenant could repoint a GitRepository,
+  or anyone could write an Application, at a private repository on the same host and get its commit
+  and pull request titles, a pull request opened there, or a comment posted there.
+- **Upgrading is to the safe side.** Existing connections list no cluster, so none is used until an
+  admin chooses the clusters; Settings says so on each. A connection that listed no repositories
+  becomes "all repositories" and loses "May open pull requests".
+- Who trusts what is the admin's call: Argo CD lets its own users create Applications in `argocd`
+  within what their AppProject allows. That, and the explicit repository list, are the limits there.
+- A folder's recent commits are kept for a minute per connection, repository, folder and branch, and
+  `GET /git/commits` answers each user 30 times a minute.
+- When GitHub cannot list a whole repository (an answer of 502, or a cut list), only the app's
+  folder is listed, one level a request down to it.
+- Connections, the trusted namespaces and the kept GitOps state carry the organisation (`org_id`).
 
 ## Consequences
 - Fine-grained GitHub tokens need Contents and Pull requests, read for decisions 6 and 7 and
