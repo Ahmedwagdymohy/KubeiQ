@@ -273,6 +273,9 @@ async def check_endpoint(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise LLMError("The endpoint must start with https:// or http://")
+    if get_settings().hosted and parts.scheme != "https":
+        # The prompt and the key would cross the internet in the open.
+        raise LLMError("On KubeiQ Cloud the endpoint must start with https://")
     try:
         found = await asyncio.to_thread(addresses.resolve, url)
     except (OSError, ValueError):

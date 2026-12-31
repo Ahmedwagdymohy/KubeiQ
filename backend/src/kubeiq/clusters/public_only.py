@@ -118,6 +118,46 @@ class PublicOnlyPoolManager(urllib3.PoolManager):
         return super().urlopen(method, url, redirect=False, **kw)
 
 
+class NoRedirectPoolManager(urllib3.PoolManager):
+    """Any address, but a redirect is an answer. For clients whose replies somebody else writes."""
+
+    def urlopen(  # type: ignore[override]
+        self, method: str, url: str, redirect: bool = True, **kw: Any
+    ) -> urllib3.BaseHTTPResponse:
+        return super().urlopen(method, url, redirect=False, **kw)
+
+
+def no_redirects(configuration: Configuration) -> ApiClient:
+    """A client that never follows a redirect, on requests or on WebSockets, hosted or not.
+
+    For clusters behind the Agent: the reply is whatever the agent sends back, and the agent runs
+    in somebody's cluster. A ``302`` to an address near KubeiQ would otherwise be fetched from
+    here and returned as the "cluster's" answer. No cluster needs to redirect its client."""
+    configuration.retries = Retry(total=3, redirect=0, raise_on_redirect=False)
+    configuration.no_redirects = True  # read by _websocket below
+    client = ApiClient(configuration)
+    rest = client.rest_client
+    old = rest.pool_manager
+    rest.pool_manager = NoRedirectPoolManager(**old.connection_pool_kw)
+    old.clear()
+    return client
+
+
+def _plain_websocket(url: str, header: list[str]) -> Any:
+    """To KubeiQ's own agent gateway (plain, on this machine), without following redirects."""
+    if not url.startswith("ws://"):
+        raise WebSocketException("Only the agent gateway is reached this way")
+    websocket = WebSocket(skip_utf8_validation=False)
+    try:
+        websocket.connect(url, header=header, redirect_limit=0)  # type: ignore[no-untyped-call]
+        if websocket.getstatus() != 101:  # the library takes a redirect for a success
+            raise WebSocketException(f"The cluster answered {websocket.getstatus()}")
+    except BaseException:
+        websocket.close()
+        raise
+    return websocket
+
+
 def harden(configuration: Configuration) -> ApiClient:
     """The client for a cluster on KubeiQ Cloud. Raises ``NotPublicAddressError``."""
     check_configuration(configuration)
@@ -145,12 +185,9 @@ def _websocket(configuration: Configuration, url: str, headers: Any = None) -> A
     """``kubernetes.stream`` opens exec sessions with this. For a hardened client the socket is
     ours: checked address, checked certificate, and a redirect ends the attempt (the library
     would follow three and look each name up itself)."""
-    if not getattr(configuration, "public_only", False):
+    public_only = getattr(configuration, "public_only", False)
+    if not public_only and not getattr(configuration, "no_redirects", False):
         return _library_websocket(configuration, url, headers)  # type: ignore[no-untyped-call]
-    parts = urlsplit(url)
-    if parts.scheme != "wss" or not parts.hostname:
-        raise NotPublicAddressError(f"{_WHAT} must have an https:// address")
-    port = parts.port or 443
     header = []
     if headers and "authorization" in headers:
         header.append(f"authorization: {headers['authorization']}")
@@ -158,6 +195,12 @@ def _websocket(configuration: Configuration, url: str, headers: Any = None) -> A
         f"{ws_client.V5_CHANNEL_PROTOCOL},{ws_client.V4_CHANNEL_PROTOCOL}"
     )
     header.append(f"sec-websocket-protocol: {protocols}")
+    if not public_only:
+        return _plain_websocket(url, header)
+    parts = urlsplit(url)
+    if parts.scheme != "wss" or not parts.hostname:
+        raise NotPublicAddressError(f"{_WHAT} must have an https:// address")
+    port = parts.port or 443
     raw = connect_checked(parts.hostname, port, CONNECT_SECONDS)
     try:
         secure = _tls(configuration).wrap_socket(raw, server_hostname=parts.hostname)
