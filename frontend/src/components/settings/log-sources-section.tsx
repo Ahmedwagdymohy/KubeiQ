@@ -325,7 +325,7 @@ function SourceForm({ source, clusters, canCancel, onDone }: { source: LogSource
             hint={
               several
                 ? "Needed for more than one cluster. KubeiQ adds it to every read, so a cluster never shows another cluster's logs"
-                : "Only when this store also holds logs of other clusters"
+                : "Leave empty only when this store holds the logs of this cluster and no other. Without it, KubeiQ cannot tell another cluster's logs apart"
             }
           >
             <input

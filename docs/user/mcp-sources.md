@@ -128,7 +128,7 @@ KubeiQ runs in a network that is not yours to explore.
 | `It answered with a redirect, which KubeiQ does not follow` | Enter the address the redirect leads to |
 | `It did not answer like an MCP server` | The address is not an MCP endpoint. Many servers use `/mcp` |
 | `Plain http is only allowed inside your network. Use https` | The address is public and not encrypted |
-| `... is inside a private network, and this KubeiQ calls only public addresses` | `KUBEIQ_ALLOW_PRIVATE_SOURCES=false` is set. See [Public Addresses Only](#public-addresses-only) |
+| `... is not a public address, and this KubeiQ calls only public addresses` | `KUBEIQ_ALLOW_PRIVATE_SOURCES=false` is set, and the address is inside a private network or its name could not be found. KubeiQ does not say which. See [Public Addresses Only](#public-addresses-only) |
 | `Its answer is too large` | The server sent more than 256 KB in one answer, or packed it. Ask the tool for less |
 | `this system is given names, namespaces, kinds, times and numbers only` (in an investigation's steps) | The AI tried to send text to a server set to names and times only. If the tool needs a query, turn on **The AI may send any text to this server** |
 | `Enter the headers again: they were saved for another address` | You changed the address. Enter the header value again |

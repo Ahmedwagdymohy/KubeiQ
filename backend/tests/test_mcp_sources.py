@@ -865,17 +865,17 @@ def test_an_install_can_be_told_to_call_public_addresses_only(
         for url in ("https://10.0.0.5/mcp", "http://127.0.0.1:9/mcp", "https://[fd12::5]/mcp"):
             refused = client.post(SOURCES, json={"name": "Inside", "url": url})
             assert refused.status_code == 422, refused.text
-            assert "is inside a private network" in refused.json()["detail"]
+            assert "is not a public address" in refused.json()["detail"]
         # A public name that leads inside is refused on the address, not on the name.
         monkeypatch.setattr(addresses, "resolve", lambda url: [ipaddress.ip_address("10.1.2.3")])
-        with pytest.raises(SourceError, match="inside a private network"):
+        with pytest.raises(SourceError, match="is not a public address"):
             asyncio.run(mcp_client.check_address("https://mcp.example.com/mcp"))
         monkeypatch.undo()
         monkeypatch.setenv("KUBEIQ_ALLOW_PRIVATE_SOURCES", "false")
         # A server saved before the switch is not called any more, and says nothing.
         before = len(monitoring.headers)
         again = client.post(f"{SOURCES}/{source['id']}/refresh")
-        assert again.status_code == 502 and "inside a private network" in again.json()["detail"]
+        assert again.status_code == 502 and "is not a public address" in again.json()["detail"]
         tools = load()
         assert tools is not None
         answer = asyncio.run(tools.run("ext_monitoring_alerts", {"service": "worker"}))

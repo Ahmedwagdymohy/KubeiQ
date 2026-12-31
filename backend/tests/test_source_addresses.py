@@ -56,7 +56,7 @@ def test_told_so_an_install_calls_public_addresses_only(
             addresses.check_source_address(url, "A log store")
         with pytest.raises(http.SourceError):
             http.check(url)
-    with pytest.raises(http.SourceError, match=r"10\.0\.0\.5 is inside a private network"):
+    with pytest.raises(http.SourceError, match=r"10\.0\.0\.5 is not a public address"):
         http.check("http://10.0.0.5:3100")
 
     # Decided on what the name leads to, and every address it has must pass.
@@ -66,13 +66,31 @@ def test_told_so_an_install_calls_public_addresses_only(
     )
     assert str(http.check("https://logs.example.com")) == "93.184.216.34"
     leads_to.append("10.1.2.3")
-    with pytest.raises(http.SourceError, match=r"logs\.example\.com is inside a private network"):
+    with pytest.raises(http.SourceError, match=r"logs\.example\.com is not a public address"):
         http.check("https://logs.example.com")
-    with pytest.raises(http.SourceError, match="inside a private network"):
+    with pytest.raises(http.SourceError, match="is not a public address"):
         http.call("GET", "https://logs.example.com", "/x", {}, seconds=2, max_bytes=100)
     leads_to[:] = ["::ffff:10.1.2.3"]  # a private address written as an IPv6 one
-    with pytest.raises(http.SourceError, match="inside a private network"):
+    with pytest.raises(http.SourceError, match="is not a public address"):
         http.check("https://logs.example.com")
+
+
+def test_a_name_that_is_not_there_and_one_inside_get_the_same_answer(
+    public_only: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def said(leads_to: list[str]) -> str:
+        def resolve(url: str) -> list[addresses.IPAddress]:
+            if not leads_to:
+                raise OSError("no such name")
+            return [ipaddress.ip_address(a) for a in leads_to]
+
+        monkeypatch.setattr(addresses, "resolve", resolve)
+        with pytest.raises(addresses.AddressError) as refused:
+            addresses.check_source_address("https://db.corp.example", "A log store")
+        return str(refused.value)
+
+    assert said([]) == said(["10.1.2.3"]) == said(["169.254.169.254"]) == said(["127.0.0.1"])
+    assert "is not a public address" in said([])
 
 
 class _Refuses(BaseHTTPRequestHandler):
