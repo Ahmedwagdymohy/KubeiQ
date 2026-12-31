@@ -1,9 +1,13 @@
-"""The redaction patterns, rewritten to run in linear time, mask what they masked before.
+"""The redaction patterns mask what they masked before, and since then only more.
 
-``tests/redaction_frozen.py`` is the module as it was. Every text below goes through both and
-the outputs must be the same string: there is no intentional difference, so there is no list of
-allowed ones. Should one ever be wanted, it may only mask more (see ``masks_at_least``), and it
-belongs here, named, with the reason.
+``tests/redaction_frozen.py`` is the module as it was before it was made linear. Every text
+below goes through both, and two things must hold:
+
+- pattern for pattern, and all patterns together, the output is the same string as before;
+- what was added since (``_MORE`` in the module: keys cut short, a secret right after "=", a URL
+  glued to the word before it, an option inside another command) only masks more. Where none of
+  it finds anything the final output is still the same string; where it does, the final output
+  is the old one with more of it masked (``masks_at_least``), never with less.
 
 The texts: every case of the other redaction tests, each kind of secret the module knows in a
 realistic line (at the start, in the middle and at the end of it), private keys whole and cut
@@ -16,6 +20,7 @@ import random
 import re
 import string
 import sys
+from collections import Counter
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -28,28 +33,83 @@ from tests import test_redaction as plain
 MASK = new.MASK
 
 
-def _old_step(pattern: re.Pattern[str], replacement: str) -> Callable[[str], str]:
+def _old_step(
+    pattern: re.Pattern[str], replacement: str | Callable[..., str]
+) -> Callable[[str], str]:
     return lambda text: pattern.sub(replacement, text)
+
+
+def _new_step(find: Callable[[str], Any]) -> Callable[[str], str]:
+    return lambda text: new._masked(text, find(text))
+
+
+def _new_steps(steps: list[Any]) -> Callable[[str], str]:
+    return lambda text: new._redact(text, steps, [])
 
 
 # One pattern at a time as well as all together: a later pattern can hide what an earlier one
 # got wrong ("password=..." masks a URL the URL pattern missed).
 TEXT_STEPS = ["pem", "url", "authorization", "jwt", "known-token", "line", "quoted", "pair"]
+RANDOM_STEPS = ["random-32", "random-40"]
 COMMAND_STEPS = ["flag", "sshpass-redis", "user", "mysql"]
+OLD_STEPS = [
+    *(_old_step(*before) for before in old._PATTERNS),
+    _old_step(old._CANDIDATE, old._mask_random),
+    _old_step(old._CANDIDATE_40, old._mask_random),
+    *(_old_step(*before) for before in old._COMMAND_PATTERNS),
+]
+NEW_STEPS = [*new._STEPS, *new._COMMAND_STEPS]
 STEPS: dict[str, tuple[Callable[[str], str], Callable[[str], str]]] = {
     **{
-        name: (_old_step(*before), after)
-        for name, before, after in zip(TEXT_STEPS, old._PATTERNS, new._STEPS, strict=True)
-    },
-    **{
-        name: (_old_step(*before), after)
+        name: (before, _new_step(after))
         for name, before, after in zip(
-            COMMAND_STEPS, old._COMMAND_PATTERNS, new._COMMAND_STEPS, strict=True
+            [*TEXT_STEPS, *RANDOM_STEPS, *COMMAND_STEPS], OLD_STEPS, NEW_STEPS, strict=True
         )
     },
-    "redact": (old.redact, new.redact),
-    "redact_command": (old.redact_command, new.redact_command),
+    "redact": (old.redact, _new_steps(new._STEPS)),
+    "redact_command": (old.redact_command, _new_steps(NEW_STEPS)),
 }
+# The functions callers use, with what was added since the patterns were frozen.
+FINAL: list[tuple[Callable[[str], str], Callable[[str], str], list[Any]]] = [
+    (old.redact, new.redact, new._MORE),
+    (old.redact_command, new.redact_command, [*new._MORE, *new._COMMAND_MORE]),
+]
+
+
+def masks_at_least(before: str, after: str) -> bool:
+    """True when ``after`` is ``before`` with more of it masked: it shows nothing that
+    ``before`` hides. Each piece ``after`` shows must stand in ``before``, in the same order,
+    the first at its start and the last at its end; the earliest place for each is enough."""
+    shown = after.split(MASK)
+    if len(shown) == 1:
+        return after == before
+    if not before.startswith(shown[0]) or not before.endswith(shown[-1]):
+        return False
+    at = len(shown[0])
+    for piece in shown[1:-1]:
+        found = before.find(piece, at)
+        if found < 0:
+            return False
+        at = found + len(piece)
+    return at <= len(before) - len(shown[-1])
+
+
+def test_the_rule_for_masking_more() -> None:
+    assert masks_at_least(f"a {MASK} c", f"a {MASK}")
+    assert masks_at_least("a b c", f"a {MASK} c")
+    assert masks_at_least(f"a {MASK} b {MASK} c", f"a {MASK} c")
+    assert masks_at_least(f"a={MASK} b=x", f"a={MASK} b={MASK}")
+    assert masks_at_least("abc", MASK)
+    assert not masks_at_least(f"a {MASK} c", "a b c")
+    assert not masks_at_least(f"key={MASK} user=x", f"key=hunter2 user={MASK}")
+    assert not masks_at_least(f"a {MASK} c", f"a {MASK} b c")
+    assert not masks_at_least(f"{MASK} tail", f"x {MASK}")
+    assert not masks_at_least("a b", "a c")
+
+
+def added(text: str) -> set[str]:
+    """Which of the additions find something in the text: the reason its output may differ."""
+    return {find.__name__.strip("_") for find in FINAL[1][2] if any(True for _ in find(text))}
 
 
 def same(text: str, steps: list[str] | None = None) -> None:
@@ -57,31 +117,12 @@ def same(text: str, steps: list[str] | None = None) -> None:
         before, after = STEPS[name]
         expected, got = before(text), after(text)
         assert got == expected, f"{name} on {text!r}: was {expected!r}, is {got!r}"
-
-
-def masks_at_least(before: str, after: str) -> bool:
-    """True when ``after`` shows nothing of the text that ``before`` masked.
-
-    The rule an intentional difference would have to meet. Both come from one text, so what
-    each kept is that text in order with masks in between: each piece ``after`` kept must lie,
-    in order, inside ``before`` between its masks.
-    """
-    kept = "(.*)".join(re.escape(piece) for piece in before.split(MASK))
-    shown = [piece for piece in after.split(MASK) if piece]
-    at = 0
-    for piece in shown:
-        found = before.find(piece, at) if MASK not in piece else -1
-        if found < 0:
-            return False
-        at = found + len(piece)
-    return re.fullmatch(kept, before, re.S) is not None
-
-
-def test_the_rule_for_a_difference() -> None:
-    assert masks_at_least(f"a {MASK} c", f"a {MASK}")
-    assert masks_at_least("a b c", f"a {MASK} c")
-    assert not masks_at_least(f"a {MASK} c", "a b c")
-    assert not masks_at_least(f"key={MASK} user=x", f"key=hunter2 user={MASK}")
+    for before, after, more in FINAL:
+        expected, got = before(text), after(text)
+        if any(True for find in more for _ in find(text)):
+            assert masks_at_least(expected, got), f"{text!r}: was {expected!r}, is {got!r}"
+        else:
+            assert got == expected, f"{text!r}: was {expected!r}, is {got!r}"
 
 
 # --- Texts with a known shape -------------------------------------------------------------------
@@ -640,6 +681,50 @@ def test_every_character_next_to_a_secret() -> None:
             same(text)
 
 
+# --- Masking more ------------------------------------------------------------------------------
+
+# What the additions change in the known texts: how many outputs are no longer what they were,
+# by which additions found something in the text. A count that moves means masking changed.
+DIFFERS: dict[str, int] = {}
+
+
+def test_what_differs_from_before() -> None:
+    differs: Counter[str] = Counter()
+    for text in known_texts():
+        if new.redact_command(text) != old.redact_command(text):
+            differs[" + ".join(sorted(added(text)))] += 1
+    assert dict(differs) == DIFFERS
+
+
+MARK = "\ue000"  # a character no pattern knows
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_a_marked_place_is_masked_wherever_it_moves(seed: int) -> None:
+    """How an addition is applied: its places are found in the text as it came, the patterns
+    then mask theirs and move everything, and the places are masked where they stand at the
+    end. Whatever is marked is gone, and nothing the patterns hid comes back."""
+    rng = random.Random(seed)  # noqa: S311
+
+    def marked(text: str) -> list[tuple[int, int]]:
+        return [(found.start(), found.end()) for found in re.finditer(f"{MARK}+", text)]
+
+    for pool in POOLS:
+        for text in mixes(pool, 100 + seed, 250):
+            for _ in range(rng.randint(1, 3)):
+                at = rng.randint(0, len(text))
+                text = text[:at] + MARK * rng.randint(1, 12) + text[at:]
+            before = new._redact(text, NEW_STEPS, [])
+            after = new._redact(text, NEW_STEPS, [marked])
+            assert MARK not in after and masks_at_least(before, after), (text, before, after)
+            start = rng.randint(0, len(text))
+            span = (start, rng.randint(start, len(text)))
+            after = new._redact(text, NEW_STEPS, [lambda _, span=span: [span]])
+            assert masks_at_least(before, after), (text, span, before, after)
+            if span[1] > span[0]:
+                assert MASK in after
+
+
 # --- Names, objects, messages -------------------------------------------------------------------
 
 
@@ -674,18 +759,30 @@ def _value(rng: random.Random, depth: int) -> Any:
     return {rng.choice(keys): _value(rng, depth + 1) for _ in range(rng.randint(0, 4))}
 
 
+def at_least(before: Any, after: Any) -> bool:
+    """``masks_at_least`` for a value that is not one string: the same shape, and each text in
+    it the same or with more of it masked."""
+    if isinstance(before, str) and isinstance(after, str):
+        return after == before or masks_at_least(before, after)
+    if isinstance(before, dict) and isinstance(after, dict):
+        return list(before) == list(after) and all(at_least(before[k], after[k]) for k in before)
+    if isinstance(before, list) and isinstance(after, list):
+        return len(before) == len(after) and all(map(at_least, before, after))
+    return bool(before == after) and type(before) is type(after)
+
+
 @pytest.mark.parametrize("seed", range(4))
 def test_objects_and_messages(seed: int) -> None:
     rng = random.Random(seed)  # noqa: S311
     for _ in range(400):
         value = _value(rng, 0)
-        assert new.redact_object(value) == old.redact_object(value), value
+        assert at_least(old.redact_object(value), new.redact_object(value)), value
         messages = [
             {"role": "user", "content": value if isinstance(value, str) else json.dumps(value)},
             {"role": "tool", "content": [{"type": "text", "text": str(value)}, {"type": "x"}]},
             {"role": "assistant", "content": None},
         ]
-        assert new.redact_messages(messages) == old.redact_messages(messages), value
+        assert at_least(old.redact_messages(messages), new.redact_messages(messages)), value
 
 
 # --- What the rewrite relies on -----------------------------------------------------------------

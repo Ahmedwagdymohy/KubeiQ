@@ -18,8 +18,7 @@ import json
 import math
 import re
 from collections import Counter
-from collections.abc import Callable
-from functools import partial
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 MASK = "[REDACTED]"
@@ -75,11 +74,38 @@ _KNOWN_TOKENS = (
     r"|npm_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|dop_v1_[a-f0-9]{40,}|shp(?:at|ss)_[a-f0-9]{30,}"
 )
 
-_Step = Callable[[str], str]
+# A pattern says where the secrets are: the spans of the text to mask, in order, none over
+# another. Nothing else is ever done to the text, so what one pattern masks no later one shows.
+_Span = tuple[int, int]
+_Finder = Callable[[str], Iterable[_Span]]
 
 
-def _sub(pattern: str, replacement: str | Callable[[re.Match[str]], str]) -> _Step:
-    return partial(re.compile(pattern).sub, replacement)
+def _masked(text: str, spans: Iterable[_Span]) -> str:
+    parts: list[str] = []
+    done = 0
+    for start, end in spans:
+        parts += (text[done:start], MASK)
+        done = end
+    if not parts:
+        return text
+    parts.append(text[done:])
+    return "".join(parts)
+
+
+def _after_pre(match: re.Match[str]) -> _Span:
+    return match.end("pre"), match.end()
+
+
+def _find(pattern: str, where: Callable[[re.Match[str]], _Span | None] = _after_pre) -> _Finder:
+    """The spans of a pattern: by default what follows its group ``pre``."""
+    compiled = re.compile(pattern)
+
+    def spans(text: str) -> Iterator[_Span]:
+        for match in compiled.finditer(text):
+            if (span := where(match)) is not None:
+                yield span
+
+    return spans
 
 
 # PEM blocks (private keys, certificates with keys): from a BEGIN line to the first END line
@@ -88,19 +114,16 @@ _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
 
 
-def _mask_pem(text: str) -> str:
+def _private_keys(text: str) -> Iterator[_Span]:
     if "PRIVATE KEY-----" not in text:
-        return text
-    parts: list[str] = []
+        return
     done = 0
     while begin := _PEM_BEGIN.search(text, done):
         end = _PEM_END.search(text, begin.end())
         if end is None:
             break
-        parts += (text[done : begin.start()], MASK)
+        yield begin.start(), end.end()
         done = end.end()
-    parts.append(text[done:])
-    return "".join(parts)
 
 
 # Credentials embedded in URLs: scheme://user:password@host. The scheme is read once, as the
@@ -108,64 +131,23 @@ def _mask_pem(text: str) -> str:
 _SCHEME_START = re.compile(r"\b[a-zA-Z]")
 
 
-def _mask_url_password(match: re.Match[str]) -> str:
+def _url_password(match: re.Match[str]) -> _Span | None:
     start, end = match.span("scheme")
     if _SCHEME_START.search(match.string, start, end) is None:
-        return match.group(0)
-    return f"{match.group('pre')}{MASK}"
+        return None
+    return _after_pre(match)
 
 
-def _mask_jwt(match: re.Match[str]) -> str:
-    return match.group(0) if match.group("jwt") is None else MASK
+def _jwt(match: re.Match[str]) -> _Span | None:
+    return None if match.group("jwt") is None else match.span()
 
 
-_STEPS: list[_Step] = [
-    _mask_pem,
-    _sub(
-        r"(?P<pre>(?<![a-zA-Z0-9+.-])(?P<scheme>[a-zA-Z0-9+.-]++)://[^\s:/@]++:)[^\s@/]++(?=@)",
-        _mask_url_password,
-    ),
-    # Authorization headers
-    _sub(r"(?i)(?P<pre>\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}", rf"\g<pre>{MASK}"),
-    # JSON Web Tokens. A start that is not one takes its run of characters with it: a later
-    # "eyJ" in the same run would be followed by the same text and fail the same way.
-    _sub(
-        r"\beyJ(?:(?P<jwt>[A-Za-z0-9_-]{5,}+\.[A-Za-z0-9_-]{5,}+\.[A-Za-z0-9_-]{5,}+)"
-        r"|[A-Za-z0-9_-]*+)",
-        _mask_jwt,
-    ),
-    _sub(rf"(?<![A-Za-z0-9])(?:{_KNOWN_TOKENS})(?![A-Za-z0-9])", MASK),
-    # A sensitive name that starts its line: the value runs to the end of the line, spaces
-    # included ("DB_PASS=correct horse battery", "password: my secret pass"). The value starts
-    # at its first character or, when that is a quote or a bracket, at the space before it.
-    # The pattern always ended there, after giving back the spaces one by one and reading the
-    # line again each time.
-    _sub(
-        rf"""(?imx)^(?P<pre>[^\S\n]*+(?:export\s++|-\s++)?{_KEY}\s*+[:=]"""
-        r"""(?:\s*+(?!\[REDACTED\]|["'{\[|>])|\s*(?=[^\S\n]\S)))"""
-        r"""(?P<v>[^\n]*\S[ \t]+\S[^\n]*)$""",
-        rf"\g<pre>{MASK}",
-    ),
-    # key="quoted value": everything up to the closing quote
-    _sub(
-        rf"""(?ix)(?P<pre>["']?(?<![A-Za-z0-9_.-]){_KEY}["']?\s*[:=]\s*)"""
-        r"""(?P<q>["'])(?!\[REDACTED\])(?:(?!(?P=q)).)+(?P=q)""",
-        rf"\g<pre>\g<q>{MASK}\g<q>",
-    ),
-    # key=value / key: value where the key looks sensitive
-    _sub(
-        rf"""(?ix)(?P<pre>["']?(?<![A-Za-z0-9_.-]){_KEY}["']?\s*[:=]\s*["']?)"""
-        r"""(?!\[REDACTED\])[^\s"',;&}]+""",
-        rf"\g<pre>{MASK}",
-    ),
-]
+def _between_quotes(match: re.Match[str]) -> _Span:
+    return match.end("q"), match.end() - 1
 
-_SENSITIVE_NAME = re.compile(rf"(?i)^(?:{_SENSITIVE_KEY})$")
 
 # Long random-looking strings with no name to go by. Hex is left alone on purpose: image
 # digests, container ids and object UIDs are hex and a diagnosis needs them.
-_CANDIDATE = re.compile(r"(?<![A-Za-z0-9+_=-])[A-Za-z0-9+_=-]{32,}(?![A-Za-z0-9+_=-])")
-_CANDIDATE_40 = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{40}(?![A-Za-z0-9+/=])")  # AWS secret
 _MIN_ENTROPY = 4.4  # bits per character; words and camelCase names stay under 4.2
 
 
@@ -174,21 +156,124 @@ def _entropy(text: str) -> float:
     return -sum(n / len(text) * math.log2(n / len(text)) for n in counts.values())
 
 
-def _mask_random(match: re.Match[str]) -> str:
-    token = match.group(0)
-    body = token.rstrip("=")
+def _random(match: re.Match[str]) -> _Span | None:
+    body = match.group(0).rstrip("=")
     mixed = (
         any(c.islower() for c in body)
         and any(c.isupper() for c in body)
         and any(c.isdigit() for c in body)
     )
-    return MASK if mixed and _entropy(body) >= _MIN_ENTROPY else token
+    return match.span() if mixed and _entropy(body) >= _MIN_ENTROPY else None
+
+
+_STEPS: list[_Finder] = [
+    _private_keys,
+    _find(
+        r"(?P<pre>(?<![a-zA-Z0-9+.-])(?P<scheme>[a-zA-Z0-9+.-]++)://[^\s:/@]++:)[^\s@/]++(?=@)",
+        _url_password,
+    ),
+    # Authorization headers
+    _find(r"(?i)(?P<pre>\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}"),
+    # JSON Web Tokens. A start that is not one takes its run of characters with it: a later
+    # "eyJ" in the same run would be followed by the same text and fail the same way.
+    _find(
+        r"\beyJ(?:(?P<jwt>[A-Za-z0-9_-]{5,}+\.[A-Za-z0-9_-]{5,}+\.[A-Za-z0-9_-]{5,}+)"
+        r"|[A-Za-z0-9_-]*+)",
+        _jwt,
+    ),
+    _find(rf"(?<![A-Za-z0-9])(?:{_KNOWN_TOKENS})(?![A-Za-z0-9])", re.Match.span),
+    # A sensitive name that starts its line: the value runs to the end of the line, spaces
+    # included ("DB_PASS=correct horse battery", "password: my secret pass"). The value starts
+    # at its first character or, when that is a quote or a bracket, at the space before it.
+    # The pattern always ended there, after giving back the spaces one by one and reading the
+    # line again each time.
+    _find(
+        rf"""(?imx)^(?P<pre>[^\S\n]*+(?:export\s++|-\s++)?{_KEY}\s*+[:=]"""
+        r"""(?:\s*+(?!\[REDACTED\]|["'{\[|>])|\s*(?=[^\S\n]\S)))"""
+        r"""(?P<v>[^\n]*\S[ \t]+\S[^\n]*)$"""
+    ),
+    # key="quoted value": everything up to the closing quote
+    _find(
+        rf"""(?ix)(?P<pre>["']?(?<![A-Za-z0-9_.-]){_KEY}["']?\s*[:=]\s*)"""
+        r"""(?P<q>["'])(?!\[REDACTED\])(?:(?!(?P=q)).)+(?P=q)""",
+        _between_quotes,
+    ),
+    # key=value / key: value where the key looks sensitive
+    _find(
+        rf"""(?ix)(?P<pre>["']?(?<![A-Za-z0-9_.-]){_KEY}["']?\s*[:=]\s*["']?)"""
+        r"""(?!\[REDACTED\])[^\s"',;&}]+"""
+    ),
+    # Random-looking strings of 32 characters and more, then of exactly 40 with "/" (AWS secret)
+    _find(r"(?<![A-Za-z0-9+_=-])[A-Za-z0-9+_=-]{32,}(?![A-Za-z0-9+_=-])", _random),
+    _find(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{40}(?![A-Za-z0-9+/=])", _random),
+]
+
+# What the patterns above miss, found in the text as it came and masked on top of what they
+# mask: the result shows nothing that they hide. See ``_redact``.
+_MORE: list[_Finder] = []
+
+_SENSITIVE_NAME = re.compile(rf"(?i)^(?:{_SENSITIVE_KEY})$")
+
+
+def _merged(spans: Iterable[_Span]) -> list[_Span]:
+    """In order, with spans that touch or overlap made one."""
+    merged: list[_Span] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        elif end > start:
+            merged.append((start, end))
+    return merged
+
+
+def _moved(marks: list[_Span], spans: list[_Span]) -> list[_Span]:
+    """Where ``marks`` stand once ``spans`` of the same text are masked. A mark that starts or
+    ends inside a span takes the whole mask that replaces the span."""
+    if not spans:
+        return marks
+    moved: list[_Span] = []
+    at, shift = 0, 0  # spans[:at] end before the mark; shift is how much they grew the text
+    for start, end in marks:
+        while at < len(spans) and spans[at][1] <= start:
+            shift += len(MASK) - (spans[at][1] - spans[at][0])
+            at += 1
+        inside = at < len(spans) and spans[at][0] <= start
+        new_start = (spans[at][0] if inside else start) + shift
+        while at < len(spans) and spans[at][1] <= end:
+            shift += len(MASK) - (spans[at][1] - spans[at][0])
+            at += 1
+        inside = at < len(spans) and spans[at][0] < end
+        moved.append((new_start, spans[at][0] + shift + len(MASK) if inside else end + shift))
+    return _merged(moved)
+
+
+def _with_masks_beside(text: str, marks: list[_Span]) -> Iterator[_Span]:
+    """Each mark with the masks that touch it: one mask is written for all of it."""
+    for start, end in marks:
+        while text.startswith(MASK, end):
+            end += len(MASK)
+        while start >= len(MASK) and text.startswith(MASK, start - len(MASK)):
+            start -= len(MASK)
+        yield start, end
+
+
+def _redact(text: str, steps: list[_Finder], more: list[_Finder]) -> str:
+    """``steps`` one after the other, each on what the one before left. ``more`` is looked for
+    in the text as it came and masked last, wherever those places have moved to: the result is
+    what the steps give with more of it masked, never with less."""
+    marks = _merged(span for find in more for span in find(text))
+    for step in steps:
+        if marks:
+            spans = list(step(text))
+            marks = _moved(marks, spans)
+            text = _masked(text, spans)
+        else:
+            text = _masked(text, step(text))
+    return _masked(text, _merged(_with_masks_beside(text, marks))) if marks else text
 
 
 def redact(text: str) -> str:
-    for step in _STEPS:
-        text = step(text)
-    return _CANDIDATE_40.sub(_mask_random, _CANDIDATE.sub(_mask_random, text))
+    return _redact(text, _STEPS, _MORE)
 
 
 # sshpass -p x, redis-cli -a x. "redis-cli" is a start only when a "-a" follows in the same
@@ -198,9 +283,8 @@ _REDIS_PASSWORD = re.compile(r"(?i)(?P<pre>[^|;&\n]*?\s-a\s*)[^\s]+")
 _REDIS_COMMAND = re.compile(r"[^|;&\n]*+")
 
 
-def _mask_option_passwords(text: str) -> str:
-    parts: list[str] = []
-    done = at = 0
+def _option_passwords(text: str) -> Iterator[_Span]:
+    at = 0
     no_password_before = -1  # where the command of the last "redis-cli" without "-a" ends
     while found := _SSHPASS_OR_REDIS.search(text, at):
         if found.lastgroup != "pre":  # redis-cli
@@ -213,39 +297,33 @@ def _mask_option_passwords(text: str) -> str:
                 at = found.start() + 1
                 continue
             found = password
-        parts += (text[done : found.end("pre")], MASK)
-        done = at = found.end()
-    parts.append(text[done:])
-    return "".join(parts)
+        yield _after_pre(found)
+        at = found.end()
 
 
 # What a command line adds to the patterns above: a secret as the word after its option.
-_COMMAND_STEPS: list[_Step] = [
+_COMMAND_STEPS: list[_Finder] = [
     # --password x, --api-token 'x', -pass x
-    _sub(
+    _find(
         rf"""(?ix)(?P<pre>(?<![^\s"'=(])--?(?:{_SENSITIVE_KEY})\s+)(?!-|\[REDACTED\])"""
-        r"""(?:"[^"]*"|'[^']*'|[^\s"')]+)""",
-        rf"\g<pre>{MASK}",
+        r"""(?:"[^"]*"|'[^']*'|[^\s"')]+)"""
     ),
-    _mask_option_passwords,
+    _option_passwords,
     # curl -u name:secret. The name starts after the spaces and "=" that follow the option;
     # "-u=:secret" is the one case where it is the "=" itself.
-    _sub(
+    _find(
         r"""(?P<pre>(?:^|\s)(?:-u|--user|--proxy-user)"""
-        r"""(?:[\s=]*+["']?[^\s:"']++:|[\s=]*=:))[^\s"']+""",
-        rf"\g<pre>{MASK}",
+        r"""(?:[\s=]*+["']?[^\s:"']++:|[\s=]*=:))[^\s"']+"""
     ),
     # mysql -psecret. A number is a port.
-    _sub(r"(?P<pre>\s-p)(?![\d:./]+(?:\s|$)|\[REDACTED\])[^\s=-][^\s]*", rf"\g<pre>{MASK}"),
+    _find(r"(?P<pre>\s-p)(?![\d:./]+(?:\s|$)|\[REDACTED\])[^\s=-][^\s]*"),
 ]
+_COMMAND_MORE: list[_Finder] = []
 
 
 def redact_command(text: str) -> str:
     """``redact`` for text with a command line in it, such as what Falco reports."""
-    text = redact(text)
-    for step in _COMMAND_STEPS:
-        text = step(text)
-    return text
+    return _redact(text, _STEPS + _COMMAND_STEPS, _MORE + _COMMAND_MORE)
 
 
 def is_sensitive_name(name: str) -> bool:
