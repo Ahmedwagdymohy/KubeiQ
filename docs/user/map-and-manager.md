@@ -66,6 +66,47 @@ resize a column, or Tab to the edge and use the left and right arrow keys (with 
 steps). Double-click the edge, or press Enter on it, and the column fits its content again. All of it
 is saved for you, per kind. **Reset** in the Columns menu forgets it.
 
+## Certificates, Autoscalers, Gateways and Rollouts
+
+For the add-ons below, Cluster Manager shows more than YAML: a list with the columns that matter,
+and an **Overview** tab that says in plain words what state the object is in and why.
+
+| Add-on | Kinds | What the list shows |
+|--------|-------|---------------------|
+| cert-manager | Certificates, Issuers, Cluster Issuers | Status, when it expires and renews, the issuer, the Secret |
+| KEDA | Scaled Objects | Status, the workload it scales, the triggers, replicas now and wanted, the range |
+| Karpenter | Node Pools, Node Claims | Status, nodes and capacity in use, limits; for a claim its node, pool, instance type, zone |
+| Gateway API | Gateways, HTTP Routes | Status, class, addresses, listeners, attached routes; for a route its hostnames, gateways and backends |
+| Argo Rollouts | Rollouts | Status, strategy, the step it is on, the canary weight, ready replicas |
+
+A kind is in the list on the left only when the cluster has it: certificates, issuers, gateways and
+routes under **Network**, scaled objects under **Config**, node pools and claims under **Cluster**,
+rollouts under **Workloads**.
+
+The **Overview** tab of one object has:
+
+- The status and one sentence about it. When something is wrong, the sentence ends with what the
+  controller itself reports
+- The facts of the list, and a few more
+- **Related**: the objects it depends on, as links. A certificate links to its issuer and its
+  Secret, a route to its gateways and backend Services, a scaled object to its workload
+- **Conditions**: each one with what it means, how long it has been so, and the controller's own
+  message when it is not met
+
+The status is about what matters, not only what the controller says. A certificate that is past its
+date is **Expired** even while its Ready condition is still true, and one with less than 14 days
+left is **Expires soon**.
+
+KubeiQ only reads these objects. A Secret that a certificate points to is a link; its content is
+never read.
+
+| What you see | What to do |
+|--------------|------------|
+| The kind is missing from the list | The cluster does not have that add-on's definitions, or KubeiQ's list of kinds is up to five minutes old |
+| A message that KubeiQ may not read the kind | The cluster was connected before KubeiQ could read these kinds. Run the connect command for it again ([Connect Clusters](connect-clusters.md)); it only adds read access |
+| **Replicas** is empty for a scaled object | KEDA has not created the autoscaler yet, or the object is not ready |
+| Status **Waiting** or **Not attached** | No controller has reported on the object. Check that the gateway class, or the gateway a route names, exists |
+
 ## Namespace Overview
 
 The first entry of the kind list in Cluster Manager shows one namespace on a page:
