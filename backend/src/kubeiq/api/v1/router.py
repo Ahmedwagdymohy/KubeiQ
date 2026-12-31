@@ -21,6 +21,7 @@ from kubeiq.api.v1 import (
     connect,
     fleet,
     mcp,
+    mcp_sources,
     me,
     memory,
     oauth,
@@ -78,6 +79,7 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(insights_api.router)
     protected.include_router(oauth.consent)
     protected.include_router(oauth.connections)
+    protected.include_router(mcp_sources.router)
     for product in products:
         for product_router in product.routers:
             protected.include_router(product_router)

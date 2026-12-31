@@ -26,6 +26,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | [Overview, Map and Tables](map-and-manager.md) | Arranging the Overview, grouping the Cluster Map, large clusters, columns, the namespace overview, Helm releases, port-forward |
 | [Cluster Security](cluster-security.md) | Scans and findings, network coverage, Gatekeeper, checking manifests before they are applied, private image registries |
 | [API Tokens and MCP](mcp.md) | Personal tokens, signing in from Claude Code, Cursor and other AI tools, what they can read, proposed changes, the context file |
+| [MCP Sources](mcp-sources.md) | Let investigations read from monitoring, tickets and other systems through their MCP servers, with a list of allowed tools |
 | [Backup and Upgrade](backup-and-upgrade.md) | What to back up, how to upgrade, upgrading from 0.3.0 |
 
 ## When Something Is Wrong

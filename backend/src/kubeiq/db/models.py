@@ -1066,3 +1066,42 @@ class OAuthGrant(Base):
     created_at: Mapped[datetime] = mapped_column(default=_now)
     expires_at: Mapped[datetime] = mapped_column()  # the connection ends then, renewals too
     last_used_at: Mapped[datetime | None] = mapped_column()
+
+
+class McpSource(Base):
+    """An MCP server somebody else runs, whose ticked tools the agent may call (ADR 0055)."""
+
+    __tablename__ = "mcp_sources"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_mcp_sources_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    name: Mapped[str] = mapped_column(String(60))
+    url: Mapped[str] = mapped_column(String(2048))
+    # A JSON object of header names and values, encrypted (settings/crypto). Write-only.
+    headers: Mapped[str | None] = mapped_column(Text)
+    header_names: Mapped[list[str] | None] = mapped_column(JSON)  # for showing
+    enabled: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    checked_at: Mapped[datetime | None] = mapped_column()  # the last time its tools were listed
+    problem: Mapped[str | None] = mapped_column(String(300))  # why that failed, in our words
+
+
+class McpSourceTool(Base):
+    """A tool of an MCP source, as last listed. Callable only while ``allowed`` and ``pin``
+    equals ``seen``: the tool is still what the admin reviewed."""
+
+    __tablename__ = "mcp_source_tools"
+    __table_args__ = (UniqueConstraint("source_id", "name", name="uq_mcp_source_tools_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    source_id: Mapped[str] = mapped_column(ForeignKey("mcp_sources.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(64))
+    description: Mapped[str] = mapped_column(Text, default="")  # outside text, cleaned and cut
+    schema: Mapped[str] = mapped_column(Text, default="{}")  # JSON, what arguments are checked by
+    read_only: Mapped[bool] = mapped_column(default=False)  # the server's own claim
+    seen: Mapped[str] = mapped_column(String(64))  # hash of what the server says now
+    pin: Mapped[str | None] = mapped_column(String(64))  # hash of what was reviewed
+    allowed: Mapped[bool] = mapped_column(default=False)
+    changed: Mapped[bool] = mapped_column(default=False)  # was allowed, then became another tool

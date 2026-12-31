@@ -9,7 +9,7 @@ from typing import Any, Literal
 from kubernetes.client import ApiClient
 from loguru import logger
 
-from kubeiq.agent.agent import AgentFailedError, investigate
+from kubeiq.agent.agent import AgentFailedError, Outside, investigate
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport, from_agent, from_rules
 from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
 from kubeiq.agent.scoped import ScopedTools
@@ -49,11 +49,13 @@ async def diagnose(
     changes: ChangeFinder | None = None,
     brief: Brief | None = None,
     memory: bool = False,
+    external: Outside | None = None,
 ) -> DiagnosisReport:
     """``skip_ai``: workloads the model has already looked at (Watch asks once per incident).
     ``changes``: finds what changed before each incident; None leaves that out.
     ``brief``: the alerts this scan is for. The model looks only at what they are about.
-    ``memory``: tell the model how earlier times of an incident ended."""
+    ``memory``: tell the model how earlier times of an incident ended.
+    ``external``: read-only tools of other systems an admin allowed (ADR 0055), for the model."""
     started = time.monotonic()
 
     async def emit(
@@ -128,6 +130,7 @@ async def diagnose(
                     changes.for_model(incident, changed.get(incident.id, [])) if changes else [],
                     brief.alerts if brief else [],
                     earlier.get(incident.id),
+                    external,
                 )
                 for _, incident in ai_jobs
             )
@@ -178,6 +181,7 @@ async def _investigate_one(
     changes: list[Change],
     alerts: list[dict[str, str]],
     earlier: dict[str, Any] | None,
+    external: Outside | None,
 ) -> Diagnosis:
     name = incident.workload.split("/")[-1]
     await emit("agent", "started", f"{name}: investigating")
@@ -193,6 +197,7 @@ async def _investigate_one(
             changes,
             alerts,
             earlier,
+            external,
         )
     except (LLMError, AgentFailedError) as exc:
         logger.warning("AI investigation failed for {}: {}", incident.id, exc)

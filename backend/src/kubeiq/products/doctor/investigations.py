@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from kubeiq.agent import chat
-from kubeiq.agent.agent import AgentFailedError
+from kubeiq.agent.agent import AgentFailedError, Outside
 from kubeiq.agent.connection import Task
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
@@ -41,6 +41,7 @@ from kubeiq.investigations.models import (
 from kubeiq.investigations.reading import find_diagnosis, readable, visible
 from kubeiq.investigations.report import IncidentReport
 from kubeiq.investigations.runner import InvestigationRunner, get_broker, get_runner
+from kubeiq.mcp_sources import agent as outside
 from kubeiq.memory import service as memory
 from kubeiq.security.redaction import redact
 from kubeiq.settings.ai import effective_settings
@@ -199,6 +200,11 @@ async def ask(
     earlier = await reading.earlier(session, readers, investigation, [diagnosis])
     run = _Ask(investigation, diagnosis, history, redact(question.message.strip()), user.username)
     run.earlier = memory.for_model(earlier.get(diagnosis.incident_id))
+    # Outside tools answer whoever may investigate there, as in an investigation (ADR 0055).
+    namespace = parts[1] if len(parts) == 3 else None
+    if tools is not None and user.access.can("investigate", investigation.cluster_id, namespace):
+        about = f"a question of {user.username} on investigation {investigation.id}"
+        run.outside = await outside.load_quietly(session, about)
     return EventSourceResponse(run.stream(llm, tools, settings.agent_max_steps), ping=15)
 
 
@@ -218,6 +224,7 @@ class _Ask:
         self.question = question
         self.author = author
         self.earlier: dict[str, Any] | None = None
+        self.outside: Outside | None = None
 
     async def stream(
         self, llm: LLMClient, tools: ScopedTools | None, max_steps: int
@@ -239,6 +246,7 @@ class _Ask:
                 max_steps,
                 on_step,
                 self.earlier,
+                self.outside,
             )
         )
         task.add_done_callback(lambda _: steps.put_nowait(None))
