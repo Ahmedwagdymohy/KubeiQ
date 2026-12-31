@@ -838,7 +838,10 @@ export type User = {
   created_at: string;
   projects: ProjectAccess[];
   password?: string | null; // only right after it was generated
-  status?: "invited" | "active";
+  /** waiting: someone took this admin invitation at the provider; an admin confirms it was them */
+  status?: "invited" | "waiting" | "active";
+  waiting_as?: string | null;
+  waiting_since?: string | null;
   last_sign_in?: string | null;
   two_factor: boolean;
 };
@@ -1458,6 +1461,8 @@ export const api = {
   twoFactorPolicy: () => request<TwoFactorPolicy>("/api/v1/settings/two-factor"),
   saveTwoFactorPolicy: (required: boolean) =>
     request<TwoFactorPolicy>("/api/v1/settings/two-factor", json("PUT", { required })),
+  confirmFirstSignIn: (userId: string) => request<void>(`/api/v1/users/${userId}/first-sign-in`, json("POST", {})),
+  refuseFirstSignIn: (userId: string) => request<void>(`/api/v1/users/${userId}/first-sign-in`, json("DELETE")),
   resetTwoFactor: (userId: string) => request<void>(`/api/v1/users/${userId}/two-factor`, json("DELETE")),
   apiTokens: () => request<ApiToken[]>("/api/v1/me/tokens"),
   createApiToken: (name: string, expires_days: number | null) =>

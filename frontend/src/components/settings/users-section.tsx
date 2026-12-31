@@ -111,7 +111,15 @@ function UserRow({ user, onChanged, companyName }: { user: User; onChanged: (use
       toast(`Two-factor sign-in reset for ${user.username}`);
     },
   });
+  const firstSignIn = useMutation({
+    mutationFn: (theirs: boolean) => (theirs ? api.confirmFirstSignIn(user.id) : api.refuseFirstSignIn(user.id)),
+    onSuccess: (_, theirs) => {
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+      toast(theirs ? `${user.username} can sign in now` : `The invitation for ${user.username} is open again`);
+    },
+  });
   const invited = user.status === "invited";
+  const waiting = user.status === "waiting";
   const isMe = me.data?.username === user.username;
   const company = isCompanyAccount(user.auth_provider);
   const access = user.builtin
@@ -138,6 +146,9 @@ function UserRow({ user, onChanged, companyName }: { user: User; onChanged: (use
           {invited && (
             <span className="ml-2 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">Invited</span>
           )}
+          {waiting && (
+            <span className="ml-2 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">Confirm</span>
+          )}
         </span>
         <span className="text-xs text-subtle">
           {access}
@@ -148,11 +159,37 @@ function UserRow({ user, onChanged, companyName }: { user: User; onChanged: (use
             </>
           ) : invited ? (
             " · Has not signed in yet"
+          ) : waiting ? (
+            " · Cannot sign in until you confirm"
           ) : (
             ""
           )}
         </span>
       </div>
+      {waiting && (
+        <div role="status" className="order-last flex w-full flex-col gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-sm">
+          <p>
+            Someone signed in at your provider and took this admin invitation
+            {user.waiting_since && (
+              <>
+                {" "}
+                <TimeAgo value={user.waiting_since} />
+              </>
+            )}
+            . The provider calls them <span className="font-medium break-words">{user.waiting_as}</span>. Ask {user.username} whether
+            that was them before you confirm: a name can be chosen, and whoever you confirm becomes an admin.
+          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <button type="button" className={textAction} disabled={firstSignIn.isPending} onClick={() => firstSignIn.mutate(true)}>
+              It Was Them
+            </button>
+            <button type="button" className={dangerAction} disabled={firstSignIn.isPending} onClick={() => firstSignIn.mutate(false)}>
+              Not Them
+            </button>
+          </div>
+          {firstSignIn.error && <p role="alert" className="text-danger">{firstSignIn.error.message}</p>}
+        </div>
+      )}
       {!user.builtin && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           {!user.group_admin && (

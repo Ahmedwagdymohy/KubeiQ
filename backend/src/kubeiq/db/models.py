@@ -555,6 +555,10 @@ class ExternalIdentity(Base):
     issuer: Mapped[str] = mapped_column(String(512))  # "oidc:https://login.example.com"
     subject: Mapped[str] = mapped_column(String(256))
     created_at: Mapped[datetime] = mapped_column(default=_now)
+    # Set while an admin has not yet confirmed that this person is the one an admin invitation
+    # was meant for (ADR 0039): what the provider calls them. Nobody signs in through it until
+    # then. None: nothing to confirm.
+    pending: Mapped[str | None] = mapped_column(String(512))
 
 
 class SignInTicket(Base):

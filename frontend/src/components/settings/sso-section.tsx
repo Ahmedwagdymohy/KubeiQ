@@ -330,10 +330,14 @@ function ProviderForm({ kind, saved, save: send, test: tryOut, groups }: FormPro
     Object.fromEntries(all.map((f) => [f.name, f.as === "secret" ? "" : String(saved[f.name] ?? "")])),
   );
   const [username, setUsername] = useState("");
+  // Which addresses open an invitation (OpenID Connect, people allowed by email).
+  const [unstated, setUnstated] = useState(saved.email_unstated === true);
+  const [fromName, setFromName] = useState(saved.email_from_username === true);
 
   const body = () => ({
     enabled,
     rules: rules.filter((r) => r.group.trim()),
+    ...(kind === "oidc" ? { email_unstated: unstated, email_from_username: fromName } : {}),
     ...Object.fromEntries(
       all.map((f) => {
         const value = values[f.name];
@@ -394,6 +398,38 @@ function ProviderForm({ kind, saved, save: send, test: tryOut, groups }: FormPro
       <details className="group">
         <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">More Options</summary>
         <div className="mt-4 grid items-start gap-5 sm:grid-cols-2">{more.map(field)}</div>
+        {kind === "oidc" && (
+          <div className="mt-6 flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-medium">Whose Invitation Is Whose</span>
+              <p className="text-[13px] text-muted">
+                Someone you allowed by email gets the account at their first sign-in, when your provider says it verified that
+                email for them. Turn these on only if your provider needs it, and only if people cannot change the value for
+                themselves there: whoever can set it to an allowed email takes that invitation.
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Switch checked={fromName} onChange={setFromName} label="Use the sign-in name as the email" />
+              <p className="text-[13px] text-muted">
+                For Microsoft Entra ID, which sends the sign-in name and no verified email. Safe when only your directory
+                admins can change sign-in names, and the application takes accounts of your organization only.
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Switch checked={unstated} onChange={setUnstated} label="Accept an email the provider does not call verified" />
+              <p className="text-[13px] text-muted">
+                For providers that send an email without saying whether it was verified. An email the provider calls
+                unverified is never used.
+              </p>
+            </div>
+            {(fromName || unstated) && (
+              <p role="status" className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-sm">
+                Check at your provider that people cannot edit this value themselves. An invitation to be an admin still waits
+                for an admin to confirm it under Users.
+              </p>
+            )}
+          </div>
+        )}
       </details>
 
       <div className="flex flex-col gap-3 border-t border-border pt-5">

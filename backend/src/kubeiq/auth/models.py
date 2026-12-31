@@ -157,7 +157,11 @@ class UserOut(BaseModel):
     created_at: datetime
     projects: list[ProjectAccess] = Field(default_factory=list)
     # Invited until the first sign-in; the last successful sign-in from the activity log.
-    status: Literal["invited", "active"] = "active"
+    # "waiting": someone took this admin invitation at the identity provider, and an admin has
+    # to confirm it was the right person before they can sign in (ADR 0039).
+    status: Literal["invited", "waiting", "active"] = "active"
+    waiting_as: str | None = None  # what the provider calls whoever took it
+    waiting_since: datetime | None = None
     last_sign_in: datetime | None = None
     two_factor: bool = False
 

@@ -19,7 +19,7 @@ from kubeiq.auth import oauth
 from kubeiq.auth.oauth import SignInError
 from kubeiq.auth.oidc import outbound
 from kubeiq.auth.oidc.config import Oidc
-from kubeiq.auth.oidc.person import Person
+from kubeiq.auth.oidc.person import Person, address
 
 # Public keys only. "none" and the HS family are not here, so a token cannot choose to be
 # unsigned or to be "signed" with a value that is public.
@@ -30,6 +30,8 @@ KEY_TYPES = {
 }
 LEEWAY = 60
 CACHE_SECONDS = 600
+# A provider that cannot be reached is not asked again at once: anyone can open the sign-in page.
+FAILED_SECONDS = 30
 
 
 class Discovery(BaseModel):
@@ -40,18 +42,31 @@ class Discovery(BaseModel):
     token_endpoint_auth_methods_supported: list[str] = ["client_secret_basic"]
 
 
-_cache: dict[tuple[str, str], tuple[float, Discovery]] = {}
+_cache: dict[tuple[str, str], tuple[float, Discovery | SignInError]] = {}
 _cache_lock = threading.Lock()
 
 
 def discover(config: Oidc, fresh: bool = False) -> Discovery:
-    """The provider's endpoints (blocking). Kept for ten minutes, because anyone can open the
-    sign-in page."""
+    """The provider's endpoints (blocking). Kept for ten minutes, and a failure for half a
+    minute, because anyone can open the sign-in page. ``fresh``: an admin is testing."""
     key = (config.issuer, config.ca_certificate)
     with _cache_lock:
         at, known = _cache.get(key, (0.0, None))
-    if known and not fresh and time.monotonic() - at < CACHE_SECONDS:
+    age = time.monotonic() - at
+    if isinstance(known, Discovery) and not fresh and age < CACHE_SECONDS:
         return known
+    if isinstance(known, SignInError) and not fresh and age < FAILED_SECONDS:
+        raise SignInError(known.code, known.reason)
+    try:
+        return _discover(config, key)
+    except SignInError as exc:
+        with _cache_lock:
+            _cache.clear()
+            _cache[key] = (time.monotonic(), exc)
+        raise
+
+
+def _discover(config: Oidc, key: tuple[str, str]) -> Discovery:
     url = f"{config.issuer.rstrip('/')}/.well-known/openid-configuration"
     document = outbound.get_json(url, config.ca_certificate)
     try:
@@ -162,17 +177,20 @@ def _person(config: Oidc, claims: dict[str, Any]) -> Person:
                 "only the groups assigned to KubeiQ",
             )
     names = [claims.get("preferred_username"), claims.get("name")]
-    # An address the provider does not vouch for is no label and no way to an invitation. Some
-    # providers do not say either way (Entra ID); their sign-in name is an address too.
-    # Some send the answer as text (Amazon Cognito).
-    disowned = str(claims.get("email_verified")).lower() == "false"
-    mail = [] if disowned else [claims.get("email")]
-    names = [*mail, *names]
-    emails = [
-        n.strip().lower()
-        for n in (*mail, claims.get("preferred_username"))
-        if isinstance(n, str) and "@" in n
-    ]
+    # Whether the provider vouches for the address. Some send the answer as text (Amazon Cognito).
+    verified = claims.get("email_verified")
+    stated = verified if isinstance(verified, bool) else str(verified).lower() == "true"
+    # An address the provider disowns is not even a label.
+    if verified is None or stated:
+        names = [claims.get("email"), *names]
+    # The way to an invitation is narrower: an address the provider says it verified. Anything
+    # else people may be able to set for themselves, so an admin has to choose it (ADR 0039).
+    mail = []
+    if stated or (verified is None and config.email_unstated):
+        mail.append(claims.get("email"))
+    if config.email_from_username:
+        mail.append(claims.get("preferred_username"))
+    emails = [found for found in map(address, mail) if found]
     return Person(
         kind="oidc",
         issuer=f"oidc:{config.issuer.rstrip('/')}",

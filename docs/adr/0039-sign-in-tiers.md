@@ -40,11 +40,38 @@ stays paid: it is what an organisation needs once people are managed in one plac
 6. **By invitation.** An admin allows an email under Users with a role, as for Google (ADR 0013).
    That makes an account with no password and no identity: an invitation. No account is ever made at
    sign-in.
-7. **The first sign-in is matched by email, every later one by the provider's lasting id.** The
-   invitation goes to the person the provider names with that address: the `email` claim unless
-   `email_verified` is false, or a `preferred_username` that is an address (Entra ID sends no
-   `email_verified`). The identity (`issuer` + `sub`) is stored then, and from that moment the
-   email is a label again.
+7. **The first sign-in is matched by a verified email, every later one by the provider's lasting
+   id.** The invitation goes to the person for whom the provider sends `email` with
+   `email_verified` true (or the text "true"). Nothing else counts by default: not a missing
+   `email_verified`, not any other value, not `preferred_username`. The identity (`issuer` +
+   `sub`) is stored then, and from that moment the email is a label again.
+
+   Two settings widen this, each off by default, each an admin's explicit choice with a warning
+   in the form and in the activity log, because both rest on what people cannot change about
+   themselves at that provider:
+   - `email_from_username`: `preferred_username` counts when it is an address. Entra ID needs
+     this one: it sends no `email_verified`, and its optional `email` claim can be user-edited,
+     while the sign-in name is managed by directory admins (for a single-tenant application).
+   - `email_unstated`: an `email` with no `email_verified` at all counts. An explicit false
+     never does.
+
+   (A security review of the first version found that it accepted both by default, so a
+   colleague who could set their sign-in name could take an invitation.)
+7a. **Addresses are plain ASCII, in one form.** Invitations for OpenID Connect are saved, and
+   claims matched, only as `auth/oidc/person.address` returns them: ASCII letters, digits and
+   `. _ % + ' -`, lower case. Anything else is refused when inviting and ignored in a token.
+   Lower-casing other alphabets can turn one address into another (U+212A becomes "k").
+7b. **An invitation to be an admin is confirmed by an admin.** The first sign-in to an account
+   whose role is admin at that moment stores the identity as *pending* and signs nobody in. Under
+   Users an admin sees what the provider calls that person and confirms ("It Was Them") or
+   refuses ("Not Them", which removes the identity and reopens the invitation). A pending
+   identity is nobody for every rule, groups included. This covers "Use Company Sign-In" on an
+   admin and a viewer invitation raised to admin before its first sign-in.
+   Considered instead: a one-time code the inviting admin hands over, typed at first sign-in.
+   Stronger as proof, but another secret to pass around and a new screen; confirmation reuses
+   the Users page and needs nothing from the invitee. The label shown is the provider's and can
+   be chosen by the person, so the page tells the admin to ask them. Editors and viewers do not
+   wait: for them the verified email is the whole check.
 8. **This narrows ADR 0031, point 5, and does not break it.** "An existing user is never linked by
    email" protected accounts that have another way in. That holds: an account with a password, a
    Google account, or one that already belongs to a person at a provider is never opened by a
@@ -62,13 +89,29 @@ stays paid: it is what an organisation needs once people are managed in one plac
 ### When there are groups and no license
 12. Unchanged from ADR 0031, point 13: people keep signing in with at most what they had. New: the
     admin may remove the groups, which turns the provider into the free kind. Everyone who has an
-    account keeps it with the access they hold; their groups no longer change it.
+    account keeps it with the access they hold; their groups no longer change it. **That access
+    becomes hand-set at that moment** (`group_role` and group memberships turn into `role` and
+    project members), with or without a license, so an admin can change it afterwards. Otherwise
+    an admin by group would stay one whom nobody can demote.
+13. **Groups that nothing reads give nothing.** When no extension is loaded at all (`ee/` removed)
+    and groups are still saved, group access cannot be kept up to date. It ends at the person's
+    next sign-in, removing the groups ends it for everyone, and an admin may demote an admin by
+    group in the meantime. What was set by hand stays.
+
+### Routes anyone can open
+14. `/auth/sso/oidc/start` and `/callback` take 60 calls a minute from one client address (30
+    sign-ins); beyond that they answer at once, without a lookup, an activity record or a call to
+    the provider. A discovery that failed is remembered for 30 seconds. The counter is per
+    process and per address as the proxy reports it.
 
 ## Consequences
-- **The provider is trusted to say whose email is whose**, for the first sign-in only. A provider
-  that lets people set an unverified address for themselves could let one employee take another's
-  pending invitation. The Users page shows invitations as Invited until taken, the first sign-in is
-  in the activity log with who took it, and the docs say to check before allowing an admin.
+- **The provider is trusted to say whose email is whose**, for the first sign-in only: by default
+  only for addresses it says it verified. With one of the two settings on, a provider that lets
+  people set that value for themselves lets one employee take another's invitation as editor or
+  viewer; an admin's waits for confirmation. An account taken as a viewer and made admin later is
+  not checked again.
+- Entra ID does not work until an admin turns on "Use the sign-in name as the email".
+- New column `external_identities.pending` (migration `plans_0001`, additive).
 - A team on Free that used Google sign-in can add OIDC next to it; nothing migrates by itself.
 - A Pro license key signed before this decision turns `sso` on with the next update (ADR 0080).
 - Enterprise keeps no sign-in feature of its own today. SCIM and required company sign-in are the

@@ -11,6 +11,7 @@ from kubeiq.auth import plan, plans, repository, roles
 from kubeiq.auth.access import BUILT_IN
 from kubeiq.auth.deps import AdminUser, require_admin
 from kubeiq.auth.oauth import SignInError
+from kubeiq.auth.oidc import accounts as core_accounts
 from kubeiq.auth.oidc import outbound, protocol
 from kubeiq.auth.oidc.config import InvalidError, parse
 from kubeiq.db.session import get_session
@@ -121,6 +122,9 @@ async def put_sso(
         if new.enabled and (why := new.missing()):
             raise _unprocessable(why)
     detail = await _changes(session, saved, new)
+    if isinstance(new, Oidc) and saved.rules and not new.rules:
+        # From groups to invitations (ADR 0039): what groups gave people becomes hand-set.
+        await core_accounts.groups_removed(session)  # committed with the settings
     await config.save(session, new)
     await repository.record(
         session, admin.username, "settings.sso", target=NAMES[kind], detail=detail

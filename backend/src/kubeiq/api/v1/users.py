@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import google, plan, plans, repository, roles, tokens, two_factor
+from kubeiq.auth import google, plan, plans, providers, repository, roles, tokens, two_factor
 from kubeiq.auth.access import BUILT_IN
 from kubeiq.auth.deps import AdminUser
 from kubeiq.auth.models import (
@@ -26,6 +26,7 @@ from kubeiq.auth.models import (
     UserUpdate,
 )
 from kubeiq.auth.oidc import accounts as oidc_accounts
+from kubeiq.auth.oidc.person import address
 from kubeiq.auth.passwords import generate_password, hash_password
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import (
@@ -71,6 +72,7 @@ async def _sign_ins(session: AsyncSession) -> dict[str, datetime]:
 async def _out(
     session: AsyncSession, user: User, base: Settings, sign_ins: dict[str, datetime] | None = None
 ) -> UserOut:
+    waits = await oidc_accounts.pending(session, user.id)
     known = await roles.names(session)
     projects = [
         ProjectAccess(
@@ -87,7 +89,13 @@ async def _out(
         auth_provider=user.auth_provider,
         created_at=user.created_at,
         projects=projects,
-        status="active" if _builtin(user, base) or user.username in (sign_ins or {}) else "invited",
+        status="waiting"
+        if waits is not None
+        else "active"
+        if _builtin(user, base) or user.username in (sign_ins or {})
+        else "invited",
+        waiting_as=waits.pending if waits is not None else None,
+        waiting_since=waits.created_at if waits is not None else None,
         last_sign_in=(sign_ins or {}).get(user.username),
         two_factor=await two_factor.enabled_at(session, user.id) is not None,
     )
@@ -164,7 +172,17 @@ async def invite_user(
     project at once."""
     await repository.ensure_admin(session, base.admin_username)
     await _check_room(session)
-    email = body.email.strip().lower()
+    # Lower case for plain letters only: in other alphabets it can turn one address into
+    # another (the Kelvin sign becomes "k").
+    email = "".join(c.lower() if c.isascii() else c for c in body.email.strip())
+    ways = await _invite_with(session)
+    if body.sign_in and body.sign_in not in ways:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "That way to sign in is not turned on"
+        )
+    way = body.sign_in or (ways[0] if ways else None)
+    if way == "oidc" and address(email) != email:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, PLAIN_ADDRESS)
     if await repository.get_user_by_name(session, email):
         raise HTTPException(status.HTTP_409_CONFLICT, f"{email} is already allowed")
     project = None
@@ -180,12 +198,6 @@ async def invite_user(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "Choose the project they will work in" if projects else "Create a project first",
             )
-    ways = await _invite_with(session)
-    if body.sign_in and body.sign_in not in ways:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "That way to sign in is not turned on"
-        )
-    way = body.sign_in or (ways[0] if ways else None)
     password = None if way else generate_password()
     user = User(
         username=email,
@@ -229,6 +241,12 @@ async def create_user(
     return UserCreated(**out.model_dump(), password=None if body.password else password)
 
 
+PLAIN_ADDRESS = (
+    "For the company sign-in an email can have only plain letters, digits and . _ % + ' - in "
+    "it. Allow them with such an address"
+)
+
+
 async def _to_company_sign_in(session: AsyncSession, user: User, body: UserUpdate) -> None:
     """Turn an account with a password (or Google) into an invitation for the OpenID Connect
     provider: it keeps its roles, and belongs to whoever the provider names with this email at
@@ -251,6 +269,8 @@ async def _to_company_sign_in(session: AsyncSession, user: User, body: UserUpdat
             f"The provider finds people by email, and {user.username} is not one. Allow their "
             "email under Users instead",
         )
+    if address(user.username) != user.username:  # the one form invitations are matched in
+        raise HTTPException(status.HTTP_409_CONFLICT, PLAIN_ADDRESS)
     user.password_hash = None
     user.auth_provider = "oidc"
     await two_factor.remove(session, user.id)  # it asked for a password that is gone
@@ -271,6 +291,8 @@ async def update_user(
     user = await _get(session, user_id)
     if _builtin(user, base):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The built-in admin cannot be changed")
+    if body.role == "user" and user.group_role == "admin" and not providers.reads_groups():
+        user.group_role = None  # nothing here reads groups, so nothing would give it back
     if body.role == "user" and user.group_role == "admin":
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -302,6 +324,37 @@ async def update_user(
     )
     out = await _out(session, user, base)
     return UserCreated(**out.model_dump(), password=password)
+
+
+async def _waiting(session: AsyncSession, user_id: str) -> tuple[User, ExternalIdentity]:
+    user = await _get(session, user_id)
+    identity = await oidc_accounts.pending(session, user.id)
+    if identity is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "No first sign-in waits for this user")
+    return user, identity
+
+
+@router.post("/users/{user_id}/first-sign-in", status_code=status.HTTP_204_NO_CONTENT)
+async def confirm_first_sign_in(user_id: str, admin: AdminUser, session: SessionDep) -> None:
+    """An admin says: the person who took this admin invitation is the one it was for. Only then
+    can they sign in (ADR 0039)."""
+    user, identity = await _waiting(session, user_id)
+    identity.pending = None
+    await session.commit()
+    await repository.record(
+        session, admin.username, "user.first_sign_in.confirm", target=user.username
+    )
+
+
+@router.delete("/users/{user_id}/first-sign-in", status_code=status.HTTP_204_NO_CONTENT)
+async def refuse_first_sign_in(user_id: str, admin: AdminUser, session: SessionDep) -> None:
+    """It was someone else. The invitation is open again for the person it was meant for."""
+    user, identity = await _waiting(session, user_id)
+    await session.delete(identity)
+    await session.commit()
+    await repository.record(
+        session, admin.username, "user.first_sign_in.refuse", target=user.username
+    )
 
 
 @router.delete("/users/{user_id}/two-factor", status_code=status.HTTP_204_NO_CONTENT)
