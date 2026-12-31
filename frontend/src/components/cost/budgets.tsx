@@ -15,6 +15,7 @@ const STATE: Record<CostBudget["state"], [string, string, string]> = {
   near: ["Nearly used", "text-warning", "bg-warning"],
   forecast: ["On course to go over", "text-warning", "bg-warning"],
   over: ["Over budget", "text-danger", "bg-danger"],
+  unknown: ["Cannot be compared", "text-muted", "bg-accent"],
 };
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -22,6 +23,20 @@ const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
 function Standing({ b }: { b: CostBudget }) {
   const top = Math.max(b.monthly, b.forecast, b.spent) || 1;
   const [label, tone, fill] = STATE[b.state];
+  if (b.state === "unknown") {
+    return (
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <span className="text-lg font-semibold tabular-nums">{money(b.monthly, b.currency)} a month</span>
+          <span className={`text-sm font-medium ${tone}`}>{label}</span>
+        </div>
+        <p className="text-sm text-muted">
+          This budget is in {b.currency} and the price sheet is now in {b.sheet_currency}. KubeiQ does not convert money, so it compares nothing and sends no message for it. Remove it and set it
+          again in {b.sheet_currency}.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">

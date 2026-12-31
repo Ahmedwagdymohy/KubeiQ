@@ -25,13 +25,21 @@ Karpenter, the Cluster Autoscaler, an HPA or a VPA. It names the object and says
    shown. GPUs on a running node that no pod asked for are shown as "given to nobody".
 3. **Whether a GPU is busy comes only from NVIDIA's DCGM exporter**, when it runs in the cluster.
    KubeiQ reads each exporter pod's metrics page through the API server, as it reads OpenCost.
-   Without the exporter the page says "Not measured" and never guesses.
-4. **Reading the exporter needs one more permission** (`pods/proxy` in the exporter's namespace),
-   because the exporter is one pod per node with changing names. KubeiQ's read-only role does not
-   have it; the page gives the command. This is wider than the OpenCost grant, and the page says
-   what it allows.
-5. **"Idle" is a reading of this moment**: held for over an hour and under 5% busy now. KubeiQ
-   does not keep GPU history yet, so it does not claim "idle for a week".
+   Without the exporter the page says "Not measured" and never guesses. **As with OpenCost (ADR
+   0061), nothing is read until an admin confirms the exporter's namespace** for that cluster:
+   KubeiQ shows the namespaces where pods look like the exporter (`gpu-operator` first) and
+   reads only pods in the confirmed one. A pod with the exporter's label in any other namespace
+   could otherwise report any GPU as idle. One exporter that refuses or is silent does not stop
+   the others from being read.
+4. **Reading the exporter needs one more permission** (`pods/proxy` in the confirmed namespace
+   only), because the exporter is one pod per node with changing names. KubeiQ's read-only role
+   does not have it; the page gives the command, which an admin runs or does not. This is wider
+   than the OpenCost grant, and the page says what it allows.
+5. **"Idle" is half an hour of low readings, never one**: held for over an hour, and under 5%
+   busy at every reading of the last 30 minutes. A model between two requests reads 0% too. The
+   sampler reads the exporter every few minutes and remembers since when each pod has been low;
+   one busy reading starts the count again. That memory is in the process, not in the database,
+   so a restart starts it again and KubeiQ still does not claim "idle for a week".
 6. **A notebook that has held a GPU for over a day is flagged** whether or not the exporter is
    there. What a workload is (notebook, model server, training) is read from its kind and image.
 7. **What waits for a GPU** is listed with the reason: the scheduler's message for a pending pod,

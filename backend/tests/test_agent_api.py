@@ -233,3 +233,35 @@ def test_the_manifest_uses_the_agent_built_with_this_backend(
     moving = manifest(image_tag="main")
     assert f'image: "{service.IMAGE}:main"' in moving and "imagePullPolicy: Always" in moving
     assert 'image: "registry.local/agent:dev"' in manifest(agent_image="registry.local/agent:dev")
+
+
+def test_a_cluster_is_not_removed_over_what_kubeiq_holds_in_it(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KubeiQ gives back what it holds before the cluster goes (ADR 0065). When it cannot, the
+    cluster stays, unless the admin goes on anyway."""
+    from kubeiq.core import products
+
+    add(client)
+    asked: list[set[str] | None] = []
+
+    async def release(_session: Any, cluster_ids: set[str] | None, _by: str) -> list[Any]:
+        asked.append(cluster_ids)
+        return [
+            products.Holding(
+                "cost",
+                service.cluster_id("edge"),
+                "shop is asleep",
+                ["kubectl -n shop scale deployment/web --replicas=2"],
+            )
+        ]
+
+    monkeypatch.setattr(products, "release", release)
+    refused = client.delete("/api/v1/agent/clusters/edge")
+    assert refused.status_code == 409
+    assert "shop is asleep" in refused.json()["detail"]
+    assert "kubectl -n shop scale deployment/web --replicas=2" in refused.json()["detail"]
+    assert "edge" in {c["name"] for c in client.get("/api/v1/agent/clusters").json()}
+
+    assert client.delete("/api/v1/agent/clusters/edge?force=true").status_code == 204
+    assert asked == [{service.cluster_id("edge")}] * 2

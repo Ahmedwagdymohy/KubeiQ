@@ -1413,7 +1413,16 @@ export type CostReport = {
   currency: string;
   source: "kubeiq" | "opencost";
   /** The OpenCost in the cluster, if there is one, and whether its prices are used. */
-  opencost: { found: boolean; used: boolean; namespace: string | null; name: string | null; nodes: number; error: string | null; grant: string | null };
+  opencost: {
+    found: boolean; // an admin confirmed one, and it is there
+    used: boolean;
+    suggested: CostService[]; // what looks like OpenCost; none is read until an admin confirms it
+    namespace: string | null;
+    name: string | null;
+    nodes: number;
+    error: string | null;
+    grant: string | null;
+  };
   group: CostGroup;
   label: string | null;
   whole: boolean;
@@ -1473,7 +1482,9 @@ export type WasteFinding = {
   confidence: CostConfidence;
   evidence: string[];
   action: string;
+  check: string | null; // read-only, shown first
   command: string | null;
+  destructive: boolean; // the command stops or deletes something
   basis: CostBasis;
 };
 export type CostSavings = {
@@ -1519,6 +1530,7 @@ export type Recommendation = {
   notes: SizingNote[];
   needs_restart: boolean;
   applicable: boolean;
+  blocked: string | null; // why KubeiQ does not apply it yet
 };
 export type RightSizing = {
   cluster_id: string;
@@ -1556,7 +1568,7 @@ export type LedgerEntry = {
   name: string;
   summary: string;
   lines: SizingLine[];
-  status: "applied" | "kept" | "reverted" | "undone" | "changed" | "gone" | "failed";
+  status: "applying" | "applied" | "kept" | "reverted" | "undone" | "changed" | "gone" | "failed" | "dropped";
   monthly: number;
   saved: number;
   currency: string;
@@ -1568,7 +1580,16 @@ export type LedgerEntry = {
   reason: string | null;
   can_undo: boolean;
 };
-export type CostLedger = { cluster_id: string; currency: string; in_effect_monthly: number; saved: number; entries: LedgerEntry[]; confirm_name: string | null };
+// The two totals count entries in `currency` only; `other_currencies` are listed and not added up.
+export type CostLedger = {
+  cluster_id: string;
+  currency: string;
+  in_effect_monthly: number;
+  saved: number;
+  other_currencies: string[];
+  entries: LedgerEntry[];
+  confirm_name: string | null;
+};
 
 export type SleepHours = { days: number[]; wake_at: string; sleep_at: string; timezone: string; enabled: boolean };
 export type SleepSchedule = SleepHours & {
@@ -1589,6 +1610,19 @@ export type SleepSchedule = SleepHours & {
   created_at: string;
 };
 export type SleepSchedules = { cluster_id: string; production: boolean; changes: boolean; schedules: SleepSchedule[] };
+/** What a schedule would do, read from the cluster now: shown before it is saved. */
+export type SleepPreview = {
+  asleep_now: boolean;
+  next_change: string | null;
+  workloads: { kind: string; name: string; replicas: number }[];
+  skipped: { kind: string; name: string; reason: string }[];
+};
+export type CostService = { namespace: string; name: string; port: number };
+/** The services of one cluster an admin said KubeiQ may read prices and GPU use from. */
+export type CostSources = { opencost: CostService | null; dcgm_namespace: string | null };
+/** Something KubeiQ changed in a cluster and means to change back, with the commands that do it by hand. */
+export type HeldChange = { product: string; cluster_id: string; what: string; restore: string[] };
+export type ChangesSetting = { enabled: boolean; held: HeldChange[] };
 
 export type GpuNode = {
   name: string;
@@ -1625,7 +1659,8 @@ export type GpuReport = {
   nodes: GpuNode[];
   workloads: GpuWorkload[];
   waiting: GpuWaiting[];
-  dcgm: { state: "none" | "read" | "forbidden" | "error"; exporters: number; grant: string | null };
+  // "found": exporter pods exist and no admin has confirmed their namespace, so none is read.
+  dcgm: { state: "none" | "found" | "read" | "forbidden" | "error"; namespace: string | null; suggested: string[]; exporters: number; grant: string | null };
   kueue: boolean;
 };
 export type ScalingAdvice = {
@@ -1661,7 +1696,8 @@ export type CostBudget = {
   seen_days: number;
   elapsed_days: number;
   month_days: number;
-  state: "ok" | "near" | "forecast" | "over";
+  state: "ok" | "near" | "forecast" | "over" | "unknown"; // unknown: set in another currency than the price sheet
+  sheet_currency: string | null;
 };
 export type CostAlertSettings = { anomaly_percent: number; anomaly_min_daily: number; digest_weekday: number; digest_hour: number };
 
@@ -1874,6 +1910,9 @@ export const api = {
   addCostSleep: (body: SleepHours & { cluster_id: string; namespace: string }) => request<SleepSchedule>("/api/v1/cost/sleep", json("POST", body)),
   saveCostSleep: (id: string, body: SleepHours & { cluster_id: string; namespace: string }) =>
     request<SleepSchedule>(`/api/v1/cost/sleep/${encodeURIComponent(id)}`, json("PUT", body)),
+  previewCostSleep: (body: SleepHours & { cluster_id: string; namespace: string }) => request<SleepPreview>("/api/v1/cost/sleep/preview", json("POST", body)),
+  costSources: (clusterId: string) => request<CostSources>(`/api/v1/cost/sources?${query({ cluster_id: clusterId })}`),
+  saveCostSources: (clusterId: string, sources: CostSources) => request<CostSources>("/api/v1/cost/sources", json("PUT", { cluster_id: clusterId, ...sources })),
   wakeCostSleep: (id: string, hours: number) => request<SleepSchedule>(`/api/v1/cost/sleep/${encodeURIComponent(id)}/wake`, json("POST", { hours })),
   removeCostSleep: (id: string) => request<void>(`/api/v1/cost/sleep/${encodeURIComponent(id)}`, { method: "DELETE" }),
   costGpu: (clusterId: string) => request<GpuReport>(`/api/v1/cost/gpu?${query({ cluster_id: clusterId })}`),
@@ -1965,8 +2004,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, content }),
     }),
-  deleteKubeconfig: (id: string) =>
-    request<void>(`/api/v1/settings/kubeconfigs/${id}`, { method: "DELETE" }),
+  // force: remove it even though KubeiQ could not give back what it holds in its clusters.
+  deleteKubeconfig: (id: string, force = false) =>
+    request<void>(`/api/v1/settings/kubeconfigs/${id}${force ? "?force=true" : ""}`, { method: "DELETE" }),
   about: () => request<About>("/api/v1/settings/about"),
   gke: () => request<GkeSettings>("/api/v1/settings/gke"),
   putGke: (projects: GkeProject[]) =>
@@ -1995,8 +2035,8 @@ export const api = {
     request<ClusterProbe>("/api/v1/settings/token-clusters", json("POST", body)),
   updateTokenCluster: (body: TokenClusterInput) =>
     request<ClusterProbe>(`/api/v1/settings/token-clusters/${body.name}`, json("PUT", body)),
-  deleteTokenCluster: (name: string) =>
-    request<void>(`/api/v1/settings/token-clusters/${name}`, json("DELETE")),
+  deleteTokenCluster: (name: string, force = false) =>
+    request<void>(`/api/v1/settings/token-clusters/${name}${force ? "?force=true" : ""}`, json("DELETE")),
   hideCluster: (clusterId: string, hidden: boolean) =>
     request<void>("/api/v1/settings/clusters/hidden", json("PUT", { cluster_id: clusterId, hidden })),
   /** Admins: every connected cluster, without probing them (fast). */
@@ -2007,7 +2047,7 @@ export const api = {
     request<AgentCode>("/api/v1/agent/clusters", json("POST", { name, project_id: projectId })),
   agentCode: (name: string) => request<AgentCode>(`/api/v1/agent/clusters/${name}/code`, json("POST", {})),
   revokeAgent: (name: string) => request<AgentCluster>(`/api/v1/agent/clusters/${name}/revoke`, json("POST", {})),
-  deleteAgentCluster: (name: string) => request<void>(`/api/v1/agent/clusters/${name}`, json("DELETE")),
+  deleteAgentCluster: (name: string, force = false) => request<void>(`/api/v1/agent/clusters/${name}${force ? "?force=true" : ""}`, json("DELETE")),
   kinds: (clusterId: string) =>
     request<KindCategory[]>(`/api/v1/manager/resources?${query({ cluster_id: clusterId })}`),
   resources: (clusterId: string, kind: KindInfo, namespace: string | null) =>
@@ -2075,9 +2115,9 @@ export const api = {
   registrySetting: () => request<{ enabled: boolean }>("/api/v1/settings/registry-lookup"),
   saveRegistrySetting: (enabled: boolean) =>
     request<{ enabled: boolean }>("/api/v1/settings/registry-lookup", json("PUT", { enabled })),
-  changesSetting: () => request<{ enabled: boolean }>("/api/v1/settings/changes"),
-  saveChangesSetting: (enabled: boolean) =>
-    request<{ enabled: boolean }>("/api/v1/settings/changes", json("PUT", { enabled })),
+  changesSetting: () => request<ChangesSetting>("/api/v1/settings/changes"),
+  saveChangesSetting: ({ enabled, force = false }: { enabled: boolean; force?: boolean }) =>
+    request<ChangesSetting>("/api/v1/settings/changes", json("PUT", { enabled, force })),
   workloadHealth: (clusterId: string, namespace?: string | null, fresh = false) =>
     request<WorkloadHealth>(`/api/v1/fleet/health?${query({ cluster_id: clusterId, namespace: namespace || undefined, fresh: fresh || undefined })}`),
   map: (clusterId: string, namespace: string | null) =>

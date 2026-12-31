@@ -8,10 +8,11 @@ Nothing here changes a cluster.
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from kubeiq.products.cost import guard
 from kubeiq.products.cost.allocate import Pod, Priced
 from kubeiq.products.cost.models import RowBasis
 from kubeiq.products.cost.prices import HOURS_PER_MONTH
@@ -68,7 +69,11 @@ class Finding(BaseModel):
     confidence: Confidence
     evidence: list[str]
     action: str  # what to do about it
+    # Read-only, and always offered first: what shows whether the finding is right.
+    check: str | None = None
     command: str | None = None  # complete, to copy
+    # The command stops or deletes something. The page shows it second, after the check.
+    destructive: bool = False
     basis: RowBasis = "generic"
 
 
@@ -103,7 +108,13 @@ def _days(age: timedelta | None) -> str:
 
 
 def _system(namespace: str) -> bool:
-    return namespace in SYSTEM or namespace.endswith("-system")
+    """Namespaces no finding is about: the cluster's own, and KubeiQ's and its agent's."""
+    return namespace in SYSTEM or namespace.endswith("-system") or guard.is_ours(namespace)
+
+
+def _ours(pods: list[Pod]) -> bool:
+    """KubeiQ's own pods, in whatever namespace someone installed them."""
+    return any(p.labels.get("app.kubernetes.io/name") in guard.APPS for p in pods)
 
 
 def detect(
@@ -112,10 +123,15 @@ def detect(
     recommendations: list[Recommendation],
     sleeping: Callable[[str, str, str], bool] = lambda *_: False,
     now: datetime | None = None,
+    sleeping_namespaces: frozenset[str] = frozenset(),
 ) -> list[Finding]:
     """Every finding, the most money first. ``sleeping``: a workload KubeiQ put to sleep on a
-    schedule is not waste."""
+    schedule is not waste. ``sleeping_namespaces``: namespaces with a sleep schedule; what a
+    sleeping workload needs when it wakes (its claims, its load balancer) is not waste either."""
     now = now or datetime.now(UTC)
+    needed = _claim_users(priced)
+    scaled = _autoscaled(priced)
+    measuring_since = min((u.first for u in history.values()), default=None)
     found: list[Finding] = []
     workloads: dict[str, list[Pod]] = defaultdict(list)
     for pod in priced.pods:
@@ -126,6 +142,8 @@ def detect(
     for key, pods in workloads.items():
         w = pods[0].workload
         if _system(w.namespace) or w.kind not in ("Deployment", "StatefulSet", "ReplicaSet", "Pod"):
+            continue
+        if _ours(pods):
             continue
         running = [p for p in pods if p.node]
         age = min((a for p in pods if (a := _age(p.created, now)) is not None), default=None)
@@ -152,7 +170,9 @@ def detect(
                     ],
                     action="Find out why it fails with Cluster Doctor, or scale it to zero until "
                     "someone fixes it",
+                    check=_describe(w.kind, w.namespace, w.name),
                     command=_scale(w.kind, w.namespace, w.name),
+                    destructive=True,
                     basis=basis,
                 )
             )
@@ -170,16 +190,13 @@ def detect(
         now_cpu = max((p.cpu_usage or 0 for p in running), default=0.0)
         quiet_now = all(p.cpu_usage is not None and p.cpu_usage < IDLE_CPU for p in running)
         quiet_before = all(peak is not None and peak < IDLE_CPU for peak in peaks)
-        if quiet_now and (quiet_before or hours == 0) and age is not None and age > SETTLED:
-            sure: Confidence = "medium" if quiet_before and hours >= IDLE_HOURS else "low"
+        # One quiet measurement proves nothing: every container needs a history that agrees.
+        if quiet_now and quiet_before and hours >= 1 and age is not None and age > SETTLED:
+            sure: Confidence = "medium" if hours >= IDLE_HOURS else "low"
             evidence = [
                 f"Its busiest pod uses {round(now_cpu * 1000, 1)}m of CPU now",
-                (
-                    f"The highest hourly peak in {hours} measured hours stayed under "
-                    f"{int(IDLE_CPU * 1000)}m"
-                    if quiet_before and hours
-                    else "KubeiQ has no history of it yet: this is one measurement"
-                ),
+                f"The highest hourly peak in {hours} measured hours stayed under "
+                f"{int(IDLE_CPU * 1000)}m",
                 "KubeiQ sees CPU and memory, not network traffic or disk",
             ]
             idle[key] = Finding(
@@ -196,7 +213,9 @@ def detect(
                 evidence=evidence,
                 action="Ask its owner whether it is still needed, then scale it to zero or "
                 "remove it",
+                check=_describe(w.kind, w.namespace, w.name),
                 command=_scale(w.kind, w.namespace, w.name),
+                destructive=True,
                 basis=basis,
             )
 
@@ -242,6 +261,8 @@ def detect(
         if key in taken or first.namespace in {f.name for f in found if f.kind == "Namespace"}:
             continue
         if saving < MIN_MONTHLY or _system(first.namespace) or not any(_far(r) for r in recs):
+            continue
+        if _ours(workloads.get(key, [])):
             continue
         if any(r.direction != "lower" for r in recs):
             continue  # part of it needs more: that is right-sizing, not waste
@@ -330,10 +351,11 @@ def detect(
                 kind="PersistentVolume",
                 name=volume.name,
                 monthly=volume.cost * MONTH,
-                confidence="high",
+                # A Released volume still holds what its claim wrote.
+                confidence="medium" if volume.phase == "Released" else "high",
                 evidence=[
                     f"{round(volume.gb)} GB, storage class {volume.storage_class or 'none'}",
-                    f"Created {_days(age)} ago",
+                    f"Created {_days(age)} ago. KubeiQ does not know when it was last used",
                     f"Reclaim policy {volume.reclaim or 'unknown'}"
                     + (
                         ": the disk stays after the volume is deleted"
@@ -343,40 +365,56 @@ def detect(
                 ],
                 action="Check that the data is not needed, then delete the volume"
                 + (" and its disk in the cloud console" if volume.reclaim == "Retain" else ""),
+                check=f"kubectl describe persistentvolume {volume.name}",
                 command=f"kubectl delete persistentvolume {volume.name}",
+                destructive=True,
             )
         )
 
     if "pods" not in gaps:
-        templates = _claim_owners(priced)
         for claim in priced.claims:
             age = _age(claim.created, now)
             if claim.mounted_by or _system(claim.namespace) or age is None or age < SETTLED:
                 continue
-            if claim.phase != "Bound":
-                continue  # no volume yet, so nothing is paid
-            owner = templates.get((claim.namespace, claim.name))
+            if claim.phase != "Bound" or claim.namespace in sleeping_namespaces:
+                continue  # no volume yet, so nothing is paid; or its namespace sleeps
+            users = needed.get((claim.namespace, claim.name), [])
+            if any(sleeping(claim.namespace, kind, name) for kind, name in users):
+                continue  # it is what a sleeping workload wakes up to
             evidence = [
                 f"{round(claim.gb)} GB, storage class {claim.storage_class or 'default'}",
-                f"Created {_days(age)} ago; no pod mounts it now",
+                f"No pod mounts it now. It has existed for {_days(age)}; KubeiQ does not know "
+                "when a pod last mounted it",
             ]
-            if owner:
-                evidence.append(f"It belongs to StatefulSet {owner}, which has no pod for it")
+            said = " and ".join(f"{kind} {name}" for kind, name in users[:3])
+            if users:
+                evidence.append(f"{said} uses it and runs no pod with it now")
             found.append(
                 Finding(
                     id=f"unused_claim:{claim.namespace}/PersistentVolumeClaim/{claim.name}",
                     type="unused_claim",
                     title=f"{claim.name} holds storage nobody mounts",
-                    cause="No pod uses this volume claim",
+                    cause="No pod uses this volume claim now",
                     namespace=claim.namespace,
                     kind="PersistentVolumeClaim",
                     name=claim.name,
                     monthly=claim.cost * MONTH,
-                    confidence="medium" if owner is None else "low",
+                    confidence="low",
                     evidence=evidence,
-                    action="Check that the data is not needed (a Job or CronJob may mount it "
-                    "now and then), then delete the claim",
-                    command=f"kubectl -n {claim.namespace} delete pvc {claim.name}",
+                    action=(
+                        f"It belongs to {said}. Decide about that first: the claim is needed "
+                        "the moment it runs again. Do not delete the claim on its own"
+                    )
+                    if users
+                    else "Check who used it and that the data is not needed. Nothing in the "
+                    "cluster refers to it now, but a person or a pipeline may still start a "
+                    "pod with it",
+                    check=f"kubectl -n {claim.namespace} describe pvc {claim.name}",
+                    # Never a delete command while something would mount it again.
+                    command=None
+                    if users
+                    else f"kubectl -n {claim.namespace} delete pvc {claim.name}",
+                    destructive=not users,
                 )
             )
 
@@ -394,25 +432,43 @@ def detect(
             age = _age(lb.created, now)
             if (lb.namespace, lb.name) in ready or (age is not None and age < SETTLED):
                 continue
+            if _system(lb.namespace) or lb.namespace in sleeping_namespaces:
+                continue
+            behind = _selected(priced, lb.namespace, lb.selector)
+            if any(sleeping(lb.namespace, kind, name) for kind, name in behind):
+                continue  # asleep on a schedule: it answers again when it wakes
+            said = " and ".join(f"{kind} {name}" for kind, name in behind[:3])
             found.append(
                 Finding(
                     id=f"idle_load_balancer:{lb.namespace}/Service/{lb.name}",
                     type="idle_load_balancer",
                     title=f"{lb.name} is a load balancer with nothing behind it",
-                    cause="No ready pod answers this Service",
+                    cause="No ready pod answers this Service now",
                     namespace=lb.namespace,
                     kind="Service",
                     name=lb.name,
                     monthly=lb.cost * MONTH,
-                    confidence="high",
+                    confidence="low" if behind else "medium",
                     evidence=[
-                        "It has no ready endpoints",
+                        f"It sends traffic to {said}, which has no ready pod now"
+                        if behind
+                        else "It has no ready endpoints, and no workload matches its selector",
                         "Selector: "
                         + (", ".join(f"{k}={v}" for k, v in lb.selector.items()) or "none"),
                         f"Created {_days(age)} ago",
                     ],
-                    action="Delete the Service, or change its type to ClusterIP until it is needed",
-                    command=f"kubectl -n {lb.namespace} delete service {lb.name}",
+                    action=(
+                        f"It belongs to {said}. Decide about that first: deleting the Service "
+                        "gives up its address"
+                    )
+                    if behind
+                    else "Check that nothing needs its address (DNS, a firewall rule), then "
+                    "delete the Service or change its type to ClusterIP",
+                    check=f"kubectl -n {lb.namespace} describe service {lb.name}",
+                    command=None
+                    if behind
+                    else f"kubectl -n {lb.namespace} delete service {lb.name}",
+                    destructive=not behind,
                 )
             )
 
@@ -420,33 +476,40 @@ def detect(
         for item in priced.snapshot.of(items):
             meta, spec = item.get("metadata") or {}, item.get("spec") or {}
             namespace, name = str(meta.get("namespace")), str(meta.get("name"))
-            if spec.get("replicas") != 0 or _system(namespace) or sleeping(namespace, kind, name):
+            if spec.get("replicas") != 0 or _system(namespace) or guard.is_ours(namespace, item):
                 continue
-            changed = max(
-                (
-                    str(c.get("lastTransitionTime") or c.get("lastUpdateTime") or "")
-                    for c in (item.get("status") or {}).get("conditions") or []
-                ),
-                default="",
+            if sleeping(namespace, kind, name) or namespace in sleeping_namespaces:
+                continue
+            if (namespace, kind, name) in scaled:
+                continue  # an autoscaler (HPA, or KEDA through its HPA) holds it at zero
+            # The cluster does not record when a workload went to zero. KubeiQ knows it only
+            # from its own measurements: when it last saw a pod of it, or that it never did.
+            sightings = [u.last for key, u in history.items() if key[:3] == (namespace, kind, name)]
+            since = max(sightings) if sightings else measuring_since
+            if since is None or now - since < timedelta(days=7):
+                continue
+            how = (
+                f"KubeiQ last measured a pod of it {_days(now - since)} ago"
+                if sightings
+                else f"KubeiQ has measured this cluster for {_days(now - since)} and never saw "
+                "a pod of it"
             )
-            age = _age(changed or meta.get("creationTimestamp"), now)
-            if age is None or age < timedelta(days=7):
-                continue
             found.append(
                 Finding(
                     id=f"zero_replicas:{namespace}/{kind}/{name}",
                     type="zero_replicas",
-                    title=f"{name} has been at zero for {_days(age)}",
+                    title=f"{name} has been at zero for at least {_days(now - since)}",
                     cause="It runs no pods, so it costs nothing itself. Its volumes, load "
                     "balancers and configuration stay",
                     namespace=namespace,
                     kind=kind,
                     name=name,
                     monthly=0.0,
-                    confidence="medium",
-                    evidence=[f"0 replicas wanted, last changed {_days(age)} ago"],
-                    action="Remove it if nobody will scale it up again",
-                    command=f"kubectl -n {namespace} delete {kind.lower()} {name}",
+                    confidence="low",
+                    evidence=["0 replicas wanted", how],
+                    action="Ask its owner whether anyone will scale it up again. KubeiQ does "
+                    "not know who scaled it down or why",
+                    check=_describe(kind, namespace, name),
                 )
             )
 
@@ -476,6 +539,76 @@ def _claim_owners(priced: Priced) -> dict[tuple[str, str], str]:
                     if name[len(prefix) :].isdigit():
                         found[(namespace, name)] = str(meta.get("name"))
     return found
+
+
+def _templates(priced: Priced) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
+    """(kind, the object, its pod template) of everything that makes pods."""
+    found = []
+    for kind, items in (
+        ("Deployment", "deployments"),
+        ("StatefulSet", "statefulsets"),
+        ("DaemonSet", "daemonsets"),
+        ("ReplicaSet", "replicasets"),
+        ("Job", "jobs"),
+    ):
+        for item in priced.snapshot.of(items):
+            found.append((kind, item, (item.get("spec") or {}).get("template") or {}))
+    for item in priced.snapshot.of("cronjobs"):
+        job = ((item.get("spec") or {}).get("jobTemplate") or {}).get("spec") or {}
+        found.append(("CronJob", item, job.get("template") or {}))
+    return found
+
+
+def _claim_users(priced: Priced) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """(namespace, claim) -> the (kind, name) of everything that would mount it: any workload
+    whose pod template names the claim, a StatefulSet that made it from its templates, a CronJob.
+    Whether such a workload runs a pod right now does not matter."""
+    found: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+    for kind, item, template in _templates(priced):
+        meta = item.get("metadata") or {}
+        if kind in ("ReplicaSet", "Job") and meta.get("ownerReferences"):
+            continue  # its Deployment or CronJob is listed
+        for volume in (template.get("spec") or {}).get("volumes") or []:
+            claim = (volume.get("persistentVolumeClaim") or {}).get("claimName")
+            user = (kind, str(meta.get("name")))
+            if claim and user not in found[(str(meta.get("namespace")), str(claim))]:
+                found[(str(meta.get("namespace")), str(claim))].append(user)
+    for (namespace, claim), owner in _claim_owners(priced).items():
+        if ("StatefulSet", owner) not in found[(namespace, claim)]:
+            found[(namespace, claim)].append(("StatefulSet", owner))
+    return {key: users for key, users in found.items() if users}
+
+
+def _selected(priced: Priced, namespace: str, selector: dict[str, str]) -> list[tuple[str, str]]:
+    """The workloads whose pods a Service's selector would pick, running or not."""
+    if not selector:
+        return []
+    found = []
+    for kind, item, template in _templates(priced):
+        meta = item.get("metadata") or {}
+        if meta.get("namespace") != namespace or kind in ("ReplicaSet", "Job"):
+            continue
+        labels = (template.get("metadata") or {}).get("labels") or {}
+        if all(labels.get(k) == v for k, v in selector.items()):
+            found.append((kind, str(meta.get("name"))))
+    return found
+
+
+def _autoscaled(priced: Priced) -> set[tuple[str, str, str]]:
+    """(namespace, kind, name) of what a HorizontalPodAutoscaler scales. KEDA makes one for
+    every ScaledObject, also while it holds the workload at zero, so those are in here too."""
+    found = set()
+    for item in priced.snapshot.of("horizontalpodautoscalers"):
+        ref = (item.get("spec") or {}).get("scaleTargetRef") or {}
+        namespace = str((item.get("metadata") or {}).get("namespace"))
+        found.add((namespace, str(ref.get("kind")), str(ref.get("name"))))
+    return found
+
+
+def _describe(kind: str, namespace: str, name: str) -> str | None:
+    if kind not in ("Deployment", "StatefulSet", "ReplicaSet", "Pod"):
+        return None
+    return f"kubectl -n {namespace} describe {kind.lower()} {name}"
 
 
 def _basis(pods: list[Pod]) -> RowBasis:

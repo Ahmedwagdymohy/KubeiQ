@@ -14,7 +14,7 @@ from kubeiq.products.cost.allocate import Priced, price
 from kubeiq.products.cost.prices import PriceSheet
 from kubeiq.products.cost.rightsize import Recommendation, Signals
 from kubeiq.products.cost.usage import ContainerUsage, Series
-from tests.fake_cost import TABLE, Cluster, claim, container, node, pod, read, shop
+from tests.fake_cost import TABLE, Cluster, balancer, claim, container, node, pod, read, shop
 from tests.fake_cost import cost_cluster as cost_cluster
 from tests.fake_cost import usage as measured
 from tests.test_api_tokens import CLUSTER, member, sign_in
@@ -244,11 +244,11 @@ def test_a_bare_pod_is_recommended_but_not_applied() -> None:
 
 
 def findings(
-    cluster: Cluster, history: dict[Series, ContainerUsage] | None = None
+    cluster: Cluster, history: dict[Series, ContainerUsage] | None = None, **kw: Any
 ) -> dict[str, waste.Finding]:
     found = priced(cluster)
     recs = rightsize.recommend(found, history or {}, "x", NONE, NOW)
-    return {f.id: f for f in waste.detect(found, history or {}, recs, now=NOW)}
+    return {f.id: f for f in waste.detect(found, history or {}, recs, now=NOW, **kw)}
 
 
 def test_a_healthy_busy_cluster_has_no_waste() -> None:
@@ -270,12 +270,18 @@ def test_an_idle_workload() -> None:
     found = findings(cluster, quiet)
     idle = found["idle_workload:shop/StatefulSet/old"]
     assert idle.confidence == "medium" and idle.monthly > 0
+    # What shows whether it is right comes first; what stops it is marked as such.
+    assert idle.check == "kubectl -n shop describe statefulset old"
     assert idle.command == "kubectl -n shop scale statefulset old --replicas=0"
+    assert idle.destructive
     assert "100 measured hours" in idle.evidence[1] and "not network traffic" in idle.evidence[2]
     assert "over_requested:shop/StatefulSet/old" not in found  # one finding per workload
-    # With no history it is a first look, and says so.
-    first = findings(cluster)["idle_workload:shop/StatefulSet/old"]
-    assert first.confidence == "low" and "no history" in first.evidence[1]
+    # One quiet measurement proves nothing: without a history nothing is called idle.
+    assert "idle_workload:shop/StatefulSet/old" not in findings(cluster)
+    # A short history is a low confidence, and says how short.
+    short = {("shop", "StatefulSet", "old", "app"): seen(hours=3, cpu=0.002)}
+    first = findings(cluster, short)["idle_workload:shop/StatefulSet/old"]
+    assert first.confidence == "low" and "3 measured hours" in first.evidence[1]
     # It was busy this week: not idle, whatever it does now.
     busy = {("shop", "StatefulSet", "old", "app"): seen(hours=100, cpu=0.3)}
     assert "idle_workload:shop/StatefulSet/old" not in findings(cluster, busy)
@@ -308,7 +314,11 @@ def test_a_namespace_where_everything_is_idle_is_one_finding() -> None:
             for n, ns in (("a-0", "demo"), ("b-0", "demo"), ("c-0", "shop"))
         )
     )
-    found = findings(cluster)
+    quiet = {
+        (ns, "StatefulSet", name, "app"): seen(hours=100, cpu=0.002)
+        for ns, name in (("demo", "a"), ("demo", "b"), ("shop", "c"))
+    }
+    found = findings(cluster, quiet)
     assert set(found) == {"abandoned_namespace:demo", "idle_workload:shop/StatefulSet/c"}
     gone = found["abandoned_namespace:demo"]
     assert gone.kind == "Namespace" and gone.monthly == pytest.approx(
@@ -350,21 +360,43 @@ def test_a_workload_that_never_became_ready() -> None:
     )
 
 
-def test_storage_nobody_uses() -> None:
-    cluster = shop()
+def stored(cluster: Cluster) -> Cluster:
     cluster.put(
         "persistentvolumeclaims",
         claim("data-db-0"),
         claim("data-old-0"),
         claim("scratch", size="10Gi"),
+        claim("reports"),
+        claim("uploads"),
     )
     cluster.put(
         "statefulsets",
         {
             "metadata": {"name": "old", "namespace": "shop"},
-            "spec": {"replicas": 1, "volumeClaimTemplates": [{"metadata": {"name": "data"}}]},
+            "spec": {"replicas": 0, "volumeClaimTemplates": [{"metadata": {"name": "data"}}]},
         },
     )
+    mounts = {"spec": {"volumes": [{"persistentVolumeClaim": {"claimName": "uploads"}}]}}
+    cluster.put(
+        "deployments",
+        {
+            "metadata": {"name": "api", "namespace": "shop"},
+            "spec": {"replicas": 0, "template": mounts},
+        },
+    )
+    nightly = {"spec": {"volumes": [{"persistentVolumeClaim": {"claimName": "reports"}}]}}
+    cluster.put(
+        "cronjobs",
+        {
+            "metadata": {"name": "nightly", "namespace": "shop"},
+            "spec": {"jobTemplate": {"spec": {"template": nightly}}},
+        },
+    )
+    return cluster
+
+
+def test_storage_nobody_uses() -> None:
+    cluster = stored(shop())
     cluster.put(
         "persistentvolumes",
         {
@@ -375,15 +407,56 @@ def test_storage_nobody_uses() -> None:
     )
     found = findings(cluster)
     lost = found["unattached_volume:/PersistentVolume/lost"]
-    assert lost.monthly == pytest.approx(8) and lost.confidence == "high"
+    # A Released volume still holds what its claim wrote: not "high".
+    assert lost.monthly == pytest.approx(8) and lost.confidence == "medium"
+    assert lost.check == "kubectl describe persistentvolume lost" and lost.destructive
     assert lost.command == "kubectl delete persistentvolume lost" and "cloud console" in lost.action
     scratch = found["unused_claim:shop/PersistentVolumeClaim/scratch"]
-    assert (
-        scratch.confidence == "medium" and scratch.command == "kubectl -n shop delete pvc scratch"
-    )
-    old = found["unused_claim:shop/PersistentVolumeClaim/data-old-0"]
-    assert old.confidence == "low" and "StatefulSet old" in old.evidence[2]
+    assert scratch.confidence == "low" and scratch.destructive
+    assert scratch.check == "kubectl -n shop describe pvc scratch"
+    assert scratch.command == "kubectl -n shop delete pvc scratch"
+    assert "does not know when a pod last mounted it" in scratch.evidence[1]
     assert "unused_claim:shop/PersistentVolumeClaim/data-db-0" not in found  # db-0 mounts it
+
+
+def test_a_claim_something_would_mount_again_is_never_offered_for_deletion() -> None:
+    """A workload at zero, a StatefulSet's own claims, a CronJob between two runs: each needs
+    its claim the moment it runs again. The finding says whose it is and has no delete command."""
+    found = findings(stored(shop()))
+    for name, owner in (
+        ("data-old-0", "StatefulSet old"),
+        ("uploads", "Deployment api"),
+        ("reports", "CronJob nightly"),
+    ):
+        one = found[f"unused_claim:shop/PersistentVolumeClaim/{name}"]
+        assert one.command is None and not one.destructive and one.confidence == "low", name
+        assert owner in one.evidence[2] and owner in one.action
+        assert "Do not delete the claim" in one.action
+        assert one.check == f"kubectl -n shop describe pvc {name}"
+
+
+def test_what_a_sleeping_workload_needs_is_not_waste() -> None:
+    cluster = stored(shop())
+    cluster.put("services", balancer("api"))
+    cluster.answers["/api/v1/services"][0]["spec"]["selector"] = {"app": "api"}
+    cluster.answers["/api/v1/services"][0]["metadata"]["creationTimestamp"] = "2026-11-01T00:00:00Z"
+    api = cluster.answers["/apis/apps/v1/deployments"][0]
+    api["spec"]["template"]["metadata"] = {"labels": {"app": "api"}}
+    awake = findings(cluster)
+    assert "unused_claim:shop/PersistentVolumeClaim/uploads" in awake
+    front = awake["idle_load_balancer:shop/Service/api"]
+    # It fronts a workload at zero: said, with no delete command.
+    assert front.command is None and front.confidence == "low" and "Deployment api" in front.action
+    # KubeiQ holds that workload asleep: its claim and its load balancer wait for it.
+    held = findings(cluster, sleeping=lambda _ns, kind, name: (kind, name) == ("Deployment", "api"))
+    assert "unused_claim:shop/PersistentVolumeClaim/uploads" not in held
+    assert "idle_load_balancer:shop/Service/api" not in held
+    assert "unused_claim:shop/PersistentVolumeClaim/scratch" in held
+    # A namespace with a sleep schedule: nothing in it that is at rest is called waste.
+    scheduled = findings(cluster, sleeping_namespaces=frozenset({"shop"}))
+    assert not [
+        f for f in scheduled.values() if f.namespace == "shop" and f.type != "over_requested"
+    ]
 
 
 def test_a_load_balancer_with_nothing_behind_it() -> None:
@@ -412,9 +485,7 @@ def test_a_load_balancer_with_nothing_behind_it() -> None:
     assert "idle_load_balancer:shop/Service/web" not in findings(cluster)
 
 
-def test_an_empty_node_and_a_workload_at_zero() -> None:
-    cluster = shop()
-    cluster.put("nodes", node("node-a"), node("node-b"), node("node-c"))
+def parked(cluster: Cluster) -> Cluster:
     cluster.put(
         "deployments",
         {
@@ -426,13 +497,94 @@ def test_an_empty_node_and_a_workload_at_zero() -> None:
             "spec": {"replicas": 0},
         },
     )
-    found = findings(cluster)
-    empty = found["empty_node:/Node/node-c"]
+    return cluster
+
+
+def test_an_empty_node() -> None:
+    cluster = shop()
+    cluster.put("nodes", node("node-a"), node("node-b"), node("node-c"))
+    empty = findings(cluster)["empty_node:/Node/node-c"]
     assert empty.monthly == pytest.approx(0.214 * 730) and empty.namespace is None
-    parked = found["zero_replicas:shop/Deployment/parked"]
-    assert parked.monthly == 0 and parked.command == "kubectl -n shop delete deployment parked"
-    asleep = waste.detect(priced(cluster), {}, [], sleeping=lambda *_: True, now=NOW)
+
+
+def test_a_workload_at_zero_is_dated_by_what_kubeiq_saw() -> None:
+    """The cluster does not record when a workload went to zero. Without measurements of its
+    own KubeiQ says nothing; with them it says "at least", and never offers to delete."""
+    key = "zero_replicas:shop/Deployment/parked"
+    cluster = parked(shop())
+    assert key not in findings(cluster)  # nothing measured: nothing known
+    # KubeiQ has watched the cluster for 200 hours and never saw a pod of it.
+    others = {("shop", "Deployment", "web", "app"): seen(hours=200)}
+    never = findings(cluster, others)[key]
+    assert never.title == "parked has been at zero for at least 8 days"
+    assert never.command is None and not never.destructive and never.confidence == "low"
+    assert never.check == "kubectl -n shop describe deployment parked"
+    assert "never saw a pod of it" in never.evidence[1]
+    # Its pods were measured three days ago: at zero for three days at most, so not a finding.
+    recent = seen(hours=100)
+    recent = ContainerUsage(**{**recent.__dict__, "last": NOW - timedelta(days=3)})
+    assert key not in findings(cluster, {**others, ("shop", "Deployment", "parked", "app"): recent})
+    # Measured ten days ago for the last time.
+    long_ago = ContainerUsage(**{**recent.__dict__, "last": NOW - timedelta(days=10)})
+    last = findings(cluster, {**others, ("shop", "Deployment", "parked", "app"): long_ago})[key]
+    assert "last measured a pod of it 10 days ago" in last.evidence[1]
+    # A week of measuring is the least: three days of it say nothing about a week.
+    assert key not in findings(cluster, {("shop", "Deployment", "web", "app"): seen(hours=72)})
+
+
+def test_a_workload_an_autoscaler_or_a_schedule_holds_at_zero_is_not_waste() -> None:
+    key = "zero_replicas:shop/Deployment/parked"
+    others = {("shop", "Deployment", "web", "app"): seen(hours=200)}
+    cluster = parked(shop())
+    asleep = waste.detect(priced(cluster), others, [], sleeping=lambda *_: True, now=NOW)
     assert not [f for f in asleep if f.type == "zero_replicas"]
+    assert key not in findings(cluster, others, sleeping_namespaces=frozenset({"shop"}))
+    # KEDA makes a HorizontalPodAutoscaler for every ScaledObject, also at zero.
+    cluster.put(
+        "horizontalpodautoscalers",
+        {
+            "metadata": {"name": "keda-hpa-parked", "namespace": "shop"},
+            "spec": {"scaleTargetRef": {"kind": "Deployment", "name": "parked"}},
+        },
+    )
+    assert key not in findings(cluster, others)
+
+
+def test_kubeiq_and_its_agent_are_never_called_waste() -> None:
+    cluster = Cluster().put("nodes", node("node-a"))
+    cluster.put(
+        "pods",
+        pod("agent-1", "kubeiq-agent", owner=("StatefulSet", "kubeiq-agent")),
+        pod("checks-1", "kubeiq-node-checks", owner=("StatefulSet", "checks")),
+        pod(
+            "elsewhere-1",
+            "tools",
+            owner=("StatefulSet", "elsewhere"),
+            labels={"app.kubernetes.io/name": "kubeiq-agent"},
+        ),
+        pod("old-1", owner=("StatefulSet", "old")),
+    )
+    cluster.measured(
+        *(
+            measured(name, ns, app=("1m", "20Mi"))
+            for name, ns in (
+                ("agent-1", "kubeiq-agent"),
+                ("checks-1", "kubeiq-node-checks"),
+                ("elsewhere-1", "tools"),
+                ("old-1", "shop"),
+            )
+        )
+    )
+    quiet = {
+        (ns, "StatefulSet", name, "app"): seen(hours=100, cpu=0.002)
+        for ns, name in (
+            ("kubeiq-agent", "kubeiq-agent"),
+            ("kubeiq-node-checks", "checks"),
+            ("tools", "elsewhere"),
+            ("shop", "old"),
+        )
+    }
+    assert set(findings(cluster, quiet)) == {"idle_workload:shop/StatefulSet/old"}
 
 
 # --- The API -----------------------------------------------------------------------------------

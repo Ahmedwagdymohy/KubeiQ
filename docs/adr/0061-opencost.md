@@ -11,8 +11,14 @@ now, and the custom prices its operator typed in. A team that has it should not 
 different number from KubeiQ. A team that does not have it must not be asked to install it.
 
 ## Decision
-1. **Detect, never require.** Each time Cluster Cost reads a cluster it looks for a Service named or
-   labelled `opencost` (or Kubecost's `cost-analyzer`) with port 9003. Nothing is configured.
+1. **Suggest, never trust, never require.** Each time Cluster Cost reads a cluster it looks for
+   Services named or labelled `opencost` (or Kubecost's `cost-analyzer`) with port 9003, and shows
+   an admin what it found, the usual namespaces (`opencost`, `kubecost`) first. **It reads none of
+   them until an admin confirms one**, by namespace and name, per cluster (`PUT /cost/sources`,
+   recorded in the activity log). Anyone who may create a Service in some namespace could
+   otherwise pose as OpenCost, set every price on the page, and have the API server fetch a page
+   from a backend they chose. A confirmed Service that is gone is said to be gone; nothing else
+   takes its place.
 2. **KubeiQ takes prices from it, not sums.** It reads OpenCost's metrics page and uses
    `node_total_hourly_cost`, `node_cpu_hourly_cost`, `node_ram_hourly_cost`,
    `node_gpu_hourly_cost` and `pv_hourly_cost`. Allocation, idle cost, waste and right-sizing are
@@ -22,7 +28,9 @@ different number from KubeiQ. A team that does not have it must not be asked to 
    need no Prometheus query from KubeiQ. The allocation API answers a different question (what a
    past window cost) and would put a second model next to the run-rate.
 4. **Read through the API server's service proxy** with the account KubeiQ already uses. No
-   address, no port-forward, nothing exposed.
+   address, no port-forward, nothing exposed. At most 4 MB of the page are read, from the
+   connection itself: the body is never loaded whole. A mistake in KubeiQ's own reader is an
+   error, not "it did not answer".
 5. **The read-only role is not widened for it.** `services/proxy` on every Service would let
    KubeiQ call any workload in the cluster. When KubeiQ may not read OpenCost, the page says so and
    shows one command that grants `get` on that one Service's proxy and nothing else.

@@ -34,6 +34,7 @@ AT_LIMIT = 0.95  # CPU use this close to the limit is very likely throttled
 HIGH_HOURS = 24 * 7 * 0.7  # most of a week measured
 MEDIUM_HOURS = 24
 APPLICABLE = ("Deployment", "StatefulSet", "DaemonSet")
+MIN_APPLY_HOURS = 24  # measured, before KubeiQ changes a workload itself
 
 Confidence = Literal["high", "medium", "low"]
 Direction = Literal["lower", "raise", "mixed"]
@@ -82,6 +83,8 @@ class Recommendation(BaseModel):
     notes: list[Note]
     needs_restart: bool  # the app only picks the new memory up when it starts again
     applicable: bool  # KubeiQ can make this change itself
+    # Why KubeiQ does not apply it yet, though it could: too little was measured (ADR 0063).
+    blocked: str | None = None
 
 
 class RightSizing(BaseModel):
@@ -408,6 +411,10 @@ def _one(
         notes=notes,
         needs_restart=bool(kind) and memory_changes,
         applicable=workload.kind in APPLICABLE,
+        blocked=None
+        if hours >= MIN_APPLY_HOURS
+        else f"KubeiQ has measured this workload for {hours} of the {MIN_APPLY_HOURS} hours it "
+        "wants before it changes anything. A day shows the daily peak",
     )
 
 

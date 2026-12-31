@@ -19,9 +19,14 @@ channel setup. KubeiQ already has channels, quiet hours and per-cluster routing.
    only. The page says how many days were seen.
 3. **Three states speak up, each once a month per budget:** 80% spent, on course to go over, and
    over.
-4. **An anomaly is a clear rise over the scope's own last week:** what a day costs now against
-   the average of its last full days (at least 3, at most 7), for the cluster and for each
-   namespace. Both a percentage (default 30%) and an amount a day (default 5) must be exceeded, so
+4. **An anomaly is a clear rise over the scope's own last week:** what its last full day cost
+   against the average of the full days before it (at least 3, at most 7), for the cluster and
+   for each namespace. A day is compared with days: what the scope costs at the minute of the
+   look is not used, because a batch job running at that minute is a peak that a day's average
+   always loses to. **Money is never converted or mixed:** a budget set in another currency than
+   the price sheet's present one is shown as "cannot be compared" and sends nothing, a day's
+   total restarts when the sheet changes currency, and trends, budgets and anomalies read only
+   days recorded in the present currency. Both a percentage (default 30%) and an amount a day (default 5) must be exceeded, so
    a namespace that went from 1 to 2 does not page anyone. One message a day per cluster names
    what rose, the cluster first.
 5. **A weekly digest per cluster:** last week's cost against the week before, idle cost, the three

@@ -20,6 +20,8 @@ RuleId = Literal[
     "cost.budget",
     "cost.anomaly",
     "cost.digest",
+    "cost.revert",
+    "cost.sleep",
 ]
 RULES: list[tuple[str, str]] = [
     ("cluster.unreachable", "A cluster becomes unreachable, and when it is back"),
@@ -35,6 +37,8 @@ RULES: list[tuple[str, str]] = [
     ("cost.budget", "A cost budget is nearly used, on course to be exceeded, or exceeded"),
     ("cost.anomaly", "A cluster or namespace costs clearly more a day than last week"),
     ("cost.digest", "Once a week: what each cluster cost, what is idle and what could be saved"),
+    ("cost.revert", "KubeiQ took a right-sizing change back, or could not and needs a person"),
+    ("cost.sleep", "A sleep schedule ran for the first time, or a namespace could not be woken"),
 ]
 # Fields that hold credentials, per channel type: stored encrypted, shown as "configured".
 SECRET_FIELDS: dict[str, set[str]] = {

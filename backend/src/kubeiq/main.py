@@ -63,6 +63,8 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
     products.use(
         [p.id for p in on],
         [p.forget_clusters for p in product_registry.PRODUCTS if p.forget_clusters],
+        [p.held for p in product_registry.PRODUCTS if p.held],
+        [p.release for p in product_registry.PRODUCTS if p.release],
     )
     manifest_checks.use(manifests.check_edit if products.is_on("security") else None)
     providers.use(extensions.sign_in)
@@ -84,6 +86,9 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             for product in on:
                 if product.prepare:
                     await product.prepare(session)
+            for product in product_registry.PRODUCTS:
+                if product not in on and product.when_off:
+                    await product.when_off(session)
             await fixes.fail_interrupted(session)
             await sharing.forget_expired(session)
             await sync_uploaded_clusters(session)

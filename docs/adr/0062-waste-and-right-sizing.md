@@ -20,7 +20,9 @@ its average memory is killed the next day.
    separate decision (ADR 0063).
 2. **Every finding carries its evidence**: the numbers that were seen, in sentences, how long they
    were measured, what to do, and a complete command where one command does it. Confidence is a
-   word, never a score.
+   word, never a score. **A command that stops or deletes something is never the first thing
+   offered.** The first is a read-only one that shows whether the finding is right (`kubectl
+   describe ...`); the other is marked, and the page shows it second, behind a click.
 3. **One finding per thing.** A workload that is idle is not also over-requested. A namespace where
    every workload is idle is one finding, not one per workload. So the findings add up to the
    headline without counting money twice.
@@ -54,11 +56,32 @@ its average memory is killed the next day.
     measured), abandoned namespaces, requests at least twice the recommendation, workloads whose
     pods never became ready for a day, nodes that hold only DaemonSet pods, volumes no claim
     holds, bound claims no pod mounts, load balancers with no ready endpoint, and workloads at
-    zero replicas for a week (no cost, listed for tidiness).
-14. **Cautious by default.** System namespaces are left out. Anything younger than a day is left
-    alone. A claim that a StatefulSet may reuse, or anything judged from one measurement, is low
-    confidence. A check that needs something KubeiQ may not read (endpoints) reports nothing
+    zero replicas for at least a week (no cost, listed for tidiness).
+14. **Cautious by default.** System namespaces are left out, and so are KubeiQ, its agent and its
+    node checks, in their namespaces and by their labels anywhere. Anything younger than a day is
+    left alone. Nothing is called idle from one measurement: every container needs a history
+    that agrees. A check that needs something KubeiQ may not read (endpoints) reports nothing
     instead of guessing.
+    **A finding never advises deleting what something still needs.**
+    - A claim is in use when a pod mounts it, *or* when any Deployment, StatefulSet, DaemonSet,
+      ReplicaSet or Job template names it, a StatefulSet made it from its claim templates, or a
+      CronJob's job template names it, whether or not that workload runs a pod right now. Such
+      a claim is listed with low confidence, names its owner, says to decide about the owner
+      first, and has no delete command.
+    - A load balancer whose selector matches a workload at zero is the same: named, no delete
+      command.
+    - What a workload asleep on a schedule needs when it wakes is not a finding at all, and
+      neither is anything at rest in a namespace that has a sleep schedule (ADR 0065).
+    - A workload at zero that a HorizontalPodAutoscaler targets is held there by an autoscaler
+      (KEDA makes such an autoscaler for every ScaledObject, also at zero): not a finding.
+    - **KubeiQ does not claim an age it cannot know.** The cluster does not record when a
+      workload went to zero or when a claim was last mounted. A workload at zero is dated from
+      KubeiQ's own measurements, "at least" since it last measured a pod of it, or since it
+      started measuring the cluster and never saw one, and is not listed before that is a week.
+      It has no delete command. A claim says that KubeiQ does not know when it was last mounted.
+    - Confidence follows: an unmounted claim, a load balancer in front of a workload at zero and
+      a workload at zero are low; a Released volume, which still holds its claim's data, is
+      medium.
 15. **KubeiQ says what it cannot see.** Idle is judged by CPU. Network traffic and disk activity
     are not measured, and each idle finding says so.
 16. **Savings are capacity, and the page says so.** Lower requests free room on nodes. The bill

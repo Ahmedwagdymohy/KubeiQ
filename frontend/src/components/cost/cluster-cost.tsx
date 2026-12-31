@@ -10,10 +10,12 @@ import { OverviewView } from "@/components/cost/overview";
 import { PricesView } from "@/components/cost/prices";
 import { RightSizingView } from "@/components/cost/rightsizing";
 import { SavingsView } from "@/components/cost/savings";
+import { Preview } from "@/components/cost/shared";
 import { SleepView } from "@/components/cost/sleep";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState } from "@/components/states";
 import { goToHash, useHash } from "@/hooks/use-hash";
+import { useMe } from "@/hooks/use-me";
 import { api, type CostBasis } from "@/lib/api";
 
 type Tab = "overview" | "savings" | "rightsizing" | "sleep" | "autoscaling" | "gpus" | "budgets" | "prices";
@@ -47,7 +49,10 @@ export function ClusterCost() {
   const { current } = useScopedClusters();
   const cluster = current?.id ?? null;
   const hash = useHash().slice(1);
-  const tab = TABS.find(([key]) => key === hash)?.[0] ?? "overview"; // in the address, so it can be shared
+  // The price sheet holds what the company negotiated with its cloud: admins only.
+  const admin = useMe().data?.role === "admin";
+  const tabs = TABS.filter(([key]) => key !== "prices" || admin);
+  const tab = tabs.find(([key]) => key === hash)?.[0] ?? "overview"; // in the address, so it can be shared
   const nav = useRef<HTMLElement>(null);
   useEffect(() => {
     nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -64,7 +69,10 @@ export function ClusterCost() {
   return (
     <div className="flex flex-col gap-6 p-4 sm:p-6">
       <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Cluster Cost</h1>
+        <h1 className="flex flex-wrap items-center gap-3 text-2xl font-semibold tracking-tight">
+          Cluster Cost
+          <Preview />
+        </h1>
         <p className="max-w-3xl text-sm text-muted">
           {r ? (
             <>
@@ -78,7 +86,7 @@ export function ClusterCost() {
       </div>
 
       <nav ref={nav} className="flex gap-1 overflow-x-auto border-b border-border" aria-label="Cost views">
-        {TABS.map(([key, label]) => (
+        {tabs.map(([key, label]) => (
           <button
             key={key}
             type="button"

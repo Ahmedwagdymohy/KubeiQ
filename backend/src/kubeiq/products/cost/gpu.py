@@ -5,7 +5,7 @@ Kubernetes knows who was given a GPU. Whether the GPU is busy is known only to N
 exporter, so that part appears when the exporter runs in the cluster and KubeiQ may read it.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from kubernetes.client import ApiClient
@@ -25,6 +25,7 @@ MAX_EXPORTERS = 30  # one per GPU node; more are not read
 UTIL, MEMORY_USED = "DCGM_FI_DEV_GPU_UTIL", "DCGM_FI_DEV_FB_USED"
 IDLE_PERCENT = 5.0
 IDLE_AFTER_HOURS = 1.0  # a pod that just started is loading, not idle
+IDLE_FOR = timedelta(minutes=30)  # under IDLE_PERCENT at every reading for this long
 NOTEBOOK_AFTER_HOURS = 24.0
 KUEUE = "/apis/kueue.x-k8s.io/v1beta1/workloads"
 MAX_WAITING = 50
@@ -99,7 +100,10 @@ class Waiting(BaseModel):
 
 
 class Dcgm(BaseModel):
-    state: Literal["none", "read", "forbidden", "error"] = "none"
+    # "found": exporter pods exist and no admin has confirmed their namespace, so none is read.
+    state: Literal["none", "found", "read", "forbidden", "error"] = "none"
+    namespace: str | None = None  # the one an admin confirmed
+    suggested: list[str] = []  # namespaces with pods that look like the exporter
     exporters: int = 0
     grant: str | None = None
 
@@ -162,15 +166,27 @@ def _at(value: str | None) -> datetime | None:
         return None
 
 
-def exporters(priced: Priced) -> list[Pod]:
-    return [
-        p
-        for p in priced.pods
-        if p.phase == "Running"
-        and (
-            p.labels.get("app") in DCGM_APPS or p.labels.get("app.kubernetes.io/name") in DCGM_APPS
-        )
-    ][:MAX_EXPORTERS]
+USUAL_NAMESPACES = ("gpu-operator", "nvidia-gpu-operator")
+MAX_SUGGESTED = 5
+
+
+def _looks_like_exporter(pod: Pod) -> bool:
+    return pod.phase == "Running" and (
+        pod.labels.get("app") in DCGM_APPS or pod.labels.get("app.kubernetes.io/name") in DCGM_APPS
+    )
+
+
+def suggested(priced: Priced) -> list[str]:
+    """Namespaces with pods that look like the exporter, the usual ones first."""
+    found = {p.namespace for p in priced.pods if _looks_like_exporter(p)}
+    return sorted(found, key=lambda n: (n not in USUAL_NAMESPACES, n))[:MAX_SUGGESTED]
+
+
+def exporters(priced: Priced, namespace: str) -> list[Pod]:
+    """The exporter's pods in the namespace an admin confirmed, and nowhere else."""
+    return [p for p in priced.pods if p.namespace == namespace and _looks_like_exporter(p)][
+        :MAX_EXPORTERS
+    ]
 
 
 def grant(namespace: str) -> str:
@@ -183,29 +199,30 @@ def grant(namespace: str) -> str:
     )
 
 
-def read_dcgm(api: ApiClient, priced: Priced) -> tuple[Dcgm, dict[tuple[str, str], Reading]]:
-    """Use and memory per (namespace, pod), from every exporter. Never raises."""
-    found = exporters(priced)
+def read_dcgm(
+    api: ApiClient, priced: Priced, namespace: str | None
+) -> tuple[Dcgm, dict[tuple[str, str], Reading]]:
+    """Use and memory per (namespace, pod), from every exporter in the confirmed namespace.
+    Never raises, and one exporter that refuses or is silent does not stop the others."""
+    seen = suggested(priced)
+    if namespace is None:
+        return Dcgm(state="found" if seen else "none", suggested=seen), {}
+    found = exporters(priced, namespace)
+    status = Dcgm(state="read", namespace=namespace, suggested=seen, exporters=len(found))
     if not found:
-        return Dcgm(), {}
-    status = Dcgm(state="read", exporters=len(found))
+        status.state = "error"
+        return status, {}
     use: dict[tuple[str, str], list[float]] = {}
     memory: dict[tuple[str, str], float] = {}
-    answered = 0
+    answered = refused = 0
     for exporter in found:
         where = f"/api/v1/namespaces/{exporter.namespace}/pods/{exporter.name}:{DCGM_PORT}"
         try:
             text = opencost.page(api, f"{where}/proxy/metrics")
         except ApiException as exc:
-            if exc.status in (401, 403):
-                refused = Dcgm(
-                    state="forbidden", exporters=len(found), grant=grant(exporter.namespace)
-                )
-                return refused, {}
-            text = None
-        except Exception:
-            text = None
-        if text is None:
+            refused += exc.status in (401, 403)
+            continue
+        except opencost.READ_ERRORS:
             continue  # this exporter did not answer; the others may
         answered += 1
         for metric, labels, value in opencost.samples(text, (UTIL, MEMORY_USED)):
@@ -220,7 +237,9 @@ def read_dcgm(api: ApiClient, priced: Priced) -> tuple[Dcgm, dict[tuple[str, str
             elif metric == MEMORY_USED and value >= 0:
                 memory[key] = memory.get(key, 0.0) + value / 1024  # MiB
     if not answered:
-        return Dcgm(state="error", exporters=len(found)), {}
+        status.state = "forbidden" if refused else "error"
+        status.grant = grant(namespace) if refused else None
+        return status, {}
     return status, {
         key: Reading(percent=sum(values) / len(values), memory_gb=memory.get(key, 0.0))
         for key, values in use.items()
@@ -295,7 +314,11 @@ def report(
     readings: dict[tuple[str, str], Reading],
     kueue: tuple[bool, list[Waiting]],
     now: datetime | None = None,
+    quiet_since: dict[tuple[str, str], datetime] | None = None,
 ) -> GpuReport:
+    """``quiet_since``: per (namespace, pod), since when every reading of it was under
+    ``IDLE_PERCENT``. One low reading is not "idle": a model between two requests looks the same.
+    """
     now = now or datetime.now(UTC)
     held: dict[str, float] = {}
     for pod in priced.pods:
@@ -344,7 +367,9 @@ def report(
         )
         role = role_of(pods[0])
         flags: list[Flag] = []
-        if reading and reading.percent < IDLE_PERCENT and hours >= IDLE_AFTER_HOURS:
+        quiet = [(quiet_since or {}).get((p.namespace, p.name)) for p in running]
+        stayed = bool(quiet) and all(q is not None and now - q >= IDLE_FOR for q in quiet)
+        if reading and reading.percent < IDLE_PERCENT and hours >= IDLE_AFTER_HOURS and stayed:
             flags.append("idle")
         if role == "notebook" and hours >= NOTEBOOK_AFTER_HOURS:
             flags.append("notebook")

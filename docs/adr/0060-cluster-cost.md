@@ -74,13 +74,18 @@ estimate, as long as the page never pretends the estimate is the bill.
     right-sizing needs them per container. Every five minutes (`KUBEIQ_COST_SAMPLE_SECONDS`) each
     cluster in a project is read once. Per container of each workload one row an hour holds the
     number of samples, the busiest pod's peak and the mean, for CPU and memory, for 30 days.
+    Pods nobody owns and one-off Jobs come and go under new names, so they are kept as one series
+    per namespace and container, not one each. The history is added up by the database (sums,
+    peaks and the 95th percentile with a window function), never loaded row by row. One sample
+    of a cluster per interval is claimed in the database (`cost_leases`), so several API
+    replicas do not count the same minutes twice.
 16. **`UsageHistory` is the one interface** right-sizing asks (`products/cost/usage.py`): what each
     container used over a window, and the cluster's use over time. Today one provider answers from
     KubeiQ's own tables. A Prometheus-compatible source becomes a second provider in the same list;
     nothing that reads the interface changes.
 17. **Each day's cost is added up from the samples** (`cost_daily`: the cluster, idle, and each
     namespace). A day KubeiQ did not see all of keeps its real number of hours; gaps are never
-    filled in.
+    filled in, and a day never holds more than 24.
 
 ### Access
 18. **Someone who sees the whole cluster sees everything.** Someone with some namespaces sees those

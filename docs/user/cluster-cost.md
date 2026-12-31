@@ -7,6 +7,9 @@ nothing installed in the cluster.
 in. Negotiated discounts and commitments are only in them if you enter them, and network traffic and
 support are never in them. Every number shows what it rests on.
 
+**Cluster Cost is in Preview.** It is new, and its numbers and its changes to clusters have had little
+time on real ones. Try applying and sleep schedules on a cluster that is not production first.
+
 ## See What a Cluster Costs
 
 1. Open **Cluster Cost** and choose the cluster at the top.
@@ -39,7 +42,7 @@ what ending all of it would save a month. Nothing is counted twice.
 
 | Finding | When it appears |
 |---------|-----------------|
-| Idle workloads | Every pod uses under 5m of CPU, now and in every hour measured |
+| Idle workloads | Every pod uses under 5m of CPU, now and in every hour measured. Never from one measurement |
 | Abandoned namespaces | Every workload in the namespace is idle |
 | Requests far above use | A container requests at least twice what Right-Sizing recommends |
 | Never became ready | No pod of the workload has been ready for a day |
@@ -47,16 +50,31 @@ what ending all of it would save a month. Nothing is counted twice.
 | Volumes nothing claims | A persistent volume that is Available, Released or Failed |
 | Claims no pod mounts | A bound volume claim no pod uses, older than a day |
 | Load balancers with nothing behind | A LoadBalancer Service with no ready endpoint |
-| Scaled to zero | A Deployment or StatefulSet at zero replicas for a week. No cost, listed so you can tidy up |
+| Scaled to zero | A Deployment or StatefulSet at zero replicas for at least a week of KubeiQ's own measurements. No cost, listed so you can tidy up |
 
-Open a finding to see what KubeiQ saw, what to do, and the command where one command does it.
-KubeiQ changes nothing here.
+Open a finding to see what KubeiQ saw and what to do. KubeiQ changes nothing here.
+
+**Look first.** Each finding offers a command that only reads (`kubectl describe ...`), so you can
+check it. A command that stops or deletes something comes second, under **Then, if nothing needs
+it**, and only where nothing in the cluster would need the thing again:
+
+- A claim that a Deployment, StatefulSet, Job or CronJob would mount again has no delete command.
+  The finding names the owner and tells you to decide about that first.
+- A load balancer in front of a workload that is at zero has none either.
+- A workload at zero has none. KubeiQ does not know who scaled it down or why.
+- What a namespace with a [sleep schedule](#put-a-namespace-to-sleep-outside-working-hours) needs
+  when it wakes is not listed at all, and neither is a workload an autoscaler (HPA or KEDA) holds
+  at zero.
+
+KubeiQ does not claim an age it cannot know. Kubernetes does not record when a claim was last
+mounted or when a workload went to zero, so a finding says "at least", from KubeiQ's own
+measurements, or says that it does not know.
 
 Each finding says how sure it is. **Certain** rests on what Kubernetes reports. **Likely** rests on a
 day or more of measurements. **Not sure yet** rests on less than a day: wait before you act.
 
-System namespaces (`kube-system` and others ending in `-system`) and anything younger than a day are
-left out. Idle is judged by CPU. KubeiQ does not see network traffic or disk activity, so ask the
+System namespaces (`kube-system` and others ending in `-system`), KubeiQ and its agent, and anything
+younger than a day are left out. Idle is judged by CPU. KubeiQ does not see network traffic or disk activity, so ask the
 owner before you remove something.
 
 Savings are capacity. Lower requests and fewer pods free room on nodes. The bill falls when nodes are
@@ -93,27 +111,46 @@ metrics-server in the cluster.
 KubeiQ can set the recommended requests itself. This changes the cluster, so it needs
 [cluster changes](cluster-changes.md) turned on and a role that may apply fixes in that namespace.
 
+KubeiQ applies a recommendation only after it has measured the workload for 24 hours, so a daily
+peak is in it. Before that the row says how many hours it has, and you can still run the command
+yourself. It does not apply to a paused Deployment or to a StatefulSet or DaemonSet that replaces
+its pods only when they are deleted (`OnDelete`): the new values would reach no pod.
+
 1. Under **Right-Sizing**, open a row and select **Review and Apply**.
 2. Read the review. The cluster has already tried the change without saving it. You see the fields
    that change, the YAML as it would be stored, warnings if Argo CD, Flux or Helm manages the
    workload, and what depends on it.
-3. Choose how long KubeiQ watches the new pods (one hour to start with).
+3. Choose how long KubeiQ watches the new pods (one hour to start with, 30 minutes at least).
 4. Select **Apply Change**. On a production cluster, type the cluster's name first.
 
 The workload's pods are replaced with new ones under its own rollout rules. The change covers every
-container of the workload that has a recommendation.
+container of the workload's template that has a recommendation. A sidecar that a webhook adds to
+each pod (`istio-proxy`) is not in the template and is left out.
 
-**KubeiQ puts the old values back by itself** if, during the watch, a new pod is killed for running
-out of memory, keeps restarting, or does not fit on any node. Restarts and scheduling count only if
-every pod was ready before the change; the review tells you when that is not so.
+**KubeiQ puts the old values back by itself** if, during the watch, a pod of this rollout is killed
+for running out of memory, keeps restarting, or does not fit on any node, and the change could be
+why. A change that gave a container more memory is not taken back because it still runs out.
+Restarts and scheduling count only if every pod was ready before the change; the review tells you
+when that is not so. If someone else rolls the workload out again during the watch (CI ships a new
+image), KubeiQ stops watching and leaves the values: those pods are no longer its change.
+
+A revert, and a revert KubeiQ could not make, are sent to your notification channels when you turn
+on the rule **KubeiQ took a right-sizing change back, or could not and needs a person**.
 
 **Changes KubeiQ made** lists every change, who made it, how it ended and what it has saved so far.
 Select **Take Back** to restore the old values yourself.
 
+**Saved so far is the least that was saved.** KubeiQ looks at each change once an hour and counts
+an hour only when the new values were still in place and the workload ran with them. It counts
+nothing while the workload is at zero or asleep, nothing for time KubeiQ was not running, and
+nothing after someone changed the values back. Amounts in two currencies are never added up.
+
 | Now | What it means |
 |-----|---------------|
+| Waiting for the cluster | Sent, and the cluster did not answer. KubeiQ reads the workload and settles it within minutes |
+| Never reached the cluster | The cluster never took the change. Nothing changed |
 | Being watched | Applied. KubeiQ is watching the new pods |
-| In effect | The watch ended with nothing wrong |
+| In effect | The watch ended with nothing wrong, or ended early for the reason shown |
 | Taken back by KubeiQ | A new pod got worse, and the old values are back. The reason is shown |
 | Taken back | A person restored the old values |
 | Changed by someone else | The values are no longer the ones KubeiQ set, so it left them alone |
@@ -132,7 +169,13 @@ production**.
 
 1. Under **Sleep**, select **Add Schedule**.
 2. Choose the namespace, the days it is awake, the hours and the time zone.
-3. Select **Set Schedule**. KubeiQ follows it from the next minute.
+3. Select **Review Schedule**. KubeiQ reads the namespace and shows what it would scale to zero,
+   with the replicas each has now, what it would leave running, and when the namespace goes to
+   sleep next.
+4. Select **Confirm Schedule**. KubeiQ follows it from the next minute.
+
+Changing the hours and turning a schedule on show the same review. Turning one off and removing
+one show what is woken.
 
 Outside the hours, KubeiQ sets every Deployment and StatefulSet in the namespace to zero replicas.
 When the hours begin, each gets back the replicas it had.
@@ -142,14 +185,41 @@ When the hours begin, each gets back the replicas it had.
 | CronJobs, Jobs, DaemonSets | Only Deployments and StatefulSets sleep |
 | Workloads Argo CD or Flux manages | They would start them again |
 | Workloads annotated `kubeiq.io/sleep: "never"` | Their owner opted out |
+| KubeiQ and its agent | They have to stay up to wake the rest. Their namespaces cannot have a schedule |
 
 - **Wake Now** wakes the namespace and keeps it awake for the time you choose.
 - **Turn Off** and **Remove** wake the namespace first.
 - A workload you start by hand during the night keeps the replicas you gave it.
+- A workload deleted and made again under the same name is a new one, and is left as it is.
 - Every sleep and wake is in the activity log.
+- Turn on the notification rule **A sleep schedule ran for the first time, or a namespace could
+  not be woken** to hear about both.
+
+KubeiQ writes down each workload's replicas before it scales it, one at a time. If the cluster or
+KubeiQ fails halfway, the next minute finishes the job, and waking gives back everything KubeiQ
+touched.
+
+**The saving shown is the low one:** what the pods of the workloads that sleep cost, for the hours
+asleep. Volumes and load balancers cost the same all night and are not in it.
+
+### Before You Turn Cluster Changes Off or Remove a Cluster
+
+With cluster changes off KubeiQ writes nothing, so it could not wake a sleeping namespace. It
+therefore gives back what it holds first:
+
+- **Settings**, **Cluster Changes**: turning the switch off lists the sleeping namespaces and the
+  right-sizing changes still being watched. Select **Restore and Turn Off**. KubeiQ wakes the
+  namespaces, takes one last look at each watched change, and only then turns changes off.
+- Removing a cluster does the same for that cluster.
+- If a cluster does not answer, nothing is turned off or removed. The message names what is still
+  held and the commands that restore it by hand. **Turn Off Anyway** (or **Remove Anyway**) goes
+  on and writes those commands to the activity log.
+- If you run KubeiQ without Cluster Cost (`KUBEIQ_PRODUCTS`) while a namespace is asleep, nothing
+  wakes it. KubeiQ logs a warning with the restore commands at every start.
 
 If KubeiQ is not running at wake time, the namespace stays asleep. Each sleeping workload carries
-the replicas to give back, so you can wake it yourself:
+a note with the replicas to give back, so you can wake it yourself. The note is for you: KubeiQ
+restores from its own record and never reads the note back.
 
 ```bash
 kubectl -n staging get deploy,sts -o custom-columns='NAME:.metadata.name,REPLICAS:.metadata.annotations.kubeiq\.io/sleep-replicas'
@@ -191,12 +261,17 @@ waiting for one.
 
 Kubernetes knows who was given a GPU, not whether it is busy. For that, KubeiQ reads
 [NVIDIA's DCGM exporter](https://github.com/NVIDIA/dcgm-exporter) when it runs in the cluster.
-Then each workload shows how busy its GPUs are and how much GPU memory it uses, and a GPU that has
-been held for over an hour and is under 5% busy is marked **Idle now**. That is a reading of the
-moment, not of the past week.
+Then each workload shows how busy its GPUs are and how much GPU memory it uses. A GPU that has
+been held for over an hour and was under 5% busy at every reading of the last half hour is marked
+**Idle for half an hour**. One low reading is not enough: a model between two requests reads 0%
+too. It is not a reading of the past week.
 
-If the exporter is installed and KubeiQ may not read it, the page shows one command to run. It
-lets KubeiQ read pages of the pods in the exporter's namespace.
+**An admin confirms the exporter's namespace first.** KubeiQ shows the namespaces where pods look
+like the exporter and reads none of them until an admin selects **Read GPU Use From Here**. A pod
+anyone starts with the exporter's label could otherwise report any GPU as idle.
+
+If KubeiQ may not read the exporter, the page shows one command to run. It lets KubeiQ read pages
+of the pods in that one namespace.
 
 ## Set a Budget
 
@@ -217,8 +292,11 @@ Cost messages use the channels you already have. Under **Settings**, **Notificat
 | Rule | When it speaks |
 |------|----------------|
 | A cost budget is nearly used, on course to be exceeded, or exceeded | Once a month for each of the three, per budget |
-| A cluster or namespace costs clearly more a day than last week | At most once a day per cluster |
+| A cluster or namespace costs clearly more a day than last week | At most once a day per cluster. Yesterday is compared with the days before it, never the cost of this minute |
 | Once a week | A digest per cluster: last week against the week before, idle cost, the biggest namespaces, savings found |
+
+A budget set in another currency than the price sheet's is shown as **Cannot be compared** and
+sends nothing: KubeiQ does not convert money. Remove it and set it again.
 
 All three are off until you turn them on. Quiet hours and the channels chosen per cluster apply.
 
@@ -228,8 +306,13 @@ history for the cluster or namespace.
 
 ## Use an OpenCost You Already Run
 
-If a cluster runs OpenCost (or Kubecost), KubeiQ finds it and takes its node and disk prices. You
-install and configure nothing. Rows priced this way say **OpenCost**.
+If a cluster runs OpenCost (or Kubecost), KubeiQ finds it and, once an admin confirms it, takes its
+node and disk prices. You install nothing. Rows priced this way say **OpenCost**.
+
+**An admin confirms the Service first.** **Overview** shows the Services that look like OpenCost,
+with their namespace. Select **Use This OpenCost** on yours. Until then KubeiQ reads none of them:
+anyone who may create a Service in the cluster could otherwise set the prices on the page. **Stop
+Using It** takes the confirmation back. Both are recorded in the activity log.
 
 KubeiQ reads OpenCost through the Kubernetes API with its own account. If that account may not read
 it, **Overview** says so and shows the command that allows it. The command grants access to that
@@ -255,7 +338,7 @@ costs outside the cluster stay in OpenCost.
 
 ## Set Your Prices
 
-As an admin, open **Prices**.
+As an admin, open **Prices**. Only admins see this page: it holds the discount you negotiated.
 
 - **Public list prices** (the default): nodes whose instance type and region are known get their list
   price. Others get the rates on this page.
@@ -292,6 +375,9 @@ Then select **Load a Newer Table** under **Prices**. A table older than the ship
 | Savings shows no idle or over-requested workloads | The cluster has no metrics-server, so KubeiQ cannot see use |
 | A recommendation looks too low | It rests on what was measured. Check "measured for" and the notes; a monthly peak may not be in it yet |
 | The number is far from the bill | Enter your discount, or prices per instance type. Committed-use and savings plans are not known to KubeiQ |
+| "Saved so far" is lower than you expect | It counts only hours KubeiQ saw the change in place and the workload running. See [Apply a Recommendation](#apply-a-recommendation) |
+| A budget says **Cannot be compared** | The price sheet's currency changed after the budget was set |
+| The trend lost part of a day | The price sheet changed currency that day. The day starts again in the new currency |
 
 Turn the sampling off with `KUBEIQ_COST_SAMPLE_SECONDS=0`. The pages still work; the daily trend and
 usage history stop growing.

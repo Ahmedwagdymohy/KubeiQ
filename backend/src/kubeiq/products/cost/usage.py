@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.db.models import DEFAULT_ORG, CostUsage
@@ -22,6 +22,7 @@ from kubeiq.usage import history as cluster_history
 KEEP = timedelta(days=30)
 MAX_DAYS = 30
 Series = tuple[str, str, str, str]  # namespace, kind, name, container
+ROLLED_UP = "*"  # in place of a name: every bare pod, or every one-off Job, of a namespace
 
 
 @dataclass(frozen=True)
@@ -84,45 +85,65 @@ class Recorded:
     async def containers(
         self, session: AsyncSession, cluster_id: str, days: int
     ) -> dict[Series, ContainerUsage]:
+        """Added up by the database, one row a series: a month of a large cluster is about a
+        million hourly rows, too many to load for a page."""
         since = datetime.now(UTC) - timedelta(days=min(days, MAX_DAYS))
-        rows = await session.execute(
+        mine = (
+            CostUsage.org_id == DEFAULT_ORG,
+            CostUsage.cluster_id == cluster_id,
+            CostUsage.hour >= since,
+            CostUsage.samples > 0,
+        )
+        totals = await session.execute(
             select(
-                CostUsage.namespace,
-                CostUsage.kind,
-                CostUsage.name,
-                CostUsage.container,
-                CostUsage.hour,
-                CostUsage.samples,
-                CostUsage.cpu_sum,
-                CostUsage.cpu_max,
-                CostUsage.memory_sum,
-                CostUsage.memory_max,
-            ).where(
-                CostUsage.org_id == DEFAULT_ORG,
-                CostUsage.cluster_id == cluster_id,
-                CostUsage.hour >= since,
+                CostUsage.series,
+                func.min(CostUsage.namespace),
+                func.min(CostUsage.kind),
+                func.min(CostUsage.name),
+                func.min(CostUsage.container),
+                func.count(),
+                func.sum(CostUsage.samples),
+                func.min(CostUsage.hour),
+                func.max(CostUsage.hour),
+                func.max(CostUsage.cpu_max),
+                func.sum(CostUsage.cpu_sum),
+                func.max(CostUsage.memory_max),
+                func.sum(CostUsage.memory_sum),
+            )
+            .where(*mine)
+            .group_by(CostUsage.series)
+        )
+        # Nearest rank: the hourly peak at place ceil(0.95 n) of each series, smallest first.
+        ranked = (
+            select(
+                CostUsage.series.label("series"),
+                CostUsage.cpu_max.label("peak"),
+                func.row_number()
+                .over(partition_by=CostUsage.series, order_by=(CostUsage.cpu_max, CostUsage.id))
+                .label("place"),
+                func.count().over(partition_by=CostUsage.series).label("of"),
+            )
+            .where(*mine)
+            .subquery()
+        )
+        places = await session.execute(
+            select(ranked.c.series, ranked.c.peak).where(
+                ranked.c.place == (ranked.c.of * 95 + 99) // 100
             )
         )
-        grouped: dict[Series, list[tuple[datetime, int, float, float, float, float]]] = defaultdict(
-            list
-        )
-        for ns, kind, name, container, hour, samples, cs, cm, ms, mm in rows.all():
-            if samples:
-                grouped[(ns, kind, name, container)].append((_utc(hour), samples, cs, cm, ms, mm))
+        p95 = {sid: peak for sid, peak in places.all()}
         found = {}
-        for key, hours in grouped.items():
-            samples = sum(h[1] for h in hours)
-            peaks = [h[3] for h in hours]
-            found[key] = ContainerUsage(
-                hours=len(hours),
-                samples=samples,
-                first=min(h[0] for h in hours),
-                last=max(h[0] for h in hours),
-                cpu_p95=percentile(peaks, 95),
-                cpu_peak=max(peaks),
-                cpu_mean=sum(h[2] for h in hours) / samples,
-                memory_peak=max(h[5] for h in hours),
-                memory_mean=sum(h[4] for h in hours) / samples,
+        for sid, ns, kind, name, container, hours, samples, first, last, peak, cs, mm, ms in totals:
+            found[(ns, kind, name, container)] = ContainerUsage(
+                hours=int(hours),
+                samples=int(samples),
+                first=_utc(first),
+                last=_utc(last),
+                cpu_p95=float(p95.get(sid, peak)),
+                cpu_peak=float(peak),
+                cpu_mean=float(cs) / samples,
+                memory_peak=float(mm),
+                memory_mean=float(ms) / samples,
             )
         return found
 
@@ -154,7 +175,10 @@ def measure(priced: Priced) -> dict[Series, tuple[float, float, float, float]]:
         for c in pod.containers:
             if c.cpu_usage is not None and c.memory_usage is not None:
                 w = pod.workload
-                seen[(w.namespace, w.kind, w.name, c.name)].append((c.cpu_usage, c.memory_usage))
+                # A pod nobody owns and a one-off Job come and go, each with a new name: kept
+                # one by one they would be most of the table. They are kept per namespace.
+                name = ROLLED_UP if w.kind in ("Pod", "Job") else w.name
+                seen[(w.namespace, w.kind, name, c.name)].append((c.cpu_usage, c.memory_usage))
     return {
         key: (
             max(v[0] for v in values),
