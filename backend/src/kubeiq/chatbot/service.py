@@ -4,6 +4,7 @@ the database, so it is the same on every replica and after a restart."""
 
 import hashlib
 import secrets
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -137,12 +138,18 @@ Limits = list[tuple[int, timedelta, str]]  # (how many, in how long, how to say 
 
 async def allow(session: AsyncSession, kind: str, key: str, limits: Limits) -> str | None:
     """Count one more of ``kind`` for ``key``, unless a limit is used up: then the words for that
-    limit ("an hour") and nothing is counted. Counted in the database, across replicas. Two
-    requests at the same instant may both pass the last place; a limit is not a lock."""
+    limit ("an hour") and nothing is counted. Counted in the database, across replicas.
+
+    The row is written first and then counted with the others, so requests that arrive together
+    each see the rest: a limit is never passed by those in flight. In such a burst some may be
+    refused that would just have fitted; their rows are taken out again."""
     now = datetime.now(UTC)
     key = key[:160]
+    mine = str(uuid.uuid4())
+    session.add(ChatEvent(id=mine, kind=kind, key=key, created_at=now))
+    await session.commit()
     for most, window, words in sorted(limits, key=lambda limit: limit[1], reverse=True):
-        used = await session.scalar(
+        place = await session.scalar(
             select(func.count())
             .select_from(ChatEvent)
             .where(
@@ -152,9 +159,10 @@ async def allow(session: AsyncSession, kind: str, key: str, limits: Limits) -> s
                 ChatEvent.created_at >= now - window,
             )
         )
-        if (used or 0) >= most:
+        if (place or 0) > most:
+            await session.execute(delete(ChatEvent).where(ChatEvent.id == mine))
+            await session.commit()
             return words
-    session.add(ChatEvent(kind=kind, key=key, created_at=now))
     await session.execute(delete(ChatEvent).where(ChatEvent.created_at < now - EVENTS_KEPT))
     await session.commit()
     return None

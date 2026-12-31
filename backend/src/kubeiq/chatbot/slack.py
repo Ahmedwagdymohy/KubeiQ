@@ -102,6 +102,12 @@ _kinds: dict[str, tuple[float, str]] = {}  # a cache of Slack's own answer, ten 
 _KIND_SECONDS = 600.0
 
 
+def known_kind(user_id: str) -> str | None:
+    """What Slack said this user is, when it was asked in the last ten minutes. Asks nobody."""
+    kept = _kinds.get(user_id)
+    return kept[1] if kept and time.monotonic() - kept[0] < _KIND_SECONDS else None
+
+
 async def user_kind(token: str, user_id: str) -> str:
     """ "member", "guest" (a guest of the workspace, or someone from another organisation) or
     "unknown" when Slack does not say: no ``users:read`` scope, or it could not be reached."""
