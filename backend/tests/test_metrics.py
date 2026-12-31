@@ -179,7 +179,9 @@ async def test_a_direct_address_sends_the_sign_in_and_follows_no_redirect(
     prom = PromSource(UrlTransport(config, "s3cret-token", transport))
     assert (await prom.instant("count(up)")).series[0].last == 3
     request = seen[0]
-    assert str(request.url).startswith("https://prom.example.com/api/v1/query?")
+    # To the address that was checked, as the host the admin named (ADR 0042).
+    assert str(request.url).startswith("https://10.0.0.8/api/v1/query?")
+    assert request.headers["host"] == "prom.example.com"
     assert request.headers["authorization"] == "Bearer s3cret-token"
     assert request.headers["x-scope-orgid"] == "team-a"
 
@@ -473,7 +475,9 @@ async def test_a_whole_cluster_scan_may_query_freely_and_gets_a_short_answer() -
 
 def test_queries_for_charts_are_built_from_names_only() -> None:
     assert build_query("cpu", "shop", "web").count('namespace="shop"') == 1
-    assert 'pod=~"web\\.1.*"' in build_query("memory", "shop", "web.1")
+    # In the query the dot is written \\\\. : PromQL unescapes it to the regex \\. (see
+    # tests/test_metrics_review.py, which reads the queries the way Prometheus does).
+    assert 'pod=~"web\\\\.1.*"' in build_query("memory", "shop", "web.1")
     assert 'pod="web-1"' in build_query("cpu", "shop", "web-1", "pod")
     # A workload's pods are "name-...": Deployment web never shows the pods of webhook.
     assert 'pod=~"web-.*"' in build_query("cpu", "shop", "web", "workload")

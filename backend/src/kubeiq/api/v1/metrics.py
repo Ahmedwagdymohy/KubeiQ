@@ -72,7 +72,10 @@ async def save_source(
     cluster_id: Cluster, body: SourceIn, session: Session, registry: Registry, user: AdminUser
 ) -> SavedSource:
     _known(registry, cluster_id)
-    await service.save(session, cluster_id, body.config, body.secret, user.username)
+    try:
+        await service.save(session, cluster_id, body.config, body.secret, user.username)
+    except service.MovedError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     where = body.config.url or f"Service {body.config.namespace}/{body.config.service}"
     await audit.record(
         session, user.username, "metrics.source.save", target=where, cluster_id=cluster_id
@@ -91,18 +94,23 @@ async def remove_source(cluster_id: Cluster, session: Session, user: AdminUser) 
 
 @router.post("/source/test", response_model=TestResult)
 async def test_source(
-    cluster_id: Cluster, body: SourceIn, session: Session, registry: Registry, _: AdminUser
+    cluster_id: Cluster, body: SourceIn, session: Session, registry: Registry, user: AdminUser
 ) -> TestResult:
-    """Try a source before saving it. With no secret in the body, the saved one is used."""
-    secret = body.secret
-    if secret is None and body.config.auth != "none":
-        try:
-            secret = await service.saved_secret(session, cluster_id)
-        except crypto.SecretError:
-            return TestResult(ok=False, detail="The saved secret cannot be read. Enter it again")
+    """Try a source before saving it. With no secret in the body, the saved one is used, and
+    only for the server it was saved for."""
     try:
-        api = registry.api_client(cluster_id) if body.config.mode == "service" else None
-        found: dict[str, Any] = await service.test(service.build(body.config, secret, api))
+        config, secret = await service.with_saved(session, cluster_id, body.config, body.secret)
+    except service.MovedError as exc:
+        return TestResult(ok=False, detail=str(exc))
+    except crypto.SecretError:
+        return TestResult(ok=False, detail="The saved secret cannot be read. Enter it again")
+    where = config.url or f"Service {config.namespace}/{config.service}"
+    await audit.record(
+        session, user.username, "metrics.source.test", target=where, cluster_id=cluster_id
+    )
+    try:
+        api = registry.api_client(cluster_id) if config.mode == "service" else None
+        found: dict[str, Any] = await service.test(service.build(config, secret, api))
     except ClusterNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
     except MetricsError as exc:

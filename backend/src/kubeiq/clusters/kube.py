@@ -122,7 +122,7 @@ def open_stream(
     response = api.call_api(method, url, header_params=headers, _request_timeout=(10, read_timeout))
     raw = response.response  # urllib3, not read yet
     if not 200 <= response.status < 300:
-        body = raw.read().decode(errors="replace")
+        body = raw.read(1 << 20).decode(errors="replace")  # an error page, never all of it
         raise ApiException(status=response.status, reason=response.reason, body=body)
     return raw
 

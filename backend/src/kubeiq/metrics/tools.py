@@ -82,11 +82,29 @@ def specs(namespaces: set[str] | None) -> list[dict[str, Any]]:
     return [WORKLOAD_METRICS, QUERY_METRICS] if namespaces is None else [WORKLOAD_METRICS]
 
 
+_REGEX_SPECIAL = set(r".+*?()[]{}|^$\\")
+
+
+def regex_literal(text: str) -> str:
+    r"""``text`` as it must be written inside a double-quoted PromQL string to match itself in
+    a regex matcher. PromQL strings follow Go's rules: ``\\.`` there is the ``\.`` the regex
+    needs, while a lone ``\.`` or ``\-`` is an unknown escape and the whole query is refused."""
+    out = []
+    for char in text:
+        if char in _REGEX_SPECIAL:
+            out.append("\\\\" + char)
+        elif char == '"':
+            out.append('\\"')
+        else:
+            out.append(char)
+    return "".join(out)
+
+
 def build_query(what: str, namespace: str, pod_prefix: str, owner: str | None = None) -> str:
     """``owner``: "pod" for exactly that pod, "workload" for the pods a workload of that name
     makes (``name-...``). Without it, every pod whose name starts with the prefix."""
     _, template = QUESTIONS[what]
-    name = re.escape(pod_prefix)
+    name = regex_literal(pod_prefix)
     pods = {
         "pod": f'pod="{pod_prefix}"',
         "workload": f'pod=~"{name}-.*"',

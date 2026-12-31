@@ -10,7 +10,7 @@ import json
 import math
 from datetime import UTC, datetime
 from typing import Any, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from kubernetes.client import ApiClient
@@ -97,18 +97,31 @@ def _parse(query: str, body: bytes) -> QueryResult:
     if not isinstance(data, dict) or data.get("status") != "success":
         said = str(data.get("error", ""))[:300] if isinstance(data, dict) else ""
         raise MetricsError(redact(said) or "The endpoint refused the query")
-    result = (data.get("data") or {}).get("result")
-    kind = (data.get("data") or {}).get("resultType")
+    inner = data.get("data")
+    if not isinstance(inner, dict):
+        raise MetricsError("The endpoint did not answer like a Prometheus API")
+    result, kind = inner.get("result"), inner.get("resultType")
     found: list[Series] = []
     if kind == "scalar" and isinstance(result, list) and len(result) == 2:
         result, kind = [{"metric": {}, "value": result}], "vector"
     if not isinstance(result, list) or kind not in ("vector", "matrix"):
         raise MetricsError("The query must give numbers over time (a vector or a matrix)")
     for item in result[:MAX_SERIES]:
+        if not isinstance(item, dict):
+            continue
         raw = item.get("values") if kind == "matrix" else [item.get("value")]
-        points = [p for p in (_point(v) for v in raw or []) if p is not None]
-        found.append(Series(labels=_labels(item.get("metric") or {}), points=points[-MAX_POINTS:]))
-    warnings = [redact(str(w))[:200] for w in (data.get("warnings") or [])[:3]]
+        points = [
+            p for p in (_point(v) for v in (raw if isinstance(raw, list) else [])) if p is not None
+        ]
+        metric = item.get("metric")
+        found.append(
+            Series(
+                labels=_labels(metric if isinstance(metric, dict) else {}),
+                points=points[-MAX_POINTS:],
+            )
+        )
+    noted = data.get("warnings")
+    warnings = [redact(str(w))[:200] for w in (noted if isinstance(noted, list) else [])[:3]]
     return QueryResult(
         query=query, series=found, truncated=len(result) > MAX_SERIES, warnings=warnings
     )
@@ -130,9 +143,22 @@ def _labels(metric: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _pinned(base: str, address: addresses.IPAddress) -> tuple[str, dict[str, str], dict[str, str]]:
+    """The same URL with the checked IP in place of the name, plus what keeps it the same
+    request: the Host header, and for HTTPS the name the certificate must be for."""
+    parts = urlsplit(base)
+    host = parts.hostname or ""
+    literal = f"[{address}]" if address.version == 6 else str(address)
+    where = literal if parts.port is None else f"{literal}:{parts.port}"
+    named = host if parts.port is None else f"{host}:{parts.port}"
+    extensions = {"sni_hostname": host} if parts.scheme == "https" else {}
+    return urlunsplit((parts.scheme, where, parts.path, "", "")), {"Host": named}, extensions
+
+
 class UrlTransport:
-    """An address KubeiQ reaches itself. Private addresses are allowed (that is where Prometheus
-    lives); cloud metadata never is, and a redirect is refused instead of followed."""
+    """An address KubeiQ reaches itself. Which addresses it may be is ``addresses.may_call``'s
+    answer (the private network on a self-hosted install, never cloud metadata). The request
+    goes to the IP that was checked, and a redirect is refused instead of followed."""
 
     def __init__(
         self,
@@ -152,11 +178,12 @@ class UrlTransport:
     async def get(self, path: str, params: list[tuple[str, str]]) -> bytes:
         host = urlsplit(self._base).hostname or ""
         try:
-            found = await asyncio.to_thread(addresses.resolve, self._base)
+            found = await asyncio.to_thread(addresses.may_call, self._base)
+        except addresses.NotAllowedError:
+            raise MetricsError(f"{host} is not an address a metrics endpoint can be at") from None
         except (OSError, ValueError):
             raise MetricsError(f"Could not find {host}") from None
-        if any(addresses.is_metadata(a) or a.is_multicast for a in found):
-            raise MetricsError(f"{host} is not an address a metrics endpoint can be at")
+        base, named, extensions = _pinned(self._base, found[0])
         try:
             async with (
                 httpx.AsyncClient(
@@ -164,10 +191,11 @@ class UrlTransport:
                 ) as client,
                 client.stream(
                     "GET",
-                    self._base + path,
+                    base + path,
                     params=dict(params),
-                    headers=self._headers,
+                    headers={**self._headers, **named},
                     auth=self._auth,
+                    extensions=extensions,
                 ) as response,
             ):
                 if 300 <= response.status_code < 400:
@@ -206,15 +234,20 @@ class ServiceTransport:
 
     async def get(self, path: str, params: list[tuple[str, str]]) -> bytes:
         def read() -> bytes:
-            text = kube.request(
-                self._api,
-                "GET",
-                self._base + path,
-                query=list(params),
-                raw=True,
-                timeout=(5.0, TIMEOUT),
+            # Streamed, so an answer that is too large is dropped at the limit, not after it
+            # was all in memory.
+            raw = kube.open_stream(
+                self._api, self._base + path, query=list(params), read_timeout=TIMEOUT
             )
-            return str(text).encode()
+            try:
+                body = bytearray()
+                for chunk in raw.stream(65536, decode_content=True):
+                    body += chunk
+                    if len(body) > MAX_BYTES:
+                        raise MetricsError("The answer is too large. Narrow the query")
+                return bytes(body)
+            finally:
+                raw.release_conn()
 
         try:
             return await asyncio.wait_for(asyncio.to_thread(read), TIMEOUT + 5)
@@ -232,6 +265,8 @@ class ServiceTransport:
             if exc.body and exc.body.lstrip().startswith("{"):
                 return str(exc.body).encode()  # Prometheus's own error, e.g. a bad query
             raise MetricsError(f"The cluster answered {exc.status}") from None
+        except MetricsError:
+            raise
         except Exception as exc:
             raise MetricsError(f"Could not reach the cluster ({type(exc).__name__})") from None
 

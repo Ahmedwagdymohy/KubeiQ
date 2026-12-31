@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     # Notification webhooks may point into private networks (10.x, 192.168.x, ...). Off by
     # default; loopback and cloud metadata addresses are refused either way.
     allow_private_webhooks: bool = False
+    # Sources an admin adds (a metrics address) may be on this machine or its private network:
+    # that is where a self-hosted Prometheus lives. KubeiQ Cloud turns it off, because there
+    # the private network is the host's. Cloud metadata addresses are refused either way.
+    allow_private_sources: bool = True
 
     # Ask public registries for existing tags when an image's tag does not exist (ADR 0030). The
     # switch in Settings overrides this once an admin has used it.
