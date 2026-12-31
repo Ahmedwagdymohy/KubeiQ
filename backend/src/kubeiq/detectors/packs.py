@@ -237,6 +237,13 @@ def _matches(
     return evidence or [pod.ref]
 
 
+def _advice(pack: str, fix: str) -> str:
+    """A pack's fix as the reader gets it: words, with where they come from. It has no commands
+    (KubeiQ builds those itself, from evidence), and backticks go so that nothing in it is shown
+    as code, which is how a command KubeiQ built looks."""
+    return f"From the detector pack {pack}: {fix.replace('`', "'")}"
+
+
 def findings(bundle: EvidenceBundle, packs: list[Pack]) -> list[Finding]:
     """What the packs' rules recognise: at most one finding per rule and pod."""
     found: list[Finding] = []
@@ -259,7 +266,7 @@ def findings(bundle: EvidenceBundle, packs: list[Pack]) -> list[Finding]:
                             summary=rule.summary or rule.cause,
                             cause=rule.cause,
                             certainty=_CERTAINTY[rule.certainty],
-                            fix=rule.fix,
+                            fix=_advice(pack.name, rule.fix),
                             evidence=evidence,
                             details={"container": container.name, "pack": pack.name},
                         )

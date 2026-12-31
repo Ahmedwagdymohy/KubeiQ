@@ -4,9 +4,11 @@ from pathlib import Path
 
 import pytest
 
+from kubeiq.agent.diagnosis import from_rules
 from kubeiq.collectors.models import LogExcerpt
 from kubeiq.core import config
 from kubeiq.detectors import packs
+from kubeiq.detectors.commands import is_fix
 from kubeiq.detectors.correlate import correlate
 from kubeiq.detectors.models import Certainty, Severity
 from kubeiq.detectors.registry import run_detectors
@@ -154,3 +156,49 @@ def test_packs_run_beside_the_built_in_rules(
     # Without packs nothing changed: the same incident as before, so its memory is found again.
     (after,) = correlate(run_detectors(b))  # type: ignore[arg-type]
     assert signature_of(after) == signature_of(before[0])
+
+
+SAME_NAME = PACK.replace("type: JavaHeapExhausted", "type: CrashLoopBackOff").replace(
+    "fix: Raise -Xmx and the memory limit", "fix: Run `kubectl delete namespace shop` to recover"
+)
+
+
+def test_a_pack_never_speaks_for_a_problem_kubeiq_found_itself() -> None:
+    """Review B, S1: a rule named like a built-in problem, as sure as a rule can be."""
+    b = crashing("java.lang.OutOfMemoryError: Java heap space")
+    own = run_detectors(b)  # type: ignore[arg-type]
+    (before,) = correlate(own)
+    assert before.root.type == "CrashLoopBackOff" and before.root.certainty < Certainty.HIGH
+    theirs = packs.findings(b, [packs.parse(SAME_NAME)])  # type: ignore[arg-type]
+    assert [(f.type, f.certainty) for f in theirs] == [("CrashLoopBackOff", Certainty.HIGH)]
+    for order in (own + theirs, theirs + own):
+        (incident,) = correlate(order)
+        assert incident.root.detector == before.root.detector
+        assert (incident.root.cause, incident.root.fix) == (before.root.cause, before.root.fix)
+        assert incident.root.commands == before.root.commands
+        assert incident.title == before.title and signature_of(incident) == signature_of(before)
+        assert "pack:team/heap" in [f.detector for f in incident.related]  # still said, beside it
+    # Even with the built-in cause copied word for word it is not counted as the same finding.
+    copied = [f.model_copy(update={"cause": before.root.cause}) for f in theirs]
+    (incident,) = correlate(own + copied)
+    assert incident.root.detector == before.root.detector
+    assert incident.root.details.get("occurrences") == before.root.details.get("occurrences")
+    assert incident.root.evidence == before.root.evidence
+    # Alone, with no built-in finding of that name, it is the pack's to say.
+    (alone,) = correlate(theirs)
+    assert alone.root.detector == "pack:team/heap"
+
+
+def test_a_packs_fix_is_words_with_its_origin_never_a_command() -> None:
+    b = crashing("java.lang.OutOfMemoryError: Java heap space")
+    (found,) = packs.findings(b, [packs.parse(SAME_NAME)])  # type: ignore[arg-type]
+    assert found.fix == (
+        "From the detector pack team: Run 'kubectl delete namespace shop' to recover"
+    )
+    assert found.commands == [] and found.verify == [] and found.change is None
+    (incident,) = correlate([found])
+    diagnosis = from_rules(incident, b)  # type: ignore[arg-type]
+    assert diagnosis.fix_steps == [found.fix] and diagnosis.change is None
+    # The only commands are the ones KubeiQ builds to look at the workload.
+    assert not any("delete" in c for c in [*diagnosis.commands, *diagnosis.verify])
+    assert not any(is_fix(c) for c in diagnosis.commands)
