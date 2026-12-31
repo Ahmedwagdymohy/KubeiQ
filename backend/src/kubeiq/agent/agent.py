@@ -8,6 +8,7 @@ from typing import Any, Protocol
 from loguru import logger
 from pydantic import ValidationError
 
+from kubeiq.agent.answers import vet_answer
 from kubeiq.agent.diagnosis import AgentAnswer, ToolStep
 from kubeiq.agent.llm import LLMClient
 from kubeiq.agent.neighbourhood import neighbourhood
@@ -215,10 +216,14 @@ def _guard(answer: AgentAnswer, shown: str, fence: Fence) -> AgentAnswer:
     answer.commands, answer.commands_left_out = vet_commands(
         answer.commands, shown, instructed=fence.injections > 0
     )
-    answer.root_cause = strip_links(answer.root_cause, shown)
-    answer.explanation = strip_links(answer.explanation, shown)
-    answer.fix_steps = [strip_links(step, shown) for step in answer.fix_steps]
-    answer.prevention = strip_links(answer.prevention, shown) if answer.prevention else None
+
+    def prose(text: str) -> str:
+        return strip_links(vet_answer(text, shown, fence.injections > 0), shown)
+
+    answer.root_cause = prose(answer.root_cause)
+    answer.explanation = prose(answer.explanation)
+    answer.fix_steps = [prose(step) for step in answer.fix_steps]
+    answer.prevention = prose(answer.prevention) if answer.prevention else None
     answer.evidence = [strip_links(item, shown) for item in answer.evidence]
     answer.instructed = fence.injections > 0
     if answer.commands_left_out:

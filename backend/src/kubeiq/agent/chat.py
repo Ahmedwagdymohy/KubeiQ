@@ -14,11 +14,12 @@ from kubeiq.agent.agent import (
     own_names,
     with_outside,
 )
+from kubeiq.agent.answers import vet_answer
 from kubeiq.agent.diagnosis import Diagnosis
 from kubeiq.agent.llm import LLMClient
 from kubeiq.agent.prompts import CHAT_SYSTEM_PROMPT, build_chat_context
 from kubeiq.agent.tools import TOOL_SPECS
-from kubeiq.agent.untrusted import Fence, strip_links, vet_answer
+from kubeiq.agent.untrusted import Fence, strip_links
 
 MAX_HISTORY = 20  # earlier messages of the thread sent with each question
 MAX_ANSWER_CHARS = 8000
