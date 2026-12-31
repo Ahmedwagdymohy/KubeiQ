@@ -43,3 +43,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0071](0071-runtime-aware-ranking.md) | Runtime-aware ranking from Kubescape's node agent, with no sensor of KubeiQ's own | Accepted |
 | [0072](0072-pinned-and-signed-engines.md) | Embedded engines pinned by digest, signatures verified when pinned | Accepted |
 | [0073](0073-supply-chain.md) | Supply chain tab: signatures against named signers, SBOMs on request, VEX that never hides | Accepted |
+| [0074](0074-policy-management.md) | Policy Management reads Kyverno, Gatekeeper and ValidatingAdmissionPolicy; drafts CEL policies, applies none | Accepted |

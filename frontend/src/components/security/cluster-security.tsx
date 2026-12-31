@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { timeAgo } from "@/components/doctor/history-list";
 import { ShieldIcon } from "@/components/icons";
+import { AdmissionView } from "@/components/security/admission";
 import { ComplianceView } from "@/components/security/compliance";
 import { FindingPanel } from "@/components/security/finding-panel";
 import { FindingsView } from "@/components/security/findings";
@@ -21,7 +22,7 @@ import { useAccess } from "@/hooks/use-access";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
 
-type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network" | "runtime" | "supply" | "manifests";
+type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network" | "runtime" | "supply" | "policies" | "manifests";
 const TABS: [Tab, string][] = [
   ["overview", "Overview"],
   ["findings", "Findings"],
@@ -30,13 +31,14 @@ const TABS: [Tab, string][] = [
   ["network", "Network"],
   ["runtime", "Runtime"],
   ["supply", "Supply chain"],
+  ["policies", "Policies"],
   ["manifests", "Manifests"],
 ];
 
 // Links to what is new open a list that shows only that.
 const NEW: Record<string, Tab> = { new: "findings", "new-vulnerabilities": "vulnerabilities" };
 // These need no scan: files come from the user, runtime alerts from Falco.
-const ALWAYS: Tab[] = ["overview", "runtime", "supply", "manifests"];
+const ALWAYS: Tab[] = ["overview", "runtime", "supply", "policies", "manifests"];
 
 /**
  * Cluster Security: Trivy and Kubescape scan the cluster in scope through a read-only window
@@ -140,6 +142,7 @@ export function ClusterSecurity() {
       {tab === "manifests" && <ManifestsView />}
       {tab === "runtime" && cluster && <RuntimeView key={cluster} cluster={cluster} />}
       {tab === "supply" && cluster && <SupplyView key={cluster} cluster={cluster} />}
+      {tab === "policies" && cluster && <AdmissionView key={cluster} cluster={cluster} />}
 
       {tab === "overview" && status.data && !done && !running && (
         <section className="flex max-w-2xl flex-col gap-3 rounded-lg border border-border p-6">

@@ -38,3 +38,54 @@ export const supplyApi = {
   addVex: (text: string) => request<VexDocument>("/api/v1/security/supply/vex", { method: "POST", body: text }),
   removeVex: (document: string) => request<void>(`/api/v1/security/supply/vex/${document}`, { method: "DELETE" }),
 };
+
+/** Policy Management (ADR 0074): the cluster's admission policies, and drafts. Nothing is applied. */
+export type PolicyEngine = "kyverno" | "gatekeeper" | "kubernetes";
+export type PolicyAction = "enforce" | "audit" | "warn" | "off";
+export type AdmissionPolicy = {
+  engine: PolicyEngine;
+  kind: string;
+  name: string;
+  namespace: string | null;
+  title: string;
+  category: string;
+  description: string;
+  action: PolicyAction;
+  violations: number | null;
+  ready: boolean | null;
+  legacy: boolean;
+};
+export type PolicyViolation = { engine: PolicyEngine; policy: string; rule: string; message: string; target: { kind: string; name: string; namespace: string | null } };
+export type PolicyExceptionRow = {
+  engine: PolicyEngine;
+  name: string;
+  namespace: string | null;
+  policies: string[];
+  expires_at: string | null;
+  state: "expired" | "soon" | "ok" | "none";
+  removed_by_engine: boolean;
+  created_at: string | null;
+};
+export type Admission = {
+  engines: { kyverno: boolean; kyverno_cel: string | null; gatekeeper: boolean; kubernetes: boolean };
+  policies: AdmissionPolicy[];
+  violations: PolicyViolation[];
+  exceptions: PolicyExceptionRow[];
+  notes: string[];
+  problem: string | null;
+  can_propose: boolean;
+};
+export type PolicyTemplate = { id: string; title: string; why: string; values: string | null; example: string | null };
+export type PolicyDraft = { filename: string; yaml: string; notes: string[] };
+export type PolicyDraftIn = { template: string; engine: "kyverno" | "kubernetes"; enforce: boolean; values: string[] };
+export type PolicyExceptionIn = { policy: string; kind: string; namespace: string; names: string[]; days: number; reason: string };
+
+export const admissionApi = {
+  get: (clusterId: string) => request<Admission>(`/api/v1/security/admission?${query({ cluster_id: clusterId })}`),
+  templates: () => request<PolicyTemplate[]>("/api/v1/security/admission/templates"),
+  draft: (clusterId: string, body: PolicyDraftIn) => request<PolicyDraft>(`/api/v1/security/admission/draft?${query({ cluster_id: clusterId })}`, json("POST", body)),
+  exception: (clusterId: string, body: PolicyExceptionIn) =>
+    request<PolicyDraft>(`/api/v1/security/admission/exception?${query({ cluster_id: clusterId })}`, json("POST", body)),
+  propose: (clusterId: string, body: { title: string; filename: string; yaml: string }) =>
+    request<{ url: string }>(`/api/v1/security/admission/propose?${query({ cluster_id: clusterId })}`, json("POST", body)),
+};

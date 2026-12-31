@@ -59,5 +59,6 @@ KubeiQ embeds, adds the publisher's signature, and says where each check happens
 - Trivy's vulnerability database and Kubescape's framework files are data, downloaded at scan
   time from their publishers and not pinned: a fixed database would miss every new CVE. They are
   parsed as data by a scanner that cannot write to the cluster or read Secrets.
-- **Verified on 2026-12-31:** the four Cosign 3.1.7 downloads match the release's checksum list.
-  The state of the signature run is in the feature's hand-back notes.
+- **Verified on 2026-12-31:** `pins` ran against all twelve downloads (Trivy 0.75.0, Kubescape
+  4.0.15 and Cosign 3.1.7, each for Linux and macOS on amd64 and arm64). Every digest matched and
+  every signature was made by the publisher's release identity for that version.
