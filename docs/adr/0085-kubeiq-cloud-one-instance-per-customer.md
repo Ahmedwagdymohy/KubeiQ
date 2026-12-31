@@ -6,7 +6,7 @@
   behind a proxy), ADR 0017 (the Agent dials out), ADR 0020 (license keys)
 
 ## Context
-The founder decided to offer a hosted KubeiQ. The audit in `docs/cloud/readiness.md` asked whether
+The founder decided to offer a hosted KubeiQ. An internal audit asked whether
 today's code can hold several customers. It cannot: `org_id` is a column on every table and
 nothing sets or checks it, there is one master key, one encryption key, one cluster registry and
 one API process (the Agent's tunnel lives in the process that accepted it, ADR 0017). Making one

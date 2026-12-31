@@ -30,9 +30,7 @@ default; `uv sync --no-group ee` leaves it out, for a core without this folder. 
 
 ## Selling
 
-Making the signing key, issuing a license key in under a minute, renewals, and what a customer
-sees when a license ends: [docs/selling.md](../docs/selling.md). What each plan includes:
-[docs/plans.md](../docs/plans.md).
+What each plan includes, and what a customer sees when a license ends: [docs/plans.md](../docs/plans.md).
 
 No license key works yet, because `TRUSTED_KEYS` in `src/kubeiq_ee/licensing/keys.py` is empty.
 The vendor makes the production key pair himself, offline; it is never generated into or stored in

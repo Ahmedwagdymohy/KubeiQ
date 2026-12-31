@@ -34,11 +34,11 @@ sales tax in every country, handles chargebacks, and pays the vendor what is lef
    `ee/tools/issue-license.sh <plan> "<customer>" [months]`, which takes the limits and features
    from the plan and the key id from the key file. A test runs the script for real and fails if
    it takes a minute.
-2. **The signing key is made and held by the founder only**, offline (`docs/selling.md`). The
+2. **The signing key is made and held by the founder only**, offline. The
    tools refuse to write it, or the list of customers, inside a repository. No key is generated in
    CI, in an image or by an assistant.
 3. **A key is never valid for longer than was paid for**, because it cannot be taken back.
-4. **A license that ends takes nothing away** (ADR 0020, point 8; the table in `docs/selling.md`).
+4. **A license that ends takes nothing away** (ADR 0020, point 8; and [Plans](../plans.md)).
    New: admins see the end date from 14 days before it, on licenses longer than 60 days.
 
 ### What the app says
@@ -88,7 +88,7 @@ sales tax in every country, handles chargebacks, and pays the vendor what is lef
    approve an account.
 4. Create the product: KubeiQ Pro, $30 a month (and $300 a year if you take the proposal), and
    put its checkout link on the pricing page.
-5. Make the signing key and release its public half (`docs/selling.md`).
+5. Make the signing key and release its public half.
 6. Have `ee/LICENSE` finished (the draft lists the choices).
 7. Buy it once with a real card on a fresh install, then refund it.
 8. Ask an accountant how payouts from a merchant of record are taxed where you live.

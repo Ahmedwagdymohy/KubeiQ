@@ -7,7 +7,7 @@
 # Checks, per active customer: the containers (or the pod) run, the API reaches its database, the
 # public address answers over HTTPS, it cannot reach private addresses (the egress rules are in
 # place; asked from inside its own container), and the newest backup is younger than 26 hours.
-# Also the free disk space of this host. Suggested: every 5 minutes from cron, see docs/cloud/runbook.md.
+# Also the free disk space of this host. Suggested: every 5 minutes from cron, see the operator runbook.
 . "$(dirname "$0")/lib.sh"
 
 only="" quiet=""

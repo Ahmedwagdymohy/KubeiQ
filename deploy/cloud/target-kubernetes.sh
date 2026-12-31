@@ -248,7 +248,7 @@ t_destroy() {
 }
 
 # In the pod, through its own proxy, as the ingress reaches it. The ingress and its certificate
-# are outside the pod: watch the public address with an outside monitor (docs/cloud/runbook.md).
+# are outside the pod: watch the public address with an outside monitor (see the operator runbook).
 HEALTH_PY='
 import urllib.request
 print(urllib.request.urlopen("http://127.0.0.1:8080/healthz", timeout=8).status)

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Issue a KubeiQ license key in one line. For the vendor; run on the machine that has the
-# signing key. See docs/selling.md.
+# signing key. Internal use only.
 #
 #   ee/tools/issue-license.sh pro "Acme GmbH"            # 12 months
 #   ee/tools/issue-license.sh pro "Acme GmbH" 1          # 1 month
@@ -31,7 +31,7 @@ case "${1:-}" in
 esac
 
 if [ -z "${KUBEIQ_LICENSE_PRIVATE_KEY:-}" ]; then
-  echo "Set KUBEIQ_LICENSE_PRIVATE_KEY to the path of the signing key file (see docs/selling.md)." >&2
+  echo "Set KUBEIQ_LICENSE_PRIVATE_KEY to the path of the signing key file." >&2
   exit 2
 fi
 

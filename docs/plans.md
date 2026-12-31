@@ -105,4 +105,4 @@ something that is not there yet.
 ## A Deal That Differs
 
 A license key carries its own limits, and can carry features beyond its plan. The numbers above
-are what the license tool fills in unless told otherwise ([Selling KubeiQ](selling.md)).
+are what the license tool fills in unless told otherwise.

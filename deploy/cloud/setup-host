@@ -18,7 +18,7 @@
 ADOPT_DOCKER=""
 mkdir -p "$CLOUD_HOME/tenants" "$CLOUD_HOME/backups"
 chmod 700 "$CLOUD_HOME" "$CLOUD_HOME/tenants" "$CLOUD_HOME/backups"
-[ -f "$CLOUD_ENV" ] || printf '# This host. Written by deploy/cloud/setup-host; see docs/cloud/runbook.md\n' >"$CLOUD_ENV"
+[ -f "$CLOUD_ENV" ] || printf '# This host. Written by deploy/cloud/setup-host; see the operator runbook\n' >"$CLOUD_ENV"
 
 while [ $# -gt 0 ]; do
   case "$1" in

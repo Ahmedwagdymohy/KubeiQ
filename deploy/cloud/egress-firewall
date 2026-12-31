@@ -4,7 +4,7 @@
 #   sudo egress-firewall install     the rules now, and before Docker at every boot (systemd)
 #   sudo egress-firewall apply | remove | status
 #
-# Required before the first customer (docs/cloud/readiness.md, H7 and H8). KubeiQ in hosted mode
+# Required before the first customer (ADR 0085). KubeiQ in hosted mode
 # refuses private addresses itself, but a DNS name can change its answer between a check and a
 # call, and a scanner is a separate program. These rules are the part that cannot be talked
 # around: packets from a customer's network to private, link-local (cloud metadata), shared and

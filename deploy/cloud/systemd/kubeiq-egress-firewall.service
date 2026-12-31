@@ -1,5 +1,5 @@
 # Installed by deploy/cloud/egress-firewall install (the __NAMES__ are filled in there).
-# Customers' KubeiQ may call the public internet and nothing inside (docs/cloud/readiness.md).
+# Customers' KubeiQ may call the public internet and nothing inside (ADR 0085).
 # The rules are in place before Docker starts a single container, and Docker does not start
 # without them: after a reboot no customer runs in the open, not even for a second.
 [Unit]

@@ -173,7 +173,7 @@ backups_sealed() {
     return 1
   fi
   [ "$(cloud KUBEIQ_CLOUD_ALLOW_PLAIN_BACKUPS)" = true ] && return 0
-  warn "Backups are not encrypted, and they hold each customer's keys. Set KUBEIQ_CLOUD_BACKUP_PASSPHRASE_FILE in $CLOUD_ENV (docs/cloud/runbook.md), or KUBEIQ_CLOUD_ALLOW_PLAIN_BACKUPS=true on a test host"
+  warn "Backups are not encrypted, and they hold each customer's keys. Set KUBEIQ_CLOUD_BACKUP_PASSPHRASE_FILE in $CLOUD_ENV (see the operator runbook), or KUBEIQ_CLOUD_ALLOW_PLAIN_BACKUPS=true on a test host"
   return 1
 }
 
