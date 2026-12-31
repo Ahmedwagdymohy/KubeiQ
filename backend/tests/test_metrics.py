@@ -474,6 +474,9 @@ async def test_a_whole_cluster_scan_may_query_freely_and_gets_a_short_answer() -
 def test_queries_for_charts_are_built_from_names_only() -> None:
     assert build_query("cpu", "shop", "web").count('namespace="shop"') == 1
     assert 'pod=~"web\\.1.*"' in build_query("memory", "shop", "web.1")
+    assert 'pod="web-1"' in build_query("cpu", "shop", "web-1", "pod")
+    # A workload's pods are "name-...": Deployment web never shows the pods of webhook.
+    assert 'pod=~"web-.*"' in build_query("cpu", "shop", "web", "workload")
 
 
 # --- The API -----------------------------------------------------------------------------------

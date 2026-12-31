@@ -24,6 +24,7 @@ from kubeiq.products.map import api as map_api
 from kubeiq.products.security import api as security_api
 from kubeiq.products.security import schedule
 from kubeiq.products.security import service as security
+from kubeiq.products.upgrades import api as upgrade_api
 
 
 def _nothing(_: Settings) -> list[Coroutine[Any, Any, None]]:
@@ -80,6 +81,7 @@ PRODUCTS: tuple[Product, ...] = (
         shutdown=security.shutdown,
         forget_clusters=security.forget_clusters,
     ),
+    Product(id="upgrades", name="Upgrade Advisor", routers=(upgrade_api.router,)),
 )
 
 

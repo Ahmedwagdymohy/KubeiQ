@@ -772,7 +772,7 @@ export type Roles = {
 export type RoleInput = { name: string; permissions: Permission[] };
 
 /** The product modules (ADR 0006). An install may run only some of them. */
-export type ProductId = "doctor" | "map" | "manager" | "security";
+export type ProductId = "doctor" | "map" | "manager" | "security" | "upgrades";
 
 export type Me = {
   username: string;
@@ -1397,6 +1397,46 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export type UpgradeLevel = "blocker" | "warning" | "info" | "ok";
+export type UpgradeReport = {
+  cluster_id: string;
+  current: string;
+  current_full: string;
+  target: string;
+  targets: string[];
+  ready: boolean;
+  apis: {
+    level: UpgradeLevel;
+    kind: string;
+    namespace: string | null;
+    name: string;
+    api_version: string;
+    removed_in: string;
+    replacement: string | null;
+    writers: { manager: string; api_version: string; at: string | null }[];
+    advice: string;
+    command: string | null;
+  }[];
+  api_calls: { level: UpgradeLevel; api_version: string; resource: string; removed_in: string | null; replacement: string | null }[];
+  addons: { level: UpgradeLevel; id: string; name: string; version: string | null; image: string; where: string; summary: string; link: string }[];
+  nodes: { level: UpgradeLevel; summary: string; nodes: string[]; count: number }[];
+  support: {
+    provider: string | null;
+    level: UpgradeLevel;
+    summary: string;
+    standard_until: string | null;
+    extended_until: string | null;
+    extra_per_month: number | null;
+    link: string | null;
+    checked: string | null;
+  };
+  unknown: { what: string; why: string }[];
+  apis_cover: string;
+  data_checked: string;
+  scanned_objects: number;
+  truncated: boolean;
+};
+
 export type MetricMeasure = "cpu" | "memory" | "throttling" | "restarts" | "network_errors";
 export type MetricSeries = { labels: Record<string, string>; points: [number, number][] };
 export type MetricHistory = { what: MetricMeasure; unit: string; query: string; series: MetricSeries[]; truncated: boolean };
@@ -1510,8 +1550,10 @@ export const api = {
   saveWatch: (body: WatchSettings) => request<WatchStatus>("/api/v1/watch", json("PUT", body)),
   clusterSummary: (clusterId: string) =>
     request<ClusterSummary>(`/api/v1/clusters/${encodeCluster(clusterId)}/summary`),
+  upgradeReport: (clusterId: string, target: string | null) =>
+    request<UpgradeReport>(`/api/v1/upgrades?${query({ cluster_id: clusterId, target })}`),
   metricsStatus: (clusterId: string) => request<{ connected: boolean }>(`/api/v1/metrics/status?${query({ cluster_id: clusterId })}`),
-  metricHistory: (clusterId: string, opts: { namespace: string; pod: string; what: MetricMeasure; minutes: number }) =>
+  metricHistory: (clusterId: string, opts: { namespace: string; pod: string; owner: "pod" | "workload"; what: MetricMeasure; minutes: number }) =>
     request<MetricHistory>(`/api/v1/metrics/history?${query({ cluster_id: clusterId, ...opts })}`),
   metricsSource: (clusterId: string) => request<MetricsSource | null>(`/api/v1/metrics/source?${query({ cluster_id: clusterId })}`),
   metricsCandidates: (clusterId: string) => request<MetricsCandidate[]>(`/api/v1/metrics/discover?${query({ cluster_id: clusterId })}`),

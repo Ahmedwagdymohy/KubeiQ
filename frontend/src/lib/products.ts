@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-import { DistributionIcon, ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon, TimelineIcon } from "@/components/icons";
+import { DistributionIcon, ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon, TimelineIcon, UpgradeIcon } from "@/components/icons";
 import type { ProductId } from "@/lib/api";
 
 export const GITHUB_URL = "https://github.com/Ahmedwagdymohy/KubeiQ";
@@ -43,6 +43,13 @@ export const PRODUCTS: Product[] = [
     name: "Cluster Security",
     description: "Misconfigurations, vulnerable images and compliance, with fixes",
     icon: ShieldIcon,
+  },
+  {
+    id: "upgrades",
+    href: "/upgrades",
+    name: "Upgrade Advisor",
+    description: "What the next Kubernetes version breaks, and what waiting costs",
+    icon: UpgradeIcon,
   },
 ];
 

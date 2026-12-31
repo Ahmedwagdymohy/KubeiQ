@@ -82,9 +82,15 @@ def specs(namespaces: set[str] | None) -> list[dict[str, Any]]:
     return [WORKLOAD_METRICS, QUERY_METRICS] if namespaces is None else [WORKLOAD_METRICS]
 
 
-def build_query(what: str, namespace: str, pod_prefix: str) -> str:
+def build_query(what: str, namespace: str, pod_prefix: str, owner: str | None = None) -> str:
+    """``owner``: "pod" for exactly that pod, "workload" for the pods a workload of that name
+    makes (``name-...``). Without it, every pod whose name starts with the prefix."""
     _, template = QUESTIONS[what]
-    pods = f'pod=~"{re.escape(pod_prefix)}.*"'
+    name = re.escape(pod_prefix)
+    pods = {
+        "pod": f'pod="{pod_prefix}"',
+        "workload": f'pod=~"{name}-.*"',
+    }.get(owner or "", f'pod=~"{name}.*"')
     return template.format(
         sel=f'namespace="{namespace}",{pods},container!="",container!="POD"',
         sel_ksm=f'namespace="{namespace}",{pods}',
