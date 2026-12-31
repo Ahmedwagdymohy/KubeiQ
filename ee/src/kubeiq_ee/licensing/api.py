@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.auth import repository as audit
 from kubeiq.auth.deps import AdminUser
 from kubeiq.auth.plan import LicenseInfo
+from kubeiq.core import hosted
 from kubeiq.db.session import get_session
 from kubeiq_ee.licensing.manager import LicenseManager
 from kubeiq_ee.licensing.token import LicenseError
@@ -21,7 +22,12 @@ class LicenseIn(BaseModel):
 
 
 def build_router(manager: LicenseManager) -> APIRouter:
-    router = APIRouter(prefix="/settings/license", tags=["settings"])
+    # On KubeiQ Cloud the plan comes with the subscription (KUBEIQ_LICENSE_KEY, ADR 0085).
+    router = APIRouter(
+        prefix="/settings/license",
+        tags=["settings"],
+        dependencies=[Depends(hosted.self_hosted_only)],
+    )
 
     @router.put("", response_model=LicenseInfo)
     async def put_license(

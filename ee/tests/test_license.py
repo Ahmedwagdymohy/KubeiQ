@@ -249,6 +249,24 @@ def test_the_environment_holds_a_license_and_settings_wins(
     assert usage(kubeiq)["license"]["customer"] == "From Env"
 
 
+def test_on_kubeiq_cloud_the_plan_comes_from_us_alone(
+    start: Start, vendor: Vendor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hosted (ADR 0085): the environment's license applies, and nobody changes it in Settings."""
+    monkeypatch.setenv("KUBEIQ_HOSTED", "true")
+    monkeypatch.setenv("KUBEIQ_SECRET_KEY", "a-test-encryption-key")
+    monkeypatch.setenv("KUBEIQ_LICENSE_KEY", vendor.license(customer="Cloud Customer"))
+    config.get_settings.cache_clear()
+    crypto._fernet.cache_clear()
+    kubeiq = start()
+    now = usage(kubeiq)
+    assert now["plan"] == "Pro"
+    assert now["license"]["customer"] == "Cloud Customer"
+    assert kubeiq.put(LICENSE, json={"key": vendor.license()}).status_code == 403
+    assert kubeiq.delete(LICENSE).status_code == 403
+    assert usage(kubeiq)["license"]["customer"] == "Cloud Customer"
+
+
 def test_an_unusable_saved_key_does_not_stop_kubeiq(
     start: Start, vendor: Vendor, monkeypatch: pytest.MonkeyPatch
 ) -> None:

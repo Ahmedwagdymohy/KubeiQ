@@ -17,6 +17,8 @@ from urllib3.exceptions import (
 )
 from urllib3.exceptions import HTTPError as Urllib3Error
 
+from kubeiq.core.hosted import NotPublicAddressError
+
 # kubeiq.tunnel.hub answers with this header for an agent cluster whose agent is offline.
 DISCONNECTED_HEADER = "X-KubeiQ-Agent"
 AGENT_DISCONNECTED = (
@@ -46,6 +48,8 @@ def describe_error(exc: Exception, server: str | None = None) -> str:
         if exc.status == 403:
             return "Access denied. The user or service account lacks permission"
         return f"Kubernetes API error ({exc.status}): {exc.reason}"
+    if refused := _not_public(exc):
+        return f"{refused}. Connect this cluster with the Agent instead"
     if isinstance(exc, ConfigException):
         return f"Invalid kubeconfig: {exc}"
     if isinstance(exc, Urllib3Error | OSError):
@@ -89,4 +93,18 @@ def _errno(exc: BaseException) -> int | None:
     for candidate in (exc, exc.__cause__, exc.__context__):
         if isinstance(candidate, OSError) and candidate.errno is not None:
             return candidate.errno
+    return None
+
+
+def _not_public(exc: BaseException) -> NotPublicAddressError | None:
+    """The refusal of KubeiQ Cloud, also when the HTTP library wrapped it in its own errors."""
+    seen = 0
+    current: BaseException | None = exc
+    while current is not None and seen < 8:
+        if isinstance(current, NotPublicAddressError):
+            return current
+        current = current.__cause__ or current.__context__ or getattr(current, "reason", None)
+        if not isinstance(current, BaseException):
+            return None
+        seen += 1
     return None

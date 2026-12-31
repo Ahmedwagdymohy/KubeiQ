@@ -1,0 +1,66 @@
+# What closes a customer's namespace in on the Kubernetes target (deploy/cloud/target-kubernetes.sh
+# fills in the __NAMES__). The Helm chart's own NetworkPolicy says who may come in; this says where
+# KubeiQ may go: the public internet and DNS, nothing inside the hosting network.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: __NS__
+  labels:
+    kubeiq.cloud/tenant: __TENANT__
+    # The chart's pod meets the strictest standard; nothing else may be started here.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: public-internet-only
+  namespace: __NS__
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    # Names are looked up with the cluster's DNS, and nothing else in kube-system is reachable.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # AI providers, registries, chat webhooks: public addresses. Not other customers, not the
+    # nodes, not the cloud's metadata service, not our own network.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+              - 0.0.0.0/8
+              - 168.63.129.16/32 # Azure's host service
+              - 192.0.0.0/24
+              - 192.88.99.0/24
+              - 198.18.0.0/15
+              - 224.0.0.0/3
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: one-kubeiq
+  namespace: __NS__
+spec:
+  hard:
+    pods: "2" # the one pod, and its replacement during a restart
+    limits.memory: __MEMORY__
+    limits.cpu: "__CPU__"
+    persistentvolumeclaims: "1"
+    requests.storage: __DISK__
+    services.loadbalancers: "0"
+    services.nodeports: "0"

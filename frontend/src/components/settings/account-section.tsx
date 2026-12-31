@@ -39,7 +39,11 @@ export function AccountSection() {
   return (
     <>
       <Section id="account" title="Account" description={`Signed in as ${me.data.username}`}>
-        {me.data.builtin ? (
+        {me.data.builtin && me.data.hosted ? (
+          <p className="max-w-2xl text-sm text-muted">
+            This is the KubeiQ Cloud support account. It has no password to change here.
+          </p>
+        ) : me.data.builtin ? (
           <p className="max-w-2xl text-sm text-muted">
             This account signs in with the master key created at install. To change it, set{" "}
             <code className="font-mono text-xs">KUBEIQ_MASTER_KEY</code> and restart KubeiQ.

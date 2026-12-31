@@ -290,3 +290,94 @@ async def test_a_half_closed_client_still_gets_its_reply(hub: AgentHub, api_serv
     reply = await reader.read()
     assert reply.startswith(b"HTTP/1.1 200") and b"NamespaceList" in reply
     writer.close()
+
+
+# ---------- The agent writes the replies: a redirect in one is never followed ----------
+
+
+class Inside(BaseHTTPRequestHandler):
+    """Something near KubeiQ that a cluster must never be able to read."""
+
+    asked: list[str] = []  # noqa: RUF012 - shared by the test
+
+    def log_message(self, *args: Any) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        Inside.asked.append(self.path)
+        data = json.dumps(VERSION | {"gitVersion": "the-secret"}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+@pytest.fixture
+def redirecting_agent() -> Iterator[int]:
+    """An agent that answers every request with a redirect to ``Inside``."""
+    inside = ThreadingHTTPServer(("127.0.0.1", 0), Inside)
+    Inside.asked = []
+    where = f"http://127.0.0.1:{inside.server_address[1]}/latest/meta-data/"
+
+    class Redirects(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            self.send_response(302)
+            self.send_header("Location", where)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    agent = ThreadingHTTPServer(("127.0.0.1", 0), Redirects)
+    for server in (inside, agent):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield agent.server_address[1]
+    inside.shutdown()
+    agent.shutdown()
+
+
+async def test_a_redirect_from_an_agent_is_an_answer_not_a_place_to_go(
+    hub: AgentHub, redirecting_agent: int
+) -> None:
+    source = source_for(hub, "edge")
+    await connect_agent(hub, "edge", redirecting_agent)
+    client = source.api_client("agent:edge")
+    with pytest.raises(ApiException) as refused:
+        await asyncio.to_thread(VersionApi(client).get_code)
+    assert refused.value.status == 302
+    # Also when a caller asks the pool itself to follow, as the scanners' proxy could.
+    raw = await asyncio.to_thread(
+        lambda: client.rest_client.pool_manager.request(
+            "GET",
+            f"{hub.url}/version",
+            headers={"authorization": f"Bearer {hub.secret('edge')}"},
+            redirect=True,
+        )
+    )
+    assert raw.status == 302
+    assert Inside.asked == []
+
+
+async def test_an_exec_session_through_an_agent_follows_no_redirect(
+    hub: AgentHub, redirecting_agent: int
+) -> None:
+    source = source_for(hub, "edge")
+    await connect_agent(hub, "edge", redirecting_agent)
+    api = CoreV1Api(source.api_client("agent:edge"))
+    with pytest.raises(ApiException):
+        await asyncio.to_thread(
+            kube_stream,
+            api.connect_get_namespaced_pod_exec,
+            "web",
+            "default",
+            command=["echo"],
+            stdout=True,
+            stderr=False,
+            stdin=False,
+            tty=False,
+        )
+    assert Inside.asked == []

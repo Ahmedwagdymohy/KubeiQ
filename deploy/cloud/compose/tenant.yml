@@ -1,0 +1,88 @@
+# One customer's KubeiQ on a Compose host (ADR 0085): its own database, keys, network and limits.
+# Started by deploy/cloud/provision-tenant, never by hand: every value comes from the customer's
+# tenant.env and secrets.env under KUBEIQ_CLOUD_HOME. No port is published; the edge proxy joins
+# this network and is the only way in.
+name: kq-${TENANT}
+
+x-common: &common
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  backend:
+    <<: *common
+    image: ${KUBEIQ_BACKEND_IMAGE}:${TENANT_VERSION}
+    container_name: kq-${TENANT}-backend
+    # KUBEIQ_SECRET_KEY, KUBEIQ_MASTER_KEY and, on a paid plan, KUBEIQ_LICENSE_KEY.
+    env_file:
+      - path: ${TENANT_DIR}/secrets.env
+        required: true
+      # Rare per-customer settings, such as KUBEIQ_PRODUCTS. Values below win over it.
+      - path: ${TENANT_DIR}/extra.env
+        required: false
+    environment:
+      KUBEIQ_ENV: production
+      # Public addresses only, no kubeconfig of this server, no cloud identity (core/hosted.py).
+      KUBEIQ_HOSTED: "true"
+      KUBEIQ_LOG_JSON: "true"
+      KUBEIQ_APP_URL: ${TENANT_URL}
+      KUBEIQ_DATABASE_URL: postgresql+asyncpg://kubeiq:${POSTGRES_PASSWORD}@postgres:5432/kubeiq
+      KUBEIQ_DATA_DIR: /data
+    volumes:
+      - data:/data
+    cap_drop:
+      - ALL
+    mem_limit: ${TENANT_BACKEND_MEMORY}
+    cpus: ${TENANT_BACKEND_CPUS}
+    pids_limit: 512
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    <<: *common
+    image: ${KUBEIQ_FRONTEND_IMAGE}:${TENANT_VERSION}
+    container_name: kq-${TENANT}-frontend
+    cap_drop:
+      - ALL
+    mem_limit: ${TENANT_FRONTEND_MEMORY}
+    cpus: ${TENANT_FRONTEND_CPUS}
+    pids_limit: 256
+
+  postgres:
+    <<: *common
+    image: ${KUBEIQ_POSTGRES_IMAGE}
+    container_name: kq-${TENANT}-postgres
+    environment:
+      POSTGRES_USER: kubeiq
+      POSTGRES_DB: kubeiq
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kubeiq -d kubeiq"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: ${TENANT_POSTGRES_MEMORY}
+    cpus: ${TENANT_POSTGRES_CPUS}
+    pids_limit: 256
+    shm_size: 128m
+
+networks:
+  default:
+    name: kq-${TENANT}
+    ipam:
+      config:
+        # From the pool the egress firewall knows (deploy/cloud/egress-firewall).
+        - subnet: ${TENANT_SUBNET}
+
+volumes:
+  data:
+  postgres:

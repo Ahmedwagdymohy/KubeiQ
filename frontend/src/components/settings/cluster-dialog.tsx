@@ -13,6 +13,7 @@ import { ConnectPanel, FixPanel, PasteKubeconfig } from "@/components/settings/c
 import { control, Field, input, primaryButton, QueryState, secondaryButton, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
 import { Terminal } from "@/components/ui";
+import { useMe } from "@/hooks/use-me";
 import { useProducts } from "@/hooks/use-products";
 import {
   api,
@@ -537,7 +538,12 @@ const METHODS: { id: Method; title: string; text: string; badge?: string; disabl
 export function AddClusterDialog({ onClose }: { onClose: () => void }) {
   const refresh = useRefresh();
   const { available } = useClouds();
-  const [method, setMethod] = useState<Method>("command");
+  const hosted = useMe().data?.hosted;
+  // On KubeiQ Cloud nothing comes from the server itself: no kubeconfig file, no cloud identity.
+  const methods = hosted
+    ? METHODS.filter((m) => m.id !== "kubeconfig" && m.id !== "cloud").map((m) => ({ ...m, badge: m.id === "agent" ? "Recommended" : undefined }))
+    : METHODS;
+  const [method, setMethod] = useState<Method>(hosted ? "agent" : "command");
   const done = () => {
     refresh();
     onClose();
@@ -546,7 +552,7 @@ export function AddClusterDialog({ onClose }: { onClose: () => void }) {
     <Modal title="Add a Cluster" description="KubeiQ only reads, unless an admin turns on cluster changes" onClose={onClose} wide>
       <div className="flex flex-col gap-5 p-5">
         <div role="radiogroup" aria-label="How to connect" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {METHODS.map((m) => (
+          {methods.map((m) => (
             <button
               key={m.id}
               type="button"

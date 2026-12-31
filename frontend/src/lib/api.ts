@@ -793,6 +793,8 @@ export type Me = {
   two_factor_setup: boolean;
   /** what this KubeiQ runs (ADR 0037) */
   products: ProductId[];
+  /** KubeiQ Cloud: we run this install, so nothing about its server is shown or used */
+  hosted?: boolean;
 };
 
 /** Where an account signs in. The last three are the company's identity provider (ADR 0031). */
@@ -1431,7 +1433,7 @@ export const api = {
   /** The second step. The first one left a short-lived cookie that says who is signing in. */
   loginCode: (code: string) => request<Me>("/api/v1/auth/login/code", json("POST", { code })),
   logout: () => request<void>("/api/v1/auth/logout", json("POST")),
-  signInMethods: () => request<{ google: boolean; sso: SsoOption[] }>("/api/v1/auth/providers"),
+  signInMethods: () => request<{ google: boolean; sso: SsoOption[]; hosted?: boolean }>("/api/v1/auth/providers"),
   directoryLogin: (username: string, password: string) =>
     request<Me | { two_factor_required: true }>("/api/v1/auth/sso/ldap/login", json("POST", { username, password })),
   connectSso: (kind: SsoKind, proof: SsoConnect) =>

@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from kubeiq.auth.plan import LicenseInfo
+from kubeiq.core.hosted import is_hosted
 from kubeiq.core.products import ProductId, enabled
 
 USERNAME = r"^[a-z0-9]([a-z0-9._@+-]*[a-z0-9])?$"  # an email address works too
@@ -94,6 +95,7 @@ class Me(BaseModel):
     auth_provider: AuthProvider = "password"
     products: list[ProductId] = Field(default_factory=enabled)  # turned on in this install
     two_factor_setup: bool = False  # must set up two-factor before anything else works
+    hosted: bool = Field(default_factory=is_hosted)  # KubeiQ Cloud: we run this install
 
 
 class PasswordChangeIn(BaseModel):

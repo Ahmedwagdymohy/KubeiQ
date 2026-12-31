@@ -12,6 +12,7 @@ import { SourceCard } from "@/components/settings/cluster-parts";
 import { ConnectPanel } from "@/components/settings/connect-panel";
 import { dangerAction, primaryButton, QueryState, secondaryButton, Section, textAction } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
+import { useMe } from "@/hooks/use-me";
 import { Dot, TimeAgo } from "@/components/ui";
 import { api, type Cluster, type StoredKubeconfig } from "@/lib/api";
 
@@ -46,6 +47,7 @@ export function ClustersSection() {
   // The list without probing (fast); each row tests its cluster on its own.
   const clusters = useQuery({ queryKey: ["clusters", "connected"], queryFn: api.connectedClusters });
   const [adding, setAdding] = useState(false);
+  const hosted = useMe().data?.hosted;
   const [editing, setEditing] = useState<{ cluster: Cluster; tab?: "general" | "connection" | "usage" } | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const everything = clusters.data ?? [];
@@ -125,9 +127,20 @@ export function ClustersSection() {
           <div className="flex flex-col gap-4 rounded-lg border border-border bg-bg p-4">
             <div className="flex flex-col gap-1">
               <span className="font-medium">No clusters yet</span>
-              <span className="text-sm text-muted">Run this command where kubectl works to connect the first one</span>
+              <span className="text-sm text-muted">
+                {hosted
+                  ? "Add the first one with the Agent: one command in the cluster, and it connects out to KubeiQ. Nothing is opened into your network"
+                  : "Run this command where kubectl works to connect the first one"}
+              </span>
             </div>
-            <ConnectPanel onConnected={refresh} onClose={() => undefined} />
+            {hosted ? (
+              <button type="button" className={`${primaryButton} self-start`} onClick={() => setAdding(true)}>
+                <PlusIcon width={14} height={14} />
+                Add Cluster
+              </button>
+            ) : (
+              <ConnectPanel onConnected={refresh} onClose={() => undefined} />
+            )}
           </div>
         )}
         {visible.length > 0 && (

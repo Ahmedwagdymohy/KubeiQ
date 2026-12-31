@@ -7,6 +7,7 @@ import { Step } from "@/components/settings/cluster-parts";
 import { Field, input, primaryButton, secondaryButton } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
 import { Dot, Spinner, Terminal } from "@/components/ui";
+import { useMe } from "@/hooks/use-me";
 import { api, apiOrigin, type ConnectStatus } from "@/lib/api";
 
 /** Where the cluster runs: clouds first give kubectl access the usual way. */
@@ -141,10 +142,13 @@ export function ConnectPanel({
   const [context, setContext] = useState("");
   const [changes, setChanges] = useState(false);
   const [paste, setPaste] = useState(false);
+  const hosted = useMe().data?.hosted;
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const [projectId, setProjectId] = useState<string | null>(null);
   const project = projectId ?? projects.data?.[0]?.id ?? null;
-  const chosen = WHERE.find((w) => w.id === where) ?? WHERE[0];
+  // A cluster on someone's own machine has no address KubeiQ Cloud could call.
+  const places = hosted ? WHERE.filter((w) => w.id !== "minikube" && w.id !== "kind") : WHERE;
+  const chosen = places.find((w) => w.id === where) ?? places[0];
 
   const { code, status, connected } = useConnectCode(project, undefined, projects.isFetched);
 
@@ -163,7 +167,7 @@ export function ConnectPanel({
     <div className="flex flex-col gap-6 rounded-lg border border-border bg-bg p-4">
       <Step n={1} title="Where Does It Run?">
         <div role="tablist" aria-label="Where the cluster runs" className="flex flex-wrap gap-1.5">
-          {WHERE.map((w) => (
+          {places.map((w) => (
             <button
               key={w.id}
               type="button"
@@ -197,7 +201,9 @@ export function ConnectPanel({
         )}
         <p className="text-[13px] text-subtle">
           {chosen.hint ??
-            "Run it anywhere kubectl reaches the cluster: your laptop, Cloud Shell or this server"}
+            (hosted
+              ? "Run it anywhere kubectl reaches the cluster: your laptop or Cloud Shell"
+              : "Run it anywhere kubectl reaches the cluster: your laptop, Cloud Shell or this server")}
           . It gives KubeiQ read-only access (no Secrets) and connects the cluster
           {code.data?.project ? ` to project ${code.data.project}` : ""}.
         </p>
@@ -278,12 +284,18 @@ export function ConnectPanel({
         />
       </Step>
 
-      <p className="text-[13px] text-subtle">
-        Is this machine unable to reach KubeiQ?{" "}
-        <button type="button" onClick={() => setPaste(true)} className="font-medium text-accent hover:underline">
-          Add a kubeconfig file instead
-        </button>
-      </p>
+      {hosted ? (
+        <p className="text-[13px] text-subtle">
+          This works when the cluster&apos;s API server has a public address. For a private cluster, use the Agent.
+        </p>
+      ) : (
+        <p className="text-[13px] text-subtle">
+          Is this machine unable to reach KubeiQ?{" "}
+          <button type="button" onClick={() => setPaste(true)} className="font-medium text-accent hover:underline">
+            Add a kubeconfig file instead
+          </button>
+        </p>
+      )}
     </div>
   );
 }
