@@ -342,7 +342,8 @@ async def review(
     found = await service.review(
         caller, investigation, diagnosis.model_copy(update={"change": change}), None
     )
-    row.fix_id = found.id
+    # Each reviewer has a review of their own: a second one must not take the first one's away.
+    await caller.session.execute(update(Fix).where(Fix.id == found.id).values(proposal_id=row.id))
     await caller.session.commit()
     return found
 
@@ -350,7 +351,17 @@ async def review(
 async def apply(caller: service.Caller, row: ChangeProposal, confirm: str | None) -> Fix:
     """Apply the review this person made of the proposal, then close the proposal."""
     _open(row)
-    fix = await service.get(caller.session, row.fix_id) if row.fix_id else None
+    fix = await caller.session.scalar(
+        select(Fix)
+        .where(
+            Fix.org_id == DEFAULT_ORG,
+            Fix.proposal_id == row.id,
+            Fix.user_id == caller.user.user_id,
+            Fix.status == "review",
+        )
+        .order_by(Fix.created_at.desc())
+        .limit(1)
+    )
     if fix is None:
         raise HTTPException(status_code=409, detail="Review the proposal first")
     fix = await service.apply(caller, fix, confirm)

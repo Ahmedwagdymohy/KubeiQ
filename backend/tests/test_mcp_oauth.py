@@ -25,9 +25,10 @@ from sqlalchemy import select, update
 
 from kubeiq.api.v1 import mcp as endpoint
 from kubeiq.api.v1 import oauth
-from kubeiq.auth import mcp_oauth, tokens
+from kubeiq.auth import mcp_oauth, tokens, two_factor
+from kubeiq.auth.deps import password_checks
 from kubeiq.core import config
-from kubeiq.db.models import OAuthClient, OAuthCode, OAuthGrant
+from kubeiq.db.models import AuthSession, OAuthClient, OAuthCode, OAuthGrant, User
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.security.redaction import MASK, redact
 from tests.conftest import MASTER_KEY
@@ -42,9 +43,10 @@ CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest())
 
 
 @pytest.fixture(autouse=True)
-def _fresh() -> None:
+def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KUBEIQ_MCP_OAUTH", "true")  # off unless an admin turns it on
     tokens._recorded.clear()
-    for throttle in (endpoint.calls, oauth.registrations, oauth.exchanges):
+    for throttle in (endpoint.calls, oauth.registrations, oauth.exchanges, password_checks):
         throttle._failures.clear()
 
 
@@ -168,6 +170,25 @@ def test_it_can_be_turned_off(client: TestClient, monkeypatch: pytest.MonkeyPatc
     assert hello(client, new_token(client)["token"]) == 200  # personal tokens still work
 
 
+def test_turning_it_off_ends_the_tokens_it_gave(
+    client: TestClient, dev: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client_id, got = connected(client, dev)
+    assert hello(client, got["access_token"]) == 200
+    monkeypatch.setattr(config.get_settings(), "mcp_oauth", False)
+    assert hello(client, got["access_token"]) == 401
+    form = {
+        "grant_type": "refresh_token",
+        "client_id": client_id,
+        "refresh_token": got["refresh_token"],
+    }
+    assert stranger(client).post("/api/v1/oauth/token", data=form).status_code == 404
+
+
+def test_it_is_off_until_an_admin_turns_it_on() -> None:
+    assert config.Settings.model_fields["mcp_oauth"].default is False
+
+
 @pytest.mark.parametrize(
     "uri",
     [
@@ -179,6 +200,14 @@ def test_it_can_be_turned_off(client: TestClient, monkeypatch: pytest.MonkeyPatc
         "https://ok.example/cb#fragment",
         "https://user:pass@ok.example/cb",
         "https:///nohost",
+        "https://ok.example/cb",  # a website no admin allowed
+        "https://localhost:abc/cb",
+        "http://localhost:0/cb",
+        "http://localhost:99999/cb",
+        "https://evil.example\\.localhost/cb",
+        "http://localhost\\@evil.example/cb",
+        "http://localhost:53682/cb\\..\\x",
+        "https://localhost%2f.evil.example/cb",
         "file:///etc/passwd",
         "ftp://ok.example/cb",
         "https://ok.example/cb\nLocation: x",
@@ -200,7 +229,7 @@ def test_registration_is_bounded_and_names_are_only_text(client: TestClient) -> 
     ok = register(
         client,
         BACK,
-        "https://claude.ai/api/mcp/auth_callback",
+        "https://localhost:8443/callback",
         "cursor://anysphere.cursor-retrieval/oauth/callback",
         "com.example.app:/oauth",
         name="<img src=x onerror=alert(1)>\x1b[31m " + "A" * 300,
@@ -213,7 +242,7 @@ def test_registration_is_bounded_and_names_are_only_text(client: TestClient) -> 
     made = ok.json()
     assert made["token_endpoint_auth_method"] == "none" and "client_secret" not in made  # noqa: S105
     assert made["client_name"] == "Evil tool"
-    assert register(client, *[f"https://a.example/{i}" for i in range(6)]).status_code == 422
+    assert register(client, *[f"http://localhost/{i}" for i in range(6)]).status_code == 422
     for _ in range(9):
         register(client)
     assert register(client).status_code == 429  # ten an hour per address
@@ -235,9 +264,11 @@ def test_only_a_signed_in_person_can_agree(client: TestClient, dev: TestClient) 
     assert shown.json() | {"registered_at": 0} == {
         "client_name": "Claude Code",
         "returns_to": "this computer",
+        "stays_here": True,
         "username": "dev",
         "registered_at": 0,
         "connected_days": 90,
+        "proof": "none",
     }
     assert in_db(select(OAuthCode)) == []  # looking makes no code
 
@@ -379,8 +410,15 @@ def test_refresh_tokens_rotate_and_a_reused_one_ends_the_connection(
     assert hello(client, first["access_token"]) == 401  # replaced
     assert hello(client, second.json()["access_token"]) == 200
 
+    # However long ago it was replaced: any old one that comes back ends the connection.
+    third = renew(second.json()["refresh_token"])
+    fourth = renew(third.json()["refresh_token"])
+    assert fourth.status_code == 200 and hello(client, fourth.json()["access_token"]) == 200
+    assert renew("kiqort_" + "x" * 65).status_code == 400  # a made-up one ends nothing
+    assert len(in_db(select(OAuthGrant))) == 1
     stolen = renew(first["refresh_token"])
     assert stolen.status_code == 400 and stolen.json()["error"] == "invalid_grant"
+    second = fourth
     assert in_db(select(OAuthGrant)) == []
     assert hello(client, second.json()["access_token"]) == 401
     assert renew(second.json()["refresh_token"]).status_code == 400
@@ -512,3 +550,201 @@ def test_the_official_client_connects_with_nothing_but_the_address(
     used = [e for e in client.get("/api/v1/audit").json() if e["action"] == "mcp.list_clusters"]
     assert used and "connected tool Test tool" in used[0]["detail"]
     assert mcp_oauth.SCOPE == "mcp:read"
+
+
+def test_a_full_list_makes_room_instead_of_locking_tools_out(
+    client: TestClient, dev: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mcp_oauth, "MAX_CLIENTS", 3)
+    kept, _ = connected(client, dev)  # in use: never the one that makes room
+    waiting = [register(client, name=f"Spam {i}").json()["client_id"] for i in range(2)]
+    newest = register(client, name="A real tool")
+    assert newest.status_code == 201, newest.text
+    ids = {row.id for row in in_db(select(OAuthClient))}
+    assert ids == {kept, waiting[1], newest.json()["client_id"]}
+
+    # Nobody connected it within a day: forgotten. One that was connected stays.
+    in_db(update(OAuthClient).values(created_at=datetime.now(UTC) - timedelta(days=2)))
+    last = register(client, name="Later").json()["client_id"]
+    assert {row.id for row in in_db(select(OAuthClient))} == {kept, last}
+
+    # Only connected tools left: then, and only then, it is full.
+    monkeypatch.setattr(mcp_oauth, "MAX_CLIENTS", 1)
+    in_db(update(OAuthClient).values(last_used_at=datetime.now(UTC)))
+    assert register(client).status_code == 429
+
+
+def hosts(client: TestClient, *names: str) -> Any:
+    return client.put("/api/v1/settings/connected-tools/hosts", json={"hosts": list(names)})
+
+
+def test_a_website_needs_an_admin_before_a_tool_may_return_to_it(
+    client: TestClient, dev: TestClient
+) -> None:
+    web = "https://claude.ai/api/mcp/auth_callback"
+    refused = register(client, web)
+    assert refused.status_code == 400 and "claude.ai" in refused.json()["error_description"]
+    assert dev.put("/api/v1/settings/connected-tools/hosts", json={"hosts": []}).status_code == 403
+    for bad in ("*.example.com", "https://a.example/path", "a.example\\b", "nodots", "a b.example"):
+        assert hosts(client, bad).status_code == 400, bad
+    saved = hosts(client, " HTTPS://Claude.ai/ ", "claude.ai", "localhost", "tools.example:8443")
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["hosts"] == ["claude.ai", "tools.example:8443"]
+    assert "settings.mcp_oauth" in [e["action"] for e in client.get("/api/v1/audit").json()]
+
+    assert register(client, "https://claude.ai.evil.example/cb").status_code == 400
+    assert register(client, "https://claude.ai:8443/cb").status_code == 400  # another port
+    assert register(client, "https://tools.example/cb").status_code == 400
+    assert register(client, "https://tools.example:8443/cb").status_code == 201
+    client_id = register(client, web, name="Claude").json()["client_id"]
+    url = f"{BASE}/api/v1/oauth/authorize"
+    shown = dev.get(url, params=ask(client_id, redirect_uri=web)).json()
+    assert (shown["returns_to"], shown["stays_here"]) == ("claude.ai", False)
+
+    # No is not sent to a website: it learns nothing and gets no visit to answer.
+    no = dev.post(url, json=ask(client_id, redirect_uri=web) | {"allow": False})
+    assert no.status_code == 200 and no.json() == {"redirect_to": None}
+    assert agree(dev, client_id, redirect_uri=web)["code"].startswith("kiqoac_")
+
+    # Taken off the list: the registered tool can no longer ask.
+    assert hosts(client).json()["hosts"] == []
+    assert dev.get(url, params=ask(client_id, redirect_uri=web)).status_code == 400
+    late = dev.post(url, json=ask(client_id, redirect_uri=web) | {"allow": True})
+    assert late.status_code == 400 and "redirect_to" not in late.text
+
+
+def admin_browser(client: TestClient, name: str = "boss") -> TestClient:
+    member(client, name, ["shop"])
+    in_db(update(User).where(User.username == name).values(role="admin"))
+    browser = TestClient(client.app, base_url=BASE)
+    login = {"username": name, "password": f"{name}-password"}
+    assert browser.post("/api/v1/auth/login", json=login).status_code == 200
+    return browser
+
+
+def yes(browser: TestClient, client_id: str, typed: str | None = None, **proof: str) -> Any:
+    body = ask(client_id) | {"allow": True} | ({"password": typed} if typed else {}) | proof
+    return browser.post(f"{BASE}/api/v1/oauth/authorize", json=body)
+
+
+def shown_proof(browser: TestClient, client_id: str) -> str:
+    return str(browser.get(f"{BASE}/api/v1/oauth/authorize", params=ask(client_id)).json()["proof"])
+
+
+def test_an_admin_types_their_password_again_to_agree(client: TestClient) -> None:
+    boss = admin_browser(client)
+    client_id = register(client).json()["client_id"]
+    assert shown_proof(boss, client_id) == "password"
+    assert yes(boss, client_id).status_code == 400  # one click is not enough
+    wrong = yes(boss, client_id, "not-it")
+    assert wrong.status_code == 400 and "not-it" not in wrong.text
+    assert in_db(select(OAuthCode)) == []
+    assert "not-it" not in client.get("/api/v1/audit").text
+    assert yes(boss, client_id, "boss-password").status_code == 200
+    assert len(in_db(select(OAuthCode))) == 1
+    # Saying no needs nothing.
+    no = boss.post(f"{BASE}/api/v1/oauth/authorize", json=ask(client_id) | {"allow": False})
+    assert no.status_code == 200
+
+    for _ in range(5):
+        assert yes(boss, client_id, "guess").status_code == 400
+    assert yes(boss, client_id, "boss-password").status_code == 429
+
+
+def test_the_built_in_admin_types_the_master_key_again(client: TestClient) -> None:
+    browser = TestClient(client.app, base_url=BASE)
+    login = {"username": "admin", "password": MASTER_KEY}
+    assert browser.post("/api/v1/auth/login", json=login).status_code == 200
+    client_id = register(client).json()["client_id"]
+    assert shown_proof(browser, client_id) == "master_key"
+    assert yes(browser, client_id).status_code == 400
+    assert yes(browser, client_id, "wrong-key").status_code == 400
+    assert in_db(select(OAuthCode)) == []
+    assert yes(browser, client_id, MASTER_KEY).status_code == 200
+    assert MASTER_KEY not in client.get("/api/v1/audit").text
+    # A call that carries the master key itself has shown it already.
+    assert shown_proof(
+        TestClient(client.app, base_url=BASE, headers=client.headers), client_id
+    ) == ("none")
+
+
+def test_an_admin_with_two_factor_gives_a_code(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    step = [60_000_000]
+    monkeypatch.setattr(two_factor, "current_step", lambda: step[0])
+    boss = admin_browser(client)
+    setup = boss.post(f"{BASE}/api/v1/me/two-factor/setup", json={"password": "boss-password"})
+    secret = setup.json()["secret"]
+    first = two_factor.code_at(secret, step[0])
+    assert (
+        boss.post(f"{BASE}/api/v1/me/two-factor/confirm", json={"code": first}).status_code == 200
+    )
+    step[0] += 2
+    client_id = register(client).json()["client_id"]
+    assert shown_proof(boss, client_id) == "code"
+    assert yes(boss, client_id, "boss-password").status_code == 400  # the code, not this
+    wrong = next(c for c in ("000000", "111111") if c != two_factor.code_at(secret, step[0]))
+    assert yes(boss, client_id, code=wrong).status_code == 400
+    assert in_db(select(OAuthCode)) == []
+    code = two_factor.code_at(secret, step[0])
+    assert yes(boss, client_id, code=code).status_code == 200
+    assert yes(boss, client_id, code=code).status_code == 400  # each code works once
+
+
+def test_an_admin_without_a_password_here_signs_in_again(client: TestClient) -> None:
+    boss = admin_browser(client)
+    in_db(
+        update(User)
+        .where(User.username == "boss")
+        .values(password_hash=None, auth_provider="google")
+    )
+    client_id = register(client).json()["client_id"]
+    assert shown_proof(boss, client_id) == "sign_in"
+    assert yes(boss, client_id).status_code == 200  # signed in a moment ago
+    in_db(update(AuthSession).values(created_at=datetime.now(UTC) - timedelta(minutes=11)))
+    late = yes(boss, client_id)
+    assert late.status_code == 400 and "Sign out and in again" in late.json()["detail"]
+
+
+def test_admins_see_and_remove_everyones_connected_tools(
+    client: TestClient, dev: TestClient
+) -> None:
+    _, got = connected(client, dev)
+    assert dev.get("/api/v1/settings/connected-tools").status_code == 403
+    program = with_token(client, new_token(dev)["token"])
+    assert program.get("/api/v1/settings/connected-tools").status_code == 403
+    seen = client.get("/api/v1/settings/connected-tools").json()
+    assert seen["enabled"] is True and seen["hosts"] == []
+    (tool,) = seen["connections"]
+    assert (tool["username"], tool["client_name"], tool["returns_to"]) == (
+        "dev",
+        "Claude Code",
+        "this computer",
+    )
+    assert tool["created_at"] and "last_used_at" in tool
+    assert got["access_token"] not in str(seen) and got["refresh_token"] not in str(seen)
+
+    assert dev.delete(f"/api/v1/settings/connected-tools/{tool['id']}").status_code == 403
+    assert hello(client, got["access_token"]) == 200
+    assert client.delete("/api/v1/settings/connected-tools/nope").status_code == 404
+    assert client.delete(f"/api/v1/settings/connected-tools/{tool['id']}").status_code == 204
+    assert hello(client, got["access_token"]) == 401
+    ended = [e for e in client.get("/api/v1/audit").json() if e["action"] == "auth.oauth.revoke"]
+    assert (ended[0]["username"], ended[0]["target"]) == ("admin", "tool/Claude Code")
+    assert "connected by dev" in ended[0]["detail"]
+
+
+def test_what_kubeiq_says_about_itself_is_never_cached(client: TestClient) -> None:
+    """The answers name KubeiQ by the address of the request (X-Forwarded-Host too), so a cache
+    in between must not keep one caller's answer for the next."""
+    outside = stranger(client)
+    for path in (
+        "/api/v1/oauth/resource",
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-authorization-server",
+        "/api/v1/oauth/.well-known/oauth-authorization-server",
+    ):
+        mine = outside.get(path, headers={"X-Forwarded-Host": "evil.example"})
+        assert mine.headers["cache-control"] == "no-store", path
+        assert "evil.example" not in outside.get(path).text

@@ -32,11 +32,13 @@ expires, when you revoke it, when an admin resets your password and when your ac
 ## Connect an AI Tool
 
 **Connect an AI Tool**, on the same page, has the setup for your tool with your KubeiQ's address.
-There are two ways, and both give the tool the same reach.
+There are two ways, and both give the tool the same reach. A token always works. Signing in from
+the tool is off until an admin turns it on.
 
 ### Sign In From the Tool
 
-Nothing to copy or store. Give the tool only the address:
+An admin turns this on with `KUBEIQ_MCP_OAUTH=true` and a restart. Then there is nothing to copy
+or store. Give the tool only the address:
 
 ```bash
 claude mcp add --scope user --transport http kubeiq https://kubeiq.example.com/api/v1/mcp
@@ -46,16 +48,36 @@ In Claude Code, type `/mcp`, pick `kubeiq` and choose to authenticate. Cursor an
 support MCP sign-in (OAuth) ask on their own. Your browser opens KubeiQ, which names the tool and
 says what it can and cannot do. Select **Allow** and the tool is connected.
 
-- The tool gave its name itself. Allow it only when you started this from a tool you trust.
+- The page shows the tool's **Name**, when it **Registered** and where it **Returns to**. The
+  tool chose the name itself and KubeiQ cannot check it: anyone can call a tool "Claude". Allow it
+  only when you started this yourself, from the tool, a moment ago. Never because a link or a
+  message brought you to the page.
+- **Admins confirm who they are** before **Allow** works: the password, a code from the
+  authenticator app when two-factor is on, or the master key for the built-in admin. An admin who
+  signs in with Google or a company account must have signed in within the last 10 minutes.
+- **Cancel** connects nothing. A tool on your computer is told; a website is not.
 - The tool appears under **Connected tools**. **Remove** stops it right away.
 - KubeiQ asks you again after 90 days. You can connect up to 20 tools; the oldest makes room.
 - A connected tool opens only the MCP address, not the REST API.
-- `KUBEIQ_MCP_OAUTH=false` turns this way off. Tokens still work.
 - Behind your own proxy or ingress, send `/.well-known/oauth-*` to the KubeiQ API as well. The
   proxy that comes with KubeiQ does it.
 
 Not supported yet: tools that run inside a web page and sign in from there, and tools that
 identify themselves with a metadata address in place of registering.
+
+#### For Admins
+
+**Settings › API Tokens › Everyone's AI Tools** is for admins only.
+
+- **Websites tools may return to.** A tool on a person's own computer (Claude Code, Cursor) needs
+  nothing here. A tool that runs on a website is refused until you add its host, for example
+  `claude.ai`. Add only sites you trust: the person is sent there with the access. Names are
+  exact, with no wildcards; `host:port` allows another port than 443. Removing a host stops new
+  connections through it; remove the tools already connected in the list below.
+- **Connected by people** lists every person's tools: who, the tool's name, where it returns to,
+  when it was connected and last used. **Remove** ends one right away and is recorded in Activity.
+- `KUBEIQ_MCP_OAUTH=false` (the default) turns signing in from a tool off. Tokens still work. Tools
+  connected while it was on stop working at once, and work again if you turn it back on.
 
 ### With a Token
 
@@ -182,7 +204,10 @@ hour, cluster and namespace. Refused attempts are recorded once an hour.
 | `API tokens are read-only` or `API tokens cannot do this` | Do it in the app |
 | `Use a personal API token, or connect the tool` | The tool sent the master key or a session. Create a token, or sign in from the tool |
 | `API tokens of a connected AI tool only open KubeiQ's MCP endpoint` | A connected tool called the REST API. Use a personal token for scripts |
-| The tool says it cannot find how to sign in | Your proxy does not send `/.well-known/oauth-*` to the KubeiQ API, or `KUBEIQ_MCP_OAUTH` is `false` |
+| The tool says it cannot find how to sign in | `KUBEIQ_MCP_OAUTH` is not `true` (it is off by default), or your proxy does not send `/.well-known/oauth-*` to the KubeiQ API |
+| `This KubeiQ does not let tools return to <host>` | The tool runs on a website no admin allowed. An admin adds the host under **Everyone's AI Tools** |
+| `Enter your password to allow this`, or the master key or a code | Admins confirm who they are before a tool can read as them |
+| `Sign out and in again, then allow this within 10 minutes` | You are an admin who signs in with Google or a company account. Sign in again and repeat the step from the tool |
 | `The return address is not the one this tool registered` | The tool changed its return address. Remove the server from the tool and add it again |
 | `A fix never changes the image's repository` | A tool proposed another image. Only the tag or digest can change |
 | `A proposal must be about the incident's workload or an object it names as affected` | Propose the change on the workload the diagnosis is about |

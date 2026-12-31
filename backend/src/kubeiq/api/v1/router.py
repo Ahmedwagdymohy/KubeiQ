@@ -90,6 +90,7 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(logsources_api.router)
     protected.include_router(oauth.consent)
     protected.include_router(oauth.connections)
+    protected.include_router(oauth.admin)
     protected.include_router(mcp_sources.router)
     protected.include_router(runbooks.router)
     for product in products:

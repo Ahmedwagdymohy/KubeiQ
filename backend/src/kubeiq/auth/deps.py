@@ -93,7 +93,9 @@ async def _token_principal(request: Request, session: AsyncSession, value: str) 
     """The token's user as they are now, limited to reading (ADR 0018)."""
     endpoint = request.scope.get("endpoint")
     if mcp_oauth.is_access_token(value):
-        connected = await mcp_oauth.authenticate(session, value)
+        # Off means off: a token given while it was on opens nothing either.
+        on = get_settings().mcp_oauth
+        connected = await mcp_oauth.authenticate(session, value) if on else None
         if connected is None:
             raise HTTPException(
                 status.HTTP_401_UNAUTHORIZED,

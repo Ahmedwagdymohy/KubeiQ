@@ -3,24 +3,35 @@ signed-in person, tokens, and a person's connected tools.
 
 Four doors without a sign-in: metadata (public facts), registration (gives nothing until someone
 agrees), the token endpoint (needs a one-time code and its PKCE secret, or a refresh token) and
-revocation (needs the token itself). Agreeing needs a person's session: never a token.
+revocation (needs the token itself). Agreeing needs a person's session: never a token. An admin
+also proves again who they are, because their yes gives the most.
 """
 
-from typing import Annotated, Any
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from mcp.shared.auth import OAuthMetadata, OAuthToken, ProtectedResourceMetadata
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.api.v1.connect import base_url
-from kubeiq.auth import mcp_oauth, repository
-from kubeiq.auth.deps import LoginThrottle, SignedInUser
+from kubeiq.api.v1.two_factor import confirm_password, use_code
+from kubeiq.auth import mcp_oauth, repository, two_factor
+from kubeiq.auth.deps import (
+    COOKIE,
+    AdminUser,
+    LoginThrottle,
+    Principal,
+    SignedInUser,
+    password_checks,
+)
+from kubeiq.auth.master import is_master_key
 from kubeiq.auth.mcp_oauth import Ask, OAuthError, RequestError
 from kubeiq.core.config import get_settings
 from kubeiq.core.times import UtcDatetime
-from kubeiq.db.models import OAuthGrant
+from kubeiq.db.models import DEFAULT_ORG, OAuthGrant, User
 from kubeiq.db.session import get_session
 
 MCP_PATH = "/api/v1/mcp"
@@ -31,12 +42,15 @@ _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 public = APIRouter(prefix="/oauth", tags=["oauth"])
 consent = APIRouter(prefix="/oauth", tags=["oauth"])
 connections = APIRouter(prefix="/me/connections", tags=["me"])
+admin = APIRouter(prefix="/settings/connected-tools", tags=["settings"])
 # The addresses RFC 9728 and RFC 8414 name, at the root of the site (main.py mounts it there).
 well_known = APIRouter(prefix="/.well-known", include_in_schema=False)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 registrations = LoginThrottle(limit=10, window=3600)  # per address
 exchanges = LoginThrottle(limit=60, window=60)  # per address
+# An admin who types no password into KubeiQ (Google, single sign-on) signs in again instead.
+FRESH_SIGN_IN = timedelta(minutes=10)
 
 
 def enabled() -> None:
@@ -93,26 +107,35 @@ def _server_metadata(request: Request) -> dict[str, Any]:
     ).model_dump(mode="json", exclude_none=True)
 
 
-@public.get("/resource", dependencies=[Depends(enabled)])
+def _uncached(response: Response) -> None:
+    """These answers name this KubeiQ by the address the request came to. A cache in between
+    must never hand one caller's answer to another."""
+    response.headers.update(_NO_STORE)
+
+
+_METADATA = [Depends(enabled), Depends(_uncached)]
+
+
+@public.get("/resource", dependencies=_METADATA)
 async def resource_metadata(request: Request) -> dict[str, Any]:
     return _resource_metadata(request)
 
 
-@public.get("/.well-known/oauth-authorization-server", dependencies=[Depends(enabled)])
-@public.get("/.well-known/openid-configuration", dependencies=[Depends(enabled)])
+@public.get("/.well-known/oauth-authorization-server", dependencies=_METADATA)
+@public.get("/.well-known/openid-configuration", dependencies=_METADATA)
 async def server_metadata(request: Request) -> dict[str, Any]:
     return _server_metadata(request)
 
 
-@well_known.get("/oauth-protected-resource", dependencies=[Depends(enabled)])
-@well_known.get(f"/oauth-protected-resource{MCP_PATH}", dependencies=[Depends(enabled)])
+@well_known.get("/oauth-protected-resource", dependencies=_METADATA)
+@well_known.get(f"/oauth-protected-resource{MCP_PATH}", dependencies=_METADATA)
 async def root_resource_metadata(request: Request) -> dict[str, Any]:
     return _resource_metadata(request)
 
 
-@well_known.get("/oauth-authorization-server", dependencies=[Depends(enabled)])
-@well_known.get(f"/oauth-authorization-server{ISSUER_PATH}", dependencies=[Depends(enabled)])
-@well_known.get(f"/openid-configuration{ISSUER_PATH}", dependencies=[Depends(enabled)])
+@well_known.get("/oauth-authorization-server", dependencies=_METADATA)
+@well_known.get(f"/oauth-authorization-server{ISSUER_PATH}", dependencies=_METADATA)
+@well_known.get(f"/openid-configuration{ISSUER_PATH}", dependencies=_METADATA)
 async def root_server_metadata(request: Request) -> dict[str, Any]:
     return _server_metadata(request)
 
@@ -224,18 +247,77 @@ class AskIn(BaseModel):
 
 class Decision(AskIn):
     allow: bool
+    # An admin's proof, when they say yes. Checked and forgotten: never stored, logged or echoed.
+    password: str | None = Field(default=None, max_length=256)
+    code: str | None = Field(default=None, max_length=64)
+
+
+# What the person has to give with a yes. Admins only: their yes gives a tool the most.
+Proof = Literal["none", "password", "code", "master_key", "sign_in"]
 
 
 class ConsentOut(BaseModel):
     client_name: str  # what the tool calls itself: shown as text, never trusted
     returns_to: str  # "this computer", "claude.ai"
+    stays_here: bool  # the tool is on this person's own machine
     username: str
     registered_at: UtcDatetime
     connected_days: int
+    proof: Proof
 
 
 class Redirect(BaseModel):
-    redirect_to: str
+    redirect_to: str | None  # None: nowhere to go, the page says so
+
+
+async def _proof(session: AsyncSession, user: Principal) -> tuple[Proof, User | None]:
+    if not user.is_admin or user.user_id == "master":  # the master key came with this request
+        return "none", None
+    row = await session.get(User, user.user_id)
+    if row is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sign in to continue")
+    if row.types_password:
+        on = await two_factor.enabled_at(session, row.id) is not None
+        return ("code" if on else "password"), row
+    return ("master_key" if row.auth_provider == "password" else "sign_in"), row
+
+
+async def _prove(session: AsyncSession, request: Request, user: Principal, body: Decision) -> None:
+    """Refuse an admin's yes that does not come with proof of who is at the keyboard: a link
+    someone sent them must not be one click away from a tool that reads as them."""
+    proof, row = await _proof(session, user)
+    if row is None:
+        return
+    if proof == "password":
+        if not body.password:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter your password to allow this")
+        await confirm_password(session, row, body.password)
+    elif proof == "code":
+        if not body.code:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "Enter a code from your authenticator app"
+            )
+        await use_code(session, row, body.code, "auth.oauth.connect")
+    elif proof == "master_key":
+        if password_checks.blocked(row.id):
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Try again in a few minutes."
+            )
+        if not body.password or not is_master_key(body.password):
+            if body.password:
+                password_checks.failed(row.id)
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter the master key to allow this")
+        password_checks.reset(row.id)
+    else:
+        cookie = request.cookies.get(COOKIE)
+        found = await repository.session_for_token(session, cookie) if cookie else None
+        since = mcp_oauth.aware(found[0].created_at) if found else None
+        if since is None or datetime.now(UTC) - since > FRESH_SIGN_IN:
+            minutes = int(FRESH_SIGN_IN.total_seconds() // 60)
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                f"Sign out and in again, then allow this within {minutes} minutes",
+            )
 
 
 @consent.get("/authorize", response_model=ConsentOut, dependencies=[Depends(enabled)])
@@ -250,9 +332,11 @@ async def look(
     return ConsentOut(
         client_name=client.name,
         returns_to=mcp_oauth.shown_host(ask.redirect_uri),
+        stays_here=mcp_oauth.stays_here(ask.redirect_uri),
         username=user.username,
         registered_at=client.created_at,
         connected_days=mcp_oauth.CONNECTED_FOR.days,
+        proof=(await _proof(session, user))[0],
     )
 
 
@@ -266,9 +350,11 @@ async def decide(
         client = await mcp_oauth.client_for(session, ask, resource(request))
     except RequestError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    to: str | None
     if not body.allow:
         to = mcp_oauth.denied(ask, issuer(request))
     else:
+        await _prove(session, request, user, body)
         owner = await repository.user_row(session, user.user_id, user.username)
         to = await mcp_oauth.approve(session, client, owner, ask, issuer(request))
     return JSONResponse({"redirect_to": to}, headers=_NO_STORE)
@@ -277,6 +363,7 @@ async def decide(
 class ConnectionOut(BaseModel):
     id: str
     client_name: str
+    returns_to: str | None
     created_at: UtcDatetime
     last_used_at: UtcDatetime | None
     expires_at: UtcDatetime
@@ -302,3 +389,69 @@ async def remove_connection(connection_id: str, user: SignedInUser, session: Ses
     await session.delete(row)
     await session.commit()
     await repository.record(session, user.username, "auth.oauth.revoke", target=f"tool/{name}")
+
+
+class EveryoneOut(ConnectionOut):
+    username: str
+
+
+class HostsIn(BaseModel):
+    hosts: list[str] = Field(max_length=100)
+
+
+class ConnectedToolsOut(BaseModel):
+    enabled: bool  # KUBEIQ_MCP_OAUTH: tools can sign in at all
+    hosts: list[str]  # web addresses a tool may return to; this machine always may
+    connections: list[EveryoneOut]
+
+
+async def _everything(session: AsyncSession) -> ConnectedToolsOut:
+    rows = await mcp_oauth.everyone(session)
+    return ConnectedToolsOut(
+        enabled=get_settings().mcp_oauth,
+        hosts=sorted(await mcp_oauth.allowed_hosts(session)),
+        connections=[
+            EveryoneOut(**_connection(grant).model_dump(), username=username)
+            for grant, username in rows
+        ],
+    )
+
+
+@admin.get("", response_model=ConnectedToolsOut)
+async def connected_tools(_: AdminUser, session: SessionDep) -> ConnectedToolsOut:
+    """Every person's connected tools and the web addresses tools may return to."""
+    return await _everything(session)
+
+
+@admin.put("/hosts", response_model=ConnectedToolsOut)
+async def put_hosts(body: HostsIn, user: AdminUser, session: SessionDep) -> ConnectedToolsOut:
+    try:
+        hosts = mcp_oauth.clean_hosts(body.hosts)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    await mcp_oauth.save_hosts(session, hosts)
+    await repository.record(
+        session,
+        user.username,
+        "settings.mcp_oauth",
+        detail=f"Web tools may return to: {', '.join(hosts) or 'nowhere but this computer'}",
+    )
+    return await _everything(session)
+
+
+@admin.delete("/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_anyones(connection_id: str, user: AdminUser, session: SessionDep) -> None:
+    row = await session.get(OAuthGrant, connection_id)
+    owner = await session.get(User, row.user_id) if row else None
+    if row is None or owner is None or row.org_id != DEFAULT_ORG:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Connection not found")
+    name = row.client_name
+    await session.delete(row)
+    await session.commit()
+    await repository.record(
+        session,
+        user.username,
+        "auth.oauth.revoke",
+        target=f"tool/{name}",
+        detail=f"Removed by an admin. It was connected by {owner.username}",
+    )

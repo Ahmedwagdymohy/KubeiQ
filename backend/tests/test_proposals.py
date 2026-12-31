@@ -96,6 +96,26 @@ def test_a_tool_proposes_and_a_person_applies(
     assert [f["id"] for f in fixes] == [seen.json()["id"]] and fixes[0]["can_undo"]
 
 
+def test_each_reviewer_keeps_their_own_review(
+    client: TestClient,
+    editor: TestClient,  # noqa: F811
+    cluster: FakeCluster,  # noqa: F811
+    _no_background_checks: list[str],  # noqa: F811
+) -> None:
+    investigation = investigated(change=None)
+    made = data(propose(client, new_token(editor, "Claude Code")["token"], investigation))
+    mine = editor.post(f"/api/v1/proposals/{made['id']}/review")
+    assert mine.status_code == 200, mine.text
+    # Someone else looks at it too. That must not take the first person's review away.
+    theirs = client.post(f"/api/v1/proposals/{made['id']}/review")
+    assert theirs.status_code == 200 and theirs.json()["id"] != mine.json()["id"]
+    done = editor.post(f"/api/v1/proposals/{made['id']}/apply", json={})
+    assert done.status_code == 200, done.text
+    assert done.json()["id"] == mine.json()["id"] and image(cluster) == "nginx:1.27"
+    assert client.post(f"/api/v1/proposals/{made['id']}/apply", json={}).status_code == 409
+    assert cluster.writes == 1
+
+
 def test_no_token_can_decide(
     client: TestClient,
     editor: TestClient,  # noqa: F811

@@ -64,8 +64,9 @@ class Settings(BaseSettings):
     registry_lookup: bool = False
 
     # OAuth on the MCP endpoint (ADR 0054): AI tools register themselves and a signed-in person
-    # agrees. False leaves personal API tokens as the only way in.
-    mcp_oauth: bool = True
+    # agrees. Off unless an admin turns it on: personal API tokens are then the only way in, and
+    # tokens given while it was on stop working.
+    mcp_oauth: bool = False
 
     # Cluster Security scanners (ADR 0016). Unset: KubeiQ installs pinned, verified versions into
     # <data_dir>/scanners on first use. Set to use binaries you provide (air-gapped installs).

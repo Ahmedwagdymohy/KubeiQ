@@ -20,6 +20,7 @@ LICENSE_KEY = "license"  # written by the license extension; the key inside is e
 TWO_FACTOR_KEY = "two_factor"
 SHARING_KEY = "sharing"
 REGISTRY_KEY = "registry"
+MCP_OAUTH_KEY = "mcp_oauth"  # hosts web AI tools may return to after a person agrees (ADR 0054)
 TOKEN_KEY = "token_clusters"  # noqa: S105 - a settings key, not a secret
 
 

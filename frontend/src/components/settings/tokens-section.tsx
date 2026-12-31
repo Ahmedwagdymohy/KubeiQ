@@ -7,8 +7,9 @@ import { useConfirm } from "@/components/dialog";
 import { Choice, dangerAction, Field, input, primaryButton, QueryState, Section } from "@/components/settings/fields";
 import { SecretOnce } from "@/components/settings/secret-once";
 import { useToast } from "@/components/toast";
-import { ConnectedTools, ConnectTool, ContextFiles } from "@/components/settings/mcp-connect";
+import { ConnectedTools, ConnectTool, ContextFiles, EveryonesTools } from "@/components/settings/mcp-connect";
 import { TimeAgo } from "@/components/ui";
+import { useMe } from "@/hooks/use-me";
 import { useProducts } from "@/hooks/use-products";
 import { api, type ApiToken } from "@/lib/api";
 
@@ -24,6 +25,7 @@ const EXPIRY: [number | null, string][] = [
 export function TokensSection() {
   const tokens = useQuery({ queryKey: KEY, queryFn: api.apiTokens });
   const { has } = useProducts();
+  const admin = useMe().data?.role === "admin";
   const [created, setCreated] = useState<ApiToken | null>(null);
   return (
     <>
@@ -64,6 +66,15 @@ export function TokensSection() {
           </div>
         </div>
       </Section>
+      {admin && (
+        <Section
+          id="mcp-everyone"
+          title="Everyone's AI Tools"
+          description="The tools people connected by signing in from them, and the websites such a tool may return to. Removing one is recorded in Activity"
+        >
+          <EveryonesTools />
+        </Section>
+      )}
       <Section
         id="mcp-context"
         title="Context File"

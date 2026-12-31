@@ -106,13 +106,46 @@ copying a long-lived token into a file. And nothing told the agent when to use K
 19. **`integrations/mcp-registry/server.json`** describes the server for the MCP Registry. It is
     not published; the README there says how.
 
+### Amended 2026-12-31, after a security review
+The consent page was one click away from 90 days of read access as an admin: anyone could register
+a tool named "Claude" with a website of their own as the return address and send an admin the
+link. What changed:
+
+- **Off by default.** `KUBEIQ_MCP_OAUTH` is `false` unless an admin sets it. While it is off,
+  access tokens given earlier are refused too (401), not only new sign-ins.
+- **Return addresses** (replaces the rule in 15): this machine (`localhost`, http or https) and
+  app schemes always; https on another host only when an admin put the host on a list in Settings
+  (`app_settings`, key `mcp_oauth`). Checked at registration and again at consent. A host is
+  letters, digits, dots and dashes, or a bracketed IP; a backslash anywhere and a port that is not
+  a number are refused.
+- **The consent page** shows the name as the tool's own claim, when the tool registered and where
+  it returns to, and warns when that is a website.
+- **An admin proves who they are with the yes**: password, or two-factor code when it is on, or
+  the master key for the built-in admin. An admin without a password in KubeiQ (Google, single
+  sign-on) must have signed in within 10 minutes. What is typed is checked and dropped.
+- **A no is sent only to this machine.** For a website the page says "Nothing was connected" and
+  goes nowhere.
+- **Admins see everyone's connected tools** and can remove any (`/settings/connected-tools`,
+  audited as `auth.oauth.revoke`). This replaces "no admin view" under Not done.
+- **Registration cannot be filled up.** A tool nobody connected is forgotten after a day, not 30;
+  when 500 are registered, the oldest that nobody connected make room.
+- **Any old refresh token ends the connection**, not only the one before the last. Refresh tokens
+  of one connection start with the same random part, kept as a hash (`family_hash`).
+- **Each reviewer of a proposal has a review of their own** (`fixes.proposal_id`); a second
+  reviewer no longer takes the first one's away.
+- **Metadata is sent with `Cache-Control: no-store`.** It names KubeiQ by the address of the
+  request (`X-Forwarded-Host` included), so a cache in between must not keep it.
+- Migration `p2f1_oauth`: `oauth_grants.family_hash`, `oauth_grants.returns_to`,
+  `fixes.proposal_id`.
+
 ## Not done
 - **Tools that run in a web page** cannot use the OAuth routes: they answer without CORS headers.
 - **Client ID Metadata Documents** are not read; a tool registers itself.
 - **A loopback redirect must use the port it registered.** RFC 8252 lets the port differ; exact
   matching was kept. Tools register the port they listen on.
-- **No scopes beyond `mcp:read`**, no per-tool consent, no admin view of other people's connected
-  tools (an admin ends them by resetting the password or removing the user).
+- **No scopes beyond `mcp:read`**, no per-tool consent.
+- **Removing a host from the list does not end the tools already connected through it.** The admin
+  list shows where each returns to, and removes them one by one.
 - **A proposal cannot hold several changes**, an environment value, or anything outside the list.
 - Tried against the MCP SDK's own OAuth client and a kind cluster. Not tried with Claude Code,
   Cursor or the MCP Inspector against a deployed KubeiQ.

@@ -98,6 +98,7 @@ const ACTIONS: Record<string, string> = {
   "alerts.refused": "Alert delivery",
   "settings.memory": "Changed how long Team Memory is kept",
   "settings.sharing": "Changed public links",
+  "settings.mcp_oauth": "Changed the websites AI tools may return to",
   "security.scan": "Scanned",
   "security.schedule": "Changed the scan schedule of",
   "security.accept": "Accepted the risk of",
