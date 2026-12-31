@@ -251,7 +251,8 @@ def _declared(schema: Any, key: str) -> Any:
     if isinstance(schema.get(key), dict):
         return schema[key]
     for word in ("anyOf", "oneOf"):
-        for branch in schema.get(word) if isinstance(schema.get(word), list) else []:
+        branches = schema.get(word)
+        for branch in branches if isinstance(branches, list) else []:
             if isinstance(branch, dict) and isinstance(branch.get(key), dict):
                 return branch[key]
     return None

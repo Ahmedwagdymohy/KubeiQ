@@ -53,6 +53,7 @@ export function OAuthConsent() {
   });
   const [typed, setTyped] = useState("");
   const proof = consent.data ? PROOF[consent.data.proof] : undefined;
+  const refused = consent.data?.proof === "refused";
   const decide = useMutation({
     mutationFn: (allow: boolean) =>
       mcp.decide(ask, allow, allow && proof ? (proof.code ? { code: typed.trim() } : { password: typed }) : undefined),
@@ -136,10 +137,10 @@ export function OAuthConsent() {
                 />
               </Field>
             )}
-            {consent.data.proof === "sign_in" && (
+            {refused && (
               <p className="text-sm text-muted">
-                Admins confirm who they are before a tool can read as them. If you signed in more than 10 minutes ago, sign out and in
-                again, then open this page from the tool once more.
+                You are an admin who signs in with Google or a company account, so you cannot allow a tool here. Ask an admin who has a
+                password in KubeiQ, or sign in with the master key.
               </p>
             )}
             {decide.error && (
@@ -151,7 +152,7 @@ export function OAuthConsent() {
               <button type="button" className={secondaryButton} disabled={leaving} onClick={() => decide.mutate(false)}>
                 Cancel
               </button>
-              <button type="submit" className={primaryButton} disabled={leaving}>
+              <button type="submit" className={primaryButton} disabled={leaving || refused}>
                 {leaving ? "Connecting" : "Allow"}
               </button>
             </div>
