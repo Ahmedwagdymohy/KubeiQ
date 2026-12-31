@@ -16,6 +16,7 @@ from kubeiq.clusters.base import ClusterStatus
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.fleet import clusters as fleet_clusters
 from kubeiq.fleet import compare, inventory, search
+from kubeiq.products.manager import resources as manager_resources
 from tests.fake_fleet import FakeCluster, install, node, obj, workload
 from tests.test_settings import KUBECONFIG
 
@@ -590,6 +591,52 @@ def test_compare_checks_access_on_both_sides(
     allowed = dev.get("/api/v1/fleet/compare", params={**params, "right_namespace": "billing"})
     assert allowed.status_code == 200
     assert {o["state"] for o in allowed.json()["objects"]} == {"only_left"}
+
+
+def test_compare_shows_a_reader_no_more_of_a_configmap_than_cluster_manager(
+    client: TestClient, fleet: dict[str, FakeCluster], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review B, S3. A viewer of the namespace opens the whole ConfigMap in Cluster Manager, so
+    the short values compare shows are a part of what they may read; the secret-looking one is
+    held back here all the same."""
+    monkeypatch.setattr(manager_resources, "request", compare.request)  # the same fake clusters
+    dev = member(client, [{"cluster_id": STAGING}, {"cluster_id": PRODUCTION}])
+    where = {"cluster_id": STAGING, "namespace": "shop"}
+    opened = dev.get(
+        "/api/v1/manager/object",
+        params={**where, "version": "v1", "resource": "configmaps", "name": "checkout-config"},
+    )
+    assert opened.status_code == 200, opened.text
+    in_manager = opened.json()["object"]["data"]
+    assert in_manager == {"TIMEOUT": "30", "FLAGS": "a,b", "DB_PASSWORD": "one"}
+    compared = dev.get(
+        "/api/v1/fleet/compare", params={"left": STAGING, "right": PRODUCTION, "namespace": "shop"}
+    )
+    assert compared.status_code == 200
+    config = lines(compared.json(), "ConfigMap", "checkout-config")
+    shown = {d["left"] for d in config.values() if d["left"] is not None}
+    assert shown and shown <= set(in_manager.values()) - {"one"}
+    # Someone who may not read the namespace gets neither.
+    project = client.get("/api/v1/projects").json()[0]
+    user_id = next(
+        u["id"] for u in client.get("/api/v1/users").json()["users"] if u["username"] == "dev"
+    )
+    narrowed = client.put(
+        f"/api/v1/projects/{project['id']}",
+        json={
+            "name": "Shop",
+            "scopes": [
+                {"cluster_id": STAGING, "namespaces": ["billing"]},
+                {"cluster_id": PRODUCTION},
+            ],
+            "members": [{"user_id": user_id, "role": "viewer"}],
+        },
+    )
+    assert narrowed.status_code == 200, narrowed.text
+    config_map = {**where, "version": "v1", "resource": "configmaps", "name": "checkout-config"}
+    assert dev.get("/api/v1/manager/object", params=config_map).status_code == 403
+    sides = {"left": STAGING, "right": PRODUCTION, "namespace": "shop"}
+    assert dev.get("/api/v1/fleet/compare", params=sides).status_code == 403
 
 
 @pytest.mark.parametrize(
