@@ -4,7 +4,7 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
-## 0.6.0 — 2026-12-28
+## 0.6.0 — 2026-12-31
 
 Connect clusters KubeiQ cannot reach. Nothing has to be done before the upgrade; existing data is kept.
 Read [Upgrading from 0.5](docs/user/backup-and-upgrade.md#upgrading-from-05).
@@ -22,6 +22,10 @@ an issue if it misbehaves there.
   follows, watches, the terminal and security scans. Live status (connected, last seen, agent and
   Kubernetes versions), new install commands and revoke are in the cluster's Connection tab
   (ADR 0017). See [Private Clusters Through the Agent](docs/user/connect-clusters.md#private-clusters-through-the-agent).
+
+### Fixed
+
+- With SQLite, KubeiQ could fail to shut down when it stopped in the middle of a database call.
 
 ## 0.5.0 — 2026-12-27
 

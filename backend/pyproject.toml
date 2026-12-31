@@ -15,7 +15,7 @@ dependencies = [
     # The MCP server (ADR 0018). LiteLLM also imports it on every tool-calling request.
     "mcp>=2.3,<3",
     "sqlalchemy[asyncio]>=2.0",
-    "aiosqlite>=0.20",
+    "aiosqlite>=0.22.1",
     "asyncpg>=0.30",
     "alembic>=1.14",
     "sse-starlette>=2.1",
@@ -80,3 +80,4 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 addopts = "-ra"
 asyncio_mode = "auto"
+faulthandler_timeout = 300  # a test that hangs shows where
