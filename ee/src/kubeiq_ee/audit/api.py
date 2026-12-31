@@ -15,7 +15,7 @@ from pydantic import AfterValidator, BaseModel, Field, SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import plan
+from kubeiq.auth import plan, plans
 from kubeiq.auth import repository as audit
 from kubeiq.auth.deps import AdminUser
 from kubeiq.db.models import AuditEvent
@@ -91,7 +91,7 @@ def _need(feature: str) -> None:
     if not plan.has_feature(feature):
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
-            f"{NAMES[feature]} is not in the {plan.plan_name()} plan. {plan.upgrade_hint()}",
+            f"{plans.needs(feature, NAMES[feature])}. {plan.upgrade_hint()}",
         )
 
 

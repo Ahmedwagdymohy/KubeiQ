@@ -1,6 +1,6 @@
 # 0013 — Sign in with Google in the free core
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by ADR 0039: one generic OpenID Connect provider is core too; SAML, LDAP and groups are Pro
 - **Date:** 2026-10-25
 - **Narrows:** ADR 0001 (SSO in `ee/`)
 

@@ -13,13 +13,13 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from tests.fake_oidc import CLIENT_SECRET, FakeOidc
 
-from fake_oidc import CLIENT_SECRET, FakeOidc
+from kubeiq.api.v1.oidc import FLOW_COOKIE
 from kubeiq.auth import oauth
 from kubeiq.auth.oauth import SignInError
+from kubeiq.auth.oidc import outbound
 from kubeiq.core import addresses, config
-from kubeiq_ee.sso import outbound
-from kubeiq_ee.sso.public_api import FLOW_COOKIE
 from office import CALLBACK, START, Office, access, error, me, oidc_settings, reason, sign_in
 
 

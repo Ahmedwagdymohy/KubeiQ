@@ -1,10 +1,11 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
 import { useConfirm } from "@/components/dialog";
 import { dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Section, textAction } from "@/components/settings/fields";
+import { PlanNote } from "@/components/settings/plan-usage";
 import { useToast } from "@/components/toast";
 import { useRoles } from "@/hooks/use-roles";
 import { api, type Permission, type PermissionInfo, type ProjectRoleInfo } from "@/lib/api";
@@ -12,19 +13,15 @@ import { api, type Permission, type PermissionInfo, type ProjectRoleInfo } from 
 /** Settings › Projects: roles between Viewer and Editor (ADR 0036). A licensed feature. */
 export function RolesSection() {
   const roles = useRoles();
-  const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
   // "new" for the add form, a role id while editing, null when closed
   const [editing, setEditing] = useState<string | null>(null);
   const custom = roles.data?.roles.filter((r) => !r.built_in) ?? [];
 
   if (roles.data && !roles.data.can_manage && custom.length === 0)
     return (
-      <p className="mx-auto max-w-[800px] text-sm text-subtle 2xl:max-w-[1152px]">
-        Custom roles are not part of the {plan.data?.plan ?? "current"} plan.{" "}
-        <a href="#license" className="font-medium text-accent hover:underline">
-          Open License
-        </a>
-      </p>
+      <PlanNote flag="custom-roles" className="mx-auto max-w-[800px] text-sm text-subtle 2xl:max-w-[1152px]">
+        Custom roles, between Viewer and Editor, are
+      </PlanNote>
     );
 
   return (

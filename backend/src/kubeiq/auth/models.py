@@ -138,11 +138,15 @@ class InviteIn(BaseModel):
     email: str = Field(max_length=254, pattern=EMAIL)
     role: Literal["admin"] | RoleId = "viewer"
     project_id: str | None = None  # editors and viewers; defaults to the only project
+    # How they will sign in, when the install offers more than one way without a password.
+    sign_in: Literal["google", "oidc"] | None = None
 
 
 class UserUpdate(BaseModel):
     role: Literal["admin", "user"] | None = None
     reset_password: bool = False
+    # From now on they sign in with the company's OpenID Connect provider (ADR 0039).
+    company_sign_in: bool = False
 
 
 class UserOut(BaseModel):
@@ -155,7 +159,11 @@ class UserOut(BaseModel):
     created_at: datetime
     projects: list[ProjectAccess] = Field(default_factory=list)
     # Invited until the first sign-in; the last successful sign-in from the activity log.
-    status: Literal["invited", "active"] = "active"
+    # "waiting": someone took this admin invitation at the identity provider, and an admin has
+    # to confirm it was the right person before they can sign in (ADR 0039).
+    status: Literal["invited", "waiting", "active"] = "active"
+    waiting_as: str | None = None  # what the provider calls whoever took it
+    waiting_since: datetime | None = None
     last_sign_in: datetime | None = None
     two_factor: bool = False
 
@@ -174,7 +182,7 @@ class PlanOut(BaseModel):
     users: Usage
     projects: Usage
     clusters: Usage
-    waitlist_url: str  # where to ask for a bigger plan; empty once there is a license
+    pricing_url: str  # where plans are compared and bought; empty once there is a license
     features: list[str] = Field(default_factory=list)  # paid features that are on
     license: LicenseInfo | None = None
     accepts_keys: bool = False  # whether a license key can be added in Settings
@@ -184,6 +192,8 @@ class UsersOut(BaseModel):
     users: list[UserOut]
     max_users: int | None  # None = unlimited
     plan: str
+    # How an allowed email can sign in without a password: "google", "oidc". Empty: they get one.
+    invite_with: list[Literal["google", "oidc"]] = Field(default_factory=list)
 
 
 class Scope(BaseModel):

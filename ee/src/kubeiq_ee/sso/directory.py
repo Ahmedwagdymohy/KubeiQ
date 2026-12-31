@@ -17,9 +17,9 @@ from ldap3.core.exceptions import LDAPException
 from ldap3.utils.conv import escape_filter_chars
 
 from kubeiq.auth.oauth import SignInError
-from kubeiq_ee.sso import outbound
+from kubeiq.auth.oidc import outbound
+from kubeiq.auth.oidc.person import Person
 from kubeiq_ee.sso.config import Ldap, tls_context
-from kubeiq_ee.sso.person import Person
 
 TIMEOUT = 8
 # LDAP result codes (RFC 4511, appendix A)

@@ -4,14 +4,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
 import { useConfirm } from "@/components/dialog";
-import { PlanUsage, Waitlist } from "@/components/settings/plan-usage";
+import { MoreRoom, PlanUsage } from "@/components/settings/plan-usage";
 import { dangerAction, Field, input, primaryButton, QueryState, Section, textAction } from "@/components/settings/fields";
 import { SecretOnce } from "@/components/settings/secret-once";
 import { useToast } from "@/components/toast";
 import { TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { useRoles } from "@/hooks/use-roles";
-import { api, atLimit, type InviteRole, type Role, type User } from "@/lib/api";
+import { api, atLimit, type InviteRole, type InviteWay, type Role, type User } from "@/lib/api";
 import { isCompanyAccount, SSO_NAMES } from "@/lib/sso";
 
 export function UsersSection() {
@@ -19,7 +19,11 @@ export function UsersSection() {
   const users = useQuery({ queryKey: ["users"], queryFn: api.users });
   const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
   const methods = useQuery({ queryKey: ["auth", "providers"], queryFn: api.signInMethods });
-  const company = !!methods.data?.sso.length;
+  const ways = users.data?.invite_with ?? [];
+  const oidc = methods.data?.sso.find((option) => option.id === "oidc");
+  // People in the provider's groups join by themselves: SAML, LDAP, or OpenID Connect with groups.
+  const company = !!methods.data?.sso.some((option) => option.id !== "oidc" || !ways.includes("oidc"));
+  const wayName = (way: InviteWay) => (way === "google" ? "Google" : (oidc?.label ?? "your company account"));
   const [secret, setSecret] = useState<{ username: string; password: string } | null>(null);
   const toast = useToast();
 
@@ -54,7 +58,7 @@ export function UsersSection() {
         {data && (
           <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-bg">
             {data.users.map((user) => (
-              <UserRow key={user.id} user={user} onChanged={showPassword} />
+              <UserRow key={user.id} user={user} onChanged={showPassword} companyName={ways.includes("oidc") ? wayName("oidc") : null} />
             ))}
           </div>
         )}
@@ -63,14 +67,16 @@ export function UsersSection() {
             <p className="text-sm text-muted">
               The {data.plan} plan includes up to {data.max_users} users.
             </p>
-            {plan.data && <Waitlist url={plan.data.waitlist_url} emphasis />}
+            {plan.data && <MoreRoom url={plan.data.pricing_url} />}
           </div>
         ) : (
           data && (
             <AllowUser
               company={company}
+              ways={ways}
+              wayName={wayName}
               onAdded={(user) => {
-                if (!user.password) toast(`${user.username} can now sign in with Google`);
+                if (!user.password) toast(`${user.username} can now sign in with ${wayName(user.auth_provider === "oidc" ? "oidc" : "google")}`);
                 showPassword(user);
               }}
             />
@@ -81,13 +87,14 @@ export function UsersSection() {
   );
 }
 
-function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => void }) {
+/** `companyName`: the OpenID Connect provider's name where admins allow people by email, so an account can be moved to it. */
+function UserRow({ user, onChanged, companyName }: { user: User; onChanged: (user: User) => void; companyName: string | null }) {
   const me = useMe();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
   const update = useMutation({
-    mutationFn: (body: { role?: Role; reset_password?: boolean }) => api.updateUser(user.id, body),
+    mutationFn: (body: { role?: Role; reset_password?: boolean; company_sign_in?: boolean }) => api.updateUser(user.id, body),
     onSuccess: onChanged,
   });
   const remove = useMutation({
@@ -104,7 +111,15 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
       toast(`Two-factor sign-in reset for ${user.username}`);
     },
   });
+  const firstSignIn = useMutation({
+    mutationFn: (theirs: boolean) => (theirs ? api.confirmFirstSignIn(user.id) : api.refuseFirstSignIn(user.id)),
+    onSuccess: (_, theirs) => {
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+      toast(theirs ? `${user.username} can sign in now` : `The invitation for ${user.username} is open again`);
+    },
+  });
   const invited = user.status === "invited";
+  const waiting = user.status === "waiting";
   const isMe = me.data?.username === user.username;
   const company = isCompanyAccount(user.auth_provider);
   const access = user.builtin
@@ -133,6 +148,9 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
           {invited && (
             <span className="ml-2 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">Invited</span>
           )}
+          {waiting && (
+            <span className="ml-2 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">Confirm</span>
+          )}
         </span>
         <span className="text-xs text-subtle">
           {access}
@@ -143,11 +161,37 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
             </>
           ) : invited ? (
             " · Has not signed in yet"
+          ) : waiting ? (
+            " · Cannot sign in until you confirm"
           ) : (
             ""
           )}
         </span>
       </div>
+      {waiting && (
+        <div role="status" className="order-last flex w-full flex-col gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-sm">
+          <p>
+            Someone signed in at your provider and took this admin invitation
+            {user.waiting_since && (
+              <>
+                {" "}
+                <TimeAgo value={user.waiting_since} />
+              </>
+            )}
+            . The provider calls them <span className="font-medium break-words">{user.waiting_as}</span>. Ask {user.username} whether
+            that was them before you confirm: a name can be chosen, and whoever you confirm becomes an admin.
+          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <button type="button" className={textAction} disabled={firstSignIn.isPending} onClick={() => firstSignIn.mutate(true)}>
+              It Was Them
+            </button>
+            <button type="button" className={dangerAction} disabled={firstSignIn.isPending} onClick={() => firstSignIn.mutate(false)}>
+              Not Them
+            </button>
+          </div>
+          {firstSignIn.error && <p role="alert" className="text-danger">{firstSignIn.error.message}</p>}
+        </div>
+      )}
       {!user.builtin && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           {!user.group_admin && (
@@ -160,7 +204,26 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
               {user.role === "admin" ? "Make User" : "Make Admin"}
             </button>
           )}
-          {invited && user.auth_provider === "google" ? (
+          {companyName && !company && user.username.includes("@") && (
+            <button
+              type="button"
+              className={textAction}
+              disabled={update.isPending}
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: `Have ${user.username} sign in with ${companyName}?`,
+                    text: "Their password stops working and they are signed out. They keep their roles. The account goes to whoever your provider names with this email at the next sign-in.",
+                    action: "Use Company Sign-In",
+                  })
+                )
+                  update.mutate({ company_sign_in: true });
+              }}
+            >
+              Use Company Sign-In
+            </button>
+          )}
+          {invited && (user.auth_provider === "google" || user.auth_provider === "oidc") ? (
             <button
               type="button"
               className={textAction}
@@ -170,7 +233,7 @@ function UserRow({ user, onChanged }: { user: User; onChanged: (user: User) => v
                   .then(() => toast("Sign-in link copied"))
                   .catch(() => toast.error("Could not copy. Your browser blocked the clipboard"))
               }
-              title="They sign in with Google at this address"
+              title="They sign in at this address"
             >
               Copy Sign-In Link
             </button>
@@ -254,16 +317,26 @@ const ROLE_TEXT: Record<string, (project: string) => string> = {
 };
 
 /** Allow someone to sign in: their email and a role. Nobody else can sign in (ADR 0013). */
-function AllowUser({ company, onAdded }: { company: boolean; onAdded: (user: User) => void }) {
+function AllowUser({
+  company,
+  ways,
+  wayName,
+  onAdded,
+}: {
+  company: boolean;
+  ways: InviteWay[];
+  wayName: (way: InviteWay) => string;
+  onAdded: (user: User) => void;
+}) {
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
-  const methods = useQuery({ queryKey: ["auth", "providers"], queryFn: api.signInMethods });
+  const [chosen, setChosen] = useState<InviteWay | null>(null);
+  const way = chosen && ways.includes(chosen) ? chosen : (ways[0] ?? null);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<InviteRole>("viewer");
   const [projectId, setProjectId] = useState("");
   const roles = useRoles();
   const list = projects.data ?? [];
   const project = list.find((p) => p.id === projectId) ?? list[0];
-  const google = Boolean(methods.data?.google);
 
   const allow = useMutation({
     mutationFn: () =>
@@ -271,6 +344,7 @@ function AllowUser({ company, onAdded }: { company: boolean; onAdded: (user: Use
         email: email.trim().toLowerCase(),
         role,
         ...(role !== "admin" && project ? { project_id: project.id } : {}),
+        ...(way ? { sign_in: way } : {}),
       }),
     onSuccess: (user) => {
       setEmail("");
@@ -323,13 +397,24 @@ function AllowUser({ company, onAdded }: { company: boolean; onAdded: (user: Use
           </select>
         </Field>
       )}
+      {ways.length > 1 && (
+        <Field label="Signs In With">
+          <select className={input} value={way ?? ""} onChange={(e) => setChosen(e.target.value as InviteWay)}>
+            {ways.map((w) => (
+              <option key={w} value={w}>
+                {wayName(w)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       <p className="text-[13px] text-muted">{(ROLE_TEXT[role] ?? ((p: string) => `Your own role ${roles.nameOf(role)}, in ${p}`))(project?.name ?? "the project")}</p>
       {allow.error && <p className="text-sm text-danger">{allow.error.message}</p>}
       <p className="text-[13px] text-subtle">
         {company && "People in your company groups do not need this. "}
-        {google
-          ? `They sign in with Google using this email.${company ? "" : " Nobody else can sign in."}`
-          : "Sign in with Google is off, so KubeiQ creates a password to share with them once. Turn on Google under Sign-In to skip passwords."}
+        {way
+          ? `They sign in with ${wayName(way)} using this email.${company ? "" : " Nobody else can sign in."}`
+          : "KubeiQ creates a password to share with them once. Turn on Google or your company's sign-in under Sign-In to skip passwords."}
       </p>
     </form>
   );
