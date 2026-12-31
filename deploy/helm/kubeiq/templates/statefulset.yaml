@@ -1,0 +1,271 @@
+{{- include "kubeiq.check" . }}
+{{- $name := include "kubeiq.fullname" . }}
+{{- $tag := default .Chart.AppVersion .Values.images.tag }}
+{{- $bundled := not .Values.database.existingSecret }}
+{{- $url := include "kubeiq.url" . }}
+# A StatefulSet, not a Deployment: Kubernetes then never runs two of these pods at once, not even
+# during an upgrade or when a node is lost. Two would work on one database directory, and scan and
+# alert twice.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "kubeiq.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  # So that an upgrade whose pod never becomes ready can be rolled back without deleting the pod.
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "kubeiq.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kubeiq.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # The proxy reads its configuration once, at its start.
+        checksum/proxy: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "kubeiq.serviceAccount" . }}
+      automountServiceAccountToken: false
+      # A Service called kubeiq would add variables such as KUBEIQ_PORT, which look like settings.
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.images.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      {{- if $bundled }}
+      initContainers:
+        # A sidecar: up before the API starts, down after it has stopped.
+        - name: postgres
+          image: {{ .Values.images.postgres }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          restartPolicy: Always
+          # No network port and so no password: only the API container shares its socket's folder.
+          args: ["-c", "listen_addresses="]
+          env:
+            - {name: POSTGRES_USER, value: kubeiq}
+            - {name: POSTGRES_DB, value: kubeiq}
+            - {name: POSTGRES_HOST_AUTH_METHOD, value: trust}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          securityContext:
+            runAsUser: 70 # postgres in this image
+            runAsGroup: 70
+            {{- include "kubeiq.containerSecurity" . | nindent 12 }}
+          # On the first start the image runs a temporary server to create the database. Process 1 is
+          # only "postgres" once the real one runs.
+          startupProbe:
+            exec:
+              command: [sh, -c, 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q -U kubeiq -d kubeiq']
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 150
+          livenessProbe:
+            exec:
+              command: [pg_isready, -q, -U, kubeiq, -d, kubeiq]
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.resources.postgres | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data, subPath: postgres}
+            - {name: postgres-socket, mountPath: /var/run/postgresql}
+            - {name: postgres-tmp, mountPath: /tmp}
+      {{- end }}
+      containers:
+        - name: backend
+          image: {{ .Values.images.backend }}:{{ $tag }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          # As in the image, but it believes forwarded headers from the proxy in this pod only, and
+          # open live streams do not hold up a restart.
+          command: [uvicorn, "kubeiq.main:app", --host, 0.0.0.0, --port, "8000", --proxy-headers, --forwarded-allow-ips, 127.0.0.1, --timeout-graceful-shutdown, "15"]
+          env:
+            - {name: KUBEIQ_DATA_DIR, value: /data}
+            {{- if $bundled }}
+            - {name: KUBEIQ_DATABASE_URL, value: "postgresql+asyncpg://kubeiq@/kubeiq"}
+            - {name: PGHOST, value: /var/run/postgresql} # the socket's folder
+            {{- else }}
+            - name: KUBEIQ_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret }}
+                  key: {{ .Values.database.key }}
+            {{- end }}
+            {{- if .Values.keys.encryption.existingSecret }}
+            - name: KUBEIQ_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.keys.encryption.existingSecret }}
+                  key: {{ .Values.keys.encryption.key }}
+            {{- end }}
+            {{- if .Values.keys.master.existingSecret }}
+            - name: KUBEIQ_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.keys.master.existingSecret }}
+                  key: {{ .Values.keys.master.key }}
+            {{- end }}
+            {{- if $url }}
+            - {name: KUBEIQ_APP_URL, value: {{ $url | quote }}}
+            {{- end }}
+            {{- if .Values.cluster.enabled }}
+            - {name: KUBEIQ_IN_CLUSTER_NAME, value: {{ .Values.cluster.name | quote }}}
+            {{- end }}
+            {{- /* The app and the API share one origin, so no other page may call the API. */}}
+            {{- range $key, $value := merge (dict) .Values.env (dict "KUBEIQ_ENV" "production" "KUBEIQ_CORS_ORIGINS" "") }}
+            - {name: {{ $key }}, value: {{ $value | toString | quote }}}
+            {{- end }}
+          {{- with .Values.envFromSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ . }}
+          {{- end }}
+          ports:
+            - {name: api, containerPort: 8000}
+          # Database migrations run before the API answers.
+          startupProbe:
+            httpGet: {path: /readyz, port: api}
+            periodSeconds: 3
+            timeoutSeconds: 5
+            failureThreshold: 200
+          readinessProbe:
+            httpGet: {path: /readyz, port: api}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: api}
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            {{- include "kubeiq.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.backend | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data, subPath: kubeiq}
+            - {name: backend-tmp, mountPath: /tmp}
+            {{- if $bundled }}
+            - {name: postgres-socket, mountPath: /var/run/postgresql}
+            {{- end }}
+            {{- if .Values.cluster.enabled }}
+            - {name: cluster-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            {{- end }}
+        - name: frontend
+          image: {{ .Values.images.frontend }}:{{ $tag }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - {name: app, containerPort: 3000}
+          readinessProbe:
+            httpGet: {path: /login, port: app}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: app}
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          securityContext:
+            {{- include "kubeiq.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.frontend | nindent 12 }}
+          volumeMounts:
+            - {name: frontend-cache, mountPath: /app/.next/cache}
+        # The one entrance: the app and the API on one origin (ADR 0010).
+        - name: proxy
+          image: {{ .Values.images.proxy }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: [caddy, run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+          env:
+            - {name: KUBEIQ_SITE, value: ":8080"}
+            - {name: KUBEIQ_API_ADDRESS, value: "127.0.0.1:8000"}
+            - {name: KUBEIQ_APP_ADDRESS, value: "127.0.0.1:3000"}
+            - {name: XDG_DATA_HOME, value: /tmp}
+            - {name: XDG_CONFIG_HOME, value: /tmp}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+          securityContext:
+            {{- include "kubeiq.containerSecurity" . | nindent 12 }}
+              # The caddy binary is marked with this capability and does not start without it. It is
+              # the one the restricted standard allows.
+              add: [NET_BIND_SERVICE]
+          resources:
+            {{- toYaml .Values.resources.proxy | nindent 12 }}
+          volumeMounts:
+            - {name: proxy-config, mountPath: /etc/caddy, readOnly: true}
+            - {name: proxy-tmp, mountPath: /tmp}
+      volumes:
+        - name: proxy-config
+          configMap:
+            name: {{ $name }}-proxy
+        {{- range list "proxy-tmp" "backend-tmp" "frontend-cache" }}
+        - {name: {{ . }}, emptyDir: {}}
+        {{- end }}
+        {{- if $bundled }}
+        - {name: postgres-socket, emptyDir: {}}
+        - {name: postgres-tmp, emptyDir: {}}
+        {{- end }}
+        {{- if not .Values.persistence.enabled }}
+        - {name: data, emptyDir: {}}
+        {{- end }}
+        {{- if .Values.cluster.enabled }}
+        - name: cluster-token
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3607}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.persistence.enabled }}
+  # Kubernetes creates the claim data-{{ $name }}-0 from this and keeps it when the release goes.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}
+  {{- end }}

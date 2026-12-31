@@ -1,7 +1,7 @@
 # The commercial package; skipped when the folder is not there (the core never needs it).
 EE := $(wildcard ee/src)
 
-.PHONY: check check-backend check-ee check-frontend check-website check-agent fmt sync-connect up down
+.PHONY: check check-backend check-ee check-frontend check-website check-agent check-chart fmt sync-connect sync-chart up down
 
 check: check-backend check-ee check-frontend check-website check-agent ## Run every check CI runs
 
@@ -26,10 +26,18 @@ check-agent: ## The Go agent (skipped without Go; CI always runs it)
 		cd agent && test -z "$$(gofmt -l .)" && go vet ./... && go test ./...; \
 	else echo "Go is not installed: skipping the agent checks (CI runs them)"; fi
 
+check-chart: ## Lint, render and validate the Helm chart (needs helm; HELM=/path/to/helm to choose one)
+	deploy/helm/check.sh
+
 sync-connect: ## Copy what the backend serves from deploy/: connect.sh, rbac and kube-bench.yaml
 	cp deploy/connect.sh backend/src/kubeiq/connect/assets/connect.sh
 	cp deploy/rbac/*.yaml backend/src/kubeiq/connect/assets/rbac/
 	cp deploy/kube-bench.yaml backend/src/kubeiq/products/security/assets/kube-bench.yaml
+
+sync-chart: ## Copy deploy/Caddyfile and deploy/rbac into the Helm chart, which cannot read outside its folder
+	mkdir -p deploy/helm/kubeiq/files/rbac
+	cp deploy/Caddyfile deploy/helm/kubeiq/files/Caddyfile
+	cp deploy/rbac/*.yaml deploy/helm/kubeiq/files/rbac/
 
 fmt: ## Auto-format backend code
 	cd backend && uv run ruff format . $(if $(EE),../ee) && uv run ruff check --fix . $(if $(EE),../ee)

@@ -1,0 +1,106 @@
+# Read-only access for KubeiQ running inside a cluster (or for a ServiceAccount token connection).
+# Grants list/get/watch on troubleshooting resources and pod logs. Secrets are intentionally excluded.
+# ConfigMap values are read by the AI agent, which redacts them before they reach any model, and by
+# What Changed, which keeps a keyed fingerprint per key and never the value.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubeiq
+  namespace: kubeiq
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubeiq-readonly
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, events, services, endpoints, nodes, namespaces, persistentvolumeclaims, configmaps]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [persistentvolumes, serviceaccounts, resourcequotas, limitranges, replicationcontrollers]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    # controllerrevisions: the earlier versions of StatefulSets and DaemonSets (What Changed).
+    resources: [deployments, replicasets, statefulsets, daemonsets, controllerrevisions]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  # Usage numbers in the status bar and dashboard (metrics-server).
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [get, list]
+  # Cluster Manager: the rest of the built-in kinds (still no Secrets).
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies, ingressclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses, csidrivers]
+    verbs: [get, list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+    verbs: [get, list, watch]
+  - apiGroups: [scheduling.k8s.io]
+    resources: [priorityclasses]
+    verbs: [get, list, watch]
+  # Cluster Doctor: name the admission webhook that refuses pods, and read certificate expiry
+  # dates from cert-manager (from the Certificate's status; the Secret is never read).
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingwebhookconfigurations, mutatingwebhookconfigurations]
+    verbs: [get, list, watch]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [get, list, watch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways, httproutes, grpcroutes, gatewayclasses]
+    verbs: [get, list, watch]
+  # Cluster Security and the Cluster Map's Network layer: what limits a workload's traffic when
+  # Calico, Cilium, Istio or admin network policies are installed.
+  - apiGroups: [crd.projectcalico.org, projectcalico.org]
+    resources: [networkpolicies, globalnetworkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [cilium.io]
+    resources: [ciliumnetworkpolicies, ciliumclusterwidenetworkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [policy.networking.k8s.io]
+    resources: [adminnetworkpolicies, baselineadminnetworkpolicies, clusternetworkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [security.istio.io]
+    resources: [peerauthentications]
+    verbs: [get, list, watch]
+  # OPA Gatekeeper's results. Every rule template makes its own kind, so they cannot be listed by
+  # name; this API group holds nothing else.
+  - apiGroups: [constraints.gatekeeper.sh]
+    resources: ["*"]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubeiq-readonly
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubeiq-readonly
+subjects:
+  - kind: ServiceAccount
+    name: kubeiq
+    namespace: kubeiq

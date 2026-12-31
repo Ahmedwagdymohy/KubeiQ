@@ -322,4 +322,5 @@ const SOURCE: Record<string, string> = {
   aks: "Azure",
   token: "Token",
   agent: "Agent",
+  "in-cluster": "The cluster KubeiQ runs in",
 };

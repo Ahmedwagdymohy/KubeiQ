@@ -4,6 +4,8 @@ KubeiQ is one install: the app, the API, a Postgres database and a proxy, starte
 Compose. Every product (Cluster Doctor, Cluster Map, Cluster Manager, Insights, the assistant) is
 included.
 
+To run it inside a Kubernetes cluster instead, see [Install on Kubernetes](helm.md).
+
 ## Requirements
 
 - Docker with Compose v2 (`docker compose version` works), and Docker running
@@ -72,6 +74,7 @@ The free plan includes 3 users, 1 project and 3 clusters. See
 | The installer | `KUBEIQ_MASTER_KEY` in `~/kubeiq/backend/.env` |
 | Docker Compose by hand, no `KUBEIQ_MASTER_KEY` set | `/data/.kubeiq-master-key` inside the `backend` container (the `kubeiq-data` volume), generated on first start |
 | Development, outside Docker | `backend/.kubeiq-master-key` |
+| Helm | `kubectl -n kubeiq-system exec kubeiq-0 -c backend -- cat /data/.kubeiq-master-key` |
 
 The master key signs in the built-in admin and is also accepted as an API key
 (`Authorization: Bearer <master-key>`). Treat it like a root password. To change it, set

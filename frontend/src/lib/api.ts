@@ -10,7 +10,7 @@ export type Health = {
 export type Cluster = {
   id: string;
   name: string;
-  method: "kubeconfig" | "upload" | "gke" | "eks" | "aks" | "token" | "agent";
+  method: "kubeconfig" | "upload" | "gke" | "eks" | "aks" | "token" | "in-cluster" | "agent";
   server: string | null;
   namespace: string | null;
   is_default: boolean;

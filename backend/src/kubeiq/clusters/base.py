@@ -19,6 +19,7 @@ class ConnectionMethod(StrEnum):
     EKS = "eks"  # Amazon EKS through the machine's IAM role (ADR 0027)
     AKS = "aks"  # Azure Kubernetes Service through the machine's managed identity (ADR 0027)
     TOKEN = "token"  # noqa: S105 - planned: ServiceAccount bearer token (Phase 4)
+    IN_CLUSTER = "in-cluster"  # the cluster KubeiQ runs in, through its pod's service account
     AGENT = "agent"  # planned: outbound in-cluster agent (Phase 5)
 
 

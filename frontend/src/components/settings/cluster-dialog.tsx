@@ -34,6 +34,7 @@ export const METHOD_LABEL: Record<Cluster["method"], string> = {
   eks: "AWS",
   aks: "Azure",
   token: "Token",
+  "in-cluster": "KubeiQ's own cluster",
   agent: "Agent",
 };
 
@@ -238,10 +239,12 @@ function ConnectionTab({ cluster, onFixed }: { cluster: Cluster; onFixed: () => 
     ["Method", METHOD_LABEL[cluster.method]],
     ...(file ? ([["File", file]] as [string, ReactNode][]) : []),
     ...cloudFacts(cluster),
+    ...(cluster.method === "agent" || cluster.method === "in-cluster"
+      ? []
+      : ([["Context", <span key="c" className="font-mono text-[13px]">{context}</span>]] as [string, ReactNode][])),
     ...(cluster.method === "agent"
       ? []
       : ([
-          ["Context", <span key="c" className="font-mono text-[13px]">{context}</span>],
           ["API server", <span key="s" className="break-all font-mono text-[13px]">{cluster.server ?? "Unknown"}</span>],
         ] as [string, ReactNode][])),
   ];
@@ -283,6 +286,12 @@ function ConnectionTab({ cluster, onFixed }: { cluster: Cluster; onFixed: () => 
         </div>
       )}
       {cloudFacts(cluster).length > 0 && <CloudAccess cluster={cluster} />}
+      {cluster.method === "in-cluster" && (
+        <p className="border-t border-border pt-5 text-[13px] text-subtle">
+          KubeiQ runs in this cluster and reads it with its own service account; nothing is stored.
+          What it may do is set by the cluster values of its Helm chart
+        </p>
+      )}
     </>
   );
 }

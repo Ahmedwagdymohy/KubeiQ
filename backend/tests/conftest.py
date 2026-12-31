@@ -53,6 +53,7 @@ def client(  # an app with a real registry and a temporary database
         registry_module.get_token_source,
         registry_module.get_agent_source,
         hub_module.get_hub,
+        registry_module.get_in_cluster_source,
         crypto._fernet,
     )
     for fn in caches:

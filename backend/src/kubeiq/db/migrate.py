@@ -11,7 +11,8 @@ from kubeiq.db.session import get_engine
 def alembic_config(url: str) -> Config:
     config = Config()
     config.set_main_option("script_location", "kubeiq.db:migrations")
-    config.set_main_option("sqlalchemy.url", url)
+    # % starts an interpolation in this format, and URLs have it (?host=%2Fvar%2Frun%2Fpostgresql).
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     return config
 
 
