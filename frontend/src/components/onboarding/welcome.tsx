@@ -251,13 +251,13 @@ function AddClusters({ project }: { project: Project }) {
         {full && (
           <p className="text-[13px] text-subtle">
             The {plan.data?.plan} plan includes {max} clusters. Remove one to pick another
-            {plan.data?.waitlist_url ? (
+            {plan.data?.pricing_url ? (
               <>
-                , or{" "}
-                <a href={plan.data.waitlist_url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
-                  join the waitlist
-                </a>{" "}
-                for more.
+                . Pro includes more:{" "}
+                <a href={plan.data.pricing_url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                  see plans
+                </a>
+                .
               </>
             ) : (
               "."

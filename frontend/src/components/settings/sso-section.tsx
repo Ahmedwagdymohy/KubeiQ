@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 
 import { Choice, control, dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Section, Switch, textAction } from "@/components/settings/fields";
+import { PlanNote } from "@/components/settings/plan-usage";
 import { useToast } from "@/components/toast";
 import { CodeBlock, Dot } from "@/components/ui";
 import { useRoles } from "@/hooks/use-roles";
@@ -159,12 +160,7 @@ export function SsoSection() {
         ) : on.length ? (
           <Ended data={sso.data!} on={on} />
         ) : (
-          <p className="text-sm text-muted">
-            OpenID Connect, SAML and LDAP are not part of the {plan.data.plan} plan.{" "}
-            <a href="#license" className="font-medium text-accent hover:underline">
-              Open License
-            </a>
-          </p>
+          <PlanNote flag="sso">SAML, LDAP and roles by group are</PlanNote>
         )
       )}
     </Section>

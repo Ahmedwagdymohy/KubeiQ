@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
 import { useConfirm } from "@/components/dialog";
-import { PlanUsage, Waitlist } from "@/components/settings/plan-usage";
+import { MoreRoom, PlanUsage } from "@/components/settings/plan-usage";
 import { dangerAction, Field, input, primaryButton, QueryState, Section, textAction } from "@/components/settings/fields";
 import { SecretOnce } from "@/components/settings/secret-once";
 import { useToast } from "@/components/toast";
@@ -63,7 +63,7 @@ export function UsersSection() {
             <p className="text-sm text-muted">
               The {data.plan} plan includes up to {data.max_users} users.
             </p>
-            {plan.data && <Waitlist url={plan.data.waitlist_url} emphasis />}
+            {plan.data && <MoreRoom url={plan.data.pricing_url} />}
           </div>
         ) : (
           data && (

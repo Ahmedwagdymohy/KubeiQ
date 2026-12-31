@@ -15,10 +15,10 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# Where a team that needs more says so. Paid plans are not on sale yet: the limit message
-# sends people here so the demand is counted.
-WAITLIST_URL = "https://kubeiq.pages.dev/pricing#waitlist"
-UPGRADE_HINT = f"Need more? Join the waitlist for Pro: {WAITLIST_URL}"
+# Where plans are compared and bought. The app links here and nowhere else: the website owns
+# prices, checkout and how to reach sales. What each plan includes is in ``auth/plans.py``.
+PRICING_URL = "https://kubeiq.wagdy.tech/pricing"
+UPGRADE_HINT = f"Compare plans: {PRICING_URL}"
 
 FREE_MAX_USERS: int | None = None  # no cap: colleagues are how a team finds out it works
 FREE_MAX_PROJECTS = 1

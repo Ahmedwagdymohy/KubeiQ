@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import google, plan, repository, roles, tokens, two_factor
+from kubeiq.auth import google, plan, plans, repository, roles, tokens, two_factor
 from kubeiq.auth.access import BUILT_IN
 from kubeiq.auth.deps import AdminUser
 from kubeiq.auth.models import (
@@ -107,11 +107,17 @@ async def plan_usage(admin: AdminUser, session: SessionDep) -> PlanOut:
         users=Usage(used=await repository.count_users(session), max=plan.max_users()),
         projects=Usage(used=len(projects), max=plan.max_projects()),
         clusters=Usage(used=len(repository.clusters_of(projects)), max=plan.max_clusters()),
-        waitlist_url=plan.WAITLIST_URL if now.hint == plan.UPGRADE_HINT else "",
+        pricing_url=plan.PRICING_URL if now.license is None else "",
         features=sorted(now.features),
         license=now.license,
         accepts_keys=plan.accepts_keys(),
     )
+
+
+@router.get("/plans", response_model=plans.Matrix)
+async def plan_matrix() -> plans.Matrix:
+    """What each plan includes. The same list the checks and the docs use (``auth/plans.py``)."""
+    return plans.matrix()
 
 
 @router.get("/users", response_model=UsersOut)

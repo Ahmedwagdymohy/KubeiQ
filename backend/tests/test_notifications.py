@@ -321,7 +321,7 @@ def test_the_plan_limit_is_said_once(client: TestClient, monkeypatch: pytest.Mon
     for day in range(3):  # one project of one: every free install is at this limit, always
         asyncio.run(engine.evaluate(registry, now + timedelta(days=day)))  # type: ignore[arg-type]
     assert [a.key for a in sent] == ["plan.limit:projects"]
-    assert "waitlist" in sent[0].text
+    assert "Compare plans: https://kubeiq.wagdy.tech/pricing" in sent[0].text
 
 
 @pytest.mark.parametrize(

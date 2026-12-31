@@ -82,7 +82,7 @@ def test_it_needs_the_license(start: Any) -> None:
     assert free.get(SSO).json()["licensed"] is False
     refused = free.put(f"{SSO}/oidc", json={"enabled": True})
     assert refused.status_code == 402
-    assert "Free plan does not include company sign-in" in refused.json()["detail"]
+    assert "Company sign-in is part of the Pro plan. Compare plans:" in refused.json()["detail"]
     assert free.get("/api/v1/auth/providers").json()["sso"] == []
 
 

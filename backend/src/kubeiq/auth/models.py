@@ -172,7 +172,7 @@ class PlanOut(BaseModel):
     users: Usage
     projects: Usage
     clusters: Usage
-    waitlist_url: str  # where to ask for a bigger plan; empty once there is a license
+    pricing_url: str  # where plans are compared and bought; empty once there is a license
     features: list[str] = Field(default_factory=list)  # paid features that are on
     license: LicenseInfo | None = None
     accepts_keys: bool = False  # whether a license key can be added in Settings

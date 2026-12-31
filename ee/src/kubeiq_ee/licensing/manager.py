@@ -11,6 +11,7 @@ from typing import Literal
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kubeiq.auth import plans
 from kubeiq.auth.plan import FREE_LIMITS, Entitlements, LicenseInfo, Limits
 from kubeiq.core.config import get_settings
 from kubeiq.settings import repository
@@ -115,7 +116,8 @@ class LicenseManager:
                 projects=_best(found.limits.projects, FREE_LIMITS.projects),
                 clusters=_best(found.limits.clusters, FREE_LIMITS.clusters),
             ),
-            features=frozenset(found.features),
+            # What the plan includes today (auth/plans.py), and whatever this deal added to it.
+            features=plans.flags(found.plan) | frozenset(found.features),
             hint="Need more? Ask for a larger license and add its key under Settings, License",
             license=self._info(state, warning),
         )

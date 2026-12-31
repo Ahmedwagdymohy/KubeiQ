@@ -77,7 +77,7 @@ with TestClient(app, headers={"Authorization": "Bearer key"}) as client:
     usage = client.get("/api/v1/plan").json()
     assert (usage["plan"], usage["license"], usage["accepts_keys"]) == ("Free", None, False)
     assert [usage[k]["max"] for k in ("users", "projects", "clusters")] == [None, 1, 5]
-    assert usage["waitlist_url"] and usage["features"] == []
+    assert usage["pricing_url"] and usage["features"] == []
     assert client.put("/api/v1/settings/license", json={"key": "x"}).status_code == 404
     reset = {"confirm": "reset workspace"}
     assert client.post("/api/v1/settings/danger/reset", json=reset).status_code == 204
@@ -132,7 +132,7 @@ def test_an_extension_raises_limits_and_adds_signed_in_routes(client: TestClient
         usage = pro.get("/api/v1/plan").json()
         assert usage["users"] == {"used": 5, "max": None}
         assert usage["features"] == ["custom-roles"]
-        assert usage["waitlist_url"] == ""
+        assert usage["pricing_url"] == "https://kubeiq.wagdy.tech/pricing"  # no license key
         assert pro.get("/api/v1/users").json()["max_users"] is None
         assert plan.has_feature("custom-roles") and not plan.has_feature("sso")
 

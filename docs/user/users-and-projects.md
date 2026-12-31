@@ -182,16 +182,20 @@ another project holds them. Nothing changes in the clusters.
 
 When a limit is reached:
 
-- Adding a project is refused with the limit and a link to the waitlist.
+- Adding a project is refused with the limit and a link to the plans.
 - A cluster beyond the limit still connects but stays outside the project until a place is free.
   Removing or hiding a cluster frees its place.
 
-Watch, alerts, the assistant and the activity log are in every plan. Paid plans are not on sale
-yet and have no prices. Pro is planned to raise the limits and add [custom roles](#custom-roles); Enterprise adds
-[company sign-in](company-sign-in.md) (OpenID Connect, SAML, LDAP) and
-[activity export, retention and a live stream](activity-log.md), and is planned to add per-team AI
-keys and managed hosting. To ask for more, use **Join the Waitlist**, which opens
-<https://kubeiq.pages.dev/pricing#waitlist>.
+Every product, Watch, alerts, the assistant and the activity log are in every plan, and AI is never
+metered: KubeiQ uses your own model and key.
+
+| Plan | Price | Adds |
+|------|-------|------|
+| Pro | $30 a month for one install, not per user or node | Unlimited projects, 25 clusters, [custom roles](#custom-roles), [SAML and LDAP sign-in and roles by group](company-sign-in.md), support by email |
+| Enterprise | Contact sales | Unlimited clusters, [activity export, retention and a live stream](activity-log.md), a contract and invoice |
+
+The full list is in [Plans](../plans.md). Where a paid feature would be, KubeiQ says once which
+plan has it and links to the prices, <https://kubeiq.wagdy.tech/pricing>. It shows no reminders.
 
 ## License Key
 
