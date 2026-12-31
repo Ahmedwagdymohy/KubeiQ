@@ -14,6 +14,7 @@ Licensed under the Apache License 2.0, like the rest of KubeiQ's core. See [`LIC
 | Where in Headlamp | What |
 |-------------------|------|
 | The details page of a Pod, Deployment, StatefulSet, DaemonSet, Job or CronJob | A **KubeiQ** section under the header. For a failing workload: **Problem**, **Root cause**, **Fix**, **Started** and **Open in KubeiQ**. For a healthy one: `No problem found.` |
+| The details page of any other namespaced object, such as a Service, an Ingress or a Certificate | The same section, only while KubeiQ has an incident open for that object. Otherwise nothing |
 | **KubeiQ** in a cluster's sidebar | Every incident KubeiQ has open in that cluster, each with a link to KubeiQ |
 | **Settings › Plugins › kubeiq** | KubeiQ's address, the API token, and which KubeiQ cluster each Headlamp cluster is |
 

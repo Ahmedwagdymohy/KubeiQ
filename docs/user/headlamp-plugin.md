@@ -10,6 +10,7 @@ token, makes no request to a cluster and never runs a command. It is in the free
 | Where in Headlamp | What |
 |-------------------|------|
 | The details page of a Pod, Deployment, StatefulSet, DaemonSet, Job or CronJob | A **KubeiQ** section: **Problem**, **Root cause**, **Fix** (a command to copy), **Started**, and **Open in KubeiQ**, which opens Cluster Doctor on that workload. A healthy workload shows `No problem found.` |
+| The details page of any other namespaced object (a Service, an Ingress, a Certificate) | The same section, only while KubeiQ has an incident open for it |
 | **KubeiQ** in a cluster's sidebar | Every open incident of that cluster |
 
 A pod shows the problem of the workload it belongs to. A problem Watch has not recorded yet is

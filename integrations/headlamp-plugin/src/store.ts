@@ -125,19 +125,24 @@ export type Diagnosis =
   | { kind: 'unhealthy'; workload: UnhealthyWorkload }
   | { kind: 'healthy' };
 
-/** KubeiQ's view of one workload: its open incident, else what the rules see right now. */
+/**
+ * KubeiQ's view of one object: its open incident, else, when `live`, what the rules see right
+ * now in its namespace. Without `live` only the incidents are read, which costs KubeiQ no look
+ * at the cluster.
+ */
 export function useDiagnosis(
   headlampCluster: string | null | undefined,
   namespace: string | undefined,
-  refs: string[]
+  refs: string[],
+  live: boolean
 ): Loaded<Diagnosis> {
-  const key = refs.join(' ');
+  const key = `${refs.join(' ')} ${live}`;
   return useKubeiq<Diagnosis>(headlampCluster, key, async (connection, clusterId) => {
     const incident = incidentFor(await openIncidents(connection, clusterId), refs);
     if (incident) {
       return { kind: 'incident', incident };
     }
-    if (!namespace) {
+    if (!namespace || !live) {
       return { kind: 'healthy' };
     }
     const health = await namespaceHealth(connection, clusterId, namespace);

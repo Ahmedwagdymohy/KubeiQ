@@ -175,6 +175,31 @@ describe('WorkloadSection', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
+  it('shows a Service only while KubeiQ has an incident for it', () => {
+    const service = { kind: 'Service', metadata: { name: 'checkout', namespace: 'shop' } };
+    for (const quiet of [
+      { state: 'setup' },
+      { state: 'loading' },
+      { state: 'error', message: 'x' },
+      { state: 'ready', connection, clusterId: 'gke:prod', value: { kind: 'healthy' } },
+    ] as Loaded<Diagnosis>[]) {
+      result = quiet;
+      const { container, unmount } = render(<WorkloadSection cluster="prod" object={service} />);
+      expect(container).toBeEmptyDOMElement();
+      unmount();
+    }
+
+    result = incident({ workload: 'Service/shop/checkout', title: 'checkout: SelectorMismatch' });
+    render(<WorkloadSection cluster="prod" object={service} />);
+    expect(screen.getByText('checkout: SelectorMismatch')).toBeInTheDocument();
+  });
+
+  it('says a sentence once when the title already holds the root cause', () => {
+    result = incident({ title: 'payment: keeps crashing', root_cause: 'keeps crashing' });
+    render(<WorkloadSection cluster="prod" object={deployment} />);
+    expect(screen.queryByText('Root cause')).not.toBeInTheDocument();
+  });
+
   it('says what to do before it is set up, when unmatched, and on an error', () => {
     result = { state: 'setup' };
     const first = render(<WorkloadSection cluster="prod" object={deployment} />);

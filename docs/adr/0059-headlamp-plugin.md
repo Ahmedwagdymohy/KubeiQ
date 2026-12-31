@@ -76,7 +76,12 @@ application KubeiQ does not control, next to other plugins.
     time and costs one database read. Only when there is none does the plugin ask for the namespace's
     health, which reads the cluster (KubeiQ caches it for 20 seconds, the plugin for 30). That
     answer has no fix command, so the section links to Cluster Doctor for it.
-20. **"Open in KubeiQ" is Cluster Doctor focused on the workload** (`/doctor?cluster&namespace&focus`).
+20. **Workloads always get the section; other objects only with an incident.** A Pod, Deployment,
+    StatefulSet, DaemonSet, Job or CronJob shows one quiet line when nothing is wrong. A Service,
+    Ingress or any other namespaced object shows the section only while an incident is open for it,
+    from the incident list alone, so a ConfigMap's page stays as it was and costs no look at the
+    cluster. Cluster-wide objects get nothing.
+21. **"Open in KubeiQ" is Cluster Doctor focused on the workload** (`/doctor?cluster&namespace&focus`).
     An incident has no page of its own to link to.
 
 ## Consequences

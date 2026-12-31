@@ -18,7 +18,14 @@
 
 import { NameValueTable, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import Box from '@mui/material/Box';
-import { doctorUrl, ObjectLike, recurrenceText, timeAgo, workloadRefs } from './mapping';
+import {
+  doctorUrl,
+  isWorkload,
+  ObjectLike,
+  recurrenceText,
+  timeAgo,
+  workloadRefs,
+} from './mapping';
 import { Command, OpenInKubeiq, Quiet, SettingsLink, SeverityLabel, Unmatched } from './parts';
 import { useDiagnosis } from './store';
 
@@ -39,7 +46,15 @@ function started(iso: string | null | undefined): string {
 
 export default function WorkloadSection({ cluster, object }: WorkloadSectionProps) {
   const refs = workloadRefs(object);
-  const result = useDiagnosis(cluster, object.metadata?.namespace, refs);
+  const workload = isWorkload(object.kind);
+  const result = useDiagnosis(cluster, object.metadata?.namespace, refs, workload);
+
+  // A Service or an Ingress is mentioned only when KubeiQ has an incident for it: no section
+  // on every ConfigMap saying that nothing is wrong, or that the plugin is not set up.
+  const found = result.state === 'ready' && result.value.kind !== 'healthy';
+  if (!workload && !found) {
+    return null;
+  }
 
   let body: JSX.Element;
   if (result.state === 'setup') {
@@ -59,7 +74,7 @@ export default function WorkloadSection({ cluster, object }: WorkloadSectionProp
     body = <Quiet>No problem found.</Quiet>;
   } else {
     const { connection, clusterId, value } = result;
-    const found =
+    const shown =
       value.kind === 'incident'
         ? {
             ref: value.incident.workload,
@@ -79,41 +94,47 @@ export default function WorkloadSection({ cluster, object }: WorkloadSectionProp
             since: started(value.workload.since),
             again: '',
           };
-    const link = doctorUrl(connection.address, clusterId, found.ref);
+    const link = doctorUrl(connection.address, clusterId, shown.ref);
     // A pod shows its Deployment's problem: say whose it is.
-    const elsewhere = found.ref !== refs[refs.length - 1];
+    const elsewhere = shown.ref !== refs[refs.length - 1];
     const rows = [
       {
         name: 'Problem',
         value: (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-            <SeverityLabel severity={found.severity} />
-            <span>{found.title}</span>
+            <SeverityLabel severity={shown.severity} />
+            <span>{shown.title}</span>
           </Box>
         ),
       },
       {
         name: 'Workload',
-        value: found.ref,
+        value: shown.ref,
         hide: !elsewhere,
       },
       {
         name: 'Root cause',
-        value: <Box sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{found.cause}</Box>,
-        hide: !found.cause,
+        value: <Box sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{shown.cause}</Box>,
+        // Some problems have one sentence for both: say it once.
+        hide: !shown.cause || shown.title.includes(shown.cause),
       },
       {
         name: 'Fix',
-        value: found.command ? (
-          <Command text={found.command} />
+        value: shown.command ? (
+          <Command text={shown.command} />
         ) : (
           <OpenInKubeiq href={link} label="See the fix in KubeiQ" />
         ),
       },
       {
         name: 'Started',
-        value: [found.since, found.again].filter(Boolean).join(' · '),
-        hide: !found.since && !found.again,
+        value: (
+          <>
+            <Box>{shown.since}</Box>
+            {shown.again && <Box sx={{ color: 'text.secondary' }}>{shown.again}</Box>}
+          </>
+        ),
+        hide: !shown.since && !shown.again,
       },
       {
         name: 'Full diagnosis',

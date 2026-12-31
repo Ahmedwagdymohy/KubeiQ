@@ -27,7 +27,6 @@ import {
   registerSidebarEntry,
 } from '@kinvolk/headlamp-plugin/lib';
 import IncidentsPage from './IncidentsPage';
-import { WORKLOAD_KINDS } from './mapping';
 import SettingsView from './SettingsView';
 import { PLUGIN_NAME } from './store';
 import WorkloadSection from './WorkloadSection';
@@ -35,7 +34,8 @@ import WorkloadSection from './WorkloadSection';
 const SECTION_ID = 'kubeiq-diagnosis';
 
 registerDetailsViewSectionsProcessor(function addKubeiqSection(resource, sections) {
-  if (!resource || !WORKLOAD_KINDS.includes(resource.kind)) {
+  // Namespaced objects only: KubeiQ files a problem under Kind/namespace/name.
+  if (!resource?.jsonData?.metadata?.namespace) {
     return sections;
   }
   const has = (id: string) =>

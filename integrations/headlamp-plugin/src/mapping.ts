@@ -19,8 +19,16 @@
 
 import type { Incident, KubeiqCluster, UnhealthyWorkload } from './api';
 
-/** Kinds whose details view gets the KubeiQ section. */
+/**
+ * Kinds that run something. Their details view always has the KubeiQ section; any other
+ * namespaced object (a Service, an Ingress, a Certificate) gets it only while KubeiQ has an
+ * incident open for it.
+ */
 export const WORKLOAD_KINDS = ['Pod', 'Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob'];
+
+export function isWorkload(kind: string | undefined | null): boolean {
+  return !!kind && WORKLOAD_KINDS.includes(kind);
+}
 
 export type Match =
   | { clusterId: string; how: 'manual' | 'name' }
@@ -79,13 +87,15 @@ function ref(kind: string, namespace: string, name: string): string {
  *
  * KubeiQ names a problem after the workload: a pod of a Deployment is "Deployment/ns/name"
  * (through the ReplicaSet and the pod-template-hash label, as KubeiQ does), a Job's pod is the
- * Job, a bare pod is itself.
+ * Job, a bare pod is itself. Any other namespaced object is itself. Cluster-wide objects have
+ * no reference here.
  */
 export function workloadRefs(object: ObjectLike | undefined | null): string[] {
   const kind = object?.kind;
   const name = object?.metadata?.name;
   const namespace = object?.metadata?.namespace;
-  if (!kind || !name || !namespace || !WORKLOAD_KINDS.includes(kind)) {
+  // A "/" would make another reference out of it. Kubernetes names have none.
+  if (!kind || !name || !namespace || [kind, name, namespace].some(part => part.includes('/'))) {
     return [];
   }
   const own = ref(kind, namespace, name);

@@ -74,8 +74,12 @@ export default function IncidentsPage() {
             {
               label: 'Started',
               gridTemplate: 'max-content',
-              getter: (i: Incident) =>
-                [timeAgo(i.first_seen), recurrenceText(i.recurrence)].filter(Boolean).join(' · '),
+              getter: (i: Incident) => (
+                <>
+                  <Box>{timeAgo(i.first_seen)}</Box>
+                  <Box sx={{ color: 'text.secondary' }}>{recurrenceText(i.recurrence)}</Box>
+                </>
+              ),
             },
             {
               label: '',

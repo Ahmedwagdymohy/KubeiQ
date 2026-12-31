@@ -18,6 +18,7 @@ import type { Incident, KubeiqCluster } from './api';
 import {
   doctorUrl,
   incidentFor,
+  isWorkload,
   matchCluster,
   parseRef,
   recurrenceText,
@@ -137,11 +138,19 @@ describe('workloadRefs', () => {
     ]);
   });
 
-  it('has nothing for other kinds and for incomplete objects', () => {
-    expect(workloadRefs({ kind: 'ConfigMap', metadata: { name: 'a', namespace: 'b' } })).toEqual(
-      []
-    );
+  it('names any other namespaced object by itself', () => {
+    expect(
+      workloadRefs({ kind: 'Service', metadata: { name: 'checkout', namespace: 'shop' } })
+    ).toEqual(['Service/shop/checkout']);
+    expect(isWorkload('Service')).toBe(false);
+    expect(isWorkload('Deployment')).toBe(true);
+    expect(isWorkload(undefined)).toBe(false);
+  });
+
+  it('has nothing for cluster-wide and incomplete objects', () => {
+    expect(workloadRefs({ kind: 'Node', metadata: { name: 'worker-1' } })).toEqual([]);
     expect(workloadRefs({ kind: 'Pod', metadata: { name: 'a' } })).toEqual([]);
+    expect(workloadRefs({ kind: 'Pod', metadata: { name: 'a/b', namespace: 'c' } })).toEqual([]);
     expect(workloadRefs(undefined)).toEqual([]);
   });
 });
