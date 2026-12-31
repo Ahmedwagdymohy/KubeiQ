@@ -986,3 +986,41 @@ class SecurityItem(Base):
     namespace: Mapped[str | None] = mapped_column(String(253))
     severity: Mapped[str] = mapped_column(String(16))
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class ChatThread(Base):
+    """A thread the bot started in a chat tool, and the investigation it is about: a question in
+    the thread is answered from that investigation (ADR 0047)."""
+
+    __tablename__ = "chat_threads"
+    __table_args__ = (
+        UniqueConstraint("org_id", "platform", "channel_id", "thread_id", name="uq_chat_threads"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    platform: Mapped[str] = mapped_column(String(16))  # slack, teams
+    channel_id: Mapped[str] = mapped_column(String(64))
+    thread_id: Mapped[str] = mapped_column(String(64))
+    investigation_id: Mapped[str] = mapped_column(String(36))
+    project_id: Mapped[str] = mapped_column(String(36))  # what the channel could see then
+    focus: Mapped[str | None] = mapped_column(String(255))  # the workload asked about, if one
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class ChatIdentity(Base):
+    """Which KubeiQ user a chat account is, once that user tied the two with a one-time code.
+    Needed before anything is approved from chat."""
+
+    __tablename__ = "chat_identities"
+    __table_args__ = (
+        UniqueConstraint("org_id", "platform", "team_id", "user_id", name="uq_chat_identities"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    platform: Mapped[str] = mapped_column(String(16))
+    team_id: Mapped[str] = mapped_column(String(64))
+    user_id: Mapped[str] = mapped_column(String(64))
+    username: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)

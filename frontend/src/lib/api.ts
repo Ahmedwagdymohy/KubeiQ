@@ -504,6 +504,18 @@ export type WatchIncident = {
   resolution: Episode | null; // how this one ended, once resolved
 };
 
+export type ChatChannel = { channel_id: string; project_id: string };
+export type ChatBot = {
+  slack: { enabled: boolean; signing_secret_set: boolean; bot_token_set: boolean; channels: ChatChannel[] };
+  teams: { enabled: boolean; security_token_set: boolean; project_id: string | null };
+  /** Where Slack and Teams post to. Null until KubeiQ knows its own address. */
+  address: string | null;
+};
+/** A secret left out keeps the saved one; an empty one removes it. */
+export type ChatBotInput = {
+  slack: { enabled: boolean; signing_secret?: string; bot_token?: string; channels: ChatChannel[] };
+  teams: { enabled: boolean; security_token?: string; project_id: string | null };
+};
 export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie" | "falco" | "grafana" | "incidentio" | "rootly" | "jsm" | "betterstack";
 /** An alert another tool delivered, and what KubeiQ made of it. */
 export type IntakeAlert = {
@@ -1623,6 +1635,9 @@ export const api = {
   saveRegistry: (body: { host: string; username: string; password?: string }) =>
     request<ImageRegistry>("/api/v1/settings/registries", json("PUT", body)),
   removeRegistry: (host: string) => request<void>(`/api/v1/settings/registries/${encodeURIComponent(host)}`, json("DELETE")),
+  chatBot: () => request<ChatBot>("/api/v1/settings/chat-bot"),
+  saveChatBot: (body: ChatBotInput) => request<ChatBot>("/api/v1/settings/chat-bot", json("PUT", body)),
+  chatLinkCode: () => request<{ code: string; command: string; expires_in_seconds: number }>("/api/v1/chat/link-code", json("POST")),
   alertSources: () => request<AlertSource[]>("/api/v1/settings/alert-sources"),
   createAlertSource: (body: AlertSourceInput) => request<AlertSource>("/api/v1/settings/alert-sources", json("POST", body)),
   saveAlertSource: (id: string, body: AlertSourceInput) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}`, json("PUT", body)),
