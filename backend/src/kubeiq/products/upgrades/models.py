@@ -50,7 +50,7 @@ class AddonFinding(BaseModel):
     image: str
     where: str  # "Deployment/kube-system/cluster-autoscaler"
     summary: str
-    link: str
+    link: str | None = None  # where the rule is written; None when KubeiQ has no rule for it
 
 
 class NodeFinding(BaseModel):
@@ -68,7 +68,7 @@ class Support(BaseModel):
     extended_until: str | None = None
     extra_per_month: float | None = None  # USD, for this cluster while in extended support
     link: str | None = None
-    checked: str | None = None
+    as_of: str | None = None  # the month the dates and prices are from; they may have changed
 
 
 class Unknown(BaseModel):
@@ -93,6 +93,7 @@ class UpgradeReport(BaseModel):
     unknown: list[Unknown] = Field(default_factory=list)
     # How far KubeiQ's own tables go, so nobody reads silence as "fine".
     apis_cover: str
-    data_checked: str
+    data_checked: str  # the day the list was read against ``apis_source``
+    apis_source: str = ""
     scanned_objects: int = 0
-    truncated: bool = False
+    truncated: bool = False  # the list of findings is cut; what was not read is in ``unknown``

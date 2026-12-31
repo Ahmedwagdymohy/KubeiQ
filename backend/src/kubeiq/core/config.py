@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     # Sources an admin adds (a metrics address) may be on this machine or its private network:
     # that is where a self-hosted Prometheus lives. KubeiQ Cloud turns it off, because there
     # the private network is the host's. Cloud metadata addresses are refused either way.
+    # Upgrade Advisor: show the bundled support calendars and prices of EKS, GKE and AKS. Off
+    # until someone has read them against the providers' pages; the page links there instead.
+    upgrade_provider_dates: bool = False
     allow_private_sources: bool = True
     # The chat bot (ADR 0047): scans and thread questions one channel may ask for, on top of a
     # few a minute. A scan is real work on the cluster, and a question may cost AI tokens.

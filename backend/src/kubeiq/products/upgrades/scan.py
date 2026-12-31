@@ -11,6 +11,7 @@ from kubernetes.client.exceptions import ApiException
 from loguru import logger
 
 from kubeiq.clusters import kube
+from kubeiq.core.config import get_settings
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.products.upgrades import data
 from kubeiq.products.upgrades.models import (
@@ -26,8 +27,11 @@ from kubeiq.products.upgrades.models import (
 )
 
 Minor = tuple[int, int]
-MAX_OBJECTS_PER_KIND = 2000
+MAX_OBJECTS_PER_KIND = 5000
+MAX_WORKLOADS = 5000  # Deployments, and DaemonSets, read for their images
+PAGE = 500
 MAX_FINDINGS = 300
+APPLIED = "kubectl apply (last applied)"
 MAX_METRICS_BYTES = 32 * 1024 * 1024
 LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
 _VERSION = re.compile(r"v?(\d+)\.(\d+)")
@@ -78,7 +82,7 @@ def writers_of(metadata: dict[str, Any]) -> list[Writer]:
         except (ValueError, AttributeError):
             version = None
         if version:
-            found.append(Writer(manager="kubectl apply (last applied)", api_version=version))
+            found.append(Writer(manager=APPLIED, api_version=version))
     return found
 
 
@@ -113,25 +117,25 @@ def api_findings(
                 by_kind.setdefault(kind, []).append(removed)
     findings: list[ApiFinding] = []
     unknown: list[Unknown] = []
-    scanned, truncated = 0, False
+    scanned = 0
+    preferred: dict[str, str] = {}  # for this check only: a cluster's versions change
     for kind, removals in by_kind.items():
         group, resource, namespaced = data.KIND_HOME[kind]
         going = {r.api_version: r for r in removals}
         try:
-            items, more = _list_metadata(api, group, resource)
+            version = _preferred(api, group, preferred)
+            items, more = _list_metadata(api, group, version, resource)
         except ApiException as exc:
             if exc.status == 404:
                 continue  # the cluster does not have this kind at all
-            why = (
-                "KubeiQ is not allowed to list them" if exc.status == 403 else f"HTTP {exc.status}"
-            )
-            unknown.append(Unknown(what=f"{kind} objects", why=why))
+            unknown.append(Unknown(what=f"{kind} objects", why=_why(exc)))
             continue
         except Exception as exc:
             unknown.append(Unknown(what=f"{kind} objects", why=type(exc).__name__))
             continue
         scanned += len(items)
-        truncated = truncated or more
+        if more:
+            unknown.append(_cut(kind, len(items)))
         for item in items:
             metadata = item.get("metadata") or {}
             old = [w for w in writers_of(metadata) if w.api_version in going]
@@ -140,6 +144,10 @@ def api_findings(
             # The oldest removal among the versions its writers used decides how urgent it is.
             removed = min((going[w.api_version] for w in old), key=lambda r: r.removed_in)
             level: Level = "blocker" if removed.removed_in <= target else "warning"
+            if all(w.manager == APPLIED for w in old):
+                # Only the annotation of a past ``kubectl apply`` says so, and whoever writes the
+                # object today uses a version that stays. Worth a look; it blocks nothing.
+                level = "warning"
             namespace = metadata.get("namespace") if namespaced else None
             name = str(metadata.get("name") or "")
             where = f" -n {namespace}" if namespace else ""
@@ -159,20 +167,89 @@ def api_findings(
                     else None,
                 )
             )
+    gone, missing, read = _gone_kinds(api, target)
+    findings += gone
+    unknown += missing
+    scanned += read
     findings.sort(key=lambda f: (_ORDER[f.level], f.kind, f.namespace or "", f.name))
-    if len(findings) > MAX_FINDINGS:
-        findings, truncated = findings[:MAX_FINDINGS], True
-    return findings, unknown, scanned, truncated
+    cut = len(findings) > MAX_FINDINGS  # blockers sort first, so what is left out is no worse
+    return findings[:MAX_FINDINGS], unknown, scanned, cut
 
 
-def _list_metadata(api: ApiClient, group: str, resource: str) -> tuple[list[dict[str, Any]], bool]:
-    """Every object of a kind, metadata only, at the version the cluster prefers."""
-    version = _preferred(api, group)
+def _why(exc: ApiException) -> str:
+    return "KubeiQ is not allowed to list them" if exc.status == 403 else f"HTTP {exc.status}"
+
+
+def _cut(kind: str, read: int) -> Unknown:
+    return Unknown(
+        what=f"{kind} objects after the first {read}",
+        why=(
+            f"The cluster has more {kind} objects than KubeiQ reads in one check, so the rest "
+            "were not looked at. One of them may still be written with a removed API version"
+        ),
+    )
+
+
+def _gone_kinds(api: ApiClient, target: Minor) -> tuple[list[ApiFinding], list[Unknown], int]:
+    """Objects of kinds that no version serves any more, such as PodSecurityPolicy on a cluster
+    older than 1.25. Nothing takes them over, so each one is in the way of the upgrade."""
+    findings: list[ApiFinding] = []
+    unknown: list[Unknown] = []
+    scanned = 0
+    for kind, (group, version, resource, namespaced) in data.GONE.items():
+        removed = next(
+            r
+            for r in data.REMOVED_APIS
+            if kind in r.kinds and r.api_version == f"{group}/{version}"
+        )
+        try:
+            items, more = _list_metadata(api, group, version, resource)
+        except ApiException as exc:
+            if exc.status != 404:  # 404: this cluster no longer has the kind, as expected
+                unknown.append(Unknown(what=f"{kind} objects", why=_why(exc)))
+            continue
+        except Exception as exc:
+            unknown.append(Unknown(what=f"{kind} objects", why=type(exc).__name__))
+            continue
+        scanned += len(items)
+        if more:
+            unknown.append(_cut(kind, len(items)))
+        for item in items:
+            metadata = item.get("metadata") or {}
+            name = str(metadata.get("name") or "")
+            namespace = metadata.get("namespace") if namespaced else None
+            where = f" -n {namespace}" if namespace else ""
+            findings.append(
+                ApiFinding(
+                    level="blocker" if removed.removed_in <= target else "warning",
+                    kind=kind,
+                    namespace=namespace,
+                    name=name,
+                    api_version=removed.api_version,
+                    removed_in=show(removed.removed_in),
+                    replacement=None,
+                    writers=writers_of(metadata)[:5],
+                    advice=(
+                        f"Kubernetes {show(removed.removed_in)} has no {kind} at all. "
+                        f"{removed.note}, then remove this object"
+                    ),
+                    command=f"kubectl get {resource}.{group} {name}{where} -o yaml"
+                    if kube._NAME.fullmatch(name)
+                    else None,
+                )
+            )
+    return findings, unknown, scanned
+
+
+def _list_metadata(
+    api: ApiClient, group: str, version: str, resource: str
+) -> tuple[list[dict[str, Any]], bool]:
+    """The objects of a kind, metadata only, and whether there are more than were read."""
     path = kube.resource_path(group, version, resource)
     items: list[dict[str, Any]] = []
     token: str | None = None
     while True:
-        query: list[tuple[str, Any]] = [("limit", 500)]
+        query: list[tuple[str, Any]] = [("limit", PAGE)]
         if token:
             query.append(("continue", token))
         page = kube.request(api, "GET", path, query=query, accept=kube.METADATA_LIST)
@@ -184,19 +261,13 @@ def _list_metadata(api: ApiClient, group: str, resource: str) -> tuple[list[dict
             return items, True
 
 
-_preferred_cache: dict[tuple[int, str], str] = {}
-
-
-def _preferred(api: ApiClient, group: str) -> str:
+def _preferred(api: ApiClient, group: str, known: dict[str, str]) -> str:
     if not group:
         return "v1"
-    key = (id(api), group)
-    if key not in _preferred_cache:
+    if group not in known:
         found = kube.request(api, "GET", f"/apis/{group}")
-        _preferred_cache[key] = (found.get("preferredVersion") or {}).get("version") or "v1"
-        if len(_preferred_cache) > 512:
-            _preferred_cache.clear()
-    return _preferred_cache[key]
+        known[group] = (found.get("preferredVersion") or {}).get("version") or "v1"
+    return known[group]
 
 
 def api_calls(api: ApiClient, target: Minor) -> tuple[list[ApiCall], Unknown | None]:
@@ -238,8 +309,7 @@ def parse_api_calls(text: str, target: Minor) -> list[ApiCall]:
             (
                 r.replacement
                 for r in data.REMOVED_APIS
-                if r.api_version == api_version
-                and any(data.KIND_HOME.get(k, ("", "", False))[1] == resource for k in r.kinds)
+                if r.api_version == api_version and resource in _resources(r)
             ),
             data.DEPRECATED.get((api_version, resource)),
         )
@@ -255,6 +325,19 @@ def parse_api_calls(text: str, target: Minor) -> list[ApiCall]:
     return sorted(calls, key=lambda c: (_ORDER[c.level], c.api_version, c.resource))
 
 
+def _resources(removed: data.RemovedApi) -> set[str]:
+    """The resource names of a removal's kinds, as the API server's counter labels them."""
+    names = set()
+    for kind in removed.kinds:
+        if kind in data.KIND_HOME:
+            names.add(data.KIND_HOME[kind][1])
+        elif kind in data.GONE:
+            names.add(data.GONE[kind][2])
+        elif kind in data.COUNTED_RESOURCES:
+            names.add(data.COUNTED_RESOURCES[kind])
+    return names
+
+
 # --- Add-ons ----------------------------------------------------------------------------------
 
 
@@ -263,59 +346,79 @@ def image_version(image: str) -> tuple[int, int] | None:
     return (int(match.group(1)), int(match.group(2))) if match else None
 
 
-def _workload_images(api: ApiClient) -> list[tuple[str, str]]:
-    """(where, image) of every Deployment and DaemonSet container. Add-ons are one of those."""
+def _workload_images(api: ApiClient) -> tuple[list[tuple[str, str]], list[str]]:
+    """(where, image) of every Deployment and DaemonSet container, since an add-on is one of
+    those, and the kinds the cluster has more of than were read."""
     apps = AppsV1Api(api)
-    found = []
+    found: list[tuple[str, str]] = []
+    cut: list[str] = []
     for kind, call in (
         ("Deployment", apps.list_deployment_for_all_namespaces),
         ("DaemonSet", apps.list_daemon_set_for_all_namespaces),
     ):
-        for item in call(_request_timeout=REQUEST_TIMEOUT, limit=2000).items:
-            meta, spec = item.metadata, item.spec
-            pod = spec.template.spec if spec and spec.template else None
-            if meta is None or pod is None:
-                continue
-            where = f"{kind}/{meta.namespace}/{meta.name}"
-            for container in pod.containers or []:
-                if container.image:
-                    found.append((where, container.image))
-    return found
+        token: str | None = None
+        read = 0
+        while True:
+            more: dict[str, Any] = {"_continue": token} if token else {}
+            page = call(_request_timeout=REQUEST_TIMEOUT, limit=PAGE, **more)
+            for item in page.items:
+                meta, spec = item.metadata, item.spec
+                pod = spec.template.spec if spec and spec.template else None
+                if meta is None or pod is None:
+                    continue
+                where = f"{kind}/{meta.namespace}/{meta.name}"
+                for container in pod.containers or []:
+                    if container.image:
+                        found.append((where, container.image))
+            read += len(page.items)
+            token = getattr(page.metadata, "_continue", None) if page.metadata else None
+            if not token:
+                break
+            if read >= MAX_WORKLOADS:
+                cut.append(kind)
+                break
+    return found, cut
 
 
 def addon_findings(
     images: list[tuple[str, str]], current: Minor, target: Minor
 ) -> list[AddonFinding]:
-    findings: list[AddonFinding] = []
-    seen: set[str] = set()
+    """One line per add-on: of all the workloads that run its image, the one in the worst state.
+    Anybody can name an image ``kube-proxy``, so the first one found does not get to answer for
+    the rest; among equals, the one in ``kube-system`` is shown."""
+    worst: dict[str, AddonFinding] = {}
     for where, image in images:
         repository = image.split("@")[0].rsplit(":", 1)[0] if ":" in image.split("/")[-1] else image
         addon = next((a for a in data.ADDONS if any(p in repository for p in a.images)), None)
-        if addon is None or addon.id in seen:
+        if addon is None:
             continue
-        seen.add(addon.id)
         version = image_version(image)
         level, summary = _judge(addon, version, current, target)
-        findings.append(
-            AddonFinding(
-                level=level,
-                id=addon.id,
-                name=addon.name,
-                version=show(version) if version else None,
-                image=image[:300],
-                where=where,
-                summary=summary,
-                link=addon.link,
-            )
+        finding = AddonFinding(
+            level=level,
+            id=addon.id,
+            name=addon.name,
+            version=show(version) if version else None,
+            image=image[:300],
+            where=where,
+            summary=summary,
+            link=addon.link,
         )
-    return sorted(findings, key=lambda f: (_ORDER[f.level], f.name))
+        held = worst.get(addon.id)
+        if held is None or _rank(finding) < _rank(held):
+            worst[addon.id] = finding
+    return sorted(worst.values(), key=lambda f: (_ORDER[f.level], f.name))
+
+
+def _rank(finding: AddonFinding) -> tuple[int, bool]:
+    return _ORDER[finding.level], "/kube-system/" not in finding.where
 
 
 def _judge(
     addon: data.Addon, version: Minor | None, current: Minor, target: Minor
 ) -> tuple[Level, str]:
     if addon.rule == "retired":
-        return "warning", addon.note
+        return "info", addon.note  # it keeps working through the upgrade; worth knowing
     if version is None:
         return "info", (
             "KubeiQ could not read its version from the image tag. Check it against the "
@@ -332,7 +435,7 @@ def _judge(
         if version > current:
             return "blocker", f"Version {show(version)} is newer than the API server. {addon.note}"
         behind = target[1] - version[1]
-        if behind > data.KUBELET_SKEW:
+        if behind > data.node_skew(version):
             return "blocker", (
                 f"Version {show(version)} would be {behind} minor versions behind Kubernetes "
                 f"{show(target)}. {addon.note}"
@@ -351,7 +454,7 @@ def _judge(
         return "ok", (f"Version {show(version)} supports Kubernetes {show(row[1])} and newer")
     return "info", (
         f"Version {show(version)} found. KubeiQ has no rule for it: check that it supports "
-        f"Kubernetes {show(target)} on the project's page"
+        f"Kubernetes {show(target)} in the project's own documentation"
     )
 
 
@@ -360,7 +463,6 @@ def _judge(
 
 def node_findings(kubelets: dict[str, str], current: Minor, target: Minor) -> list[NodeFinding]:
     """``kubelets``: node name -> kubelet version."""
-    allowed = data.KUBELET_SKEW if target >= (1, 28) else data.KUBELET_SKEW_BEFORE_1_28
     too_old, newer, unread = [], [], []
     for node, version in sorted(kubelets.items()):
         minor = minor_of(version)
@@ -368,7 +470,7 @@ def node_findings(kubelets: dict[str, str], current: Minor, target: Minor) -> li
             unread.append(node)
         elif minor > current:
             newer.append(node)
-        elif target[1] - minor[1] > allowed or minor[0] != target[0]:
+        elif target[1] - minor[1] > data.node_skew(minor) or minor[0] != target[0]:
             too_old.append(node)
     findings = []
     if too_old:
@@ -376,8 +478,10 @@ def node_findings(kubelets: dict[str, str], current: Minor, target: Minor) -> li
             NodeFinding(
                 level="blocker",
                 summary=(
-                    f"Their kubelet would be more than {allowed} minor versions behind "
-                    f"Kubernetes {show(target)}. Upgrade these nodes first"
+                    f"Their kubelet would be too far behind Kubernetes {show(target)}: a kubelet "
+                    f"may be {data.NODE_SKEW} minor versions older than the API server, and one "
+                    f"older than {show(data.NODE_SKEW_SINCE)} only {data.NODE_SKEW_OLD}. Upgrade "
+                    "these nodes first"
                 ),
                 nodes=too_old[:20],
                 count=len(too_old),
@@ -430,17 +534,31 @@ def provider_of(full_version: str, provider_ids: list[str]) -> data.Provider | N
     return next((p for p in data.PROVIDERS if p.id == wanted), None)
 
 
-def support_of(provider: data.Provider | None, current: Minor, today: date) -> Support:
+def support_of(
+    provider: data.Provider | None, current: Minor, today: date, dates_on: bool = False
+) -> Support:
+    """``dates_on``: show KubeiQ's own copy of the provider's calendar and prices. Nobody has
+    read that copy against the provider's page, so without it the page only links there."""
     if provider is None:
         return Support(
             summary=(
-                "This is not a managed service KubeiQ recognises, so it has no support calendar "
-                "for it. The Kubernetes project maintains a minor version for about 14 months"
+                "This is not a managed service KubeiQ recognises. The Kubernetes releases page "
+                f"says until when {show(current)} gets fixes"
             ),
             link="https://kubernetes.io/releases/",
         )
+    if not dates_on:
+        return Support(
+            provider=provider.name,
+            summary=(
+                f"This cluster runs on {provider.name}. A version that leaves standard support "
+                f"there can cost more or be upgraded for you, so check until when "
+                f"{show(current)} is supported on the provider's page"
+            ),
+            link=provider.link,
+        )
     extra = round((provider.extended_per_hour - provider.standard_per_hour) * data.HOURS_PER_MONTH)
-    base = {"provider": provider.name, "link": provider.link, "checked": data.SUPPORT_CHECKED}
+    base = {"provider": provider.name, "link": provider.link, "as_of": data.SUPPORT_AS_OF}
     dates = provider.calendar.get(current)
     if dates is None:
         older = bool(provider.calendar) and current < min(provider.calendar)
@@ -512,9 +630,37 @@ def scan(
     calls, no_calls = api_calls(api, aim)
     if no_calls:
         unknown.append(no_calls)
+        # Reviews and events leave no object to read: the count of calls was their only check.
+        counted = sorted(
+            {
+                k
+                for r in data.REMOVED_APIS
+                if current < r.removed_in <= aim
+                for k in r.kinds
+                if k in data.COUNTED_ONLY
+            }
+        )
+        if counted:
+            unknown.append(
+                Unknown(
+                    what=f"Clients of {', '.join(counted)} in a version that {show(aim)} removes",
+                    why="These leave no object to read. Only the count of calls shows them",
+                )
+            )
 
     try:
-        addons = addon_findings(_workload_images(api), current, aim)
+        images, cut = _workload_images(api)
+        addons = addon_findings(images, current, aim)
+        if cut:
+            unknown.append(
+                Unknown(
+                    what=f"Add-ons among the {' and '.join(f'{k}s' for k in cut)} not read",
+                    why=(
+                        f"The cluster has more than {MAX_WORKLOADS} of them, and KubeiQ reads "
+                        "that many in one check. An add-on among the rest is not listed"
+                    ),
+                )
+            )
     except Exception as exc:
         logger.info("Upgrade Advisor could not list workloads: {}", type(exc).__name__)
         addons = []
@@ -549,7 +695,10 @@ def scan(
             )
         )
     support = support_of(
-        provider_of(full, provider_ids), current, today or datetime.now(UTC).date()
+        provider_of(full, provider_ids),
+        current,
+        today or datetime.now(UTC).date(),
+        get_settings().upgrade_provider_dates,
     )
     blockers = (
         any(f.level == "blocker" for f in apis)
@@ -572,6 +721,7 @@ def scan(
         unknown=unknown,
         apis_cover=show(data.APIS_COVER),
         data_checked=data.APIS_CHECKED,
+        apis_source=data.APIS_SOURCE,
         scanned_objects=scanned,
         truncated=truncated,
     )

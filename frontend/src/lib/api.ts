@@ -1440,7 +1440,7 @@ export type UpgradeReport = {
     command: string | null;
   }[];
   api_calls: { level: UpgradeLevel; api_version: string; resource: string; removed_in: string | null; replacement: string | null }[];
-  addons: { level: UpgradeLevel; id: string; name: string; version: string | null; image: string; where: string; summary: string; link: string }[];
+  addons: { level: UpgradeLevel; id: string; name: string; version: string | null; image: string; where: string; summary: string; link: string | null }[];
   nodes: { level: UpgradeLevel; summary: string; nodes: string[]; count: number }[];
   support: {
     provider: string | null;
@@ -1450,11 +1450,12 @@ export type UpgradeReport = {
     extended_until: string | null;
     extra_per_month: number | null;
     link: string | null;
-    checked: string | null;
+    as_of: string | null; // set only when the bundled provider dates are turned on
   };
   unknown: { what: string; why: string }[];
   apis_cover: string;
-  data_checked: string;
+  data_checked: string; // the day the list was read against apis_source
+  apis_source: string;
   scanned_objects: number;
   truncated: boolean;
 };

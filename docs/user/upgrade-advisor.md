@@ -51,40 +51,58 @@ Upgrade Advisor recognises common add-ons from their images and shows the versio
 | Cluster Autoscaler | Its minor version must match the cluster's |
 | kube-proxy | Must stay within the version skew Kubernetes allows |
 | metrics-server | Whether its version supports the cluster |
-| ingress-nginx | Retired by the Kubernetes project in March 2026: plan a move |
-| cert-manager, Karpenter, Argo CD, Istio, Cilium, Calico, KEDA, ExternalDNS, AWS Load Balancer Controller, kube-state-metrics | The version found and a link to the project's own table. KubeiQ gives no verdict where it has no certain rule |
+| ingress-nginx | For your information: the Kubernetes project stopped maintaining it in March 2026. It keeps working, with a link to the announcement |
+| cert-manager, Karpenter, Argo CD, Istio, Cilium, Calico, KEDA, ExternalDNS, AWS Load Balancer Controller, kube-state-metrics | The version found. KubeiQ gives no verdict where it has no certain rule: check the project's own documentation |
+
+When several workloads run an add-on's image, the one in the worst state is shown.
 
 ### Nodes
 
-A kubelet may be up to three minor versions older than the API server and never newer. Nodes
-that would fall outside that after the upgrade are listed.
+A kubelet may be up to three minor versions older than the API server (two for a kubelet older
+than 1.25) and never newer. Nodes that would fall outside that after the upgrade are listed.
 
-### Support and Cost
+### Support
 
-On Amazon EKS, Google Kubernetes Engine and Azure Kubernetes Service, staying on an old version
-costs more. Upgrade Advisor shows when standard support ends for your version and about how much
-more the cluster costs per month after that.
+On Amazon EKS, Google Kubernetes Engine and Azure Kubernetes Service, a version that leaves
+standard support can cost more. Upgrade Advisor recognises the provider and links to its support
+calendar. It shows no dates and no prices of its own.
 
-The dates and prices are a table inside KubeiQ. The page shows the month it was last checked and
-links to the provider's calendar. For a version the table does not have, it says so and gives no
-date.
+KubeiQ carries a table of those dates and prices that nobody has yet read against the providers'
+pages. To see it anyway, set `KUBEIQ_UPGRADE_PROVIDER_DATES=true`. The page then says which month
+the table is from and tells you to check your provider.
 
 ## Reading the Verdict
 
 - **Blocks the upgrade**: fix it first.
 - **Needs a look**: works on the version you picked and breaks later, or needs your judgement.
 - **For you to check**: KubeiQ has no rule. Follow the link.
-- **Not Checked**: something KubeiQ could not read, with the reason. The verdict never says
-  "nothing found" without naming these.
+- **Not Checked**: something KubeiQ could not read, with the reason. The verdict is never green
+  while this list has an entry.
+
+What ends up under Not Checked:
+
+- A kind KubeiQ may not list.
+- The objects of a kind after the first 5,000, and add-ons among Deployments or DaemonSets after
+  the first 5,000.
+- The count of calls to deprecated APIs, when KubeiQ may not read it. Reviews and events leave no
+  object behind, so for those the count is the only check, and the page says that too.
+
+An object whose only trace of an old version is the note `kubectl apply` left on it is shown as
+**Needs a look**, not as a blocker: whoever writes it today uses a current version.
+
+The answer is kept for one minute per cluster and version, so reloading the page does not read
+the cluster again.
 
 ## Limits
 
-- The list of removed APIs covers Kubernetes up to 1.32. For later versions, trust the calls the
-  API server counts and the release notes.
+- The list of removed APIs follows the Kubernetes deprecation guide as it stood on 2026-12-31 and
+  covers Kubernetes up to 1.32. The page shows that day and links to the guide. For later
+  versions, trust the calls the API server counts and the release notes.
+- PodSecurityPolicy objects are looked for on clusters that still have the kind (1.24 and older).
 - A manifest that was never applied to the cluster is not seen.
 - KubeiQ does not run the upgrade.
 
 ## Not Tried on the Real Thing
 
-Run against a local test cluster. Detection of EKS, GKE and AKS and their support dates are
-covered by tests and were not run on those services.
+Upgrade Advisor is marked **Preview**. It was run against a local test cluster. Detection of
+EKS, GKE and AKS is covered by tests and was not run on those services.
