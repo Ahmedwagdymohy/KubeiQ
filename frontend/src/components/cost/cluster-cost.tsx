@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
+import { BudgetsView } from "@/components/cost/budgets";
 import { OverviewView } from "@/components/cost/overview";
 import { PricesView } from "@/components/cost/prices";
 import { RightSizingView } from "@/components/cost/rightsizing";
@@ -12,11 +13,12 @@ import { EmptyState } from "@/components/states";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type CostBasis } from "@/lib/api";
 
-type Tab = "overview" | "savings" | "rightsizing" | "prices";
+type Tab = "overview" | "savings" | "rightsizing" | "budgets" | "prices";
 const TABS: [Tab, string][] = [
   ["overview", "Overview"],
   ["savings", "Savings"],
   ["rightsizing", "Right-Sizing"],
+  ["budgets", "Budgets"],
   ["prices", "Prices"],
 ];
 
@@ -89,6 +91,7 @@ export function ClusterCost() {
       {tab !== "prices" && !cluster && <EmptyState title="Choose a cluster" text="Cluster Cost prices the cluster in scope. Pick one in the bar above." />}
       {tab === "overview" && cluster && <OverviewView key={cluster} cluster={cluster} />}
       {tab === "savings" && cluster && <SavingsView key={cluster} cluster={cluster} />}
+      {tab === "budgets" && cluster && <BudgetsView key={cluster} cluster={cluster} />}
       {tab === "rightsizing" && cluster && <RightSizingView key={cluster} cluster={cluster} />}
     </div>
   );

@@ -48,7 +48,7 @@ function Form({ data, admin }: { data: CostPrices; admin: boolean }) {
   const file = useRef<HTMLInputElement>(null);
   const done = (next: CostPrices, text: string) => {
     queryClient.setQueryData(["cost-prices"], next);
-    for (const key of ["cost-report", "cost-fleet", "cost-waste", "cost-rightsizing", "cost-gpu"]) void queryClient.invalidateQueries({ queryKey: [key] });
+    for (const key of ["cost-report", "cost-fleet", "cost-savings", "cost-rightsizing", "cost-budgets", "cost-gpu"]) void queryClient.invalidateQueries({ queryKey: [key] });
     toast(text);
   };
   const save = useMutation({

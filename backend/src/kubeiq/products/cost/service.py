@@ -15,9 +15,9 @@ from kubeiq.auth import repository as auth_repository
 from kubeiq.clusters import meta
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry
-from kubeiq.db.models import DEFAULT_ORG, CostDaily, CostUsage, WatchIncident
+from kubeiq.db.models import DEFAULT_ORG, CostBudget, CostDaily, CostUsage, WatchIncident
 from kubeiq.db.session import get_sessionmaker
-from kubeiq.products.cost import collect, opencost, prices, rightsize, trend, usage, waste
+from kubeiq.products.cost import budgets, collect, opencost, prices, rightsize, trend, usage, waste
 from kubeiq.products.cost.allocate import Priced
 from kubeiq.products.cost.allocate import price as price_snapshot
 from kubeiq.products.cost.models import ClusterTotal, Fleet, RowBasis
@@ -160,11 +160,23 @@ async def sampled_clusters(session: AsyncSession, registry: ClusterRegistry) -> 
     ]
 
 
+async def _alerts(
+    session: AsyncSession, registry: ClusterRegistry, cluster_id: str, name: str, seen: Seen
+) -> None:
+    """Budgets, anomalies and the weekly digest of one cluster (ADR 0064)."""
+    possible = None
+    if budgets.digest_due(await budgets.settings(session), datetime.now(UTC)):
+        _, sized = await size(session, registry, cluster_id)
+        possible = sum(f.monthly for f in sized.findings)
+    await budgets.check(session, cluster_id, name, seen.priced, possible)
+
+
 async def sample_once(registry: ClusterRegistry, interval: float) -> int:
     """Read every cluster once: its usage goes into this hour, its cost into today."""
     async with get_sessionmaker()() as session:
         ids = await sampled_clusters(session, registry)
     gate = asyncio.Semaphore(_AT_ONCE)
+    names = {c.id: c.name for c in registry.list_clusters()}
     done = 0
 
     async def one(cluster_id: str) -> None:
@@ -183,6 +195,12 @@ async def sample_once(registry: ClusterRegistry, interval: float) -> int:
             await usage.record(session, cluster_id, seen.priced)
             await trend.record(session, cluster_id, seen.priced, hours)
             done += 1
+            try:
+                await _alerts(
+                    session, registry, cluster_id, names.get(cluster_id, cluster_id), seen
+                )
+            except Exception:
+                logger.exception("Cost alerts failed for {}", cluster_id)
 
     await asyncio.gather(*(one(cid) for cid in ids))
     return done
@@ -245,7 +263,7 @@ async def fleet(session: AsyncSession, registry: ClusterRegistry, cluster_ids: l
 
 async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
     """These clusters were removed: what was measured and added up for them goes too."""
-    for model in (CostUsage, CostDaily):
+    for model in (CostUsage, CostDaily, CostBudget):
         await session.execute(
             delete(model)
             .where(model.cluster_id.in_(cluster_ids))
