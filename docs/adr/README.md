@@ -42,3 +42,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0060](0060-cluster-cost.md) | Cluster Cost: a module that prices a cluster from what Kubernetes already says | Accepted |
 | [0061](0061-opencost.md) | An OpenCost in the cluster is read for its prices, never required | Accepted |
 | [0062](0062-waste-and-right-sizing.md) | Waste detectors and right-sizing: fixed rules, with the evidence shown | Accepted |
+| [0064](0064-cost-budgets-and-alerts.md) | Cost budgets, anomalies and a weekly digest, through the existing notifications | Accepted |

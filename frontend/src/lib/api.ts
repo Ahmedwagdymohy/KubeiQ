@@ -1532,6 +1532,23 @@ export type RightSizing = {
   whole: boolean;
 };
 
+export type CostBudget = {
+  id: string;
+  name: string;
+  cluster_id: string;
+  namespace: string | null;
+  monthly: number;
+  currency: string;
+  spent: number;
+  forecast: number;
+  run_rate: number;
+  seen_days: number;
+  elapsed_days: number;
+  month_days: number;
+  state: "ok" | "near" | "forecast" | "over";
+};
+export type CostAlertSettings = { anomaly_percent: number; anomaly_min_daily: number; digest_weekday: number; digest_hour: number };
+
 export type CostTrend = { currency: string; points: { day: string; cost: number; hours: number; idle: number | null }[] };
 
 export type PriceSheet = {
@@ -1731,6 +1748,11 @@ export const api = {
   costTrend: (clusterId: string, days = 30) => request<CostTrend>(`/api/v1/cost/trend?${query({ cluster_id: clusterId, days })}`),
   costSavings: (clusterId: string) => request<CostSavings>(`/api/v1/cost/savings?${query({ cluster_id: clusterId })}`),
   costRightSizing: (clusterId: string) => request<RightSizing>(`/api/v1/cost/rightsizing?${query({ cluster_id: clusterId })}`),
+  costBudgets: (clusterId: string) => request<CostBudget[]>(`/api/v1/cost/budgets?${query({ cluster_id: clusterId })}`),
+  addCostBudget: (body: { name: string; cluster_id: string; namespace: string | null; monthly: number }) => request<CostBudget>("/api/v1/cost/budgets", json("POST", body)),
+  removeCostBudget: (id: string) => request<void>(`/api/v1/cost/budgets/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  costAlerts: () => request<CostAlertSettings>("/api/v1/cost/alerts"),
+  saveCostAlerts: (body: CostAlertSettings) => request<CostAlertSettings>("/api/v1/cost/alerts", json("PUT", body)),
   costPrices: () => request<CostPrices>("/api/v1/cost/prices"),
   saveCostPrices: (sheet: PriceSheet) => request<CostPrices>("/api/v1/cost/prices", json("PUT", sheet)),
   loadPriceTable: (file: File) =>

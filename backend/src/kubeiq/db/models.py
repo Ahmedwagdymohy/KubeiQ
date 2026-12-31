@@ -1016,3 +1016,19 @@ class CostDaily(Base):
     cost: Mapped[float] = mapped_column(Float, default=0)
     hours: Mapped[float] = mapped_column(Float, default=0)
     currency: Mapped[str] = mapped_column(String(3), default="USD")
+
+
+class CostBudget(Base):
+    """A monthly amount for a cluster, or for one namespace of it (ADR 0064)."""
+
+    __tablename__ = "cost_budgets"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    cluster_id: Mapped[str] = mapped_column(String(512), index=True)
+    namespace: Mapped[str | None] = mapped_column(String(253))  # None: the whole cluster
+    name: Mapped[str] = mapped_column(String(80))
+    monthly: Mapped[float] = mapped_column(Float)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(default=_now)

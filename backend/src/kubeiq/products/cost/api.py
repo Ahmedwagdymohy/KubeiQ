@@ -12,7 +12,7 @@ from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.db.session import get_session
-from kubeiq.products.cost import prices, report, rightsize, service, trend, waste
+from kubeiq.products.cost import budgets, prices, report, rightsize, service, trend, waste
 from kubeiq.products.cost.models import Fleet, Group, PricesOut, Report, Trend
 from kubeiq.products.cost.prices import MAX_TABLE_BYTES, PriceSheet, TableError
 
@@ -158,6 +158,78 @@ async def get_rightsizing(
     return rightsize.summarize(
         cluster_id, found.priced, work.recommendations, work.source, work.hours, namespaces
     )
+
+
+def _may_see(namespaces: set[str] | None, namespace: str | None) -> bool:
+    return namespaces is None or (namespace is not None and namespace in namespaces)
+
+
+@router.get("/budgets", response_model=list[budgets.Budget])
+async def get_budgets(
+    session: Session, registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> list[budgets.Budget]:
+    """The budgets of a cluster and where each stands this month. Someone with some namespaces
+    sees the budgets of those."""
+    namespaces = scope(user, cluster_id)
+    found = await seen(session, registry, cluster_id)
+    standing = await budgets.standing(session, cluster_id, found.priced)
+    return [b for b in standing if _may_see(namespaces, b.namespace)]
+
+
+@router.post("/budgets", response_model=budgets.Budget, status_code=201)
+async def add_budget(
+    body: budgets.BudgetIn, session: Session, registry: Registry, admin: AdminUser
+) -> budgets.Budget:
+    found = await seen(session, registry, body.cluster_id)
+    if len(await budgets.rows(session)) >= budgets.MAX_BUDGETS:
+        raise HTTPException(status_code=409, detail="Remove a budget before adding another")
+    row = await budgets.create(session, body, found.priced.currency, admin.username)
+    where = f"{body.cluster_id}/{body.namespace}" if body.namespace else body.cluster_id
+    await audit.record(
+        session,
+        admin.username,
+        "cost.budget",
+        cluster_id=body.cluster_id,
+        detail=f"Budget {row.name} added: {row.monthly:g} {row.currency} a month for {where}",
+    )
+    standing = await budgets.standing(session, body.cluster_id, found.priced)
+    return next(b for b in standing if b.id == row.id)
+
+
+@router.delete("/budgets/{budget_id}", status_code=204)
+async def remove_budget(budget_id: str, session: Session, admin: AdminUser) -> None:
+    row = next((r for r in await budgets.rows(session) if r.id == budget_id), None)
+    if row is None:
+        raise HTTPException(status_code=404, detail="No such budget")
+    await session.delete(row)
+    await session.commit()
+    await audit.record(
+        session,
+        admin.username,
+        "cost.budget",
+        cluster_id=row.cluster_id,
+        detail=f"Budget {row.name} removed",
+    )
+
+
+@router.get("/alerts", response_model=budgets.AlertSettings)
+async def get_alerts(session: Session, _user: CurrentUser) -> budgets.AlertSettings:
+    """When a rise in cost counts as an anomaly, and when the weekly digest goes out."""
+    return await budgets.settings(session)
+
+
+@router.put("/alerts", response_model=budgets.AlertSettings)
+async def put_alerts(
+    body: budgets.AlertSettings, session: Session, admin: AdminUser
+) -> budgets.AlertSettings:
+    await budgets.save_settings(session, body)
+    await audit.record(
+        session,
+        admin.username,
+        "cost.alerts",
+        detail=f"Cost alerts saved: {body.anomaly_percent:g}% and {body.anomaly_min_daily:g} a day",
+    )
+    return body
 
 
 async def _prices(session: AsyncSession) -> PricesOut:

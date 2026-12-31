@@ -88,6 +88,34 @@ Read the notes first:
 hours and "under a day measured" before that. KubeiQ measures by itself once the cluster is connected and keeps 30 days. It needs
 metrics-server in the cluster.
 
+## Set a Budget
+
+1. Open **Budgets** and select **Add Budget**.
+2. Give it a name, choose the whole cluster or one namespace, and enter the amount for a month.
+
+Each budget shows what was spent this month, the budget, and where the month ends if the cluster
+keeps costing what it costs now. Only admins add and remove budgets. Everyone who can see the
+cluster or the namespace sees its budgets.
+
+**Spent** counts the days KubeiQ saw. If KubeiQ was connected or turned on in the middle of the
+month, the forecast fills the missing days at today's rate and the card says so.
+
+## Get Cost Alerts
+
+Cost messages use the channels you already have. Under **Settings**, **Notifications**, turn on:
+
+| Rule | When it speaks |
+|------|----------------|
+| A cost budget is nearly used, on course to be exceeded, or exceeded | Once a month for each of the three, per budget |
+| A cluster or namespace costs clearly more a day than last week | At most once a day per cluster |
+| Once a week | A digest per cluster: last week against the week before, idle cost, the biggest namespaces, savings found |
+
+All three are off until you turn them on. Quiet hours and the channels chosen per cluster apply.
+
+Under **Budgets**, **Alerts**, set how big a rise counts as an anomaly (30% and 5 a day to start
+with; both must be exceeded) and when the digest goes out. An anomaly needs three full days of
+history for the cluster or namespace.
+
 ## Use an OpenCost You Already Run
 
 If a cluster runs OpenCost (or Kubecost), KubeiQ finds it and takes its node and disk prices. You

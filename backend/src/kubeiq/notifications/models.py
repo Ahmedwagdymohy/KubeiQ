@@ -17,6 +17,9 @@ RuleId = Literal[
     "alert.diagnosed",
     "security.new",
     "runtime.alert",
+    "cost.budget",
+    "cost.anomaly",
+    "cost.digest",
 ]
 RULES: list[tuple[str, str]] = [
     ("cluster.unreachable", "A cluster becomes unreachable, and when it is back"),
@@ -29,6 +32,9 @@ RULES: list[tuple[str, str]] = [
     ("alert.diagnosed", "An alert from another tool was diagnosed (Alert Intake)"),
     ("security.new", "A security scan finds something new and critical, once per scan"),
     ("runtime.alert", "Falco reports something critical at runtime (Alert Intake)"),
+    ("cost.budget", "A cost budget is nearly used, on course to be exceeded, or exceeded"),
+    ("cost.anomaly", "A cluster or namespace costs clearly more a day than last week"),
+    ("cost.digest", "Once a week: what each cluster cost, what is idle and what could be saved"),
 ]
 # Fields that hold credentials, per channel type: stored encrypted, shown as "configured".
 SECRET_FIELDS: dict[str, set[str]] = {
