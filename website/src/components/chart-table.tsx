@@ -48,7 +48,7 @@ const PINNED: Pinned[] = [
     dark: "/screens/security-dark.webp",
     light: "/screens/security-light.webp",
     alt: "Cluster Security listing findings by severity for a cluster",
-    place: "lg:left-[10%] lg:top-[65%] lg:w-[28%] lg:rotate-[1.5deg]",
+    place: "lg:left-[8%] lg:top-[58%] lg:w-[32%] xl:left-[10%] xl:top-[63%] xl:w-[28%] lg:rotate-[1.5deg]",
   },
 ];
 
@@ -65,7 +65,7 @@ export function ChartTable() {
           one leads to the others: a red node on the map opens Cluster Doctor on that workload
         </p>
       </div>
-      <div className="relative overflow-hidden bg-surface lg:h-[min(78vw,1080px)]">
+      <div className="relative overflow-hidden bg-surface lg:h-[96vw] xl:h-[min(88vw,1700px)]">
         <Image
           src="/found/admiralty-chart-no-2613-france-n-coast.jpg"
           alt="Admiralty Chart No 2613 of the north coast of France, published in 1894"
