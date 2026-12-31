@@ -112,6 +112,15 @@ def override(name: ToolName) -> str | None:
     return settings.trivy_path if name == "trivy" else settings.kubescape_path
 
 
+def pinned(name: ToolName) -> str | None:
+    """The start of the checksum this platform's download must have. None for a scanner an admin
+    provides, which KubeiQ runs as it is, and where there is no build."""
+    if override(name):
+        return None
+    asset = REGISTRY[name].assets.get(platform_key())
+    return asset.sha256[:12] if asset else None
+
+
 def kube_linter() -> Path | None:
     """KubeLinter runs only when an admin provides it (ADR 0032): KubeiQ installs nothing it has
     no pinned checksum for."""

@@ -1191,8 +1191,21 @@ export type SecurityTarget = { kind: string; name: string; namespace: string | n
 /** ``access``: the registry asked for credentials, or refused those it got. */
 export type FailedImage = { image: string; reason: "access" | "other" };
 export type ImageRegistry = { host: string; username: string; password_set: boolean; created_by: string; updated_at: string };
-export type SecurityTool = "trivy" | "kubescape" | "kubelinter" | "gatekeeper" | "kubeiq" | "kube-bench";
-export type SecurityCheck = { tool: SecurityTool; id: string; name: string; frameworks: string[] };
+/** The last three are results other tools left in the cluster, which KubeiQ only reads. */
+export type SecurityTool =
+  | "trivy"
+  | "kubescape"
+  | "kubelinter"
+  | "gatekeeper"
+  | "kubeiq"
+  | "kube-bench"
+  | "trivy-operator"
+  | "policy-report"
+  | "kubescape-operator";
+/** ``version``: of the scanner that reported it. ``by``: the engine a policy report names, such as kyverno. */
+export type SecurityCheck = { tool: SecurityTool; id: string; name: string; frameworks: string[]; version?: string; by?: string };
+/** Someone accepted it until a date. It stays listed. */
+export type SecurityAccepted = { id: string; reason: string; by: string; at: string; until: string; scope: "object" | "namespace" | "image" };
 export type SecurityFinding = {
   key: string;
   title: string;
@@ -1210,6 +1223,7 @@ export type SecurityFinding = {
   line?: number | null;
   /** Not there in the scan before. */
   new?: boolean;
+  accepted?: SecurityAccepted | null;
 };
 export type ManifestReport = {
   findings: SecurityFinding[];
@@ -1232,6 +1246,8 @@ export type SecurityVulnerability = {
   url: string | null;
   workloads: SecurityTarget[];
   new?: boolean;
+  scanners?: { tool: SecurityTool; version: string }[];
+  accepted?: SecurityAccepted | null;
 };
 export type SecurityControl = {
   framework: string;
@@ -1344,8 +1360,10 @@ export type PostureSummary = {
 export type SecurityOverview = {
   scan: SecurityScan;
   cluster_wide: boolean;
+  /** Open ones. What someone accepted is counted in ``accepted`` and stays listed. */
   findings: Record<SecuritySeverity, number>;
   vulnerabilities: Record<SecuritySeverity, number>;
+  accepted: { findings: number; vulnerabilities: number };
   fixable: number;
   images: number;
   images_failed: FailedImage[];
@@ -1365,7 +1383,7 @@ export type FindingFix = {
   caution: string | null;
 } & AnsweredBy;
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -1399,12 +1417,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const encodeCluster = (id: string) => id.split("/").map(encodeURIComponent).join("/");
 
-const json = (method: string, body?: unknown): RequestInit => ({
+export const json = (method: string, body?: unknown): RequestInit => ({
   method,
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
-const query = (params: Record<string, string | number | boolean | null | undefined>) =>
+export const query = (params: Record<string, string | number | boolean | null | undefined>) =>
   Object.entries(params)
     .filter(([, v]) => v !== null && v !== undefined && v !== "")
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)

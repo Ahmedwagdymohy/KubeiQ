@@ -31,6 +31,7 @@ _NEEDS: dict[str, products.ProductId] = {
     "investigation.critical": "doctor",
     "alert.diagnosed": "doctor",
     "security.new": "security",
+    "security.digest": "security",
 }
 last_errors: dict[str, str] = {}  # channel id -> the last delivery error, for Settings
 

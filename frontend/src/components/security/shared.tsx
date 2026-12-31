@@ -1,6 +1,6 @@
 "use client";
 
-import type { SecuritySeverity, SecurityTarget, SecurityTool } from "@/lib/api";
+import type { SecurityCheck, SecuritySeverity, SecurityTarget, SecurityTool } from "@/lib/api";
 
 export { SeverityPill } from "@/components/shared/severity";
 
@@ -26,9 +26,30 @@ const TOOLS: Record<SecurityTool, string> = {
   gatekeeper: "Gatekeeper",
   kubeiq: "KubeiQ",
   "kube-bench": "kube-bench",
+  "trivy-operator": "Trivy Operator",
+  "policy-report": "Policy report",
+  "kubescape-operator": "Kubescape operator",
 };
 
 export const toolLabel = (tool: SecurityTool) => TOOLS[tool] ?? tool;
+
+/** Results KubeiQ read from reports that were already in the cluster. Their words are the cluster's. */
+export const IN_CLUSTER: SecurityTool[] = ["trivy-operator", "policy-report", "kubescape-operator"];
+const ENGINES: Record<string, string> = { kyverno: "Kyverno", kubewarden: "Kubewarden", falco: "Falco" };
+
+/** Who reported a check: the scanner, or for a policy report the engine that wrote it. */
+export function reporterLabel(check: Pick<SecurityCheck, "tool" | "by">): string {
+  if (check.tool === "policy-report" && check.by) return ENGINES[check.by] ?? check.by;
+  return toolLabel(check.tool);
+}
+
+/** The version beside the name. A policy report names its engine, which the label already says. */
+export function reporterVersion(check: Pick<SecurityCheck, "version" | "by">): string {
+  const version = check.version ?? "";
+  const by = (check.by ?? "").toLowerCase();
+  const rest = by && version.toLowerCase().startsWith(by) ? version.slice(by.length).trim() : version;
+  return rest || "version unknown";
+}
 
 const KINDS: Record<string, string> = {
   Pod: "core/v1/pods",

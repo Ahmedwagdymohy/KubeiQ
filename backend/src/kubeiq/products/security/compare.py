@@ -33,10 +33,20 @@ NAMES = {
     "kubeiq": "KubeiQ's network checks",
     "gatekeeper": "Gatekeeper",
     "kube-bench": "kube-bench",
+    "trivy-operator": "Trivy Operator",
+    "policy-report": "The policy reports",
+    "kubescape-operator": "The Kubescape operator",
 }
 # These read the cluster themselves and say in their notes what they could not read. Other notes
 # than last time mean that they saw more, or less, not that the cluster changed.
-_READERS = {"kubeiq", "gatekeeper", "kube-bench"}
+_READERS = {
+    "kubeiq",
+    "gatekeeper",
+    "kube-bench",
+    "trivy-operator",
+    "policy-report",
+    "kubescape-operator",
+}
 Pair = tuple[str, str, str]  # the object, the scanner, its check
 
 
@@ -252,6 +262,8 @@ def _vulnerabilities(change: Change, result: ScanResult, base: Before) -> None:
     here = {_ref(w.kind, w.name, w.namespace) for w in result.coverage}
     unsure = 0
     for v in result.vulnerabilities:
+        if v.scanners and all(s.tool != "trivy" for s in v.scanners):
+            continue  # only a report in the cluster says it: Trivy did not look, before or now
         for w in v.workloads:
             if (v.id, v.package) in before.get(w.ref, ()):
                 continue
