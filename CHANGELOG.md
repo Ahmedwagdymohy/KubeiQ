@@ -35,7 +35,7 @@ their features.
   Wake Now. Never on a cluster labelled production (ADR 0065).
 - Who holds the GPUs and what they cost, and why an autoscaler does not scale. Both only read (ADR 0066).
 
-**Upgrade Advisor**, a new product
+**Upgrade Advisor**, a new product (Preview)
 
 - What blocks the next Kubernetes version: tools that still write removed API versions, node versions too far
   behind, and add-ons that do not support it. When something could not be read, the report says so and is not

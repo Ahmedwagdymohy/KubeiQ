@@ -62,9 +62,11 @@ text as untrusted; nothing did the same for the cluster's own text.
      through it and compares what is kept with `shlex`;
    - when any fenced text looked like an instruction, none of the model's commands is kept. The
      commands built by the rules (`detectors/commands.py`) are code, not a model's words, and stay;
-   - a chat answer is free text, so the commands in it are looked for: every line of a shell block,
-     and any line or piece of code that starts like a command. One that does not pass the grammar is
-     replaced by a note. A bare command inside a sentence is looked for too, as a second net: prose
+   - free text (a chat answer, an explanation, a step) is read as markdown once, in
+     `agent/answers.py`, and written again in one plain form that the app, Slack and Teams read
+     alike. Every line of a shell block, and any line or piece of code with a command in it, must
+     pass the grammar or is replaced by a note. Comments leave the line of a command, because zsh
+     runs what follows them. A bare command inside a sentence is looked for too, as a second net: prose
      has no grammar, so that part is not a proof;
    - addresses the evidence never showed are removed from the prose;
    - when any fenced text looked like an instruction, no address at all is kept, confidence is capped

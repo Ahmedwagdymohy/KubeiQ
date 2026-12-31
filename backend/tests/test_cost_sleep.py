@@ -13,7 +13,7 @@ from sqlalchemy import select
 from kubeiq.clusters import home
 from kubeiq.clusters.registry import get_registry
 from kubeiq.core import products
-from kubeiq.db.models import AlertOutbox, CostSleep
+from kubeiq.db.models import AlertOutbox, AutofixRun, CostSleep
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes import live
 from kubeiq.products.cost import hold, lease, service, sleep
@@ -802,3 +802,31 @@ def test_starting_without_cluster_cost_says_what_it_still_holds(
     text = "".join(said)
     assert "Cluster Cost is turned off" in text and "KUBEIQ_PRODUCTS" in text
     assert "kubectl -n shop scale deployment/web --replicas=2" in text
+
+
+def test_a_namespace_waits_for_an_automatic_fix_before_it_sleeps(
+    editor: TestClient, shop: FakeCluster
+) -> None:
+    async def fixing(status: str) -> None:
+        async with get_sessionmaker()() as session:
+            found = await session.get(AutofixRun, "r1") or AutofixRun(
+                id="r1",
+                project_id="p",
+                cluster_id=CLUSTER,
+                namespace="shop",
+                workload="Deployment/shop/web",
+                kind="probe",
+                problem="x",
+                mode="auto",
+            )
+            found.status = status
+            session.add(found)
+            await session.commit()
+
+    scheduled(editor)
+    asyncio.run(fixing("applied"))
+    run(NIGHT)
+    assert shop.writes == 0 and listed(editor)["schedules"][0]["state"] == "awake"
+    asyncio.run(fixing("fixed"))
+    run(NIGHT + timedelta(minutes=1))
+    assert listed(editor)["schedules"][0]["state"] == "asleep" and shop.writes > 0

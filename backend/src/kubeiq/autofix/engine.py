@@ -68,7 +68,7 @@ APPLY_TRIES = 3
 # short, by a restart or a crash. A second copy of KubeiQ leaves the ones that still speak alone.
 BEAT = timedelta(seconds=30)
 STALE = timedelta(minutes=6)
-KEEP = timedelta(days=180)  # an ended run, in the list
+KEEP = timedelta(days=400)  # an ended run; an evidence report covers up to a year
 UNDO_WAIT = 60  # seconds, for someone else's undo of the same fix to finish
 _READS: dict[str, tuple[str, str, str]] = {
     **plan.PATHS,
@@ -276,11 +276,13 @@ def _add(session: AsyncSession, run: AutofixRun) -> AutofixRun:
 
 
 async def expire(session: AsyncSession, now: datetime) -> None:
-    """Requests nobody answered in time. Ended runs older than ``KEEP`` go: Activity has them."""
+    """Requests nobody answered in time. Ended runs older than ``KEEP`` go: Activity has them.
+    Memory fixes stay: the first one of a container is what ``policy.ceiling`` measures from."""
     await session.execute(
         delete(AutofixRun).where(
             AutofixRun.org_id == DEFAULT_ORG,
             AutofixRun.finished_at.is_not(None),
+            AutofixRun.kind != "resource",
             AutofixRun.created_at < now - KEEP,
         )
     )
@@ -444,8 +446,6 @@ async def _apply(
             "The fix the rules propose now is not the one this request was for"
             f" ({describe(change)}). Nothing was changed",
         )
-    if why := await policy.elsewhere(session, run.cluster_id, change.target):
-        raise Stop("retry", f"{why}. Nothing was changed, and KubeiQ looks again later")
     investigation = await investigations.create(
         session, run.cluster_id, run.namespace, origin=f"{ACTION}:{run.id}"
     )
@@ -460,6 +460,10 @@ async def _apply(
             continue  # the object moved between the check and the review: check it again
         if not await policy.is_on(session):  # the kill switch, a moment before the write
             raise Stop("refused", "Automatic fixes were turned off before it was applied")
+        # This run is stored as "running" by now. The others store that they start before they ask
+        # about runs, so of two that start together at least one sees the other.
+        if why := await policy.elsewhere(session, run.cluster_id, change.target):
+            raise Stop("retry", f"{why}. Nothing was changed, and KubeiQ looks again later")
         try:
             fix = await fixes.apply(caller, fix, name)
         except HTTPException as exc:

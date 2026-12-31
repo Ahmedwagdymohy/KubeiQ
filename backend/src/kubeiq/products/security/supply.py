@@ -8,6 +8,7 @@ by the pinned Cosign (ADR 0072) against the signers an admin saved; without one 
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import re
 import tempfile
@@ -64,6 +65,9 @@ class SupplyError(ValueError):
 # --- images ------------------------------------------------------------------------------------
 
 
+HERE = "It is in a registry on the node itself, which KubeiQ Cloud cannot reach"
+
+
 def repository(image: str) -> str:
     """``nginx:1.27`` and ``docker.io/library/nginx@sha256:…`` are the same repository."""
     name = image.split("@", 1)[0]
@@ -76,6 +80,22 @@ def repository(image: str) -> str:
     if "." not in parts[0] and ":" not in parts[0] and parts[0] != "localhost":
         return f"docker.io/{name}"
     return name.replace("index.docker.io/", "docker.io/", 1)
+
+
+def here(image: str) -> bool:
+    """Whether an image names a registry on this very machine. Programs never use a proxy for
+    those, so in KubeiQ Cloud the gate would not see them."""
+    host = repository(image).split("/", 1)[0].lower()
+    name = host[1:].split("]", 1)[0] if host.startswith("[") else host.split(":", 1)[0]
+    name = name.rstrip(".")
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None) or address
+    return bool(mapped.is_loopback or mapped.is_unspecified)
 
 
 def digest_of(text: str) -> str | None:
@@ -265,6 +285,8 @@ async def verify_one(
         return Check(**base, state="no_signer", detail="No signer is saved for this repository")
     if not _IMAGE.fullmatch(image.reference):
         return Check(**base, state="unreadable", detail="Its name cannot be given to Cosign")
+    if get_settings().hosted and here(image.image):
+        return Check(**base, state="unreadable", detail=HERE)
     worst: tuple[State, str] = ("unsigned", "It has no signature")
     order: list[State] = ["unsigned", "unreadable", "untrusted"]
     for signer in mine:
@@ -413,6 +435,8 @@ async def sbom(reference: str, form: SbomFormat, logins: Sequence[Credential] = 
     """The software bill of materials of one image, made by the pinned Trivy from its layers."""
     if not _IMAGE.fullmatch(reference):
         raise SupplyError("That image name cannot be read")
+    if get_settings().hosted and here(reference):
+        raise SupplyError(HERE)
     binary = tools.resolve("trivy") or await tools.install("trivy")
     with tempfile.TemporaryDirectory(prefix="kubeiq-sbom-") as folder, _way_out() as way_out:
         work = Path(folder)

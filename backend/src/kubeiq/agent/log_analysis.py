@@ -10,6 +10,7 @@ from typing import Any, Literal
 from kubernetes.client import ApiClient, CoreV1Api
 from pydantic import BaseModel, Field, ValidationError
 
+from kubeiq.agent.answers import vet_answer
 from kubeiq.agent.llm import LLMClient
 from kubeiq.agent.untrusted import Fence, strip_links, vet_commands
 from kubeiq.collectors import events, pods
@@ -181,8 +182,12 @@ async def analyze(
         analysis = parse((await llm.complete(messages)).content, len(excerpt))
     # A model's commands and links, kept to what the logs and the pod's state support (ADR 0040).
     analysis.commands, _ = vet_commands(analysis.commands, shown, fence.injections > 0)
-    analysis.summary = strip_links(analysis.summary, shown)
-    analysis.fix_steps = [strip_links(step, shown) for step in analysis.fix_steps]
+
+    def prose(text: str) -> str:
+        return strip_links(vet_answer(text, shown, fence.injections > 0), shown)
+
+    analysis.summary = prose(analysis.summary)
+    analysis.fix_steps = [prose(step) for step in analysis.fix_steps]
     return AnalyzedLogs(
         pod=pod,
         namespace=namespace,

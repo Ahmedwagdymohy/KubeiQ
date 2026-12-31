@@ -453,3 +453,34 @@ async def test_what_the_maker_settled_is_not_a_fix_to_make() -> None:
     for open_ in (None, "affected", "under_investigation"):
         assert len(groups.build([], [cve(open_)])) == 1
         assert announce.message("s", "c", "prod", ScanResult(vulnerabilities=[cve(open_)]))
+
+
+def test_a_registry_on_this_machine_is_known_by_any_of_its_names() -> None:
+    """Programs use no proxy for those, so the gate of KubeiQ Cloud would not see them."""
+    for name in (
+        "localhost:5000/x",
+        "a.localhost/x",
+        "127.0.0.1:5000/x:1",
+        "127.9.9.9/x",
+        "0.0.0.0/x",
+    ):
+        assert supply.here(name), name
+    for name in ("nginx:1.27", "10.0.0.5:5000/x", "ghcr.io/acme/web:1.4", "localhosted.dev/x"):
+        assert not supply.here(name), name
+
+
+async def test_kubeiq_cloud_does_not_ask_a_registry_on_its_own_machine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def program(*_: Any) -> tuple[int, str]:
+        raise AssertionError("no program may start")
+
+    settings = supply.get_settings().model_copy(update={"hosted": True})
+    monkeypatch.setattr(supply, "get_settings", lambda: settings)
+    monkeypatch.setattr(supply.runner, "run_process", program)
+    monkeypatch.setattr(supply.tools, "resolve", lambda name: Path("/bin/false"))
+    image = supply.RunningImage(image="localhost:5000/x:1", digest=DIGEST)
+    (check,) = await supply.verify([image], [signer(images="*")])
+    assert check.state == "unreadable"
+    with pytest.raises(supply.SupplyError):
+        await supply.sbom("localhost:5000/x:1", "cyclonedx")

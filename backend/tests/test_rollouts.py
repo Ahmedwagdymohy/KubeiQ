@@ -213,16 +213,17 @@ def test_a_rollout_right_sizing_is_still_watching_is_left_to_it(
             row = await session.get(CostChange, "c1") or CostChange(
                 id="c1", cluster_id=CLUSTER, namespace="shop", kind="Deployment", name="web"
             )
-            row.status = status
+            row.status, row.watch_until = status, NOW + timedelta(minutes=90)
             session.add(row)
             await session.commit()
 
     asyncio.run(put(status))
     rolled_out(minutes=-1)
     scan(5, diagnosis(WEB))
+    scan(45, diagnosis(WEB))  # longer than a rollout is watched otherwise
     assert verdicts() == [("watching", None)] and world["alerts"] == []
     asyncio.run(put("kept"))
-    scan(6, diagnosis(WEB))
+    scan(46, diagnosis(WEB))
     assert verdicts()[0][0] == "regressed"
 
 
