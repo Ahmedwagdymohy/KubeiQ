@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Start a suspended customer's KubeiQ again, as it was.
+#
+#   resume-tenant <name>
+. "$(dirname "$0")/lib.sh"
+
+case "${1:-}" in -h | --help | "") sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+name="$1"
+load_cloud
+t_requirements
+use_tenant "$name"
+[ "$(tenant "$name" TENANT_STATUS)" = suspended ] || fail "$name is $(tenant "$name" TENANT_STATUS), not suspended"
+set_var "$(tenant_env "$name")" TENANT_STATUS active
+t_resume "$name"
+tries=0
+until t_ready "$name"; do
+  tries=$((tries + 1))
+  [ "$tries" -ge 120 ] && fail "KubeiQ did not become ready: $(t_logs_hint "$name")"
+  sleep 2
+done
+say "$name is running again: $(t_url "$name") ($(t_health "$name"))"

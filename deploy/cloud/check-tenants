@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Is every customer's KubeiQ healthy? For a person, and for cron: exits 1 when anything is wrong
+# and, with KUBEIQ_CLOUD_ALERT_WEBHOOK set in cloud.env, sends what is wrong there.
+#
+#   check-tenants [<name>] [--quiet]     --quiet prints problems only
+#
+# Checks, per active customer: the containers (or the pod) run, the API reaches its database, the
+# public address answers over HTTPS, and the newest backup is younger than 26 hours. Also the
+# free disk space of this host. Suggested: every 5 minutes from cron, see docs/cloud/runbook.md.
+. "$(dirname "$0")/lib.sh"
+
+only="" quiet=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --quiet) quiet=yes; shift ;;
+    -h | --help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) only="$1"; shift ;;
+  esac
+done
+load_cloud
+t_requirements
+[ -z "$only" ] || use_tenant "$only"
+problems=""
+problem() { problems="$problems$1"$'\n'; printf '\033[31mFAIL\033[0m  %s\n' "$1"; }
+fine() { [ -n "$quiet" ] || printf '\033[32mok\033[0m    %s\n' "$1"; }
+
+for name in ${only:-$(tenant_names)}; do
+  state="$(tenant "$name" TENANT_STATUS)"
+  if [ "$state" != active ]; then
+    fine "$name ($state)"
+    continue
+  fi
+  health="$(t_health "$name")"
+  if [ "$health" != ok ]; then
+    problem "$name: $health"
+    continue
+  fi
+  newest="$(ls -1t "$(backup_dir "$name")" 2>/dev/null | head -n 1 || true)"
+  if [ -z "$newest" ]; then
+    problem "$name: no backup yet"
+  elif [ -n "$(find "$(backup_dir "$name")/$newest" -mmin +1560 2>/dev/null)" ]; then
+    problem "$name: the newest backup is older than 26 hours"
+  else
+    fine "$name"
+  fi
+done
+
+used="$(df -P "$CLOUD_HOME" | awk 'NR == 2 { sub("%", "", $5); print $5 }')"
+if [ "${used:-0}" -ge 85 ]; then
+  problem "the disk under $CLOUD_HOME is ${used}% full"
+else
+  fine "disk ${used}% used"
+fi
+
+if [ -n "$problems" ]; then
+  alert "KubeiQ Cloud on $(hostname): $problems"
+  exit 1
+fi

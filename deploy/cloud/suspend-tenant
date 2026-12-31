@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Stop a customer's KubeiQ and keep everything: unpaid, asked for, or during an incident.
+#
+#   suspend-tenant <name> [--reason "<why>"]
+#
+# Their address answers "suspended", their Agents lose the connection and keep retrying, and no
+# data is touched. resume-tenant brings it back as it was.
+. "$(dirname "$0")/lib.sh"
+
+case "${1:-}" in -h | --help | "") sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+name="$1" reason=""
+[ "${2:-}" = --reason ] && reason="${3:-}"
+load_cloud
+t_requirements
+use_tenant "$name"
+[ "$(tenant "$name" TENANT_STATUS)" = active ] || fail "$name is $(tenant "$name" TENANT_STATUS), not active"
+set_var "$(tenant_env "$name")" TENANT_STATUS suspended
+set_var "$(tenant_env "$name")" TENANT_SUSPENDED "$(now)${reason:+ $reason}"
+t_suspend "$name"
+say "$name is suspended. Nothing was deleted. To bring it back: resume-tenant $name"
