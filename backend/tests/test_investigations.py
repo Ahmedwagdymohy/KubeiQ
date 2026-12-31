@@ -4,6 +4,7 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,6 +21,7 @@ from kubeiq.investigations import repository, runner
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import EventOut
 from kubeiq.main import create_app
+from kubeiq.mcp_sources import agent as outside
 from tests.conftest import AUTH
 from tests.database import database_url
 from tests.test_clusters_api import FakeRegistry, FakeSource
@@ -283,3 +285,26 @@ async def test_stream_keeps_out_of_order_live_events(
 def test_naive_datetimes_are_returned_as_utc() -> None:
     naive = datetime(2026, 10, 22, 9, 0)
     assert EventOut(seq=1, step="x", status="y", created_at=naive).created_at.tzinfo is UTC
+
+
+def test_the_person_who_started_an_investigation_is_the_actor(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[str, str | None]] = []
+
+    async def load_quietly(session: Any, about: str, actor: str | None = None) -> None:
+        asked.append((about, actor))
+
+    async def model(*args: Any, **kwargs: Any) -> Any:
+        return SimpleNamespace(model="fake/model")
+
+    monkeypatch.setattr(outside, "load_quietly", load_quietly)
+    monkeypatch.setattr(runner, "get_llm", model)
+    monkeypatch.setattr(runner, "diagnose", fake_diagnose())
+    started = client.post("/api/v1/investigations", json={"cluster_id": "kubeconfig:up"})
+    assert started.status_code == 202, started.text
+    wait_finished(client, started.json()["id"])
+    assert asked == [(f"investigation {started.json()['id']}", "admin")]
+    assert runner.get_runner()._started_by == {}  # forgotten when the work ends
+    # Work nobody started (Watch, an alert) is recorded as KubeiQ's own.
+    assert outside.ExternalTools([], "x")._actor == outside.SYSTEM == "kubeiq"

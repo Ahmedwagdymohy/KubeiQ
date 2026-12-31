@@ -1193,6 +1193,11 @@ class McpSource(Base):
     headers: Mapped[str | None] = mapped_column(Text)
     header_names: Mapped[list[str] | None] = mapped_column(JSON)  # for showing
     enabled: Mapped[bool] = mapped_column(default=True)
+    # What the agent may put in a call's arguments: "identifiers" (names, namespaces, kinds,
+    # times and numbers) or "text" (anything, so also what was read in a cluster).
+    argument_mode: Mapped[str] = mapped_column(
+        String(16), default="identifiers", server_default="identifiers"
+    )
     created_at: Mapped[datetime] = mapped_column(default=_now)
     checked_at: Mapped[datetime | None] = mapped_column()  # the last time its tools were listed
     problem: Mapped[str | None] = mapped_column(String(300))  # why that failed, in our words

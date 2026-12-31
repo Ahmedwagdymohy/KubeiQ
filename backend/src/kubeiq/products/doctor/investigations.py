@@ -67,7 +67,7 @@ async def start_investigation(
     except ClusterNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     investigation = await repository.create(session, request.cluster_id, request.namespace)
-    runner.start(investigation)
+    runner.start(investigation, started_by=user.username)
     return InvestigationSummary.model_validate(investigation)
 
 
@@ -204,7 +204,7 @@ async def ask(
     namespace = parts[1] if len(parts) == 3 else None
     if tools is not None and user.access.can("investigate", investigation.cluster_id, namespace):
         about = f"a question of {user.username} on investigation {investigation.id}"
-        run.outside = await outside.load_quietly(session, about)
+        run.outside = await outside.load_quietly(session, about, user.username)
     return EventSourceResponse(run.stream(llm, tools, settings.agent_max_steps), ping=15)
 
 

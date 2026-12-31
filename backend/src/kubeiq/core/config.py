@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     # Notification webhooks may point into private networks (10.x, 192.168.x, ...). Off by
     # default; loopback and cloud metadata addresses are refused either way.
     allow_private_webhooks: bool = False
+    # Log sources and MCP sources may be inside the network around KubeiQ (in-cluster Loki, a
+    # private MCP server). False: only addresses on the public internet are called, and a test
+    # never repeats what the target answered. Cloud metadata addresses are refused either way.
+    allow_private_sources: bool = True
 
     # Ask public registries for existing tags when an image's tag does not exist (ADR 0030). The
     # switch in Settings overrides this once an admin has used it.

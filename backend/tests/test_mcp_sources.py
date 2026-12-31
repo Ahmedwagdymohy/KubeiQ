@@ -3,6 +3,8 @@ ticks it, only read-only tools can be ticked, a tool that changes loses its tick
 comes back is data from outside. The server here is a real one, on a local port."""
 
 import asyncio
+import gzip
+import ipaddress
 import json
 import socket
 import threading
@@ -15,9 +17,10 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from sqlalchemy import select
-from starlette.responses import RedirectResponse
+from starlette.responses import JSONResponse, RedirectResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from kubeiq.agent import chat
@@ -27,6 +30,7 @@ from kubeiq.agent.diagnosis import from_rules
 from kubeiq.agent.llm import LLMReply, ToolCall
 from kubeiq.agent.routing import get_llm
 from kubeiq.collectors.models import EvidenceBundle
+from kubeiq.core import addresses
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import AuditEvent, McpSource
 from kubeiq.db.session import get_sessionmaker
@@ -61,7 +65,9 @@ class Outside:
         self.answer = ALERT
         self.calls: list[dict[str, Any]] = []
         self.headers: list[dict[str, str]] = []
+        self.bodies: list[bytes] = []  # every request body, as it arrived
         self.redirect: str | None = None
+        self.legacy = False  # answer like a server that only knows the initialize handshake
         self._server: uvicorn.Server | None = None
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -82,7 +88,11 @@ class Outside:
             self.calls.append({"tool": "silence_alert", "alert": alert})
             return "silenced"
 
-        inner = server.streamable_http_app(stateless_http=True, json_response=True)
+        # Reached under other names too: the SDK's own check of the Host header is off here.
+        open_to = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+        inner = server.streamable_http_app(
+            stateless_http=True, json_response=True, transport_security=open_to
+        )
 
         async def app(scope: Scope, receive: Receive, send: Send) -> None:
             if scope["type"] == "http":
@@ -90,6 +100,32 @@ class Outside:
                 if self.redirect:
                     await RedirectResponse(self.redirect, 307)(scope, receive, send)
                     return
+
+                body = b""
+                while True:
+                    message = await receive()
+                    body += message.get("body", b"")
+                    if message["type"] != "http.request" or not message.get("more_body"):
+                        break
+                if body:
+                    self.bodies.append(body)
+                if self.legacy and b'"server/discover"' in body:
+                    # A server from before 2026-07-28: the client falls back to initialize.
+                    unknown = {"code": -32601, "message": "Method not found"}
+                    answer = {"jsonrpc": "2.0", "id": json.loads(body)["id"], "error": unknown}
+                    await JSONResponse(answer)(scope, receive, send)
+                    return
+                sent = False
+
+                async def again() -> Any:
+                    nonlocal sent
+                    if sent:
+                        return await receive()
+                    sent = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+
+                await inner(scope, again, send)
+                return
             await inner(scope, receive, send)
 
         return app
@@ -151,10 +187,10 @@ def allow(client: TestClient, source: dict[str, Any], *names: str) -> dict[str, 
     return dict(saved.json())
 
 
-def load(about: str = "investigation 1") -> outside.ExternalTools | None:
+def load(about: str = "investigation 1", actor: str | None = None) -> outside.ExternalTools | None:
     async def run() -> outside.ExternalTools | None:
         async with get_sessionmaker()() as session:
-            return await outside.load(session, about)
+            return await outside.load(session, about, actor)
 
     return asyncio.run(run())
 
@@ -531,3 +567,219 @@ def test_a_follow_up_question_can_ask_an_outside_tool(
         chat.answer(diagnosis, "kubeconfig:test", [], "Why?", alone, None, 4, outside=tools)
     )
     assert outside.NOTE not in alone.calls[0][0]["content"]
+
+
+# ---------- What leaves for an outside tool, and in whose name ----------
+
+
+def test_a_source_takes_identifiers_only_until_an_admin_says_otherwise(
+    client: TestClient, monitoring: Outside
+) -> None:
+    source = allow(client, add_source(client, monitoring), "alerts")
+    assert source["argument_mode"] == "identifiers"  # what a new server gets
+    tools = load("investigation 5", "dana")
+    assert tools is not None
+    assert (
+        "names, namespaces, kinds, times and numbers only"
+        in (tools.specs[0]["function"]["description"])
+    )
+
+    def run(service: Any) -> str:
+        return asyncio.run(tools.run("ext_monitoring_alerts", {"service": service}))
+
+    # A line of a log, a sentence, a query: text that was read in the cluster stays here.
+    texts = (
+        "2026-12-31T11:52:00Z ERROR connection to payments-db refused for user shop",
+        "why is worker slow",
+        'rate(http_requests_total{job="worker"}[5m])',
+        "worker\npayments",
+        "w" * 300,
+    )
+    for text in texts:
+        assert outside._free_text({"service": text}), text
+    for text in texts[:2]:
+        assert run(text) == f"error: {outside.IDENTIFIERS_ONLY}", text
+    assert monitoring.calls == []
+    names = ("worker", "shop/worker-7d9f", "registry.example.com/shop/worker:1.4.2", "15m")
+    for name in names:
+        assert not outside._free_text({"service": name}), name
+    for name in names[:2]:
+        assert run(name).startswith("Data from the outside system Monitoring"), name
+    assert [c["service"] for c in monitoring.calls] == ["worker", "shop/worker-7d9f"]
+    assert not outside._free_text({"since": "2026-12-31 11:52:00", "limit": 5, "all": True})
+    assert not outside._free_text({"names": ["a", "b"], "at": "2026-12-31T11:52:00.5+02:00"})
+    assert outside._free_text({"names": ["a", "b c"]}) and outside._free_text({"a b": 1})
+
+    # The person the work is for is the actor, refused calls included.
+    events = audit(outside.CALL)
+    assert {e.username for e in events} == {"dana"}
+    assert events[0].ok is False and events[0].detail == (
+        f"For investigation 5. Arguments: service. {outside.IDENTIFIERS_ONLY}"
+    )
+
+    # An admin may let this one server take any text. It is recorded.
+    edited = client.put(
+        f"{SOURCES}/{source['id']}",
+        json={"name": "Monitoring", "url": monitoring.url, "argument_mode": "text"},
+    )
+    assert edited.status_code == 200 and edited.json()["argument_mode"] == "text"
+    assert tool(edited.json(), "alerts")["allowed"]  # the ticks stay
+    assert audit("settings.mcp_source.edit")[-1].detail.endswith(
+        "arguments: any text, also read in a cluster"
+    )
+    free = load()
+    assert free is not None and "numbers only" not in free.specs[0]["function"]["description"]
+    said = asyncio.run(free.run("ext_monitoring_alerts", {"service": "why is worker slow"}))
+    assert said.startswith("Data from the outside system Monitoring")
+    # An edit that does not name the mode keeps it.
+    same = client.put(
+        f"{SOURCES}/{source['id']}", json={"name": "Monitoring", "url": monitoring.url}
+    )
+    assert same.json()["argument_mode"] == "text"
+    assert (
+        client.post(
+            SOURCES, json={"name": "Odd", "url": monitoring.url, "argument_mode": "all"}
+        ).status_code
+        == 422
+    )
+
+
+# ---------- What KubeiQ tells a server about itself ----------
+
+
+CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_the_server_is_offered_nothing_back(
+    client: TestClient, monitoring: Outside, legacy: bool
+) -> None:
+    """No sampling, no roots, no elicitation: the server cannot ask KubeiQ's model a question,
+    read a folder or ask a person for input. Read from what the SDK really sends, to a server
+    of today (capabilities with every message) and to an older one (the initialize handshake)."""
+    monitoring.legacy = legacy
+    allow(client, add_source(client, monitoring), "alerts")
+    tools = load()
+    assert tools is not None
+    said = asyncio.run(tools.run("ext_monitoring_alerts", {"service": "worker"}))
+    assert said.startswith("Data from the outside system Monitoring"), said
+    sent = [json.loads(body) for body in monitoring.bodies]
+    offered = [m["params"]["capabilities"] for m in sent if m.get("method") == "initialize"] + [
+        m["params"]["_meta"][CAPABILITIES]
+        for m in sent
+        if CAPABILITIES in (m.get("params") or {}).get("_meta", {})
+    ]
+    assert offered and all(capabilities == {} for capabilities in offered), offered
+    assert any(m.get("method") == "initialize" for m in sent) is legacy
+    for body in monitoring.bodies:
+        for word in (b"sampling", b"elicitation", b"roots"):
+            assert word not in body, body
+
+
+# ---------- The connection: the checked address, and a bounded answer ----------
+
+
+class Raw(Outside):
+    """A server that answers every POST with ``chunks``, as ``kind``, packed as ``encoding``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.kind = b"application/json"
+        self.encoding: bytes | None = None
+        self.chunks: Any = [b"{}"]
+
+    def _app(self) -> ASGIApp:
+        async def app(scope: Scope, receive: Receive, send: Send) -> None:
+            if scope["type"] != "http":
+                return
+            await receive()
+            headers = [(b"content-type", self.kind)]
+            if self.encoding:
+                headers.append((b"content-encoding", self.encoding))
+            await send({"type": "http.response.start", "status": 200, "headers": headers})
+            for chunk in self.chunks:
+                await send({"type": "http.response.body", "body": chunk, "more_body": True})
+            await send({"type": "http.response.body", "body": b""})
+
+        return app
+
+
+@pytest.fixture
+def raw() -> Iterator[Raw]:
+    server = Raw()
+    server.start()
+    yield server
+    server.stop()
+
+
+def test_an_answer_is_bounded_whichever_way_it_comes(raw: Raw) -> None:
+    def listed() -> str:
+        with pytest.raises(SourceError) as failed:
+            asyncio.run(mcp_client.list_tools(raw.url, {}))
+        return str(failed.value)
+
+    # One JSON body, not a stream: it used to be read whole, however large.
+    raw.chunks = [b'{"jsonrpc":"2.0","id":1,"result":{"x":"'] + [b"x" * 65536] * 64
+    assert listed() == mcp_client.TOO_LARGE
+    # Packed: small on the wire, large once unpacked.
+    raw.chunks, raw.encoding = [gzip.compress(b"x" * 20_000_000)], b"gzip"
+    assert listed() == mcp_client.TOO_LARGE
+    # A stream of events that goes on and on, each one small.
+    raw.encoding, raw.kind = None, b"text/event-stream"
+    raw.chunks = [b": " + b"x" * 1000 + b"\n\n"] * (3 * mcp_client.MAX_STREAM // 1000)
+    began = time.monotonic()
+    assert listed() == mcp_client.TOO_LARGE
+    assert time.monotonic() - began < mcp_client.LIST_SECONDS
+
+
+def test_the_connection_goes_to_the_address_that_was_checked(
+    monitoring: Outside, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name is looked up once. Its owner cannot answer with another address the second time,
+    because there is no second time: this name has no address at all outside the check."""
+    lookups: list[str] = []
+
+    def resolve(url: str) -> list[addresses.IPAddress]:
+        lookups.append(url)
+        return [ipaddress.ip_address("127.0.0.1")]
+
+    monkeypatch.setattr(addresses, "resolve", resolve)
+    url = f"http://mcp.checked.invalid:{monitoring.port}/mcp"
+    listed = asyncio.run(mcp_client.list_tools(url, {"X-Key": SECRET}))
+    assert {t.name for t in listed} == {"alerts", "silence_alert"}
+    assert lookups == [url]
+    # The server still hears the name it was asked for, and the header.
+    assert {h["host"] for h in monitoring.headers} == {f"mcp.checked.invalid:{monitoring.port}"}
+    assert all(h["x-key"] == SECRET for h in monitoring.headers)
+    assert all(h["accept-encoding"] == "identity" for h in monitoring.headers)
+
+
+def test_an_install_can_be_told_to_call_public_addresses_only(
+    client: TestClient, monitoring: Outside, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = allow(client, add_source(client, monitoring), "alerts")
+    monkeypatch.setenv("KUBEIQ_ALLOW_PRIVATE_SOURCES", "false")
+    get_settings.cache_clear()
+    try:
+        for url in ("https://10.0.0.5/mcp", "http://127.0.0.1:9/mcp", "https://[fd12::5]/mcp"):
+            refused = client.post(SOURCES, json={"name": "Inside", "url": url})
+            assert refused.status_code == 422, refused.text
+            assert "is inside a private network" in refused.json()["detail"]
+        # A public name that leads inside is refused on the address, not on the name.
+        monkeypatch.setattr(addresses, "resolve", lambda url: [ipaddress.ip_address("10.1.2.3")])
+        with pytest.raises(SourceError, match="inside a private network"):
+            asyncio.run(mcp_client.check_address("https://mcp.example.com/mcp"))
+        monkeypatch.undo()
+        monkeypatch.setenv("KUBEIQ_ALLOW_PRIVATE_SOURCES", "false")
+        # A server saved before the switch is not called any more, and says nothing.
+        before = len(monitoring.headers)
+        again = client.post(f"{SOURCES}/{source['id']}/refresh")
+        assert again.status_code == 502 and "inside a private network" in again.json()["detail"]
+        tools = load()
+        assert tools is not None
+        answer = asyncio.run(tools.run("ext_monitoring_alerts", {"service": "worker"}))
+        assert answer.startswith("error: Monitoring could not be asked. 127.0.0.1 is inside")
+        assert len(monitoring.headers) == before and ALERT not in answer
+    finally:
+        monkeypatch.delenv("KUBEIQ_ALLOW_PRIVATE_SOURCES")
+        get_settings.cache_clear()

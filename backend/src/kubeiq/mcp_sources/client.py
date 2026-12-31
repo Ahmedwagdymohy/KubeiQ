@@ -6,9 +6,13 @@ This module bounds it and says what it saw; it never decides what the agent may 
 - Streamable HTTP only. KubeiQ never starts a program for a server (no stdio).
 - The address is checked before every connection: never a cloud metadata service, plain http
   only inside your network. Private addresses are allowed, as for AI endpoints (ADR 0026):
-  the MCP servers of monitoring and ticket systems live there.
+  the MCP servers of monitoring and ticket systems live there. An install told not to
+  (``KUBEIQ_ALLOW_PRIVATE_SOURCES=false``) calls public addresses only.
+  ``core.addresses.check_source_address`` makes that decision.
+- The connection goes to the very address that was checked, not to the name again.
 - Redirects are not followed, and proxy settings and ``.netrc`` of the environment are not used,
   so the saved headers go to the checked host only.
+- An answer is bounded whichever way it comes: one JSON body, or a stream of events.
 - KubeiQ offers the server nothing back: no sampling, no elicitation, no roots.
 """
 
@@ -38,6 +42,8 @@ MAX_DESCRIPTION = 300
 MAX_SCHEMA = 8000  # characters of JSON
 MAX_RESULT = 4000
 MAX_EVENT = 256 * 1024  # bytes of one answer from the server
+MAX_STREAM = 4 * MAX_EVENT  # bytes of one response when it is a stream of events
+TOO_LARGE = "Its answer is too large"
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 # Never evaluated from a schema somebody else wrote: a regular expression can be made to run
 # for ever, and a reference can point outside the schema.
@@ -63,8 +69,8 @@ class Listed:
     seen: str  # changes when the name, description, schema or hints change
 
 
-async def check_address(url: str) -> None:
-    """Refuse an address KubeiQ must not call. Looks the name up: call it before connecting."""
+async def check_address(url: str) -> addresses.IPAddress:
+    """The address to connect to. Refuses one KubeiQ must not call. Looks the name up."""
     try:
         parts = urlsplit(url)
         _ = parts.port
@@ -77,15 +83,66 @@ async def check_address(url: str) -> None:
     if parts.username or parts.password or parts.query or parts.fragment:
         raise SourceError("The address must be plain. Put a key in a header, not in the address")
     try:
-        found = await asyncio.to_thread(addresses.resolve, url)
-    except (OSError, ValueError):
-        raise SourceError(f"Could not find {parts.hostname}") from None
-    if not found or any(
-        addresses.is_metadata(a) or a.is_multicast or a.is_unspecified for a in found
-    ):
-        raise SourceError(f"{parts.hostname} is not an address an MCP server can be at")
+        found = await asyncio.to_thread(addresses.check_source_address, url, "An MCP server")
+    except ValueError as exc:  # AddressError; its text is ready to show
+        raise SourceError(str(exc)) from None
     if parts.scheme == "http" and not all(a.is_private or a.is_loopback for a in found):
         raise SourceError("Plain http is only allowed inside your network. Use https")
+    return found[0]
+
+
+class _Counted(httpx2.AsyncByteStream):
+    """A response body that stops at ``limit`` bytes."""
+
+    def __init__(self, inner: Any, limit: int, over: list[bool]) -> None:
+        self._inner, self._limit, self._over = inner, limit, over
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        read = 0
+        async for chunk in self._inner:
+            read += len(chunk)
+            if read > self._limit:
+                self._over.append(True)
+                raise httpx2.StreamError(TOO_LARGE)
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+class _Checked(httpx2.AsyncBaseTransport):
+    """Every request goes to the one address that was checked, for the one origin it was
+    checked for, and its answer is counted. With TLS the certificate must be for the name."""
+
+    def __init__(self, url: str, address: addresses.IPAddress) -> None:
+        self._origin = _origin(httpx2.URL(url))
+        self._address = str(address)
+        self._inner = httpx2.AsyncHTTPTransport(trust_env=False)
+        self.over: list[bool] = []  # an answer went past its limit
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        if _origin(request.url) != self._origin:
+            raise httpx2.UnsupportedProtocol("Not the address that was checked")
+        host = request.url.host
+        request.url = request.url.copy_with(host=self._address)
+        request.extensions = {**request.extensions, "sni_hostname": host}
+        response = await self._inner.handle_async_request(request)
+        kind = response.headers.get("content-type", "").lower()
+        if response.headers.get("content-encoding", "identity").lower() != "identity":
+            # A packed body is small on the wire and large in memory.
+            await response.aclose()
+            self.over.append(True)
+            raise httpx2.StreamError(TOO_LARGE)
+        limit = MAX_STREAM if kind.startswith("text/event-stream") else MAX_EVENT
+        response.stream = _Counted(response.stream, limit, self.over)
+        return response
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+def _origin(url: httpx2.URL) -> tuple[str, str, int | None]:
+    return url.scheme, url.host.lower(), url.port or {"http": 80, "https": 443}.get(url.scheme)
 
 
 def _seen(tool: Any) -> str:
@@ -167,7 +224,7 @@ def _why(exc: BaseException, answered: list[int]) -> str:
 
 @asynccontextmanager
 async def _session(url: str, headers: dict[str, str], seconds: float) -> AsyncIterator[Client]:
-    await check_address(url)
+    transport = _Checked(url, await check_address(url))
     answered: list[int] = []
 
     async def note(response: httpx2.Response) -> None:
@@ -177,9 +234,11 @@ async def _session(url: str, headers: dict[str, str], seconds: float) -> AsyncIt
         async with (
             asyncio.timeout(seconds),
             httpx2.AsyncClient(
-                headers=headers,
+                # Nothing packed: the limit on an answer counts the bytes that arrive.
+                headers={**headers, "Accept-Encoding": "identity"},
                 follow_redirects=False,
                 trust_env=False,
+                transport=transport,
                 timeout=httpx2.Timeout(seconds, connect=CONNECT_SECONDS),
                 event_hooks={"response": [note]},
             ) as http,
@@ -192,6 +251,8 @@ async def _session(url: str, headers: dict[str, str], seconds: float) -> AsyncIt
     except Exception as exc:  # also TimeoutError, and the groups the SDK's tasks raise
         # Our own refusal (the tool changed) comes back out of those groups as it went in.
         ours = next((e for e in _flat(exc) if isinstance(e, SourceError)), None)
+        if ours is None and transport.over:
+            ours = SourceError(TOO_LARGE)
         raise ours or SourceError(_why(exc, answered)) from None
 
 
