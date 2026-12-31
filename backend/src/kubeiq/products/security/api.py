@@ -664,7 +664,8 @@ async def accept(
     body: acceptances.AcceptIn, session: Session, user: CurrentUser
 ) -> acceptances.AcceptanceOut:
     """Accept a finding or a vulnerability until a date. It is a decision about the object, so it
-    needs the right to edit there (the whole cluster for what belongs to no namespace)."""
+    needs the right to edit there (the whole cluster for what belongs to no namespace). For every
+    object of a namespace at once, present and future, it needs an admin."""
     namespaces = _scope(user, body.cluster_id)
     now = datetime.now(UTC)
     scan = await _completed(session, body.cluster_id)
@@ -676,6 +677,12 @@ async def accept(
         created_at=now,
     )
     if body.kind == "finding":
+        if not body.key:  # never the first finding that happens to have no key
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Name the finding")
+        if body.whole_namespace and not user.is_admin:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "Only admins can accept for a whole namespace"
+            )
         rows = await service.items(session, scan.id, "finding", namespaces)
         found = next((Finding.model_validate(r) for r in rows if r.get("key") == body.key), None)
         if found is None:
@@ -745,12 +752,8 @@ async def end_acceptance(
 ) -> None:
     """End one early: what it covered is open again. The row stays, with who ended it."""
     _scope(user, cluster_id)
-    row = await session.get(SecurityAcceptance, acceptance_id)
-    if (
-        row is None
-        or row.cluster_id != cluster_id
-        or not _may_read(user, cluster_id, row.namespace)
-    ):
+    row = await acceptances.one(session, acceptance_id, cluster_id)
+    if row is None or not _may_read(user, cluster_id, row.namespace):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "That acceptance does not exist")
     check(user, "edit", cluster_id, row.namespace)
     if row.ended_at is None:

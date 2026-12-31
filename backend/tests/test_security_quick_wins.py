@@ -161,6 +161,46 @@ def test_who_may_accept(client: TestClient) -> None:
     assert viewer.delete(f"{PATH}/{own}", params=PARAMS).status_code == 403
 
 
+def test_a_finding_is_named_by_its_key_never_guessed(client: TestClient) -> None:
+    _store(CLUSTER)
+    for missing in ({}, {"key": None}, {"key": ""}):
+        refused = accept(client, **missing)
+        assert refused.status_code == 422 and refused.json()["detail"] == "Name the finding"
+    assert client.get(PATH, params=PARAMS).json() == []
+
+
+def test_a_whole_namespace_is_for_admins(client: TestClient) -> None:
+    (editor,) = members(client, ["kubeiq-demo"], ed="editor")
+    _store(CLUSTER)
+    refused = accept(editor, key=ROOT, whole_namespace=True)
+    assert refused.status_code == 403 and "admins" in refused.json()["detail"]
+    assert editor.get(PATH, params=PARAMS).json() == []
+    assert accept(editor, key=ROOT).status_code == 201  # the one object is still theirs to accept
+    made = accept(client, key=ROOT, whole_namespace=True)
+    assert made.status_code == 201 and made.json()["scope"] == "namespace"
+    # An editor of the namespace may still end it: that only opens results again.
+    assert editor.delete(f"{PATH}/{made.json()['id']}", params=PARAMS).status_code == 204
+
+
+def test_acceptances_of_another_organization_are_not_touched(client: TestClient) -> None:
+    _store(CLUSTER)
+    made = accept(client, key=ROOT).json()
+
+    async def move(session: AsyncSession) -> None:
+        await session.execute(update(SecurityAcceptance).values(org_id="another"))
+        await session.commit()
+
+    db(move)
+    assert client.delete(f"{PATH}/{made['id']}", params=PARAMS).status_code == 404
+
+    async def forget(session: AsyncSession) -> int:
+        await acceptances.forget_clusters(session, {CLUSTER})
+        await session.commit()
+        return len((await session.scalars(select(SecurityAcceptance))).all())
+
+    assert db(forget) == 1
+
+
 def row(**values: Any) -> SecurityAcceptance:
     base: dict[str, Any] = {
         "id": "a1",

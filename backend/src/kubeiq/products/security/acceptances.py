@@ -50,7 +50,7 @@ class AcceptIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
     expires_at: UtcDatetime
     # A finding of the latest scan, by its key. ``whole_namespace``: the same checks on every
-    # object of its namespace.
+    # object of its namespace, which only an admin may decide.
     key: str | None = Field(default=None, max_length=2000)
     whole_namespace: bool = False
     # A vulnerability: the CVE and the image, in one namespace or (None) wherever it runs.
@@ -283,7 +283,24 @@ async def end(session: AsyncSession, row: SecurityAcceptance, username: str) -> 
         await session.commit()
 
 
+async def one(
+    session: AsyncSession, acceptance_id: str, cluster_id: str
+) -> SecurityAcceptance | None:
+    """An acceptance of this cluster, by its id."""
+    row: SecurityAcceptance | None = await session.scalar(
+        select(SecurityAcceptance).where(
+            SecurityAcceptance.org_id == DEFAULT_ORG,
+            SecurityAcceptance.cluster_id == cluster_id,
+            SecurityAcceptance.id == acceptance_id,
+        )
+    )
+    return row
+
+
 async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
     await session.execute(
-        delete(SecurityAcceptance).where(SecurityAcceptance.cluster_id.in_(cluster_ids))
+        delete(SecurityAcceptance).where(
+            SecurityAcceptance.org_id == DEFAULT_ORG,
+            SecurityAcceptance.cluster_id.in_(cluster_ids),
+        )
     )
