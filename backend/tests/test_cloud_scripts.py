@@ -242,11 +242,17 @@ def test_a_new_customer_is_stopped_unless_both_checks_pass(
     (host.fake / file).write_text(value)
     done = host.run("provision-tenant", "acme", "--email", "owner@acme.example")
     assert done.returncode != 0 and says in done.stderr, done.stderr
-    assert host.tenant("acme", "TENANT_STATUS") == "suspended"
+    assert host.tenant("acme", "TENANT_STATUS") == "provisioning"
     assert "password" not in done.stdout.lower()  # nothing was handed over
     assert "KUBEIQ_FIRST_ADMIN" not in host.calls()
-    site = host.home / "edge" / "sites" / "acme.caddy"
-    assert not site.exists() or "suspended" in site.read_text()
+    assert " stop" in host.calls()  # and it does not keep running in the open
+    assert not (host.home / "edge" / "sites" / "acme.caddy").exists()  # it has no address
+    # Once the cause is fixed, the same command finishes the job.
+    (host.fake / "egress").write_text("closed\n")
+    (host.fake / "hosted").write_text("true")
+    out = host.ok("provision-tenant", "acme")
+    assert "acme is ready" in out and "one-time" in out
+    assert host.tenant("acme", "TENANT_STATUS") == "active"
 
 
 @pytest.mark.parametrize("command", [("resume-tenant",), ("upgrade-tenant", "0.7.1")])

@@ -89,7 +89,7 @@ done
 
 # Never hand over a KubeiQ that can reach into this network: the image must know hosted mode,
 # and the network around it must refuse private addresses. Otherwise it is stopped here.
-guard "$name"
+guard "$name" "Fix the cause, then run the same command again"
 running="$ABOUT_VERSION"
 
 if [ -z "$(tenant "$name" TENANT_ADMIN_CREATED)" ]; then

@@ -29,19 +29,28 @@ _CHUNK = 64 * 1024
 _MAX_HEAD = 8192
 
 
-def _where(target: str) -> tuple[str, addresses.IPAddress] | None:
-    """(name, checked address) for ``name:443``, or None when it may not be reached."""
+def _where(target: str) -> list[addresses.IPAddress]:
+    """The checked addresses of ``name:443``. Empty when it may not be reached."""
     host, _, port = target.rpartition(":")
     host = host.strip("[]").lower()
     if not host or port != str(PORT):
-        return None
+        return []
     try:
         found = addresses.resolve(f"https://{host}")
     except (OSError, ValueError):
-        return None
+        return []
     if not found or not all(public_https.is_public(a) for a in found):
-        return None
-    return host, found[0]
+        return []
+    return list(dict.fromkeys(found))
+
+
+def _connect(found: list[addresses.IPAddress]) -> socket.socket | None:
+    for address in found:
+        try:
+            return socket.create_connection((str(address), PORT), CONNECT_SECONDS)
+        except OSError:
+            continue
+    return None
 
 
 class _Handler(socketserver.BaseRequestHandler):
@@ -62,12 +71,11 @@ class _Handler(socketserver.BaseRequestHandler):
                 self._refuse(client, words[1] if len(words) > 1 else "?")
                 return
             found = _where(words[1])
-            if found is None:
+            if not found:
                 self._refuse(client, words[1])
                 return
-            try:
-                upstream = socket.create_connection((str(found[1]), PORT), CONNECT_SECONDS)
-            except OSError:
+            upstream = _connect(found)
+            if upstream is None:
                 client.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                 return
             with upstream:
