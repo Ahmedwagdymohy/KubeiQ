@@ -2,7 +2,10 @@
 what Watch's scans find, told to the channels and to the pull request it came from."""
 
 import asyncio
+import sqlite3
+import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -119,7 +122,7 @@ def test_a_rollout_that_stays_quiet_is_healthy_after_ten_minutes(
     assert verdicts() == [("watching", None)] and not world["alerts"]
     scan(10)
     assert verdicts() == [
-        ("healthy", "Every pod runs the new version and nothing failed for 11 minutes")
+        ("healthy", "Every pod runs the new version and nothing failed for 10 minutes")
     ]
     alert = world["alerts"][0]
     assert alert.rule == "rollout.healthy" and "Deployment web in shop" in alert.title
@@ -179,11 +182,11 @@ def test_a_rollout_first_seen_after_it_fixed_the_workload(
 
 
 def test_when_kubeiq_cannot_tell_it_says_so(client: TestClient, world: dict[str, Any]) -> None:
-    rolled_out(minutes=-1)
+    rolled_out(minutes=5)
     blind = [Gap(collector="pods", error="timeout")]
     scan(12, gaps=blind)
     assert verdicts() == [("watching", None)]  # a blind scan decides nothing
-    scan(31, gaps=blind)
+    scan(36, gaps=blind)
     assert verdicts()[0] == (
         "inconclusive",
         "KubeiQ could not read the cluster well enough to tell",
@@ -323,3 +326,143 @@ def test_a_failure_in_here_never_reaches_watch(
     monkeypatch.setattr(service, "begin", broken)
     scan(0)  # does not raise
     assert datetime.now(UTC) > NOW
+
+
+@pytest.mark.parametrize("failing", [True, False])
+def test_a_rollout_first_seen_long_after_it_happened_is_not_judged(
+    client: TestClient, world: dict[str, Any], failing: bool
+) -> None:
+    # A new cluster, Watch just turned on, or KubeiQ was down: 95 minutes nobody watched.
+    rolled_out(minutes=-95)
+    rolled_out("Deployment/shop/api", minutes=-11)
+    found = [diagnosis(WEB), diagnosis("Deployment/shop/api")] if failing else []
+    scan(0, *found)
+    scan(5, *found)
+    scan(10, *found)
+    assert verdicts() == [("inconclusive", service.NOT_WATCHING)] * 2
+    assert all(c.decided_at for c in checks())
+    assert not world["alerts"]
+
+
+def test_healthy_counts_only_the_time_kubeiq_watched(
+    client: TestClient, world: dict[str, Any]
+) -> None:
+    rolled_out(minutes=-8)  # seen late, but within two scans
+    scan(0)
+    scan(5)
+    assert verdicts() == [("watching", None)]  # 13 minutes old, watched for 5
+    scan(10)
+    assert verdicts() == [
+        ("healthy", "Every pod runs the new version and nothing failed for 10 minutes")
+    ]
+
+
+def test_a_slower_watch_waits_longer_before_calling_a_rollout_unwatched() -> None:
+    assert service.late_after(timedelta(minutes=5)) == timedelta(minutes=10)
+    assert service.late_after(timedelta(minutes=1)) == timedelta(minutes=2)
+    assert service.late_after(timedelta(hours=6)) == service.GIVE_UP
+
+
+def test_more_rollouts_than_one_scan_takes_are_checked_by_the_next(
+    client: TestClient, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "MAX_NEW", 3)
+    for index in range(5):
+        rolled_out(f"Deployment/shop/w{index}", minutes=-5 + index)
+    scan(0)
+    assert [c.workload[-2:] for c in checks()] == ["w0", "w1", "w2"]  # the oldest first
+    scan(1)
+    assert [c.workload[-2:] for c in checks()] == ["w0", "w1", "w2", "w3", "w4"]
+    assert {c.verdict for c in checks()} == {"watching"}
+
+
+def test_one_failed_alert_does_not_lose_the_others(
+    client: TestClient, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[str] = []
+
+    async def dispatch(session: Any, alert: Alert, now: datetime | None = None) -> int:
+        if not sent:
+            sent.append("failed")
+            raise RuntimeError("channel is down")
+        sent.append(alert.title)
+        return 1
+
+    monkeypatch.setattr(service.notifications, "dispatch", dispatch)
+    rolled_out(minutes=-2)
+    rolled_out("Deployment/shop/api", minutes=-2)
+    scan(0, diagnosis(WEB), diagnosis("Deployment/shop/api"))
+    assert [v for v, _ in verdicts()] == ["regressed", "regressed"]
+    assert len(sent) == 2 and sent[1].startswith("Rollout made it worse")
+
+
+def test_a_check_another_process_decided_is_left_alone(
+    client: TestClient, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    database = tmp_path / "test.db"
+    if not database.exists():
+        pytest.skip("needs the SQLite test database")
+    rolled_out(minutes=-2)
+    scan(0)
+
+    def status(api: Any, target: Any) -> Rollout | None:
+        # The other replica decides between this one's read and its write.
+        with sqlite3.connect(database) as other:
+            other.execute("UPDATE rollout_checks SET verdict = 'healthy', detail = 'theirs'")
+        return DONE
+
+    monkeypatch.setattr(service, "_status", status)
+    scan(5, diagnosis(WEB))
+    assert verdicts() == [("healthy", "theirs")]
+    assert not world["alerts"]  # the other one tells
+
+
+def test_where_a_rollout_came_from_is_looked_up_within_a_time_limit(
+    client: TestClient, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looked: list[str] = []
+
+    async def slow(session: Any, api: Any, cluster_id: str, change: Change) -> None:
+        looked.append(change.ref)
+        await asyncio.sleep(0.2)
+
+    monkeypatch.setattr(service, "_delivered", slow)
+    monkeypatch.setattr(service, "LOOKUP_SECONDS", 0.5)
+    for index in range(12):
+        rolled_out(f"Deployment/shop/w{index}", minutes=-1)
+    started = time.monotonic()
+    scan(0)
+    assert time.monotonic() - started < 2.0  # 12 lookups in a row would take 2.4 seconds
+    assert len(checks()) == 12  # every check is open all the same
+    assert 1 <= len(looked) <= 3
+    scan(5)  # the rest is tried again while a check is watched
+    assert len(looked) > 3
+
+
+def test_the_limit_counts_only_rollouts_the_caller_may_read(
+    client: TestClient, world: dict[str, Any]
+) -> None:
+    project(client)
+    rolled_out(minutes=-3)
+    for index in range(3):
+        rolled_out(f"Deployment/billing/b{index}", minutes=-2)  # newer, and not the caller's
+    scan(0)
+    member(client, "dev", ["shop"])
+    dev = sign_in(client, "dev", "dev-password")
+    mine = dev.get("/api/v1/rollouts", params={"cluster_id": CLUSTER, "limit": 2}).json()
+    assert [r["workload"] for r in mine] == [WEB]
+
+
+def test_checks_belong_to_an_organisation(client: TestClient, world: dict[str, Any]) -> None:
+    rolled_out(minutes=-1)
+    scan(0)
+
+    async def run() -> tuple[int, int, int]:
+        async with get_sessionmaker()() as session:
+            ours = await service.recent(session, CLUSTER)
+            theirs = await service.recent(session, CLUSTER, org_id="other")
+            judged = await service.judge(session, None, report(), at(20), org_id="other")  # type: ignore[arg-type]
+            return len(ours), len(theirs), len(judged)
+
+    assert asyncio.run(run()) == (1, 0, 0)
+    assert checks()[0].org_id == "default" and checks()[0].verdict == "watching"

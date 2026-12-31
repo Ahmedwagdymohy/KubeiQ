@@ -55,5 +55,28 @@ and the change journal records each rollout. Nothing joined them into an answer.
 - It judges a workload, not a release across clusters or a canary. Argo Rollouts and Flagger objects
   are not read.
 - Existing installs keep their saved notification rules, so the new rule is off there until chosen.
+- A verdict is told at most once. If KubeiQ stops between saving a verdict and sending it, that
+  alert or comment is not sent; the verdict is still shown.
 - Tried with unit tests on the decision and on a kind cluster. Not tried over days on a busy
   cluster, where the number of rollouts and the 2,000-entry journal limit matter.
+
+## Amended 2026-12-31 (review of Phase 2)
+- **KubeiQ does not judge time it did not watch.** A rollout first seen more than two scan
+  intervals after it happened (ten minutes by default, never more than 30) is "inconclusive" at
+  once, with the reason "KubeiQ was not watching when this rolled out", and is neither sent to a
+  channel nor commented on a pull request. This covers a new cluster, Watch being turned on and
+  KubeiQ having been down. The second sentence of the first consequence above changes with it:
+  such a rollout is still picked up for two hours, and shown, but not judged.
+- **"Healthy" needs ten minutes that KubeiQ watched**, counted from when it first saw the rollout,
+  not from the rollout.
+- **More rollouts than one scan takes (50) wait for the next scan**, oldest first. Before, the
+  oldest were never checked.
+- **One process decides a check.** A verdict is written only while the check is still "watching",
+  and only the process whose write succeeded sends the alert and the comment, so two replicas do
+  not both tell. Each check is told on its own: one failed alert or comment does not stop the rest.
+- **Where a rollout came from is looked up after the verdicts are saved**, for all rollouts of a
+  scan within 20 seconds, the ones just decided first. What does not fit is tried again at the next
+  scan while the check is open. A verdict told before its lookup fit names no commit and gets no
+  comment.
+- The rollouts list applies the caller's namespaces before its limit, and `rollouts/` takes the
+  organisation as a parameter.

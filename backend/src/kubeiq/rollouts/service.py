@@ -6,7 +6,8 @@ the same scan found: rules only, no model, no extra reads except the workload's 
 
 - regressed: the workload has a problem now that it did not have before the rollout
 - healthy: every pod runs the new version and nothing failed for ``HEALTHY_AFTER``
-- inconclusive: KubeiQ cannot tell, and says why
+- inconclusive: KubeiQ cannot tell, and says why. A rollout first seen long after it happened is
+  one of these at once: KubeiQ does not judge time it did not watch
 
 A verdict goes to the notification channels that ask for it, and as one comment to the pull
 request the rollout came from, when a Git connection that may write covers the repository.
@@ -20,7 +21,8 @@ from typing import Any
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
 from loguru import logger
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
@@ -48,6 +50,9 @@ GIVE_UP = timedelta(minutes=30)
 LOOK_BACK = timedelta(hours=2)  # how old a rollout may be when Watch first sees it
 KEEP = timedelta(days=30)
 MAX_NEW = 50  # per scan
+LATE = timedelta(minutes=10)  # first seen later than this (two scans): KubeiQ was not watching
+NOT_WATCHING = "KubeiQ was not watching when this rolled out"
+LOOKUP_SECONDS = 20.0  # per scan, for the commits and pull requests behind all its rollouts
 COMMENT = "git.comment"
 _ESSENTIAL = {"pods", "workloads", "events"}
 
@@ -100,10 +105,25 @@ async def _delivered(
         logger.debug("Rollout {}: source not found: {}", change.ref, type(exc).__name__)
 
 
+def late_after(interval: timedelta) -> timedelta:
+    """How long after a rollout its first sighting still counts as watching it: two scans."""
+    return min(2 * interval, GIVE_UP)
+
+
+def _seen(row: RolloutCheck) -> datetime:
+    """When KubeiQ started watching this rollout: nothing before it counts as observed."""
+    return max(_aware(row.at), _aware(row.created_at or row.at))
+
+
 async def begin(
-    session: AsyncSession, api: ApiClient, cluster_id: str, now: datetime
+    session: AsyncSession,
+    cluster_id: str,
+    now: datetime,
+    late: timedelta = LATE,
+    org_id: str = DEFAULT_ORG,
 ) -> list[RolloutCheck]:
-    """Open a check for every rollout the journal holds that has none yet."""
+    """Open a check for every rollout the journal holds that has none yet. No call leaves
+    KubeiQ here: where a rollout came from is looked up afterwards (``fill``)."""
     found = await journal.entries(session, cluster_id, now - LOOK_BACK)
     rollouts = []
     for entry in found:
@@ -115,7 +135,7 @@ async def begin(
         return []
     rows = await session.scalars(
         select(RolloutCheck).where(
-            RolloutCheck.org_id == DEFAULT_ORG,
+            RolloutCheck.org_id == org_id,
             RolloutCheck.cluster_id == cluster_id,
             RolloutCheck.at >= now - LOOK_BACK - timedelta(minutes=1),
         )
@@ -126,7 +146,7 @@ async def begin(
     incidents = (
         await session.scalars(
             select(WatchIncident).where(
-                WatchIncident.org_id == DEFAULT_ORG,
+                WatchIncident.org_id == org_id,
                 WatchIncident.cluster_id == cluster_id,
                 or_(WatchIncident.status == "open", WatchIncident.resolved_at >= now - LOOK_BACK),
             )
@@ -142,27 +162,95 @@ async def begin(
         )
 
     opened: list[RolloutCheck] = []
-    # Oldest first, so that a newer rollout of the same workload replaces the older check.
-    for change in sorted(rollouts, key=lambda c: c.at)[-MAX_NEW:]:
+    watching = 0
+    # Oldest first, so that a newer rollout of the same workload replaces the older check, and
+    # so that with more than MAX_NEW at once the rest wait for the next scan, none is dropped.
+    for change in sorted(rollouts, key=lambda c: c.at):
         at = _aware(change.at)
         if (change.ref, at) in known or change.namespace is None:
             continue
+        # A new cluster, Watch just turned on, or KubeiQ was down: what happened to the workload
+        # between the rollout and now was not seen, so nothing is concluded from how it is now.
+        missed = now - at > late
+        if not missed:
+            if watching >= MAX_NEW:
+                continue
+            watching += 1
         known.add((change.ref, at))
-        await _delivered(session, api, cluster_id, change)
         row = RolloutCheck(
+            org_id=org_id,
             cluster_id=cluster_id,
             namespace=change.namespace,
             workload=change.ref,
             at=at,
-            verdict="watching",
+            verdict="inconclusive" if missed else "watching",
+            detail=NOT_WATCHING if missed else None,
+            decided_at=now if missed else None,
             change=change.model_dump(mode="json"),
             failing_before=failing_at(change.ref, at),
+            created_at=now,
         )
         session.add(row)
         opened.append(row)
     if opened:
         await session.flush()
     return opened
+
+
+def _unknown_source(change: Change) -> bool:
+    source = change.source
+    return source is None or bool(source.commit and source.repo and not source.commit_title)
+
+
+async def fill(
+    api: ApiClient,
+    cluster_id: str,
+    first: list[str],
+    now: datetime,
+    org_id: str = DEFAULT_ORG,
+) -> None:
+    """Look up the app, commit and pull request of the rollouts that lack them: those decided
+    in this scan (``first``, by id), then the ones still watched. All of it within
+    ``LOOKUP_SECONDS``; what is left waits for the next scan. Never raises."""
+    from kubeiq.db.session import get_sessionmaker
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + LOOKUP_SECONDS
+    try:
+        # A session of its own: a lookup cut short must not break the one that holds verdicts.
+        async with get_sessionmaker()() as session:
+            rows = list(
+                (
+                    await session.scalars(
+                        select(RolloutCheck)
+                        .where(
+                            RolloutCheck.org_id == org_id,
+                            RolloutCheck.cluster_id == cluster_id,
+                            RolloutCheck.at >= now - LOOK_BACK,
+                            or_(RolloutCheck.verdict == "watching", RolloutCheck.id.in_(first)),
+                        )
+                        .order_by(RolloutCheck.at)
+                    )
+                ).all()
+            )
+            rows.sort(key=lambda r: r.id not in first)
+            for row in rows:
+                change = Change.model_validate(row.change)
+                if not _unknown_source(change):
+                    continue
+                left = deadline - loop.time()
+                if left <= 0:
+                    break
+                async with asyncio.timeout(left):
+                    await _delivered(session, api, cluster_id, change)
+                found = change.model_dump(mode="json")
+                if found != row.change:
+                    row.change = found
+                    await session.commit()
+    except TimeoutError:
+        logger.debug("Rollouts of {}: looking up their commits took too long", cluster_id)
+    except Exception as exc:
+        logger.warning("Rollout sources of {} failed: {}", cluster_id, type(exc).__name__)
 
 
 def _status(api: ApiClient, target: Target) -> verify.Rollout | None:
@@ -192,6 +280,7 @@ def decide(
     """The verdict and its reason, or None to keep watching. ``state`` None: the workload is
     gone. ``blind``: this scan could not read what a verdict needs."""
     age = now - _aware(row.at)
+    watched = now - _seen(row)  # never longer than KubeiQ has known about the rollout
     if newer:
         return "inconclusive", "A newer rollout replaced this one before it could be judged"
     if blind:
@@ -211,8 +300,8 @@ def decide(
         return "regressed", problem
     if state.never:
         return "inconclusive", state.text
-    if state.done and age >= HEALTHY_AFTER:
-        text = f"Every pod runs the new version and nothing failed for {_minutes(age)}"
+    if state.done and watched >= HEALTHY_AFTER:
+        text = f"Every pod runs the new version and nothing failed for {_minutes(watched)}"
         if row.failing_before:
             text = f"It was failing before this rollout and is healthy now. {text}"
         return "healthy", text
@@ -222,15 +311,20 @@ def decide(
 
 
 async def judge(
-    session: AsyncSession, api: ApiClient, report: DiagnosisReport, now: datetime
+    session: AsyncSession,
+    api: ApiClient,
+    report: DiagnosisReport,
+    now: datetime,
+    org_id: str = DEFAULT_ORG,
 ) -> list[RolloutCheck]:
-    """Decide the open checks of a cluster with what a scan of all of it found."""
+    """Decide the open checks of a cluster with what a scan of all of it found. Returns the
+    ones this call decided: a check another KubeiQ process decided first is not among them."""
     rows = list(
         (
             await session.scalars(
                 select(RolloutCheck)
                 .where(
-                    RolloutCheck.org_id == DEFAULT_ORG,
+                    RolloutCheck.org_id == org_id,
                     RolloutCheck.cluster_id == report.cluster_id,
                     RolloutCheck.verdict == "watching",
                 )
@@ -261,7 +355,16 @@ async def judge(
         found = decide(row, failing.get(row.workload), state, unreadable, newer, now)
         if found is None:
             continue
-        row.verdict, row.detail, row.decided_at = found[0], redact(found[1])[:1000], now
+        # Only one process moves a check out of "watching", and only that one tells anyone.
+        claimed = await session.execute(
+            update(RolloutCheck)
+            .where(RolloutCheck.id == row.id, RolloutCheck.verdict == "watching")
+            .values(verdict=found[0], detail=redact(found[1])[:1000], decided_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        if int(getattr(claimed, "rowcount", 0) or 0) != 1:
+            continue
+        await session.refresh(row)
         decided.append(row)
     return decided
 
@@ -346,23 +449,60 @@ async def _comment(session: AsyncSession, row: RolloutCheck, cluster: str) -> No
     )
 
 
-async def after_scan(api: ApiClient, report: DiagnosisReport, cluster: str, now: datetime) -> None:
-    """Called by Watch after each scan of a whole cluster. Never raises."""
+async def _tell(check_id: str, cluster: str, now: datetime) -> None:
+    """The alert and the pull request comment of one decided check, in a session of its own so
+    that a failure here costs this check's messages and no other's. Never raises."""
     from kubeiq.db.session import get_sessionmaker
 
     try:
         async with get_sessionmaker()() as session:
-            await begin(session, api, report.cluster_id, now)
-            decided = await judge(session, api, report, now)
-            await session.commit()
-            for row in decided:
+            row = await session.get(RolloutCheck, check_id)
+            if row is None:
+                return
+            try:
                 alert = alert_of(row, cluster)
                 if alert:
                     await notifications.dispatch(session, alert, now)
-                await _comment(session, row, cluster)
+                    await session.commit()
+            except Exception as exc:
+                logger.warning("Rollout check {}: alert failed: {}", check_id, type(exc).__name__)
+                await session.rollback()
+                await session.refresh(row)  # a rollback forgets what was loaded
+            await _comment(session, row, cluster)
+            await session.commit()
+    except Exception as exc:
+        logger.warning("Rollout check {}: not told: {}", check_id, type(exc).__name__)
+
+
+async def after_scan(
+    api: ApiClient,
+    report: DiagnosisReport,
+    cluster: str,
+    now: datetime,
+    late: timedelta = LATE,
+    org_id: str = DEFAULT_ORG,
+) -> None:
+    """Called by Watch after each scan of a whole cluster. Never raises. ``late``: a rollout
+    first seen longer than this after it happened was not watched (two scan intervals)."""
+    from kubeiq.db.session import get_sessionmaker
+
+    try:
+        async with get_sessionmaker()() as session:
+            try:
+                await begin(session, report.cluster_id, now, late, org_id)
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()  # another KubeiQ process opened the same checks
+            decided = [r.id for r in await judge(session, api, report, now, org_id)]
+            await session.commit()
+        # Verdicts are saved. The rest talks to Git hosts and channels, within its own limits.
+        await fill(api, report.cluster_id, decided, now, org_id)
+        for check_id in decided:
+            await _tell(check_id, cluster, now)
+        async with get_sessionmaker()() as session:
             await session.execute(
                 delete(RolloutCheck).where(
-                    RolloutCheck.org_id == DEFAULT_ORG, RolloutCheck.at < now - KEEP
+                    RolloutCheck.org_id == org_id, RolloutCheck.at < now - KEEP
                 )
             )
             await session.commit()
@@ -376,10 +516,16 @@ async def recent(
     namespace: str | None = None,
     workload: str | None = None,
     limit: int = 100,
+    readable: set[str] | None = None,
+    org_id: str = DEFAULT_ORG,
 ) -> list[RolloutCheck]:
+    """Newest first. ``readable``: the only namespaces to return (None: all), applied before
+    the limit so that rollouts the caller may not see do not use it up."""
     query = select(RolloutCheck).where(
-        RolloutCheck.org_id == DEFAULT_ORG, RolloutCheck.cluster_id == cluster_id
+        RolloutCheck.org_id == org_id, RolloutCheck.cluster_id == cluster_id
     )
+    if readable is not None:
+        query = query.where(RolloutCheck.namespace.in_(sorted(readable)))
     if namespace:
         query = query.where(RolloutCheck.namespace == namespace)
     if workload:

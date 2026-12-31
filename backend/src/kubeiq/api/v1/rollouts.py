@@ -33,5 +33,6 @@ async def list_rollouts(
         check(user, "read", cluster_id, namespace)
     elif not user.access.namespaces(cluster_id) and user.access.namespaces(cluster_id) is not None:
         raise HTTPException(status_code=403, detail="Your projects do not include this cluster")
-    rows = await service.recent(session, cluster_id, namespace, workload, limit)
+    readable = None if namespace else user.access.namespaces(cluster_id)
+    rows = await service.recent(session, cluster_id, namespace, workload, limit, readable)
     return service.kept(rows, lambda ns: user.access.can("read", cluster_id, ns))
