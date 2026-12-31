@@ -1,7 +1,9 @@
-"""Sign-in, the free-plan user limit, and project-scoped access."""
+"""Sign-in, users on the free plan, and project-scoped access."""
 
+import pytest
 from fastapi.testclient import TestClient
 
+from kubeiq.auth import plan
 from kubeiq.auth.access import Access, Grant
 from kubeiq.auth.passwords import hash_password, verify_password
 from tests.conftest import MASTER_KEY
@@ -42,15 +44,21 @@ def test_admin_signs_in_with_the_master_key(client: TestClient) -> None:
     assert browser.get("/api/v1/auth/me").status_code == 401
 
 
-def test_free_plan_allows_three_users(client: TestClient) -> None:
-    for name in ("alice", "bob"):
+def test_free_plan_has_no_user_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    names = ["alice", "bob", "carol", "dave", "erin"]
+    for name in names:
         created = client.post("/api/v1/users", json={"username": name})
         assert created.status_code == 201
         assert len(created.json()["password"]) >= 12  # generated and shown once
     listing = client.get("/api/v1/users").json()
-    assert [u["username"] for u in listing["users"]] == ["admin", "alice", "bob"]
-    assert listing["max_users"] == 3
-    assert client.post("/api/v1/users", json={"username": "carol"}).status_code == 402
+    assert [u["username"] for u in listing["users"]] == ["admin", *names]
+    assert listing["max_users"] is None
+
+    monkeypatch.setattr(plan, "max_users", lambda: 3)  # a plan source that does limit users
+    refused = client.post("/api/v1/users", json={"username": "frank"})
+    assert refused.status_code == 402
+    assert "up to 3 users" in refused.json()["detail"]
+    assert len(client.get("/api/v1/users").json()["users"]) == 6  # nobody was removed
 
 
 def test_project_limits_what_a_user_sees(client: TestClient) -> None:

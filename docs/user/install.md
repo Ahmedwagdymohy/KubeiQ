@@ -62,7 +62,7 @@ The port and the domain are saved in `~/kubeiq/.env`, so later runs keep them.
 3. The first sign-in opens the welcome setup: create a project, then add its clusters.
 4. Open **Cluster Doctor**, pick a cluster and a namespace, and run an investigation.
 
-The free plan includes 3 users, 1 project and 3 clusters. See
+The free plan has no limit on users and includes 1 project and 5 clusters. See
 [Users and Projects](users-and-projects.md).
 
 ## Where the Master Key Is

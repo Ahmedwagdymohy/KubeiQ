@@ -10,7 +10,7 @@ import { useToast } from "@/components/toast";
 import { api, atLimit, type License, type Plan, type Usage } from "@/lib/api";
 
 const TIERS: [string, string][] = [
-  ["Pro", "More users, projects and clusters, and custom roles beyond viewer and editor"],
+  ["Pro", "More projects and clusters, and custom roles beyond viewer and editor"],
   ["Enterprise", "SSO (OIDC, LDAP, SAML), audit export, retention and live stream, per-team AI keys, and managed hosting"],
 ];
 
