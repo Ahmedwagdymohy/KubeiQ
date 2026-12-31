@@ -64,6 +64,7 @@ async def scan_cluster(
             skip_ai=known,
             changes=finder,
             memory=True,
+            about="Watch scan",
         ),
         SCAN_TIMEOUT,
     )

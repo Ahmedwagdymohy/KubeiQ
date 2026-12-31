@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from kubeiq.agent.diagnosis import AgentAnswer, ToolStep
 from kubeiq.agent.llm import LLMClient
+from kubeiq.agent.neighbourhood import neighbourhood
 from kubeiq.agent.prompts import (
     FINAL_ANSWER_PROMPT,
     FIX_JSON_PROMPT,
@@ -16,6 +17,7 @@ from kubeiq.agent.prompts import (
     build_incident_context,
 )
 from kubeiq.agent.tools import TOOL_SPECS
+from kubeiq.agent.untrusted import Fence, strip_links, vet_commands
 from kubeiq.changes.models import Change
 from kubeiq.collectors.models import EvidenceBundle, ProgressEvent
 from kubeiq.collectors.runner import ProgressCallback
@@ -75,19 +77,24 @@ async def investigate(
 
     name = incident.workload.split("/")[-1]
     known_tools = {spec["function"]["name"] for spec in TOOL_SPECS}
+    fence = Fence()
+    context = build_incident_context(
+        incident, bundle, changes, alerts, earlier, fence, neighbourhood(incident, bundle)
+    )
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {
-            "role": "user",
-            "content": build_incident_context(incident, bundle, changes, alerts, earlier),
-        },
+        {"role": "system", "content": SYSTEM_PROMPT + fence.rule},
+        {"role": "user", "content": context},
     ]
     steps: list[ToolStep] = []
+    shown = [context]  # what the model read: an address in its answer must come from here
+
+    def checked(answer: AgentAnswer) -> AgentAnswer:
+        return _guard(answer, "\n".join(shown), fence)
 
     for _ in range(max_steps):
         reply = await llm.complete(messages, TOOL_SPECS)
         if not reply.tool_calls:
-            return await _finalize(llm, messages, reply.content), steps
+            return checked(await _finalize(llm, messages, reply.content)), steps
         messages.append(reply.as_message())
         for call in reply.tool_calls:
             if (
@@ -100,11 +107,36 @@ async def investigate(
                     tool=call.name, arguments=call.arguments, ok=not result.startswith("error")
                 )
             )
-            messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+            shown.append(result)
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": fence.wrap(f"result of {call.name}", result),
+                }
+            )
 
     messages.append({"role": "user", "content": FINAL_ANSWER_PROMPT})
     reply = await llm.complete(messages)
-    return await _finalize(llm, messages, reply.content), steps
+    return checked(await _finalize(llm, messages, reply.content)), steps
+
+
+def _guard(answer: AgentAnswer, shown: str, fence: Fence) -> AgentAnswer:
+    """The answer on its way out (ADR 0040): commands kept to what a fix needs, no address the
+    evidence never showed, and a record of text that tried to instruct the model. A model cannot
+    set these fields itself: they are written here, after its reply was parsed."""
+    if fence.injections:
+        shown = ""  # the text that tried to steer the model may be where an address came from
+    answer.commands, answer.commands_left_out = vet_commands(answer.commands, shown)
+    answer.root_cause = strip_links(answer.root_cause, shown)
+    answer.explanation = strip_links(answer.explanation, shown)
+    answer.fix_steps = [strip_links(step, shown) for step in answer.fix_steps]
+    answer.prevention = strip_links(answer.prevention, shown) if answer.prevention else None
+    answer.evidence = [strip_links(item, shown) for item in answer.evidence]
+    answer.instructed = fence.injections > 0
+    if answer.commands_left_out:
+        logger.warning("Left out {} command(s) of a model's answer", answer.commands_left_out)
+    return answer
 
 
 async def _finalize(
