@@ -168,3 +168,65 @@ def test_a_url_right_after_a_word(text: str, masked: str) -> None:
 )
 def test_a_url_without_a_password_stays(text: str) -> None:
     assert redact(text) == text
+
+
+# --- Forty random characters right after "=" ----------------------------------------------------
+
+AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"  # the example in the AWS documents
+OTHER_SECRET = "Zx9+Qw3/Lm7Tr2Vb8Nc4+Hy6Kd1Pf5Gj0Su/" + "Ea3W"
+HEX_40 = "3f2a9c1b8e5a4f6d7e8a9b0c1d2e3f4a5b6c7d8e"
+
+
+@pytest.mark.parametrize("secret", [AWS_SECRET, OTHER_SECRET])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "AWS_SK={}",
+        "detail={} pod=web-7d9f",
+        "level=error msg=denied sk={}",
+        "export S3_SK={}",
+        "sk={}\n",
+        "x=={}",
+        "https://s3.example.com/bucket/obj?X-Amz-Sig={}&x=1",
+        "--set aws.sk={},region=eu",
+        'env: ["SK={}"]',
+        "a=1 b={} c=3",
+    ],
+)
+def test_forty_random_characters_after_equals(line: str, secret: str) -> None:
+    text = line.format(secret)
+    assert secret in old.redact(text)  # shown before
+    masked = redact(text)
+    assert secret not in masked and masked == text.replace(f"={secret}", f"={MASK}")
+
+
+def test_after_a_space_or_a_colon_it_was_masked_already() -> None:
+    for text in (f"sk {AWS_SECRET}", f"sk:{AWS_SECRET}", f"sk: {AWS_SECRET}", f'sk="{AWS_SECRET}"'):
+        assert redact(text) == old.redact(text) == text.replace(AWS_SECRET, MASK)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"commit={HEX_40}",
+        f"sha1={HEX_40.upper()}",
+        "image=registry.example.com/team/app@sha256:" + HEX_40 + HEX_40[:24],
+        "path=/var/lib/kubelet/pods/volumes/kubernetes/io",
+        "path=/var/lib/kubelet/pods/Volumes/Kubernetes/v1",
+        "dir=/home/runner/work/project/project/src/main",
+        "name=prometheus-kube-prometheus-stack-operator",
+        "selector=app/kubernetes/io/name/ingress/nginx/x",
+        "class=com/example/shop/PaymentServiceHandler/V2",
+        "word=" + "a" * 40,
+        "word=" + "aB3" * 13 + "a",
+        f"sk={AWS_SECRET[:39]}",
+        f"sk={AWS_SECRET}x",
+        f"sk={AWS_SECRET}=",
+        f"data={AWS_SECRET}{AWS_SECRET}",
+    ],
+)
+def test_what_is_not_random_stays_after_equals(text: str) -> None:
+    """Hex, paths, names and anything that is not exactly 40 characters: as after a space."""
+    assert redact(text) == old.redact(text) == text
+    spaced = text.replace("=", " ", 1)
+    assert redact(spaced) == spaced

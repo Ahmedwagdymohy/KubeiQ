@@ -517,8 +517,6 @@ def test_secrets_stay_masked() -> None:
         for line in LINES:
             if line == "prefix{}suffix":  # glued to other letters, it is no longer that token
                 continue
-            if secret == RANDOM_40 and "={}" in line:
-                continue  # as before: 40 characters right after "=" are not taken for a secret
             masked = new.redact(line.format(secret, secret))
             assert secret not in masked and MASK in masked, masked
     for kind in PEM_KINDS[:6]:
@@ -687,7 +685,11 @@ def test_every_character_next_to_a_secret() -> None:
 
 # What the additions change in the known texts: how many outputs are no longer what they were,
 # by which additions found something in the text. A count that moves means masking changed.
-DIFFERS: dict[str, int] = {"cut_private_keys": 50, "url_passwords_after_a_word": 164}
+DIFFERS: dict[str, int] = {
+    "cut_private_keys": 50,
+    "url_passwords_after_a_word": 164,
+    "random_after_equals": 2,
+}
 
 
 def test_what_differs_from_before() -> None:

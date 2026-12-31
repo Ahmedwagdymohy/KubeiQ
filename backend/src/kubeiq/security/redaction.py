@@ -286,7 +286,21 @@ def _url_passwords_after_a_word(text: str) -> Iterator[_Span]:
             yield match.span("password")
 
 
-_MORE: list[_Finder] = [_cut_private_keys, _url_passwords_after_a_word]
+# The 40 random-looking characters of the last pattern above, right after "=". That pattern
+# turns "=" away, as it would be the padding of something longer, but padding ends a string and
+# never starts one: here "=" is what stands between a name and its value ("AWS_SK=wJalr...",
+# "detail=..."). The same test of what looks random applies, so a path, a digest in hex or the
+# name of a resource is masked no more often after "=" than after a space.
+_RANDOM_AFTER_EQUALS = re.compile(r"(?<==)[A-Za-z0-9+/]{40}(?![A-Za-z0-9+/=])")
+
+
+def _random_after_equals(text: str) -> Iterator[_Span]:
+    for match in _RANDOM_AFTER_EQUALS.finditer(text):
+        if span := _random(match):
+            yield span
+
+
+_MORE: list[_Finder] = [_cut_private_keys, _url_passwords_after_a_word, _random_after_equals]
 
 _SENSITIVE_NAME = re.compile(rf"(?i)^(?:{_SENSITIVE_KEY})$")
 
