@@ -687,7 +687,9 @@ def test_every_character_next_to_a_secret() -> None:
 # by which additions found something in the text. A count that moves means masking changed.
 DIFFERS: dict[str, int] = {
     "cut_private_keys": 50,
-    "url_passwords_after_a_word": 164,
+    "url_passwords_after_a_word": 144,
+    "url_passwords_with_at": 48,
+    "url_passwords_after_a_word + url_passwords_with_at": 20,
     "random_after_equals": 2,
     "option_passwords_inside_another": 4,
 }

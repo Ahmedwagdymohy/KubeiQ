@@ -1,4 +1,5 @@
-"""The redaction module as it was before it was made linear, kept word for word.
+"""The redaction module as it was before it was made linear, kept word for word
+but for the list of KubeiQ's own token prefixes, which follows the module's.
 
 The tests compare the module in use with this copy (see ``test_redaction_equivalence``). It is
 quadratic on long input: only ever call it with short text.
