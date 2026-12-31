@@ -231,6 +231,6 @@ curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/c
 | `Docker Compose v2 is required` | Install the Compose plugin; the old `docker-compose` binary is not enough |
 | `... exists and is not a KubeiQ install` | The install directory holds something else. Set `KUBEIQ_DIR` to another path |
 | `KubeiQ did not start` | The API did not answer within two minutes. Read `cd ~/kubeiq && docker compose logs backend` |
-| `KUBEIQ_PRODUCTS has unknown products: ...` in the backend log | A name in `KUBEIQ_PRODUCTS` is misspelled. Use `doctor`, `map`, `manager` or `security`, or leave it empty |
+| `KUBEIQ_PRODUCTS has unknown products: ...` in the backend log | A name in `KUBEIQ_PRODUCTS` is misspelled. Use `doctor`, `map`, `manager`, `security` or `upgrades`, or leave it empty |
 | Docker reports that the port is already allocated | Something else uses the port. Set `KUBEIQ_PORT` to a free one and run the installer again |
 | The page does not load over HTTPS | DNS must point at the server and ports 80 and 443 must be open for the certificate. `docker compose logs proxy` shows why it was refused |
