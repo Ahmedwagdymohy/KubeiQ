@@ -156,6 +156,48 @@ kubectl -n staging get deploy,sts -o custom-columns='NAME:.metadata.name,REPLICA
 kubectl -n staging scale deployment/web --replicas=2
 ```
 
+## Find Out Why Nodes Are Not Removed
+
+A cluster autoscaler removes a node only when every pod on it may be moved. One strict setting
+stops that, and nothing reports it.
+
+Open **Autoscaling**. KubeiQ names each thing that holds nodes in place, the nodes it holds and
+what to do about it:
+
+| KubeiQ says | What it means |
+|-------------|---------------|
+| Never lets a pod be moved | A PodDisruptionBudget allows zero disruptions, so its pods' nodes cannot be drained |
+| Marked not to be moved | Pods or nodes carry an annotation that tells the autoscaler to leave them |
+| No controller | Nothing would restart these pods, so the Cluster Autoscaler keeps their nodes |
+| NodePool never consolidates | A Karpenter node pool's disruption budget is 0, or consolidation is off |
+| Cannot measure what it scales on | A HorizontalPodAutoscaler scales on a request the workload does not set |
+
+KubeiQ only advises here. It does not change your autoscaler and does not drain nodes.
+
+An autoscaler that your cloud runs for you (GKE, AKS) does not show up inside the cluster.
+**None found** then means KubeiQ cannot see it, not that it is off.
+
+This page is about the whole cluster, so it needs access to every namespace.
+
+## See Who Holds the GPUs
+
+Open **GPUs** to see the cluster's GPUs, the workloads that hold them, what that costs and what is
+waiting for one.
+
+- **Given to nobody** is the cost of GPUs on running nodes that no pod asked for.
+- **Waiting for a GPU** lists pending pods with the scheduler's reason, and jobs Kueue has not
+  admitted with its reason.
+- A notebook that has held a GPU for over a day is flagged.
+
+Kubernetes knows who was given a GPU, not whether it is busy. For that, KubeiQ reads
+[NVIDIA's DCGM exporter](https://github.com/NVIDIA/dcgm-exporter) when it runs in the cluster.
+Then each workload shows how busy its GPUs are and how much GPU memory it uses, and a GPU that has
+been held for over an hour and is under 5% busy is marked **Idle now**. That is a reading of the
+moment, not of the past week.
+
+If the exporter is installed and KubeiQ may not read it, the page shows one command to run. It
+lets KubeiQ read pages of the pods in the exporter's namespace.
+
 ## Set a Budget
 
 1. Open **Budgets** and select **Add Budget**.

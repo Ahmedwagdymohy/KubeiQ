@@ -1,5 +1,6 @@
 """Cluster Cost API (ADR 0060). Every number is an estimate, and says what it rests on."""
 
+from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -16,8 +17,10 @@ from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.db.models import CostSleep
 from kubeiq.db.session import get_session
 from kubeiq.products.cost import (
+    advisor,
     apply,
     budgets,
+    gpu,
     prices,
     report,
     rightsize,
@@ -160,6 +163,54 @@ async def get_savings(
     namespaces = scope(user, cluster_id)
     found, work = await sized(session, registry, cluster_id)
     return waste.summarize(cluster_id, found.priced, work.findings, namespaces, work.hours)
+
+
+async def _read[T](work: Awaitable[T]) -> T:
+    try:
+        return await work
+    except ClusterNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except TimeoutError:
+        raise HTTPException(status_code=504, detail="The cluster did not answer in time") from None
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
+
+
+@router.get("/gpu", response_model=gpu.GpuReport)
+async def get_gpu(
+    session: Session, registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> gpu.GpuReport:
+    """The cluster's GPUs: who holds them, what that costs, what waits for one, and how busy
+    they are when the DCGM exporter can be read. Someone with some namespaces sees the workloads
+    of those and no nodes."""
+    namespaces = scope(user, cluster_id)
+    found = await _read(service.gpus(session, registry, cluster_id))
+    if namespaces is None:
+        return found
+    mine = [w for w in found.workloads if w.namespace in namespaces]
+    return found.model_copy(
+        update={
+            "nodes": [],
+            "workloads": mine,
+            "waiting": [w for w in found.waiting if w.namespace in namespaces],
+            "idle_monthly": sum(w.monthly for w in mine if "idle" in w.flags),
+            "dcgm": found.dcgm.model_copy(update={"grant": None}),
+        }
+    )
+
+
+@router.get("/autoscaling", response_model=advisor.Autoscaling)
+async def get_autoscaling(
+    session: Session, registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> advisor.Autoscaling:
+    """What keeps the autoscaler from removing nodes, naming the object each time. It is about
+    the whole cluster, so it needs access to all of it."""
+    check(user, "read", cluster_id, None)
+    if scope(user, cluster_id) is not None:
+        raise HTTPException(
+            status_code=403, detail="This needs access to every namespace of the cluster"
+        )
+    return await _read(service.autoscaling(session, registry, cluster_id))
 
 
 @router.get("/rightsizing", response_model=rightsize.RightSizing)
