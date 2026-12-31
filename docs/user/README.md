@@ -39,6 +39,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 |------|----------------|
 | [Troubleshooting](troubleshooting.md) | Unreachable and No access, missing usage numbers, model errors, alerts that do not arrive, a lost master key, logs |
 | [What Cluster Doctor Finds Without a Model](reference-detectors.md) | Every failure the rules recognise and the fix each one offers |
+| [Scoreboard](scoreboard.md) | How often KubeiQ finds the root cause, with and without a model, and how to run it with your own model |
 
 ## Related
 

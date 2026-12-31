@@ -1,0 +1,33 @@
+# The StatefulSet's volume claim asks for a StorageClass that does not exist.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: timeseries
+  namespace: kubeiq-eval-statefulset-missing-storageclass
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: timeseries
+  template:
+    metadata:
+      labels:
+        app: timeseries
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        volumeMounts:
+        - name: data
+          mountPath: /data
+  serviceName: timeseries
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: premium-rwo
+      resources:
+        requests:
+          storage: 1Gi

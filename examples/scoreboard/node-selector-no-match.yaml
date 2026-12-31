@@ -1,0 +1,21 @@
+# No node carries the label the pod selects.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: indexer
+  namespace: kubeiq-eval-node-selector-no-match
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: indexer
+  template:
+    metadata:
+      labels:
+        app: indexer
+    spec:
+      nodeSelector:
+        disktype: ssd
+      containers:
+      - name: app
+        image: nginx:1.27-alpine

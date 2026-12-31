@@ -1,0 +1,194 @@
+# One namespace per scenario: each is a single fault, scanned on its own, as a real incident
+# would be. (KubeiQ reads the logs of ten failing pods per scan; forty faults in one namespace
+# would test that limit and not the diagnosis.)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-anti-affinity-one-node
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-command-not-executable
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-command-not-found
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-configmap-volume-missing-key
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-cronjob-failing
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-daemonset-missing-env
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-db-auth-failed
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-dependency-scaled-to-zero
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-dns-unknown-host
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-gpu-not-available
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-hpa-no-metrics-server
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-init-image-bad-tag
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-invalid-config-value
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-invalid-image-name
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-limits
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-liveness-timeout
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-liveness-wrong-path
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-missing-configmap-env
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-missing-file
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-missing-pvc
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-missing-secret-env
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-missing-secret-volume
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-policy
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-nginx-missing-config
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-node-selector-no-match
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-oom-statefulset
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-pending-insufficient-memory
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-secure
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-port-in-use
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-probe-nothing-listens
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-quota
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-read-only-filesystem
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-registry-denied
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-run-as-non-root
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-segfault
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-selector-no-pods
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-service-wrong-target-port
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeiq-eval-statefulset-missing-storageclass

@@ -1,0 +1,201 @@
+# The scoreboard's own scenarios, on top of the 18 of the release gate (../broken-workloads).
+# backend/tests/e2e/scoreboard.py applies them to a kind cluster and scores every column with them.
+#
+# truth:   what is broken, in one sentence. Shown on the scoreboard.
+# accept:  patterns (case ignored) that the one-line root cause must ALL match to count as found.
+#          They name the object or value at fault, not a wording: written from what is broken,
+#          the same for the rules and for every model.
+# workload: the incident KubeiQ should raise. A list when either of two objects is a fair place
+#          to report it. A trailing * stands for a generated suffix (the Jobs of a CronJob).
+#
+# Unlike the gate, nothing here requires the rules to pass. A miss stays on the scoreboard.
+scenarios:
+  - file: missing-configmap-env.yaml
+    workload: Deployment/kubeiq-eval-missing-configmap-env/catalog
+    truth: The pod takes its environment from ConfigMap catalog-settings, which does not exist
+    accept: ['catalog-settings', 'not exist|not found|missing']
+
+  - file: missing-secret-env.yaml
+    workload: Deployment/kubeiq-eval-missing-secret-env/payments
+    truth: An environment variable comes from Secret payments-api-key, which does not exist
+    accept: ['payments-api-key', 'not exist|not found|missing']
+
+  - file: missing-secret-volume.yaml
+    workload: Deployment/kubeiq-eval-missing-secret-volume/edge-proxy
+    truth: The pod mounts Secret edge-proxy-tls, which does not exist
+    accept: ['edge-proxy-tls', 'not exist|not found|missing']
+
+  - file: missing-pvc.yaml
+    workload: Deployment/kubeiq-eval-missing-pvc/uploads
+    truth: The pod mounts PersistentVolumeClaim uploads-data, which does not exist
+    accept: ['uploads-data', 'not exist|not found|missing']
+
+  - file: configmap-volume-missing-key.yaml
+    workload: Deployment/kubeiq-eval-configmap-volume-missing-key/router
+    truth: The volume asks for key router.yaml, which ConfigMap router-config does not have
+    accept: ['router\.yaml', 'key']
+
+  - file: node-selector-no-match.yaml
+    workload: Deployment/kubeiq-eval-node-selector-no-match/indexer
+    truth: The pod's nodeSelector (disktype=ssd) matches no node
+    accept: ['node ?selector|affinity|disktype']
+
+  - file: gpu-not-available.yaml
+    workload: Deployment/kubeiq-eval-gpu-not-available/trainer
+    truth: The pod asks for nvidia.com/gpu and no node has one
+    accept: ['gpu']
+
+  - file: pending-insufficient-memory.yaml
+    workload: Deployment/kubeiq-eval-pending-insufficient-memory/warehouse
+    truth: The pod requests 512Gi of memory; no node has that free
+    accept: ['memory', '512Gi|no node|insufficient']
+
+  - file: anti-affinity-one-node.yaml
+    workload: Deployment/kubeiq-eval-anti-affinity-one-node/ledger
+    truth: Required pod anti-affinity needs a second node and the cluster has one
+    accept: ['anti-?affinity']
+
+  - file: invalid-image-name.yaml
+    workload: Deployment/kubeiq-eval-invalid-image-name/mailer
+    truth: The image name registry.example.com/Mailer:1.4 is not valid (capital letters)
+    accept: ['invalid', 'image']
+
+  - file: registry-denied.yaml
+    workload: Deployment/kubeiq-eval-registry-denied/pricing
+    truth: The registry refuses the pull of a private image; the pod has no pull secret
+    accept: ['private-pricing|registry', 'denied|unauthori[sz]ed|pull secret|credential']
+
+  - file: init-image-bad-tag.yaml
+    workload: Deployment/kubeiq-eval-init-image-bad-tag/shipping
+    truth: The init container's image busybox:1.36.99-missing does not exist
+    accept: ['1\.36\.99-missing', 'not found|not exist|wrong tag']
+
+  - file: command-not-found.yaml
+    workload: Deployment/kubeiq-eval-command-not-found/scheduler
+    truth: The container's command /app/start.sh is not in the image
+    accept: ['command|/app/start\.sh', 'not found|no such file|not exist|missing']
+
+  - file: command-not-executable.yaml
+    workload: Deployment/kubeiq-eval-command-not-executable/exporter
+    truth: The container's command /etc/hostname is not an executable file
+    accept: ['not executable|permission denied|exec format']
+
+  - file: segfault.yaml
+    workload: Deployment/kubeiq-eval-segfault/thumbs
+    truth: The process crashes with a segmentation fault (exit code 139)
+    accept: ['segmentation fault|segfault|SIGSEGV|139']
+
+  - file: liveness-wrong-path.yaml
+    workload: Deployment/kubeiq-eval-liveness-wrong-path/docs
+    truth: The liveness probe asks for /healthz, which the app answers with 404
+    accept: ['liveness', '/healthz|404']
+
+  - file: probe-nothing-listens.yaml
+    workload: Deployment/kubeiq-eval-probe-nothing-listens/search-api
+    truth: The readiness probe connects to port 9090; nothing listens there (nginx listens on 80)
+    accept: ['9090']
+
+  - file: liveness-timeout.yaml
+    workload: Deployment/kubeiq-eval-liveness-timeout/reports
+    truth: The liveness probe's command takes 5 seconds and its timeout is 1 second
+    accept: ['liveness', 'time[sd]? ?out|timeoutSeconds']
+
+  - file: invalid-config-value.yaml
+    workload: Deployment/kubeiq-eval-invalid-config-value/audit
+    truth: LOG_LEVEL from ConfigMap audit-settings is "verbose", which the app refuses
+    accept: ['LOG_LEVEL']
+
+  - file: db-auth-failed.yaml
+    workload: Deployment/kubeiq-eval-db-auth-failed/accounts
+    truth: The database rejects the app's password
+    accept: ['credential|password|authentication']
+
+  - file: dependency-scaled-to-zero.yaml
+    workload: Deployment/kubeiq-eval-dependency-scaled-to-zero/sessions
+    truth: The app cannot reach session-cache, whose Deployment is scaled to 0
+    accept: ['session-cache', 'scaled to (0|zero)|0 replicas|no (ready )?(pods|endpoints|replicas)|replicas: 0']
+
+  - file: service-wrong-target-port.yaml
+    workload: [Deployment/kubeiq-eval-service-wrong-target-port/profile-web, Service/kubeiq-eval-service-wrong-target-port/profile-api]
+    truth: Service profile-api sends traffic to port 8080; its pods listen on 80
+    accept: ['profile-api', '8080|target ?port']
+
+  - file: read-only-filesystem.yaml
+    workload: Deployment/kubeiq-eval-read-only-filesystem/cache-warmer
+    truth: The root file system is read-only and the app writes to /var/cache
+    accept: ['read-only|readOnlyRootFilesystem|permission denied']
+
+  - file: missing-file.yaml
+    workload: Deployment/kubeiq-eval-missing-file/geo
+    truth: The app reads /etc/geo/regions.yaml, which is not in the container
+    accept: ['regions\.yaml|file', 'missing|no such file|not found|not exist']
+
+  - file: run-as-non-root.yaml
+    workload: Deployment/kubeiq-eval-run-as-non-root/banner
+    truth: The pod requires a non-root user and the image runs as root
+    accept: ['root']
+
+  - file: port-in-use.yaml
+    workload: Deployment/kubeiq-eval-port-in-use/gateway-pair
+    truth: Two containers of the pod both bind port 80
+    accept: ['in use|both (bind|listen)|same port|port 80']
+
+  - file: oom-statefulset.yaml
+    workload: StatefulSet/kubeiq-eval-oom-statefulset/ranker
+    truth: The container is killed for using more than its 32Mi memory limit
+    accept: ['memory|OOM', '32Mi|limit|OOMKilled']
+
+  - file: statefulset-missing-storageclass.yaml
+    workload: [StatefulSet/kubeiq-eval-statefulset-missing-storageclass/timeseries, PersistentVolumeClaim/kubeiq-eval-statefulset-missing-storageclass/data-timeseries-0]
+    truth: The StatefulSet's claim asks for StorageClass premium-rwo, which does not exist
+    accept: ['premium-rwo']
+
+  - file: daemonset-missing-env.yaml
+    workload: DaemonSet/kubeiq-eval-daemonset-missing-env/log-shipper
+    truth: The required environment variable LOG_ENDPOINT is not set
+    accept: ['LOG_ENDPOINT']
+
+  - file: dns-unknown-host.yaml
+    workload: Deployment/kubeiq-eval-dns-unknown-host/fraud
+    truth: The app calls api.payments.internal, a host name that does not resolve
+    accept: ['api\.payments\.internal']
+
+  - file: nginx-missing-config.yaml
+    workload: Deployment/kubeiq-eval-nginx-missing-config/static-site
+    truth: nginx is started with /etc/nginx/site.conf, which is not in the image
+    accept: ['site\.conf|file', 'missing|no such file|not found|not exist|failed']
+
+  - file: selector-no-pods.yaml
+    workload: [Service/kubeiq-eval-selector-no-pods/ledger-public, Deployment/kubeiq-eval-selector-no-pods/ledger-api]
+    truth: Service ledger-public selects tier=public-ledger, a label no pod has
+    accept: ['selector|public-ledger', 'no pods|matches no|no endpoints']
+
+  - file: hpa-no-metrics-server.yaml
+    workload: [HorizontalPodAutoscaler/kubeiq-eval-hpa-no-metrics-server/recs, Deployment/kubeiq-eval-hpa-no-metrics-server/recs]
+    truth: The autoscaler gets no metrics because the cluster has no metrics-server
+    accept: ['metrics']
+
+  - file: cronjob-failing.yaml
+    workload: [CronJob/kubeiq-eval-cronjob-failing/usage-export, "Job/kubeiq-eval-cronjob-failing/usage-export-*"]
+    truth: Every run fails because bucket s3://usage-reports cannot be reached
+    accept: ['usage-reports|bucket']
+
+  - file: limitrange-rejects.yaml
+    workload: Deployment/kubeiq-eval-limits/importer
+    truth: The LimitRange allows at most 128Mi per container; the workload sets a 512Mi limit
+    accept: ['LimitRange|limit range', '128Mi|512Mi|memory']
+
+  - file: quota-requires-requests.yaml
+    workload: Deployment/kubeiq-eval-quota/billing-sync
+    truth: ResourceQuota team-cpu requires a CPU request on every container; this workload sets none
+    accept: ['quota', 'request']
+
+  - file: pod-security-violation.yaml
+    workload: Deployment/kubeiq-eval-secure/node-tuner
+    truth: The namespace enforces the restricted Pod Security level and the pod asks to be privileged
+    accept: ['pod security|restricted|privileged']
+
+  - file: networkpolicy-blocks.yaml
+    workload: [Deployment/kubeiq-eval-policy/orders-web, Deployment/kubeiq-eval-policy/orders-api]
+    truth: NetworkPolicy orders-api-lockdown allows no traffic into the pods the client calls
+    accept: ['network ?polic|orders-api-lockdown']

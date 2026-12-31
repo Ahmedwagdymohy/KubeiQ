@@ -1,0 +1,22 @@
+# The pod asks for a GPU; the cluster has none.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trainer
+  namespace: kubeiq-eval-gpu-not-available
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: trainer
+  template:
+    metadata:
+      labels:
+        app: trainer
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        resources:
+          limits:
+            nvidia.com/gpu: '1'

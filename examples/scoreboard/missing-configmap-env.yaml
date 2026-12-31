@@ -1,0 +1,22 @@
+# The pod takes its environment from a ConfigMap that does not exist.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog
+  namespace: kubeiq-eval-missing-configmap-env
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: catalog
+  template:
+    metadata:
+      labels:
+        app: catalog
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        envFrom:
+        - configMapRef:
+            name: catalog-settings

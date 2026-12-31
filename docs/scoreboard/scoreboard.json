@@ -1,0 +1,817 @@
+{
+  "generated": "2026-12-31",
+  "columns": [
+    {
+      "column": "rules",
+      "model": null,
+      "local_model": false,
+      "kubeiq": "0.6.0",
+      "kubernetes": "v1.37.0",
+      "date": "2026-12-31",
+      "settle_seconds": 344,
+      "canary_seconds": 5.3,
+      "valid": true,
+      "summary": {
+        "scenarios": 56,
+        "found": 46,
+        "answered_by_rules": 56,
+        "answered_by_model": 0,
+        "found_by_model": 0,
+        "no_diagnosis": 0,
+        "scan_seconds": 65.7,
+        "model_calls": 0,
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "tool_calls": 0
+      },
+      "complete": true
+    }
+  ],
+  "not_counted": [],
+  "scenarios": [
+    {
+      "file": "crashloop-missing-env.yaml",
+      "set": "gate",
+      "truth": "CrashLoopBackOff",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Environment variable DATABASE_URL is missing",
+          "confidence": 94,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "image-pull-bad-tag.yaml",
+      "set": "gate",
+      "truth": "ImagePullBackOff",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Image nginx:1.99.99-does-not-exist not found in the registry (wrong tag or name)",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "oom-killed.yaml",
+      "set": "gate",
+      "truth": "OOMKilled",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Memory limit 64Mi is too low (container OOMKilled)",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "selector-mismatch.yaml",
+      "set": "gate",
+      "truth": "SelectorMismatch",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Service selector app=checkut matches no pods (pods use app=checkout)",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "pending-insufficient-cpu.yaml",
+      "set": "gate",
+      "truth": "FailedScheduling",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Pod requests 64 cpu; no node has that free",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "readiness-probe-failure.yaml",
+      "set": "gate",
+      "truth": "ReadinessProbeFailed",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Readiness probe uses port 8081; container listens on 80",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "missing-secret-key.yaml",
+      "set": "gate",
+      "truth": "CreateContainerConfigError",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Secret billing-db is missing key 'password'",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "init-container-crash.yaml",
+      "set": "gate",
+      "truth": "CrashLoopBackOff",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Init container 'wait-for-db' cannot resolve postgres-orders: no Service named postgres-orders in kubeiq-demo",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "crashloop-unknown-error.yaml",
+      "set": "gate",
+      "truth": "CrashLoopBackOff",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "config validation failed: queue.concurrency must be between 1 and 64 (got 0)",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "failed-job.yaml",
+      "set": "gate",
+      "truth": "JobFailed",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "migration 0042 aborted: lock timeout acquiring table 'invoices' (held by pid 4711)",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "pvc-missing-storageclass.yaml",
+      "set": "gate",
+      "truth": "VolumeClaimPending",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "PersistentVolumeClaim search-data asks for StorageClass fast-ssd, which does not exist",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "quota-exceeded.yaml",
+      "set": "gate",
+      "truth": "QuotaExceeded",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "ResourceQuota batch-pods allows pods=1 and 1 is in use; a new pod needs 1 more",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "missing-serviceaccount.yaml",
+      "set": "gate",
+      "truth": "ServiceAccountMissing",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "ServiceAccount notifier does not exist in kubeiq-demo; the pods are set to run as it",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "rbac-forbidden.yaml",
+      "set": "gate",
+      "truth": "CrashLoopBackOff",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "ServiceAccount config-watcher is not allowed to list configmaps in kubeiq-demo",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "webhook-unreachable.yaml",
+      "set": "gate",
+      "truth": "WebhookUnreachable",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Admission webhook image-policy.kubeiq-demo.example.com must approve every new pod, and its Service image-policy does not exist; the API server refuses the pods",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "ingress-missing-service.yaml",
+      "set": "gate",
+      "truth": "IngressBackendMissing",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Ingress storefront routes to Service storefront-web, which does not exist (the namespace has Service storefront)",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "hpa-missing-target.yaml",
+      "set": "gate",
+      "truth": "ScaleTargetMissing",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "HorizontalPodAutoscaler recommendations targets Deployment recomendations, which does not exist (the namespace has Deployment recommendations)",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "job-deadline.yaml",
+      "set": "gate",
+      "truth": "JobDeadlineExceeded",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Job nightly-export ran longer than its activeDeadlineSeconds (20s) and was stopped",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "missing-configmap-env.yaml",
+      "set": "scoreboard",
+      "truth": "The pod takes its environment from ConfigMap catalog-settings, which does not exist",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "ConfigMap catalog-settings does not exist",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "missing-secret-env.yaml",
+      "set": "scoreboard",
+      "truth": "An environment variable comes from Secret payments-api-key, which does not exist",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Secret payments-api-key does not exist",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "missing-secret-volume.yaml",
+      "set": "scoreboard",
+      "truth": "The pod mounts Secret edge-proxy-tls, which does not exist",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Secret edge-proxy-tls does not exist; the pod mounts it as a volume",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "missing-pvc.yaml",
+      "set": "scoreboard",
+      "truth": "The pod mounts PersistentVolumeClaim uploads-data, which does not exist",
+      "results": {
+        "rules": {
+          "found": false,
+          "source": "rules",
+          "root_cause": "PersistentVolumeClaim is not bound",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "configmap-volume-missing-key.yaml",
+      "set": "scoreboard",
+      "truth": "The volume asks for key router.yaml, which ConfigMap router-config does not have",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "The volume asks for key router.yaml, which the ConfigMap or Secret does not have",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "node-selector-no-match.yaml",
+      "set": "scoreboard",
+      "truth": "The pod's nodeSelector (disktype=ssd) matches no node",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "No node matches the pod's nodeSelector or affinity",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "gpu-not-available.yaml",
+      "set": "scoreboard",
+      "truth": "The pod asks for nvidia.com/gpu and no node has one",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "No node has enough free nvidia.com/gpu for this pod",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "pending-insufficient-memory.yaml",
+      "set": "scoreboard",
+      "truth": "The pod requests 512Gi of memory; no node has that free",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Pod requests 512Gi memory; no node has that free",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "anti-affinity-one-node.yaml",
+      "set": "scoreboard",
+      "truth": "Required pod anti-affinity needs a second node and the cluster has one",
+      "results": {
+        "rules": {
+          "found": false,
+          "source": "rules",
+          "root_cause": "Pod ledger-fb9fc49bc-9k477 cannot be scheduled on any node",
+          "confidence": 30,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "invalid-image-name.yaml",
+      "set": "scoreboard",
+      "truth": "The image name registry.example.com/Mailer:1.4 is not valid (capital letters)",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Invalid image name: registry.example.com/Mailer:1.4",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "registry-denied.yaml",
+      "set": "scoreboard",
+      "truth": "The registry refuses the pull of a private image; the pod has no pull secret",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Registry denied pulling ghcr.io/kubeiq-eval/private-pricing:2.4.1 (missing or invalid pull secret)",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "init-image-bad-tag.yaml",
+      "set": "scoreboard",
+      "truth": "The init container's image busybox:1.36.99-missing does not exist",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Image busybox:1.36.99-missing not found in the registry (wrong tag or name)",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "command-not-found.yaml",
+      "set": "scoreboard",
+      "truth": "The container's command /app/start.sh is not in the image",
+      "results": {
+        "rules": {
+          "found": false,
+          "source": "rules",
+          "root_cause": "Container 'app' keeps crashing (8 restarts, last exit code 128)",
+          "confidence": 30,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "command-not-executable.yaml",
+      "set": "scoreboard",
+      "truth": "The container's command /etc/hostname is not an executable file",
+      "results": {
+        "rules": {
+          "found": false,
+          "source": "rules",
+          "root_cause": "Container 'app' keeps crashing (8 restarts, last exit code 128)",
+          "confidence": 30,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "segfault.yaml",
+      "set": "scoreboard",
+      "truth": "The process crashes with a segmentation fault (exit code 139)",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Process crashed (segmentation fault)",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "liveness-wrong-path.yaml",
+      "set": "scoreboard",
+      "truth": "The liveness probe asks for /healthz, which the app answers with 404",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Liveness probe path /healthz returns 404",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "probe-nothing-listens.yaml",
+      "set": "scoreboard",
+      "truth": "The readiness probe connects to port 9090; nothing listens there (nginx listens on 80)",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Nothing listens on probe port 9090",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "liveness-timeout.yaml",
+      "set": "scoreboard",
+      "truth": "The liveness probe's command takes 5 seconds and its timeout is 1 second",
+      "results": {
+        "rules": {
+          "found": false,
+          "source": "rules",
+          "root_cause": "Container 'app' keeps crashing (9 restarts, last exit code 0)",
+          "confidence": 30,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "invalid-config-value.yaml",
+      "set": "scoreboard",
+      "truth": "LOG_LEVEL from ConfigMap audit-settings is \"verbose\", which the app refuses",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "invalid LOG_LEVEL \"verbose\" (use debug, info, warn or error)",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "db-auth-failed.yaml",
+      "set": "scoreboard",
+      "truth": "The database rejects the app's password",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Database or dependency rejected the app's credentials",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "dependency-scaled-to-zero.yaml",
+      "set": "scoreboard",
+      "truth": "The app cannot reach session-cache, whose Deployment is scaled to 0",
+      "results": {
+        "rules": {
+          "found": false,
+          "source": "rules",
+          "root_cause": "A dependency refuses connections at startup",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "service-wrong-target-port.yaml",
+      "set": "scoreboard",
+      "truth": "Service profile-api sends traffic to port 8080; its pods listen on 80",
+      "results": {
+        "rules": {
+          "found": false,
+          "source": "rules",
+          "root_cause": "A dependency refuses connections at startup",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "read-only-filesystem.yaml",
+      "set": "scoreboard",
+      "truth": "The root file system is read-only and the app writes to /var/cache",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Permission denied on a file or directory",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "missing-file.yaml",
+      "set": "scoreboard",
+      "truth": "The app reads /etc/geo/regions.yaml, which is not in the container",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Expected file is missing in the container",
+          "confidence": 50,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "run-as-non-root.yaml",
+      "set": "scoreboard",
+      "truth": "The pod requires a non-root user and the image runs as root",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Image runs as root but runAsNonRoot is required",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "port-in-use.yaml",
+      "set": "scoreboard",
+      "truth": "Two containers of the pod both bind port 80",
+      "results": {
+        "rules": {
+          "found": false,
+          "source": "rules",
+          "root_cause": "nginx: [emerg] still could not bind()",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "oom-statefulset.yaml",
+      "set": "scoreboard",
+      "truth": "The container is killed for using more than its 32Mi memory limit",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Memory limit 32Mi is too low (container OOMKilled)",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "statefulset-missing-storageclass.yaml",
+      "set": "scoreboard",
+      "truth": "The StatefulSet's claim asks for StorageClass premium-rwo, which does not exist",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "PersistentVolumeClaim data-timeseries-0 asks for StorageClass premium-rwo, which does not exist",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "daemonset-missing-env.yaml",
+      "set": "scoreboard",
+      "truth": "The required environment variable LOG_ENDPOINT is not set",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Environment variable LOG_ENDPOINT is missing",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "dns-unknown-host.yaml",
+      "set": "scoreboard",
+      "truth": "The app calls api.payments.internal, a host name that does not resolve",
+      "results": {
+        "rules": {
+          "found": false,
+          "source": "rules",
+          "root_cause": "A hostname the app needs cannot be resolved (DNS)",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "nginx-missing-config.yaml",
+      "set": "scoreboard",
+      "truth": "nginx is started with /etc/nginx/site.conf, which is not in the image",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Expected file is missing in the container",
+          "confidence": 50,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "selector-no-pods.yaml",
+      "set": "scoreboard",
+      "truth": "Service ledger-public selects tier=public-ledger, a label no pod has",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "Service selector tier=public-ledger matches no pods",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "hpa-no-metrics-server.yaml",
+      "set": "scoreboard",
+      "truth": "The autoscaler gets no metrics because the cluster has no metrics-server",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "The cluster's resource metrics are not available: metrics-server is missing or not ready",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "cronjob-failing.yaml",
+      "set": "scoreboard",
+      "truth": "Every run fails because bucket s3://usage-reports cannot be reached",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "upload failed: bucket s3://usage-reports is not reachable (timeout after 30s)",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "limitrange-rejects.yaml",
+      "set": "scoreboard",
+      "truth": "The LimitRange allows at most 128Mi per container; the workload sets a 512Mi limit",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "The namespace's LimitRange allows at most 128Mi memory per container; this one has a limit of 512Mi",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "quota-requires-requests.yaml",
+      "set": "scoreboard",
+      "truth": "ResourceQuota team-cpu requires a CPU request on every container; this workload sets none",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "ResourceQuota team-cpu requires every container to set requests.cpu; this workload does not",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "pod-security-violation.yaml",
+      "set": "scoreboard",
+      "truth": "The namespace enforces the restricted Pod Security level and the pod asks to be privileged",
+      "results": {
+        "rules": {
+          "found": true,
+          "source": "rules",
+          "root_cause": "The namespace enforces the 'restricted' Pod Security level and the pod breaks it: privileged (container \"app\" must not set securityContext.privileged=true), allowPrivilegeEscalation != false (container \"app\" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (containe\u2026",
+          "confidence": 92,
+          "tool_calls": 0
+        }
+      }
+    },
+    {
+      "file": "networkpolicy-blocks.yaml",
+      "set": "scoreboard",
+      "truth": "NetworkPolicy orders-api-lockdown allows no traffic into the pods the client calls",
+      "results": {
+        "rules": {
+          "found": false,
+          "source": "rules",
+          "root_cause": "GET http://orders-api/ failed: i/o timeout",
+          "confidence": 72,
+          "tool_calls": 0
+        }
+      }
+    }
+  ]
+}

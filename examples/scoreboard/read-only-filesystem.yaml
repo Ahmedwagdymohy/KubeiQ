@@ -1,0 +1,27 @@
+# The container's root file system is read-only and the app writes to it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cache-warmer
+  namespace: kubeiq-eval-read-only-filesystem
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cache-warmer
+  template:
+    metadata:
+      labels:
+        app: cache-warmer
+    spec:
+      containers:
+      - name: app
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - |
+          echo "warming cache"
+          mkdir -p /var/cache/warm && exec sleep 3600
+        securityContext:
+          readOnlyRootFilesystem: true

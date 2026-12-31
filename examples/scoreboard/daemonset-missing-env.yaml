@@ -1,0 +1,28 @@
+# Every pod of the DaemonSet crashes: a required environment variable is not set.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: log-shipper
+  namespace: kubeiq-eval-daemonset-missing-env
+spec:
+  selector:
+    matchLabels:
+      app: log-shipper
+  template:
+    metadata:
+      labels:
+        app: log-shipper
+    spec:
+      containers:
+      - name: app
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - |
+          echo "log-shipper 5.2"
+          if [ -z "$LOG_ENDPOINT" ]; then
+            echo "Error: environment variable LOG_ENDPOINT is required"
+            exit 1
+          fi
+          exec sleep 3600

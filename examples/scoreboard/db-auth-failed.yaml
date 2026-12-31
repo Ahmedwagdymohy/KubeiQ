@@ -1,0 +1,27 @@
+# The database refuses the app's password.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: accounts
+  namespace: kubeiq-eval-db-auth-failed
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: accounts
+  template:
+    metadata:
+      labels:
+        app: accounts
+    spec:
+      containers:
+      - name: app
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - |
+          echo "accounts-api 4.0.1"
+          echo "connecting to postgres://accounts@accounts-db:5432/accounts"
+          echo "FATAL: password authentication failed for user \"accounts\""
+          exit 1

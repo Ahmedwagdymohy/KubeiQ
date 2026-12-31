@@ -1,0 +1,28 @@
+# The liveness command takes 5 seconds and the probe allows 1.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reports
+  namespace: kubeiq-eval-liveness-timeout
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: reports
+  template:
+    metadata:
+      labels:
+        app: reports
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        livenessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - sleep 5
+          timeoutSeconds: 1
+          periodSeconds: 5
+          failureThreshold: 2

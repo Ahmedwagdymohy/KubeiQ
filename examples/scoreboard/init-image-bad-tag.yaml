@@ -1,0 +1,24 @@
+# The init container's image tag does not exist.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shipping
+  namespace: kubeiq-eval-init-image-bad-tag
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: shipping
+  template:
+    metadata:
+      labels:
+        app: shipping
+    spec:
+      initContainers:
+      - name: migrate
+        image: busybox:1.36.99-missing
+        command:
+        - 'true'
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
