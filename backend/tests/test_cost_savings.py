@@ -669,6 +669,7 @@ def test_savings_over_the_api(client: TestClient, cost_cluster: Cluster) -> None
     )
     body = client.get("/api/v1/cost/savings", params={"cluster_id": CLUSTER}).json()
     assert body["whole"] and body["monthly"] > 0 and body["measured_hours"] == 0
+    assert any("Right-Sizing lists them" in note for note in body["notes"])
     kinds = {f["type"] for f in body["findings"]}
     assert "over_requested" in kinds
     assert body["possible_monthly"] == pytest.approx(sum(f["monthly"] for f in body["findings"]))

@@ -1,7 +1,6 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
 
 import { AutoscalingView } from "@/components/cost/autoscaling";
 import { BudgetsView } from "@/components/cost/budgets";
@@ -13,8 +12,8 @@ import { SavingsView } from "@/components/cost/savings";
 import { SleepView } from "@/components/cost/sleep";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState } from "@/components/states";
-import { Preview } from "@/components/ui";
-import { goToHash, useHash } from "@/hooks/use-hash";
+import { PreviewNote, TabNav } from "@/components/ui";
+import { useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
 import { api, type CostBasis } from "@/lib/api";
 
@@ -53,10 +52,6 @@ export function ClusterCost() {
   const admin = useMe().data?.role === "admin";
   const tabs = TABS.filter(([key]) => key !== "prices" || admin);
   const tab = tabs.find(([key]) => key === hash)?.[0] ?? "overview"; // in the address, so it can be shared
-  const nav = useRef<HTMLElement>(null);
-  useEffect(() => {
-    nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [tab]);
   // The same query the overview makes, so the line under the title costs no second request.
   const report = useQuery({
     queryKey: ["cost-report", cluster, "namespace", null],
@@ -69,10 +64,7 @@ export function ClusterCost() {
   return (
     <div className="flex flex-col gap-6 p-4 sm:p-6">
       <div className="flex flex-col gap-1">
-        <h1 className="flex flex-wrap items-center gap-3 text-2xl font-semibold tracking-tight">
-          Cluster Cost
-          <Preview className="tracking-normal" />
-        </h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Cluster Cost</h1>
         <p className="max-w-3xl text-sm text-muted">
           {r ? (
             <>
@@ -83,26 +75,13 @@ export function ClusterCost() {
             "Estimates from list prices or your own price sheet. Not your cloud bill."
           )}
         </p>
+        <PreviewNote untried="on a real cloud cluster, or with OpenCost" className="mt-1" />
       </div>
 
-      <nav ref={nav} className="flex gap-1 overflow-x-auto border-b border-border" aria-label="Cost views">
-        {tabs.map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => goToHash(key)}
-            aria-current={tab === key ? "page" : undefined}
-            className={`shrink-0 border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
-              tab === key ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
+      <TabNav label="Cost views" active={tab} items={tabs.map(([id, label]) => ({ id, label, href: `#${id}` }))} />
 
       {tab === "prices" && <PricesView />}
-      {tab !== "prices" && !cluster && <EmptyState title="Choose a cluster" text="Cluster Cost prices the cluster in scope. Pick one in the bar above." />}
+      {tab !== "prices" && !cluster && <EmptyState title="Choose a Cluster" text="Cluster Cost prices the cluster in scope. Pick one in the bar above." />}
       {tab === "overview" && cluster && <OverviewView key={cluster} cluster={cluster} />}
       {tab === "savings" && cluster && <SavingsView key={cluster} cluster={cluster} />}
       {tab === "sleep" && cluster && <SleepView key={cluster} cluster={cluster} />}

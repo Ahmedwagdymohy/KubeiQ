@@ -686,7 +686,8 @@ def summarize(
     for f in visible:
         by_type[f.type] = by_type.get(f.type, 0) + f.monthly
     notes = [
-        "Savings are estimates at the same prices as the rest of Cluster Cost",
+        "Savings are estimates at the same prices as the rest of Cluster Cost. Workloads of "
+        "Kubernetes itself are left out here. Right-Sizing lists them",
         "Lower requests and fewer pods free capacity. The bill falls when nodes are removed: "
         "by the cluster autoscaler, Karpenter, or by hand",
     ]

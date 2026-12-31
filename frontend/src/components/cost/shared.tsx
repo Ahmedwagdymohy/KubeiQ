@@ -79,6 +79,5 @@ export function ShareBar({ value, tone = "bg-accent" }: { value: number; tone?: 
 
 export const TH = "px-3 py-2 text-left text-xs font-medium text-subtle";
 export const TD = "px-3 py-2.5 align-top text-sm";
-export const OUTLINED = "h-9 rounded-lg border border-control px-3.5 text-sm font-medium transition-colors hover:bg-surface disabled:opacity-60";
-export const PRIMARY = "h-9 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-strong disabled:opacity-60";
-export const INPUT = "h-9 rounded-lg border border-control bg-bg px-3 text-sm";
+/** A field in a row with buttons: as tall as they are. */
+export const INPUT = "h-9 rounded-lg border border-control bg-bg px-3 text-sm text-fg transition-colors placeholder:text-subtle focus:border-accent";
