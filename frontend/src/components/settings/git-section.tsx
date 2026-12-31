@@ -36,6 +36,7 @@ export function GitSection() {
     <Section
       id="git"
       title="Git"
+      preview
       description="Connect GitHub or GitLab so an incident names the commit and pull request behind a change, and so a fix can be proposed as a pull request when you allow it. A connection is used only for the repositories and clusters you list, and only for apps in a cluster's trusted GitOps namespaces. KubeiQ never merges"
     >
       <div className="flex flex-col gap-6">

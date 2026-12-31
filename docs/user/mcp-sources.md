@@ -1,5 +1,8 @@
 # MCP Sources
 
+> **Preview.** MCP sources are tested against a stand-in server, not yet against the MCP servers of
+> real products. Tell us what you find.
+
 Let investigations read from your other systems. Monitoring, ticket and document systems now
 come with MCP servers. Add one, allow the tools the AI may call, and a diagnosis can cite what
 that system knows: the alert that fired, the deploy in the ticket.

@@ -37,6 +37,9 @@ the tool is off until an admin turns it on.
 
 ### Sign In From the Tool
 
+> **Preview.** Sign-in is tested with the MCP SDK's own client, not yet with every AI tool.
+> Tokens are the proven way to connect.
+
 An admin turns this on with `KUBEIQ_MCP_OAUTH=true` and a restart. Then there is nothing to copy
 or store. Give the tool only the address:
 

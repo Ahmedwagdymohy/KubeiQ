@@ -23,6 +23,7 @@ export function McpSourcesSection() {
     <Section
       id="mcp-sources"
       title="MCP Sources"
+      preview
       description="Let investigations read from your other systems, such as monitoring or tickets, through their MCP servers. The AI can call only the tools you allow here, and only tools that read. A tool you allow receives data about your clusters: what the AI sends when it calls it"
     >
       <div className="flex flex-col gap-6">

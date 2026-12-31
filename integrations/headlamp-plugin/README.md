@@ -1,5 +1,7 @@
 # KubeiQ for Headlamp
 
+> **Preview.** Tested with its own test suite, not yet published or run in every Headlamp setup.
+
 A [Headlamp](https://headlamp.dev) plugin that shows [KubeiQ](../../README.md)'s diagnosis beside
 a failing workload: the problem, the root cause, the fix command, when it started, and a link to
 the full diagnosis in KubeiQ.

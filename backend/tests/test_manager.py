@@ -302,3 +302,19 @@ def test_logs_since_must_be_a_timestamp(client: TestClient) -> None:
         params={"cluster_id": "x", "namespace": "shop", "pod": "web-1", "since": "yesterday"},
     )
     assert response.status_code == 422
+
+
+async def test_a_kind_the_role_does_not_cover_says_to_apply_the_access_again() -> None:
+    """A cluster connected before a kind was added to the role answers 403 for it."""
+    from fastapi import HTTPException
+    from kubernetes.client.exceptions import ApiException
+
+    from kubeiq.products.manager import api
+
+    def refuse() -> None:
+        raise ApiException(status=403, reason="Forbidden")
+
+    with pytest.raises(HTTPException) as refused:
+        await api._call(refuse)
+    assert refused.value.status_code == 502
+    assert "apply the read-only access again" in refused.value.detail
