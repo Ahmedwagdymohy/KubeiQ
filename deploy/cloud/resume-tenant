@@ -18,4 +18,5 @@ until t_ready "$name"; do
   [ "$tries" -ge 120 ] && fail "KubeiQ did not become ready: $(t_logs_hint "$name")"
   sleep 2
 done
+guard "$name"
 say "$name is running again: $(t_url "$name") ($(t_health "$name"))"

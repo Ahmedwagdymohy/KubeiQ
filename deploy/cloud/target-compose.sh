@@ -5,10 +5,47 @@
 
 EDGE_DIR="$CLOUD_HOME/edge"
 
+# Every docker call of deploy/cloud goes through here: to the Docker that setup-host saw, never
+# to whatever "docker context use" or DOCKER_HOST points at today. These commands delete
+# volumes; on the wrong machine that is somebody else's data.
+docker() {
+  local context
+  context="$(cloud KUBEIQ_CLOUD_DOCKER_CONTEXT)"
+  if [ -n "$context" ]; then
+    command docker --context "$context" "$@"
+  else
+    command docker "$@"
+  fi
+}
+
 t_requirements() {
+  local expected found
   need docker "https://docs.docker.com/get-docker/"
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required (docker compose)"
-  docker info >/dev/null 2>&1 || fail "Docker is not running"
+  found="$(docker info --format '{{.ID}}' 2>/dev/null)" || fail "Docker is not running"
+  expected="$(get_var "$CLOUD_ENV" KUBEIQ_CLOUD_DOCKER_ID)"
+  if [ -z "$expected" ]; then
+    [ "${SETTING_UP:-}" = yes ] || fail "This host was set up before the Docker check existed. Run: $CLOUD_DIR/setup-host"
+  elif [ "$found" != "$expected" ]; then
+    fail "This is not the Docker that setup-host saw (it has ID $found, the customers are on $expected). Nothing was done. Check 'docker context show' and DOCKER_HOST; after moving to a new host on purpose, run: $CLOUD_DIR/setup-host --adopt-docker"
+  fi
+}
+
+# Remember which Docker holds the customers. Called by setup-host only.
+t_remember_host() {
+  local found context="" expected
+  if [ -z "${DOCKER_HOST:-}" ]; then
+    context="$(cloud KUBEIQ_CLOUD_DOCKER_CONTEXT)"
+    [ -n "$context" ] || context="$(command docker context show 2>/dev/null || true)"
+  fi
+  set_var "$CLOUD_ENV" KUBEIQ_CLOUD_DOCKER_CONTEXT "$context"
+  found="$(docker info --format '{{.ID}}' 2>/dev/null)" || fail "Docker is not running"
+  [ -n "$found" ] || fail "Docker did not say which daemon it is"
+  expected="$(get_var "$CLOUD_ENV" KUBEIQ_CLOUD_DOCKER_ID)"
+  if [ -n "$expected" ] && [ "$found" != "$expected" ] && [ "${ADOPT_DOCKER:-}" != yes ]; then
+    fail "The customers of this folder are on another Docker (ID $expected); this one is $found. Nothing was changed. To move to this Docker on purpose: setup-host --adopt-docker"
+  fi
+  set_var "$CLOUD_ENV" KUBEIQ_CLOUD_DOCKER_ID "$found"
 }
 
 _edge() {
@@ -95,6 +132,9 @@ _write_site() {
   file="$EDGE_DIR/sites/$name.caddy"
   # "internal" signs with the proxy's own authority: for a test host without a public name.
   [ "$(cloud KUBEIQ_CLOUD_TLS acme)" = internal ] && tls=$'\ttls internal\n'
+  # Only a customer that passed its checks has an address. One still being set up or restored
+  # is reachable by nobody, whatever another command reloads the proxy for.
+  case "$(tenant "$name" TENANT_STATUS)" in active | suspended) ;; *) rm -f "$file"; return 0 ;; esac
   if [ "$(tenant "$name" TENANT_STATUS)" = suspended ]; then
     printf '%s {\n%s\trespond "This KubeiQ workspace is suspended. Write to KubeiQ support to open it again." 503\n}\n' \
       "$(tenant "$name" TENANT_HOST)" "$tls" >"$file"
@@ -193,14 +233,34 @@ t_dump_ok() {
   docker exec -i "kq-$2-postgres" pg_restore --list <"$1" >/dev/null
 }
 
-# t_load NAME FILE: replace the whole database with a dump. The API must be stopped.
-t_load() {
-  local psql=(docker exec -i "kq-$1-postgres" psql -v ON_ERROR_STOP=1 -q -U kubeiq -d postgres)
-  "${psql[@]}" -c "DROP DATABASE IF EXISTS kubeiq WITH (FORCE)" -c "CREATE DATABASE kubeiq OWNER kubeiq"
-  docker exec -i "kq-$1-postgres" pg_restore -U kubeiq -d kubeiq --no-owner --exit-on-error <"$2"
+_psql() { docker exec -i "kq-$1-postgres" psql -v ON_ERROR_STOP=1 -q -U kubeiq -d postgres "${@:2}"; }
+
+# t_load_beside NAME FILE: read a dump into a database next to the live one. Nothing the
+# customer has is touched; a dump that does not load ends here.
+t_load_beside() {
+  _psql "$1" -c "DROP DATABASE IF EXISTS kubeiq_restore WITH (FORCE)" -c "CREATE DATABASE kubeiq_restore OWNER kubeiq" </dev/null >/dev/null &&
+    docker exec -i "kq-$1-postgres" pg_restore -U kubeiq -d kubeiq_restore --no-owner --exit-on-error <"$2" && return 0
+  _psql "$1" -c "DROP DATABASE IF EXISTS kubeiq_restore WITH (FORCE)" </dev/null >/dev/null 2>&1 || true
+  return 1
 }
 
-t_stop_app() { _compose "$1" stop backend >/dev/null 2>&1; }
+# t_switch NAME: the loaded database takes the live one's place in one transaction-less moment
+# (two renames), with the API stopped; then KubeiQ starts on it with the keys now in secrets.env.
+t_switch() {
+  _compose "$1" stop backend >/dev/null 2>&1 || true
+  _psql "$1" \
+    -c "DROP DATABASE IF EXISTS kubeiq_before_restore WITH (FORCE)" \
+    -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'kubeiq' AND pid <> pg_backend_pid()" \
+    -c "ALTER DATABASE kubeiq RENAME TO kubeiq_before_restore" \
+    -c "ALTER DATABASE kubeiq_restore RENAME TO kubeiq" </dev/null >/dev/null
+  t_up "$1"
+}
+
+# t_switch_done NAME: KubeiQ is healthy on the restored data; what it replaced can go
+t_switch_done() {
+  _psql "$1" -c "DROP DATABASE IF EXISTS kubeiq_before_restore WITH (FORCE)" </dev/null >/dev/null 2>&1 || true
+}
+
 t_start_database() {
   _compose "$1" up --detach postgres >/dev/null 2>&1
   local tries=0
@@ -266,6 +326,42 @@ t_health() {
     *) printf 'the proxy does not answer for the address' ;;
   esac
 }
+
+# Tries addresses a customer's KubeiQ must never reach, from inside its own container. With the
+# rules of egress-firewall in place every attempt is rejected at once, with the error those
+# rules send (network or host "unreachable"). Anything else is not proof: a connection, a
+# refusal by a real machine, or a timeout all mean a packet may have left.
+EGRESS_PY='
+import errno, socket, sys
+def gateway():
+    with open("/proc/net/route") as table:
+        for line in table.read().splitlines()[1:]:
+            f = line.split()
+            if f[1] == "00000000":
+                return socket.inet_ntoa(bytes.fromhex(f[2])[::-1])
+targets = [("169.254.169.254", 80), ("10.255.255.254", 443), ("192.168.255.254", 443), ("172.31.255.254", 443), ("100.64.0.1", 443), ("168.63.129.16", 80)]
+host = gateway()
+if host:
+    targets.append((host, 22))
+open_ = []
+for address, port in targets:
+    s = socket.socket()
+    s.settimeout(3)
+    code = s.connect_ex((address, port))
+    s.close()
+    if code not in (errno.ENETUNREACH, errno.EHOSTUNREACH):
+        open_.append("%s:%s %s" % (address, port, "connected" if code == 0 else errno.errorcode.get(code, code)))
+print("closed" if not open_ else "not blocked: " + ", ".join(open_[:3]))
+'
+
+# t_egress NAME: "closed", or what was not blocked
+t_egress() {
+  local found
+  found="$(t_python "$1" "$EGRESS_PY" 2>/dev/null | tail -n 1)"
+  printf '%s' "${found:-the check could not run in kq-$1-backend}"
+}
+
+t_egress_fix() { printf 'Run: sudo %s/egress-firewall install' "$CLOUD_DIR"; }
 
 # t_usage NAME: memory in use, for list-tenants
 t_usage() {

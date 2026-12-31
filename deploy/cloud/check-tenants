@@ -5,8 +5,9 @@
 #   check-tenants [<name>] [--quiet]     --quiet prints problems only
 #
 # Checks, per active customer: the containers (or the pod) run, the API reaches its database, the
-# public address answers over HTTPS, and the newest backup is younger than 26 hours. Also the
-# free disk space of this host. Suggested: every 5 minutes from cron, see docs/cloud/runbook.md.
+# public address answers over HTTPS, it cannot reach private addresses (the egress rules are in
+# place; asked from inside its own container), and the newest backup is younger than 26 hours.
+# Also the free disk space of this host. Suggested: every 5 minutes from cron, see docs/cloud/runbook.md.
 . "$(dirname "$0")/lib.sh"
 
 only="" quiet=""
@@ -35,6 +36,11 @@ for name in ${only:-$(tenant_names)}; do
     problem "$name: $health"
     continue
   fi
+  why="$(egress_or_reason "$name")"
+  if [ -n "$why" ]; then
+    problem "$name: $why"
+    continue
+  fi
   newest="$(ls -1t "$(backup_dir "$name")" 2>/dev/null | head -n 1 || true)"
   if [ -z "$newest" ]; then
     problem "$name: no backup yet"
@@ -46,7 +52,7 @@ for name in ${only:-$(tenant_names)}; do
 done
 
 used="$(df -P "$CLOUD_HOME" | awk 'NR == 2 { sub("%", "", $5); print $5 }')"
-if [ "${used:-0}" -ge 85 ]; then
+if [ "${used:-0}" -ge "$(cloud KUBEIQ_CLOUD_DISK_ALERT 85)" ]; then
   problem "the disk under $CLOUD_HOME is ${used}% full"
 else
   fine "disk ${used}% used"

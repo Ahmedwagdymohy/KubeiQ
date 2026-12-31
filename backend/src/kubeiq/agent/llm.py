@@ -334,6 +334,10 @@ def _key(connection: Connection) -> str | None:
     must not go to an endpoint typed in Settings: say there is none instead."""
     if connection.api_key:
         return connection.api_key.get_secret_value()
+    if get_settings().hosted:
+        # KubeiQ Cloud: whatever provider key the server's environment may hold is ours. A
+        # connection without a key of its own never borrows it, endpoint or not.
+        return "none"
     if not connection.saved or not connection.api_base:
         return None
     if connection.model.startswith("bedrock/") or _own_azure(connection):

@@ -76,9 +76,13 @@ with TestClient(app, headers={"Authorization": "Bearer key"}) as client:
     assert client.post("/api/v1/users", json={"username": "dev"}).status_code == 201
     usage = client.get("/api/v1/plan").json()
     assert (usage["plan"], usage["license"], usage["accepts_keys"]) == ("Free", None, False)
-    assert [usage[k]["max"] for k in ("users", "projects", "clusters")] == [3, 1, 3]
-    assert usage["waitlist_url"] and usage["features"] == []
+    assert [usage[k]["max"] for k in ("users", "projects", "clusters")] == [None, 1, 5]
+    assert usage["pricing_url"] and usage["features"] == []
     assert client.put("/api/v1/settings/license", json={"key": "x"}).status_code == 404
+    # One OpenID Connect provider is core (ADR 0039); the paid kinds are not there.
+    assert client.get("/api/v1/settings/oidc").json()["by_groups"] is False
+    assert client.get("/api/v1/settings/sso").status_code == 404
+    assert [p["name"] for p in client.get("/api/v1/plans").json()["plans"]][0] == "Free"
     reset = {"confirm": "reset workspace"}
     assert client.post("/api/v1/settings/danger/reset", json=reset).status_code == 204
 assert not plan.has_feature("sso")
@@ -132,7 +136,7 @@ def test_an_extension_raises_limits_and_adds_signed_in_routes(client: TestClient
         usage = pro.get("/api/v1/plan").json()
         assert usage["users"] == {"used": 5, "max": None}
         assert usage["features"] == ["custom-roles"]
-        assert usage["waitlist_url"] == ""
+        assert usage["pricing_url"] == "https://kubeiq.wagdy.tech/pricing"  # no license key
         assert pro.get("/api/v1/users").json()["max_users"] is None
         assert plan.has_feature("custom-roles") and not plan.has_feature("sso")
 
@@ -163,7 +167,7 @@ def test_an_extension_runs_beside_the_app_and_may_finish_when_it_stops(client: T
 
 
 def test_a_smaller_plan_takes_nothing_away(client: TestClient) -> None:
-    """Back to Free with 5 users, 2 projects and 4 clusters: all keep working, adding stops."""
+    """Back to Free with 2 projects and 6 clusters: all keep working, adding stops."""
     source = Source(users=None, projects=None, clusters=None)
     app = create_app(extensions=Extensions(plan_source=source))
     with TestClient(app, headers=AUTH) as pro:
@@ -176,27 +180,29 @@ def test_a_smaller_plan_takes_nothing_away(client: TestClient) -> None:
             for n in ("a1", "b1", "c1", "d1")
         ]
         last = {"user_id": users[-1]["id"], "role": "viewer"}
-        one = pro.post("/api/v1/projects", json={"name": "One", "scopes": scopes("a", "b")}).json()
+        one = pro.post(
+            "/api/v1/projects", json={"name": "One", "scopes": scopes("a", "b", "c")}
+        ).json()
         two = pro.post(
             "/api/v1/projects",
-            json={"name": "Two", "scopes": scopes("c", "d"), "members": [last]},
+            json={"name": "Two", "scopes": scopes("d", "e", "f"), "members": [last]},
         ).json()
 
         source.now = plan.Entitlements()
 
         browser = _sign_in(pro, "d1", "dev-password")
         access = browser.get("/api/v1/auth/me").json()["access"]
-        assert [a["cluster_id"] for a in access] == ["c", "d"]
+        assert [a["cluster_id"] for a in access] == ["d", "e", "f"]
         assert len(pro.get("/api/v1/projects").json()) == 2
 
         def save(project: dict[str, str], *ids: str) -> int:
             body = {"name": project["name"], "scopes": scopes(*ids), "members": [last]}
             return pro.put(f"/api/v1/projects/{project['id']}", json=body).status_code
 
-        assert save(two, "c", "d") == 200  # editing what is there
-        assert save(one, "a", "b", "c") == 200  # sharing a cluster is not adding one
-        assert save(one, "a", "b", "e") == 402
-        assert pro.post("/api/v1/users", json={"username": "e1"}).status_code == 402
+        assert save(two, "d", "e", "f") == 200  # editing what is there
+        assert save(one, "a", "b", "c", "d") == 200  # sharing a cluster is not adding one
+        assert save(one, "a", "b", "c", "g") == 402
+        assert pro.post("/api/v1/users", json={"username": "e1"}).status_code == 201  # no limit
         assert pro.post("/api/v1/projects", json={"name": "Three"}).status_code == 402
         reset = pro.patch(f"/api/v1/users/{users[0]['id']}", json={"reset_password": True})
         assert reset.status_code == 200

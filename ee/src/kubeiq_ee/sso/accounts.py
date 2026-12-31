@@ -16,10 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.auth import plan, repository, roles, two_factor
 from kubeiq.auth.access import BUILT_IN
 from kubeiq.auth.oauth import SignInError
+from kubeiq.auth.oidc.accounts import known
+from kubeiq.auth.oidc.person import Person
 from kubeiq.core.config import get_settings
-from kubeiq.db.models import DEFAULT_ORG, ExternalIdentity, GroupMembership, User
+from kubeiq.db.models import ExternalIdentity, GroupMembership, User
 from kubeiq_ee.sso.config import FEATURE, NAMES, GroupRule, Provider
-from kubeiq_ee.sso.person import Person
 
 # One at a time in this process, so two first sign-ins cannot both take the plan's last place.
 _lock = asyncio.Lock()
@@ -103,7 +104,7 @@ async def sign_in(
 async def _sign_in(
     session: AsyncSession, provider: Provider, person: Person, link_to: str | None
 ) -> User:
-    user = await _known(session, person)
+    user = await known(session, person)
     access = from_groups(provider.rules, person.groups)
     licensed = plan.has_feature(FEATURE)
     if access is None:
@@ -144,19 +145,6 @@ async def _sign_in(
             detail=f"{NAMES[person.kind]} groups: {await describe(session, access)}",
         )
     return user
-
-
-async def _known(session: AsyncSession, person: Person) -> User | None:
-    query = (
-        select(User)
-        .join(ExternalIdentity, ExternalIdentity.user_id == User.id)
-        .where(
-            ExternalIdentity.org_id == DEFAULT_ORG,
-            ExternalIdentity.issuer == person.issuer,
-            ExternalIdentity.subject == person.subject,
-        )
-    )
-    return (await session.execute(query)).scalar_one_or_none()
 
 
 async def _held(session: AsyncSession, user: User) -> GroupAccess:

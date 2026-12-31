@@ -3,13 +3,19 @@
 #
 #   setup-host --domain cloud.example.com [--target compose|kubernetes] [--version 0.6.0]
 #              [--acme-email you@example.com] [--tls acme|internal]
-#              [--http-port 80] [--https-port 443]
+#              [--http-port 80] [--https-port 443] [--docker-context <name>] [--adopt-docker]
+#
+# On a Compose host it remembers which Docker holds the customers (its context and the daemon's
+# ID): every other command refuses to run against another one. --adopt-docker accepts a new
+# daemon on purpose, after moving to a new host. Run as root it also installs the egress rules
+# so that they come back before Docker at every boot.
 #
 # Customers get <name>.<domain>. Point a wildcard DNS record (*.cloud.example.com) at this host
 # (compose) or at the cluster's ingress (kubernetes) first. Settings are kept in
 # $KUBEIQ_CLOUD_HOME/cloud.env; running this again keeps what is there and changes what you pass.
 . "$(dirname "$0")/lib.sh"
 
+ADOPT_DOCKER=""
 mkdir -p "$CLOUD_HOME/tenants" "$CLOUD_HOME/backups"
 chmod 700 "$CLOUD_HOME" "$CLOUD_HOME/tenants" "$CLOUD_HOME/backups"
 [ -f "$CLOUD_ENV" ] || printf '# This host. Written by deploy/cloud/setup-host; see docs/cloud/runbook.md\n' >"$CLOUD_ENV"
@@ -23,7 +29,9 @@ while [ $# -gt 0 ]; do
     --tls) set_var "$CLOUD_ENV" KUBEIQ_CLOUD_TLS "$2"; shift 2 ;;
     --http-port) set_var "$CLOUD_ENV" KUBEIQ_CLOUD_HTTP_PORT "$2"; shift 2 ;;
     --https-port) set_var "$CLOUD_ENV" KUBEIQ_CLOUD_HTTPS_PORT "$2"; shift 2 ;;
-    -h | --help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --docker-context) set_var "$CLOUD_ENV" KUBEIQ_CLOUD_DOCKER_CONTEXT "$2"; shift 2 ;;
+    --adopt-docker) ADOPT_DOCKER=yes; shift ;;
+    -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail "Unknown option $1 (see --help)" ;;
   esac
 done
@@ -31,6 +39,10 @@ chmod 600 "$CLOUD_ENV"
 
 load_cloud
 [ -n "$(cloud KUBEIQ_CLOUD_VERSION)" ] || fail "Say which KubeiQ version new customers get: --version 0.6.0"
+check_version "$(cloud KUBEIQ_CLOUD_VERSION)"
+check_host "x.$DOMAIN"
+SETTING_UP=yes
+t_remember_host
 case "$(cloud KUBEIQ_CLOUD_TLS acme)" in
   acme | internal) ;;
   *) fail "--tls is acme (public certificates) or internal (a test host)" ;;
@@ -43,5 +55,11 @@ note "Target:    $TARGET"
 note "Customers: <name>.$DOMAIN"
 note "Version:   $(cloud KUBEIQ_CLOUD_VERSION)"
 note "Settings:  $CLOUD_ENV"
-[ -n "$(cloud KUBEIQ_CLOUD_BACKUP_PASSPHRASE_FILE)" ] ||
-  warn "Backups are not encrypted. Set KUBEIQ_CLOUD_BACKUP_PASSPHRASE_FILE in $CLOUD_ENV before the first customer"
+if [ "$TARGET" = compose ]; then
+  if [ "$(id -u)" = 0 ] && command -v systemctl >/dev/null 2>&1 && command -v iptables >/dev/null 2>&1; then
+    "$CLOUD_DIR/egress-firewall" install
+  else
+    warn "The egress rules are not installed. No customer can be added until they are. As root on the Docker host: $CLOUD_DIR/egress-firewall install"
+  fi
+fi
+backups_sealed || warn "No customer can be added or backed up until this is settled"

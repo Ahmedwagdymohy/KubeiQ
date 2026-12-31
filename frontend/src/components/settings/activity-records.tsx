@@ -6,6 +6,7 @@ import { useState, type FormEvent } from "react";
 import { Modal, useConfirm } from "@/components/dialog";
 import { DownloadIcon } from "@/components/icons";
 import { Choice, dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Switch, textAction } from "@/components/settings/fields";
+import { PlanNote } from "@/components/settings/plan-usage";
 import { useToast } from "@/components/toast";
 import { TimeAgo } from "@/components/ui";
 import { activityExportUrl, api, type ActivityFilters, type ActivitySettings, type ActivityStreamInput, type StreamState } from "@/lib/api";
@@ -109,7 +110,11 @@ export function ActivityRecords() {
   const stream = features.has("audit-stream") || Boolean(data?.stream.host || data?.stream.log.on);
   if (!retention && !stream) {
     if (features.has("audit-export")) return null;
-    return <p className="text-[13px] text-subtle">Activity is kept until you clear it. Export, retention and a live stream need an Enterprise license</p>;
+    return (
+      <PlanNote flag="audit-export" className="text-[13px] text-subtle">
+        Activity is kept until you clear it. Export, retention and a live stream are
+      </PlanNote>
+    );
   }
   return (
     <div className="flex flex-col gap-6 border-t border-border pt-5">

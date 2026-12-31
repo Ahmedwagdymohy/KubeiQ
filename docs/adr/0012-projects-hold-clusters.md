@@ -1,6 +1,6 @@
 # 0012 — Projects hold the clusters; first sign-in sets one up
 
-- **Status:** Accepted
+- **Status:** Accepted. Superseded in part: the free plan limits by ADR 0038
 - **Date:** 2026-10-25
 - **Supersedes:** the "admins see everything" and plan parts of ADR 0008
 

@@ -22,9 +22,9 @@ from signxml.exceptions import InvalidCertificate, SignXMLException
 from signxml.verifier import SignatureConfiguration, XMLVerifier
 
 from kubeiq.auth.oauth import SignInError
-from kubeiq_ee.sso import outbound
+from kubeiq.auth.oidc import outbound
+from kubeiq.auth.oidc.person import Person
 from kubeiq_ee.sso.config import Saml, certificates
-from kubeiq_ee.sso.person import Person
 
 MAX_BYTES = 512 * 1024
 SKEW = timedelta(seconds=60)

@@ -8,10 +8,10 @@ from fastapi import HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import plan, repository
+from kubeiq.auth import plan, plans, repository
 from kubeiq.auth.access import BUILT_IN, INCLUDES, Permission, usable, with_included
 
-FEATURE = "custom-roles"  # the license feature (ee/tools/license_tool.py)
+FEATURE = "custom-roles"  # the license feature (auth/plans.py)
 BUILT_IN_NAMES = {"viewer": "Viewer", "editor": "Editor"}
 
 
@@ -122,5 +122,5 @@ async def check_given(session: AsyncSession, role: str) -> None:
     if not plan.has_feature(FEATURE):
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
-            f"The {plan.plan_name()} plan does not include custom roles. {plan.upgrade_hint()}",
+            f"{plans.needs(FEATURE, 'Custom roles', 'are')}. {plan.upgrade_hint()}",
         )

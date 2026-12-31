@@ -9,6 +9,7 @@ from typing import Any
 from kubernetes import config as k8s_config
 from kubernetes.client import ApiClient, Configuration
 
+from kubeiq.clusters import public_only
 from kubeiq.clusters.base import (
     ClusterInfo,
     ClusterNotFoundError,
@@ -78,7 +79,6 @@ class UploadedKubeconfigSource(ClusterSource):
         if self._localhost_alias:
             KubeconfigSource._apply_localhost_alias(configuration, self._localhost_alias)
         # Every stored address passes here: uploaded files, the connect command and tokens.
-        hosted.check_public(configuration.host, "The cluster's API server")
         if hosted.is_hosted():
-            configuration.proxy = None  # nothing in a file may send the call through a proxy
+            return public_only.harden(configuration)
         return ApiClient(configuration)

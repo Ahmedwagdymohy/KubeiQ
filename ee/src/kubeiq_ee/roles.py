@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import plan, repository
+from kubeiq.auth import plan, plans, repository
 from kubeiq.auth.access import Permission, usable, with_included
 from kubeiq.auth.deps import AdminUser, require_admin
 from kubeiq.auth.roles import CATALOGUE, FEATURE, RoleOut, ordered
@@ -49,7 +49,7 @@ def _need_license() -> None:
     if not plan.has_feature(FEATURE):
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
-            f"The {plan.plan_name()} plan does not include custom roles. {plan.upgrade_hint()}",
+            f"{plans.needs(FEATURE, 'Custom roles', 'are')}. {plan.upgrade_hint()}",
         )
 
 

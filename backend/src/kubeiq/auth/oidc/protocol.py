@@ -1,6 +1,6 @@
 """OpenID Connect: the authorization code flow with PKCE, for any provider with discovery.
 
-The shape is core's Google sign-in (``auth/google.py``) and so are the state, nonce and PKCE parts
+The shape is Google sign-in (``auth/google.py``) and so are the state, nonce and PKCE parts
 (``auth/oauth.py``). Here the endpoints and keys come from the provider's discovery document, and
 the ID token is checked with PyJWT.
 """
@@ -17,9 +17,9 @@ from pydantic import BaseModel
 
 from kubeiq.auth import oauth
 from kubeiq.auth.oauth import SignInError
-from kubeiq_ee.sso import outbound
-from kubeiq_ee.sso.config import Oidc
-from kubeiq_ee.sso.person import Person
+from kubeiq.auth.oidc import outbound
+from kubeiq.auth.oidc.config import Oidc
+from kubeiq.auth.oidc.person import Person, address
 
 # Public keys only. "none" and the HS family are not here, so a token cannot choose to be
 # unsigned or to be "signed" with a value that is public.
@@ -30,6 +30,8 @@ KEY_TYPES = {
 }
 LEEWAY = 60
 CACHE_SECONDS = 600
+# A provider that cannot be reached is not asked again at once: anyone can open the sign-in page.
+FAILED_SECONDS = 30
 
 
 class Discovery(BaseModel):
@@ -40,18 +42,31 @@ class Discovery(BaseModel):
     token_endpoint_auth_methods_supported: list[str] = ["client_secret_basic"]
 
 
-_cache: dict[tuple[str, str], tuple[float, Discovery]] = {}
+_cache: dict[tuple[str, str], tuple[float, Discovery | SignInError]] = {}
 _cache_lock = threading.Lock()
 
 
 def discover(config: Oidc, fresh: bool = False) -> Discovery:
-    """The provider's endpoints (blocking). Kept for ten minutes, because anyone can open the
-    sign-in page."""
+    """The provider's endpoints (blocking). Kept for ten minutes, and a failure for half a
+    minute, because anyone can open the sign-in page. ``fresh``: an admin is testing."""
     key = (config.issuer, config.ca_certificate)
     with _cache_lock:
         at, known = _cache.get(key, (0.0, None))
-    if known and not fresh and time.monotonic() - at < CACHE_SECONDS:
+    age = time.monotonic() - at
+    if isinstance(known, Discovery) and not fresh and age < CACHE_SECONDS:
         return known
+    if isinstance(known, SignInError) and not fresh and age < FAILED_SECONDS:
+        raise SignInError(known.code, known.reason)
+    try:
+        return _discover(config, key)
+    except SignInError as exc:
+        with _cache_lock:
+            _cache.clear()
+            _cache[key] = (time.monotonic(), exc)
+        raise
+
+
+def _discover(config: Oidc, key: tuple[str, str]) -> Discovery:
     url = f"{config.issuer.rstrip('/')}/.well-known/openid-configuration"
     document = outbound.get_json(url, config.ca_certificate)
     try:
@@ -162,14 +177,27 @@ def _person(config: Oidc, claims: dict[str, Any]) -> Person:
                 "only the groups assigned to KubeiQ",
             )
     names = [claims.get("preferred_username"), claims.get("name")]
-    if claims.get("email_verified") is not False:  # some providers do not say; it is a label
-        names.insert(0, claims.get("email"))
+    # Whether the provider vouches for the address. Some send the answer as text (Amazon Cognito).
+    verified = claims.get("email_verified")
+    stated = verified if isinstance(verified, bool) else str(verified).lower() == "true"
+    # An address the provider disowns is not even a label.
+    if verified is None or stated:
+        names = [claims.get("email"), *names]
+    # The way to an invitation is narrower: an address the provider says it verified. Anything
+    # else people may be able to set for themselves, so an admin has to choose it (ADR 0039).
+    mail = []
+    if stated or (verified is None and config.email_unstated):
+        mail.append(claims.get("email"))
+    if config.email_from_username:
+        mail.append(claims.get("preferred_username"))
+    emails = [found for found in map(address, mail) if found]
     return Person(
         kind="oidc",
         issuer=f"oidc:{config.issuer.rstrip('/')}",
         subject=str(claims["sub"]),
         names=tuple(n for n in names if isinstance(n, str)),
         groups=as_groups(groups),
+        emails=tuple(dict.fromkeys(emails)),
     )
 
 
@@ -194,5 +222,5 @@ def test(config: Oidc) -> str:
         raise SignInError("failed", "The provider publishes no key KubeiQ can check tokens with")
     return (
         "The provider answers and its keys can be read. Only a real sign-in checks the client "
-        "ID, the secret and the groups"
+        "ID and the secret"
     )

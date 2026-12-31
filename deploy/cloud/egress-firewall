@@ -1,24 +1,28 @@
 #!/usr/bin/env bash
 # On a Compose host: customers' KubeiQ may call the public internet and nothing inside.
 #
+#   sudo egress-firewall install     the rules now, and before Docker at every boot (systemd)
 #   sudo egress-firewall apply | remove | status
 #
 # Required before the first customer (docs/cloud/readiness.md, H7 and H8). KubeiQ in hosted mode
-# refuses private addresses itself, but the security scanners are separate programs and a DNS name
-# can change its answer between the check and the call. These rules are the part that cannot be
-# talked around: packets from a customer's network to private, link-local (cloud metadata),
-# carrier-grade NAT and loopback ranges are dropped, and so is everything addressed to this host
-# itself. Traffic inside a customer's own network (API to database, proxy to API) is untouched,
-# and Docker already keeps one customer's network from another's.
+# refuses private addresses itself, but a DNS name can change its answer between a check and a
+# call, and a scanner is a separate program. These rules are the part that cannot be talked
+# around: packets from a customer's network to private, link-local (cloud metadata), shared and
+# reserved ranges are rejected, and so is everything addressed to this host itself. Traffic
+# inside a customer's own network (API to database, proxy to API) is untouched, and Docker
+# already keeps one customer's network from another's.
 #
-# Linux with iptables, as root. Rules are not saved across a reboot by this script: run "apply"
-# from a systemd unit or your distribution's iptables-persistent (docs/cloud/runbook.md).
-# IPv6: customer networks are IPv4 only, so there is no IPv6 path out of them.
+# Nothing else checks that you ran this, except every other command: provision, resume, upgrade,
+# restore and check-tenants ask from inside a customer's container whether a private address
+# can be reached, and refuse when it can.
+#
+# Linux with iptables, as root. IPv6: customer networks are IPv4 only, so there is no IPv6 path
+# out of them.
 . "$(dirname "$0")/lib.sh"
 
 case "${1:-}" in
-  apply | remove | status) action="$1" ;;
-  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  apply | remove | status | install) action="$1" ;;
+  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 need iptables
 [ "$(id -u)" = 0 ] || fail "Run as root: sudo $0 $action"
@@ -27,7 +31,7 @@ need iptables
 POOL="$(cloud KUBEIQ_CLOUD_SUBNET_PREFIX 10.201).0.0/16"
 # Not the public internet. The pool itself is handled first, so 10.0.0.0/8 here does not cut a
 # customer off from their own database.
-INSIDE="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 127.0.0.0/8 0.0.0.0/8 224.0.0.0/3"
+INSIDE="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 127.0.0.0/8 0.0.0.0/8 168.63.129.16/32 192.0.0.0/24 192.88.99.0/24 198.18.0.0/15 224.0.0.0/3"
 
 remove() {
   iptables -D DOCKER-USER -s "$POOL" -j KUBEIQ-EGRESS 2>/dev/null || true
@@ -39,7 +43,9 @@ remove() {
 }
 
 apply() {
-  iptables -n -L DOCKER-USER >/dev/null 2>&1 || fail "There is no DOCKER-USER chain. Is Docker running on this host?"
+  # Before Docker at boot the chain is not there yet. Docker uses the one it finds and sends
+  # every forwarded packet through it first.
+  iptables -n -L DOCKER-USER >/dev/null 2>&1 || iptables -N DOCKER-USER
   remove
   # Forwarded traffic: from a customer's container to anywhere that is not this host.
   iptables -N KUBEIQ-EGRESS
@@ -67,5 +73,18 @@ status() {
   fi
 }
 
+install() {
+  local unit=/etc/systemd/system/kubeiq-egress-firewall.service
+  need systemctl "this installs a systemd unit; on another init system run 'egress-firewall apply' before Docker at boot"
+  apply
+  sed -e "s|__DIR__|$CLOUD_DIR|g" -e "s|__HOME__|$CLOUD_HOME|g" "$CLOUD_DIR/systemd/kubeiq-egress-firewall.service" >"$unit"
+  chmod 644 "$unit"
+  systemctl daemon-reload
+  systemctl enable kubeiq-egress-firewall.service >/dev/null
+  # Started now too, so systemd knows it is up; applying twice changes nothing.
+  systemctl start kubeiq-egress-firewall.service
+  say "Installed $unit: the rules come back before Docker at every boot"
+}
+
 "$action"
-[ "$action" = status ] || say "Egress rules: $action done for $POOL"
+[ "$action" = status ] || [ "$action" = install ] || say "Egress rules: $action done for $POOL"

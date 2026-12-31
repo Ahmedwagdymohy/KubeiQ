@@ -48,5 +48,5 @@ def test_invites_are_checked(client: TestClient) -> None:
     assert invite(client, "vera@acme.io", "viewer").status_code == 201
     again = invite(client, "VERA@acme.io", "editor")
     assert again.status_code == 409
-    assert invite(client, "two@acme.io", "viewer").status_code == 201
-    assert invite(client, "three@acme.io", "viewer").status_code == 402  # admin + 2 = 3 users
+    for n in range(6):  # the free plan has no user limit (ADR 0038)
+        assert invite(client, f"user{n}@acme.io", "viewer").status_code == 201

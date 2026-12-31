@@ -13,19 +13,22 @@
 case "${1:-}" in -h | --help | "") sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
 [ $# -eq 2 ] || fail "Usage: upgrade-tenant <name>|--all <version>"
 version="$2"
-printf '%s' "$version" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,60}$' || fail "'$version' is not a version"
+check_version "$version"
 load_cloud
 t_requirements
 
 upgrade() {
-  local name="$1" old backup tries=0 about
+  local name="$1" old backup tries=0 why
   old="$(tenant "$name" TENANT_VERSION)"
+  # Before anything changes: a customer already in the open is not upgraded, it is reported.
+  why="$(egress_or_reason "$name")"
+  [ -z "$why" ] || fail "$name: $why. Nothing was changed"
   say "$name: backing up before the upgrade from $old to $version"
   backup="$(take_backup "$name" "")" || fail "$name: no backup, so no upgrade"
   set_var "$(tenant_env "$name")" TENANT_VERSION "$version"
   t_images "$name"
   t_up "$name"
-  until t_ready "$name" && about="$(t_python "$name" "$ABOUT_PY" 2>/dev/null)"; do
+  until t_ready "$name" && t_python "$name" "$ABOUT_PY" >/dev/null 2>&1; do
     tries=$((tries + 1))
     if [ "$tries" -ge 150 ]; then
       alert "KubeiQ Cloud: upgrading $name to $version failed"
@@ -34,14 +37,11 @@ upgrade() {
     fi
     sleep 2
   done
-  if [ "${about##* }" != true ] && [ "$(cloud KUBEIQ_CLOUD_ALLOW_UNHARDENED)" != true ]; then
-    t_suspend "$name" || true
-    fail "$name: KubeiQ ${about%% *} has no hosted mode, so it was stopped. To go back:
+  guard "$name" "To go back:
     $CLOUD_DIR/restore-tenant $name $backup --version $old --confirm $name"
-  fi
   set_var "$(tenant_env "$name")" TENANT_UPGRADED "$(now)"
   t_expose "$name"
-  say "$name runs KubeiQ ${about%% *} ($(t_health "$name"))"
+  say "$name runs KubeiQ $ABOUT_VERSION ($(t_health "$name"))"
   note "Backup from before: $backup"
 }
 

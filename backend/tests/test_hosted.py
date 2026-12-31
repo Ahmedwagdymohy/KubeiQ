@@ -235,10 +235,69 @@ def test_a_provider_that_signs_in_as_the_server_is_not_offered(cloud: TestClient
     assert response.status_code == 422 and "KubeiQ Cloud" in response.text
 
 
-def test_webhooks_stay_public_whatever_the_environment_says(hosted_env: None) -> None:
-    with pytest.raises(channels.SendError, match="internal address"):
-        channels.check_address("https://inside.example.com/hook")
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://inside.example.com/hook",
+        "https://shared.example.com/hook",  # 100.64.x is not "private", and is not public
+        "https://both.example.com/hook",
+        "https://198.18.0.1/hook",
+        "http://public.example.com/hook",  # no certificate says who answered
+        "http://public.example.com:8080/hook",
+    ],
+)
+def test_webhooks_stay_public_whatever_the_environment_says(hosted_env: None, url: str) -> None:
+    with pytest.raises(channels.SendError, match="public internet"):
+        channels.check_address(url)
     assert channels.check_address("https://public.example.com/hook")
+
+
+def test_a_webhook_is_sent_to_the_address_that_was_checked(
+    hosted_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not to wherever the name leads a moment later, and never after a redirect."""
+    from kubeiq.core import public_https
+
+    sent: list[tuple[str, str]] = []
+    answers = iter([200, 302])
+
+    def post(url: str, address: Any, headers: Any, body: bytes, *, deadline: float) -> int:
+        sent.append((url, str(address)))
+        return next(answers)
+
+    def never(*_: Any, **__: Any) -> None:
+        raise AssertionError("the name was looked up again to connect")
+
+    monkeypatch.setattr(public_https, "post", post)
+    monkeypatch.setattr(channels._opener, "open", never)
+    alert = Alert(
+        key="k", rule="workload.failing", cluster_id=None, cluster=None, title="t", text="b"
+    )
+    hook = {"url": "https://public.example.com/hook"}
+    channels.send("slack", hook, alert)
+    assert sent == [("https://public.example.com/hook", PUBLIC)]
+    with pytest.raises(channels.SendError, match="redirects"):
+        channels.send("slack", hook, alert)
+
+
+def test_a_connection_without_a_key_never_borrows_the_servers(
+    hosted_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LiteLLM falls back to OPENAI_API_KEY and its like when no key is passed."""
+    from pydantic import SecretStr
+
+    from kubeiq.agent import llm
+    from kubeiq.agent.connection import Connection
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-ours")
+    bare = Connection(id="c", name="c", model="openai/gpt-4.1")
+    assert llm._key(bare) == "none"
+    assert llm._key(Connection(id="c", name="c", model="openai/gpt-4.1", saved=False)) == "none"
+    own = Connection(id="c", name="c", model="openai/gpt-4.1", api_key=SecretStr("sk-theirs"))
+    assert llm._key(own) == "sk-theirs"
+    config.get_settings.cache_clear()
+    monkeypatch.setenv("KUBEIQ_HOSTED", "false")
+    assert llm._key(bare) is None  # self-hosted: the server's key is the admin's own
 
 
 def test_mail_goes_to_public_servers_only(
@@ -302,3 +361,93 @@ def test_a_reset_keeps_the_admin_who_asked_for_it(cloud: TestClient) -> None:
         assert browser.get("/api/v1/auth/me").status_code == 200  # still signed in
     names = {u["username"] for u in cloud.get("/api/v1/users").json()["users"]}
     assert ADMIN["username"] in names and "second@example.com" not in names
+
+
+# ---------- Company sign-in: OpenID Connect is core since ADR 0039 ----------
+
+
+def _oidc(issuer: str) -> dict[str, Any]:
+    return {
+        "settings": {
+            "enabled": True,
+            "address": "https://acme.cloud.example.com",
+            "issuer": issuer,
+            "client_id": "kubeiq",
+            "client_secret": "s3cret",
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "issuer",
+    [
+        "https://inside.example.com",
+        "https://both.example.com/realms/x",
+        "https://metadata.example.com",
+        "https://shared.example.com",
+        f"https://{PRIVATE}:8443",
+        "http://localhost:8080",  # "this machine" is ours on KubeiQ Cloud
+        "http://127.0.0.1:8080",
+    ],
+)
+def test_an_openid_connect_issuer_must_be_on_the_public_internet(
+    cloud: TestClient, monkeypatch: pytest.MonkeyPatch, issuer: str
+) -> None:
+    from kubeiq.auth.oidc import outbound
+
+    def never(*_: Any, **__: Any) -> None:
+        raise AssertionError("a connection was opened")
+
+    monkeypatch.setattr(outbound.socket, "create_connection", never)
+    monkeypatch.setattr(outbound.urllib.request.HTTPSHandler, "https_open", never)
+    tried = cloud.post("/api/v1/settings/oidc/test", json=_oidc(issuer)).json()
+    assert tried["ok"] is False, tried
+    assert any(
+        said in tried["message"]
+        for said in ("public internet", "without https", "not an address an identity provider")
+    )
+
+
+def test_openid_connect_calls_go_to_the_address_that_was_checked(
+    cloud: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Discovery, keys and the token endpoint: never a second look-up of the name."""
+    from kubeiq.auth.oidc import outbound
+
+    dialled: list[tuple[str, int]] = []
+
+    def connect(address: tuple[str, int], *_: Any, **__: Any) -> None:
+        dialled.append(address)
+        raise OSError("stop here")
+
+    monkeypatch.setattr(outbound.socket, "create_connection", connect)
+    tried = cloud.post(
+        "/api/v1/settings/oidc/test", json=_oidc("https://public.example.com/realms/x")
+    ).json()
+    assert tried["ok"] is False and "Could not reach public.example.com" in tried["message"]
+    assert dialled == [(PUBLIC, 443)]
+
+
+def test_endpoints_a_public_provider_names_must_be_public_too(
+    hosted_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A discovery document is the provider's word: its token endpoint and keys are checked."""
+    from kubeiq.auth.oauth import SignInError
+    from kubeiq.auth.oidc import outbound, protocol
+    from kubeiq.auth.oidc.config import Oidc, parse
+
+    issuer = "https://public.example.com"
+    document = {
+        "issuer": issuer,
+        "authorization_endpoint": f"{issuer}/auth",
+        "token_endpoint": "https://inside.example.com/token",
+        "jwks_uri": f"{issuer}/keys",
+    }
+    monkeypatch.setattr(outbound, "get_json", lambda *_, **__: document)
+    provider = parse(Oidc, _oidc(issuer)["settings"])
+    with pytest.raises(SignInError, match="public internet"):
+        protocol._discover(provider, ("k", "k"))
+    document["token_endpoint"] = f"{issuer}/token"
+    document["jwks_uri"] = "http://public.example.com/keys"
+    with pytest.raises(SignInError, match="without https"):
+        protocol._discover(provider, ("k", "k"))
