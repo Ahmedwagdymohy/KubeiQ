@@ -124,7 +124,7 @@ const SAFE = [
   },
   {
     title: "Masked Before a Model",
-    text: "Passwords, tokens and keys in logs and config are masked before anything reaches a model. A command a model writes is shown only if it passes a strict check",
+    text: "Passwords, tokens and keys in logs and config are masked before anything reaches a model. The commands in its answer are checked, and one that does not pass is taken out",
   },
   {
     title: "Your Model, or None",

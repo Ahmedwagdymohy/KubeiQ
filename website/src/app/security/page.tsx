@@ -90,7 +90,7 @@ const MODEL = [
   },
   {
     title: "Cluster Text Is Data",
-    text: "Anyone who can write a log line can write to a model that reads it. Text from the cluster is marked as data first, and a command the model writes back is shown only if it passes a strict grammar. A command that would print a Secret is never shown",
+    text: "Anyone who can write a log line can write to a model that reads it. Text from the cluster is marked as data first, and the commands in a model's answer are checked against a strict grammar. One that does not pass, or that would print a Secret, is taken out",
   },
   {
     title: "Inside Your Namespaces",
