@@ -6,6 +6,7 @@ import { useState } from "react";
 import { BasisTag, Card, Figure, INPUT, money, share, ShareBar, TD, TH } from "@/components/cost/shared";
 import { ProductLink } from "@/components/shared/product-link";
 import { ErrorState, SkeletonRows } from "@/components/states";
+import { Terminal } from "@/components/ui";
 import { api, type CostGroup, type CostReport, type CostRow, type CostTrend } from "@/lib/api";
 import { bytes, cores } from "@/lib/usage";
 
@@ -61,6 +62,32 @@ function Days({ trend }: { trend: CostTrend }) {
         <span>Lighter days were only partly seen</span>
         <span>{points[points.length - 1].day}</span>
       </div>
+    </div>
+  );
+}
+
+/** The OpenCost in this cluster: whether its prices are used, and what to do when they cannot be read. */
+function OpenCost({ state }: { state: CostReport["opencost"] }) {
+  if (state.used) {
+    return (
+      <p className="rounded-lg bg-surface px-4 py-3 text-sm text-muted">
+        This cluster runs OpenCost. KubeiQ uses its price for {state.nodes} {state.nodes === 1 ? "node" : "nodes"}.
+      </p>
+    );
+  }
+  if (!state.error) return null; // found and turned off under Prices: nothing to say
+  return (
+    <div className="flex flex-col gap-2 rounded-lg bg-surface px-4 py-3 text-sm">
+      <p>
+        This cluster runs OpenCost, and KubeiQ could not take its prices: {state.error.charAt(0).toLowerCase() + state.error.slice(1)}. The numbers below use KubeiQ&apos;s own
+        prices.
+      </p>
+      {state.grant && (
+        <>
+          <p className="text-muted">To let KubeiQ read that one service, run this against the cluster:</p>
+          <Terminal commands={[state.grant]} />
+        </>
+      )}
     </div>
   );
 }
@@ -261,6 +288,8 @@ export function OverviewView({ cluster }: { cluster: string }) {
           {trend.data ? <Days trend={trend.data} /> : <SkeletonRows rows={3} />}
         </Card>
       </div>
+
+      {r.opencost.found && r.whole && <OpenCost state={r.opencost} />}
 
       {(r.notes.length > 0 || gaps.length > 0) && (
         <ul className="flex flex-col gap-1 rounded-lg bg-surface px-4 py-3 text-sm text-muted">

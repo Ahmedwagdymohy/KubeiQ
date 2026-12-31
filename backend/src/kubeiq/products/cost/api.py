@@ -62,7 +62,7 @@ async def get_report(
     if group == "node" and namespaces is not None:
         raise HTTPException(status_code=403, detail="Nodes are shown to people who see the cluster")
     found = await seen(session, registry, cluster_id)
-    return report.build(
+    built = report.build(
         cluster_id,
         found.priced,
         group,
@@ -71,6 +71,11 @@ async def get_report(
         label,
         found.storage_basis,
     )
+    built.opencost = found.open_cost
+    built.source = "opencost" if found.open_cost.used else "kubeiq"
+    if not user.is_admin:
+        built.opencost = built.opencost.model_copy(update={"grant": None})
+    return built
 
 
 @router.get("/labels", response_model=list[str])

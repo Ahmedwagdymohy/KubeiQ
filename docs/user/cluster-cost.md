@@ -88,6 +88,33 @@ Read the notes first:
 hours and "under a day measured" before that. KubeiQ measures by itself once the cluster is connected and keeps 30 days. It needs
 metrics-server in the cluster.
 
+## Use an OpenCost You Already Run
+
+If a cluster runs OpenCost (or Kubecost), KubeiQ finds it and takes its node and disk prices. You
+install and configure nothing. Rows priced this way say **OpenCost**.
+
+KubeiQ reads OpenCost through the Kubernetes API with its own account. If that account may not read
+it, **Overview** says so and shows the command that allows it. The command grants access to that
+one service only:
+
+```bash
+kubectl -n opencost create role kubeiq-opencost --verb=get \
+  --resource=services/proxy --resource-name=opencost:9003
+kubectl -n opencost create rolebinding kubeiq-opencost \
+  --role=kubeiq-opencost --serviceaccount=kubeiq:kubeiq
+```
+
+Use the namespace and service name of your OpenCost. If you connected the cluster with your own
+kubeconfig or cloud identity, bind the role to that user instead of the service account.
+
+- Your own price for an instance type, and **Only my prices**, still win over OpenCost.
+- The discount in your price sheet is not applied to OpenCost's prices.
+- A node OpenCost has no price for is priced from KubeiQ's table.
+- To ignore OpenCost, clear **Use the OpenCost in the cluster** under **Prices**.
+
+KubeiQ takes prices from OpenCost, not its reports. Past allocation, cloud bill reconciliation and
+costs outside the cluster stay in OpenCost.
+
 ## Set Your Prices
 
 As an admin, open **Prices**.
