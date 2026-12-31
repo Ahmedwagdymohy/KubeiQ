@@ -168,6 +168,16 @@ def test_what_was_broken_before_is_not_blamed_on_the_rollout(
     assert {c.workload: c.verdict for c in checks()}["Deployment/shop/cart"] == "inconclusive"
 
 
+def test_a_rollout_first_seen_after_it_fixed_the_workload(
+    client: TestClient, world: dict[str, Any]
+) -> None:
+    scan(-20, diagnosis(WEB))
+    rolled_out(minutes=-1)
+    scan(0)  # the same scan sees the rollout and closes the incident
+    scan(10)
+    assert (verdicts()[0][1] or "").startswith("It was failing before this rollout and is healthy")
+
+
 def test_when_kubeiq_cannot_tell_it_says_so(client: TestClient, world: dict[str, Any]) -> None:
     rolled_out(minutes=-1)
     blind = [Gap(collector="pods", error="timeout")]
