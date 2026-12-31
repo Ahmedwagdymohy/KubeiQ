@@ -1032,3 +1032,31 @@ class CostBudget(Base):
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class CostChange(Base):
+    """A right-sizing change KubeiQ made, from its review to how it ended (ADR 0063). The rows
+    that were applied are the savings ledger."""
+
+    __tablename__ = "cost_changes"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    cluster_id: Mapped[str] = mapped_column(String(512), index=True)
+    namespace: Mapped[str] = mapped_column(String(253))
+    kind: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(253))
+    summary: Mapped[str] = mapped_column(String(500), default="")
+    edits: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    ops: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # until it is applied
+    status: Mapped[str] = mapped_column(String(16), default="review", index=True)
+    monthly: Mapped[float] = mapped_column(Float, default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    healthy_before: Mapped[bool] = mapped_column(default=True)
+    username: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    applied_at: Mapped[datetime | None]
+    watch_until: Mapped[datetime | None]
+    ended_at: Mapped[datetime | None]
+    ended_by: Mapped[str | None] = mapped_column(String(255))
+    reason: Mapped[str | None] = mapped_column(String(500))

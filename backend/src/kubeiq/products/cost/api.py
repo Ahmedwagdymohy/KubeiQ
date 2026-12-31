@@ -7,12 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import membership
 from kubeiq.auth import repository as audit
+from kubeiq.auth.changes import production_name
 from kubeiq.auth.deps import AdminUser, CurrentUser, Principal, check
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.db.session import get_session
-from kubeiq.products.cost import budgets, prices, report, rightsize, service, trend, waste
+from kubeiq.products.cost import apply, budgets, prices, report, rightsize, service, trend, waste
 from kubeiq.products.cost.models import Fleet, Group, PricesOut, Report, Trend
 from kubeiq.products.cost.prices import MAX_TABLE_BYTES, PriceSheet, TableError
 
@@ -158,6 +159,51 @@ async def get_rightsizing(
     return rightsize.summarize(
         cluster_id, found.priced, work.recommendations, work.source, work.hours, namespaces
     )
+
+
+@router.post("/rightsizing/review", response_model=apply.Review)
+async def review_rightsizing(
+    body: apply.ReviewIn, session: Session, registry: Registry, user: CurrentUser
+) -> apply.Review:
+    """Plan a workload's recommendation on the live object and have the cluster try it. Changes
+    nothing. The values are the server's own: the browser only names the workload."""
+    check(user, "read", body.cluster_id, body.namespace)
+    found, work = await sized(session, registry, body.cluster_id)
+    key = (body.namespace, body.kind, body.name)
+    recs = [r for r in work.recommendations if (r.namespace, r.kind, r.name) == key]
+    return await apply.review(session, registry, user, body, recs, found.priced.currency)
+
+
+@router.post("/changes/{change_id}/apply", response_model=apply.Entry)
+async def apply_change(
+    change_id: str, body: apply.ApplyIn, session: Session, registry: Registry, user: CurrentUser
+) -> apply.Entry:
+    """Make the reviewed change. KubeiQ then watches the workload and takes the change back if
+    its new pods are killed for memory, keep restarting or do not fit on a node."""
+    done = await apply.apply(session, registry, user, change_id, body)
+    service.forget_cache()
+    return done
+
+
+@router.post("/changes/{change_id}/undo", response_model=apply.Entry)
+async def undo_change(
+    change_id: str, body: apply.ConfirmIn, session: Session, registry: Registry, user: CurrentUser
+) -> apply.Entry:
+    done = await apply.undo(session, registry, user, change_id, body.confirm)
+    service.forget_cache()
+    return done
+
+
+@router.get("/ledger", response_model=apply.Ledger)
+async def get_ledger(
+    session: Session, registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> apply.Ledger:
+    """Every right-sizing change KubeiQ made here, how it ended and what it saved so far."""
+    namespaces = scope(user, cluster_id)
+    currency = (await prices.sheet(session)).currency
+    found = await apply.ledger(session, cluster_id, namespaces, currency)
+    found.confirm_name = await production_name(session, registry, cluster_id)
+    return found
 
 
 def _may_see(namespaces: set[str] | None, namespace: str | None) -> bool:

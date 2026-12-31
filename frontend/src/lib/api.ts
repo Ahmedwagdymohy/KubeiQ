@@ -1532,6 +1532,44 @@ export type RightSizing = {
   whole: boolean;
 };
 
+export type SizingLine = { container: string; field: string; before: string | null; after: string | null };
+export type SizingReview = {
+  id: string;
+  summary: string;
+  namespace: string;
+  kind: string;
+  name: string;
+  lines: SizingLine[];
+  before: string;
+  after: string;
+  owners: { tool: string; text: string }[];
+  warnings: string[];
+  confirm_name: string | null;
+  monthly: number;
+  currency: string;
+  expires_at: string;
+};
+export type LedgerEntry = {
+  id: string;
+  namespace: string;
+  kind: string;
+  name: string;
+  summary: string;
+  lines: SizingLine[];
+  status: "applied" | "kept" | "reverted" | "undone" | "changed" | "gone" | "failed";
+  monthly: number;
+  saved: number;
+  currency: string;
+  username: string;
+  applied_at: string | null;
+  watch_until: string | null;
+  ended_at: string | null;
+  ended_by: string | null;
+  reason: string | null;
+  can_undo: boolean;
+};
+export type CostLedger = { cluster_id: string; currency: string; in_effect_monthly: number; saved: number; entries: LedgerEntry[]; confirm_name: string | null };
+
 export type CostBudget = {
   id: string;
   name: string;
@@ -1748,6 +1786,12 @@ export const api = {
   costTrend: (clusterId: string, days = 30) => request<CostTrend>(`/api/v1/cost/trend?${query({ cluster_id: clusterId, days })}`),
   costSavings: (clusterId: string) => request<CostSavings>(`/api/v1/cost/savings?${query({ cluster_id: clusterId })}`),
   costRightSizing: (clusterId: string) => request<RightSizing>(`/api/v1/cost/rightsizing?${query({ cluster_id: clusterId })}`),
+  reviewRightSizing: (body: { cluster_id: string; namespace: string; kind: string; name: string }) =>
+    request<SizingReview>("/api/v1/cost/rightsizing/review", json("POST", body)),
+  applyCostChange: (id: string, watchMinutes: number, confirm?: string) =>
+    request<LedgerEntry>(`/api/v1/cost/changes/${encodeURIComponent(id)}/apply`, json("POST", { watch_minutes: watchMinutes, confirm })),
+  undoCostChange: (id: string, confirm?: string) => request<LedgerEntry>(`/api/v1/cost/changes/${encodeURIComponent(id)}/undo`, json("POST", { confirm })),
+  costLedger: (clusterId: string) => request<CostLedger>(`/api/v1/cost/ledger?${query({ cluster_id: clusterId })}`),
   costBudgets: (clusterId: string) => request<CostBudget[]>(`/api/v1/cost/budgets?${query({ cluster_id: clusterId })}`),
   addCostBudget: (body: { name: string; cluster_id: string; namespace: string | null; monthly: number }) => request<CostBudget>("/api/v1/cost/budgets", json("POST", body)),
   removeCostBudget: (id: string) => request<void>(`/api/v1/cost/budgets/${encodeURIComponent(id)}`, { method: "DELETE" }),

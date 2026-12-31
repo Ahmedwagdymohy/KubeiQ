@@ -15,7 +15,14 @@ from kubeiq.auth import repository as auth_repository
 from kubeiq.clusters import meta
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry
-from kubeiq.db.models import DEFAULT_ORG, CostBudget, CostDaily, CostUsage, WatchIncident
+from kubeiq.db.models import (
+    DEFAULT_ORG,
+    CostBudget,
+    CostChange,
+    CostDaily,
+    CostUsage,
+    WatchIncident,
+)
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.products.cost import budgets, collect, opencost, prices, rightsize, trend, usage, waste
 from kubeiq.products.cost.allocate import Priced
@@ -263,7 +270,7 @@ async def fleet(session: AsyncSession, registry: ClusterRegistry, cluster_ids: l
 
 async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
     """These clusters were removed: what was measured and added up for them goes too."""
-    for model in (CostUsage, CostDaily, CostBudget):
+    for model in (CostUsage, CostDaily, CostBudget, CostChange):
         await session.execute(
             delete(model)
             .where(model.cluster_id.in_(cluster_ids))

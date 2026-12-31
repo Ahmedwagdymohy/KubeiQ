@@ -3,12 +3,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { Ledger, ReviewDialog } from "@/components/cost/apply";
 import { objectHref } from "@/components/cost/overview";
-import { Card, Figure, measured, money, Sure, TD, TH } from "@/components/cost/shared";
+import { Card, Figure, measured, money, OUTLINED, Sure, TD, TH } from "@/components/cost/shared";
 import { ChevronIcon } from "@/components/icons";
 import { ProductLink } from "@/components/shared/product-link";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { Terminal } from "@/components/ui";
+import { useAccess } from "@/hooks/use-access";
 import { api, type Recommendation, type SizingAmount } from "@/lib/api";
 
 /** Quantities as people type them in a manifest: 250m, 1.5, 512Mi, 2Gi. */
@@ -67,8 +69,9 @@ function Measured({ label, amount, format, percentile }: { label: string; amount
   );
 }
 
-function Row({ r, currency, cluster }: { r: Recommendation; currency: string; cluster: string }) {
+function Row({ r, currency, cluster, onReview }: { r: Recommendation; currency: string; cluster: string; onReview: () => void }) {
   const [open, setOpen] = useState(false);
+  const mayApply = useAccess().can("fix", cluster, r.namespace) && r.applicable;
   const href = objectHref(cluster, r.kind, r.namespace, r.name);
   return (
     <>
@@ -133,7 +136,12 @@ function Row({ r, currency, cluster }: { r: Recommendation; currency: string; cl
                 {r.samples > 1 ? `, ${r.samples} measurements` : ""}. CPU follows the level it stays under 95% of the time. Memory is the highest seen plus 15%, never less.
               </p>
               {r.applicable && <Terminal commands={[command(r)]} />}
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                {mayApply && (
+                  <button type="button" onClick={onReview} className={OUTLINED}>
+                    Review and Apply
+                  </button>
+                )}
                 <span className="text-subtle">{r.needs_restart || !r.applicable ? "The pods start again with the new values." : "Changing requests starts the pods again, one at a time."}</span>
                 {href && (
                   <ProductLink href={href} plain="" className="font-medium text-accent hover:underline">
@@ -151,6 +159,7 @@ function Row({ r, currency, cluster }: { r: Recommendation; currency: string; cl
 
 /** The request each container should have, the most money first, each with what was measured. */
 export function RightSizingView({ cluster }: { cluster: string }) {
+  const [reviewing, setReviewing] = useState<Recommendation | null>(null);
   const sizing = useQuery({ queryKey: ["cost-rightsizing", cluster], queryFn: () => api.costRightSizing(cluster), staleTime: 30_000 });
   if (sizing.isPending) return <SkeletonRows rows={8} />;
   if (sizing.isError) return <ErrorState title="KubeiQ could not work out the recommendations" error={sizing.error} onRetry={() => sizing.refetch()} />;
@@ -159,7 +168,12 @@ export function RightSizingView({ cluster }: { cluster: string }) {
     return <EmptyState title="Nothing measures this cluster" text="Right-sizing needs to know what containers use. Install metrics-server in the cluster and KubeiQ starts measuring." />;
   }
   if (s.recommendations.length === 0) {
-    return <EmptyState title="Requests fit what is used" text={`No container is far from what it uses, from ${measured(s.measured_hours)} of measurements.`} />;
+    return (
+      <div className="flex flex-col gap-6">
+        <EmptyState title="Requests fit what is used" text={`No container is far from what it uses, from ${measured(s.measured_hours)} of measurements.`} />
+        <Ledger cluster={cluster} />
+      </div>
+    );
   }
   const raise = s.recommendations.filter((r) => r.direction !== "lower").length;
   return (
@@ -191,11 +205,13 @@ export function RightSizingView({ cluster }: { cluster: string }) {
           </thead>
           <tbody>
             {s.recommendations.map((r) => (
-              <Row key={r.id} r={r} currency={s.currency} cluster={cluster} />
+              <Row key={r.id} r={r} currency={s.currency} cluster={cluster} onReview={() => setReviewing(r)} />
             ))}
           </tbody>
         </table>
       </div>
+      <Ledger cluster={cluster} />
+      {reviewing && <ReviewDialog cluster={cluster} rec={reviewing} onClose={() => setReviewing(null)} />}
     </div>
   );
 }
