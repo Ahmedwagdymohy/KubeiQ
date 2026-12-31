@@ -66,9 +66,14 @@ function DraftPolicy({ cluster, data }: { cluster: string; data: Admission }) {
   const [engine, setEngine] = useState<"kyverno" | "kubernetes">(data.engines.kyverno ? "kyverno" : "kubernetes");
   const [enforce, setEnforce] = useState(false);
   const [values, setValues] = useState("");
+  const [label, setLabel] = useState("");
   const chosen = templates.data?.find((t) => t.id === template);
   const draft = useMutation({
-    mutationFn: () => admissionApi.draft(cluster, { template, engine, enforce, values: values.split(/[\s,]+/).filter(Boolean) }),
+    mutationFn: () => {
+      const [key, value] = label.split("=").map((part) => part.trim());
+      const labels: Record<string, string> = key && value ? { [key]: value } : {};
+      return admissionApi.draft(cluster, { template, engine, enforce, values: values.split(/[\s,]+/).filter(Boolean), labels });
+    },
   });
   return (
     <section className="flex flex-col gap-3">
@@ -87,11 +92,20 @@ function DraftPolicy({ cluster, data }: { cluster: string; data: Admission }) {
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-muted">Policy</span>
             <select value={template} onChange={(e) => { setTemplate(e.target.value); draft.reset(); }} className={FIELD}>
-              {(templates.data ?? []).map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title}
-                </option>
-              ))}
+              <optgroup label="Every pod">
+                {(templates.data ?? []).filter((t) => t.pack !== "ai").map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="AI workloads">
+                {(templates.data ?? []).filter((t) => t.pack === "ai").map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </label>
           <label className="flex flex-col gap-1 text-sm">
@@ -109,6 +123,10 @@ function DraftPolicy({ cluster, data }: { cluster: string; data: Admission }) {
             <input value={values} onChange={(e) => setValues(e.target.value)} placeholder={chosen.example ?? ""} className={`${FIELD} font-mono`} />
           </label>
         )}
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="text-muted">Only pods with this label (empty for every pod)</span>
+          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={chosen?.pack === "ai" ? "kubeiq.io/ai-role=agent" : "key=value"} className={`${FIELD} font-mono`} />
+        </label>
         <label className="flex items-center gap-2 text-sm text-muted">
           <input type="checkbox" checked={enforce} onChange={(e) => setEnforce(e.target.checked)} className="accent-accent" />
           Refuse pods that break it. Leave off to only report at first

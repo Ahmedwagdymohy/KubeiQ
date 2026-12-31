@@ -27,9 +27,12 @@ from kubeiq.db.session import get_session
 from kubeiq.intake import service as intake
 from kubeiq.investigations.models import UtcDatetime
 from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
+from kubeiq.network.service import coverage as network_coverage
 from kubeiq.products.security import (
     admission_api,
     ai,
+    aiposture,
+    exposure,
     inuse,
     manifests,
     nodes,
@@ -648,6 +651,28 @@ async def upload_manifest(
         most = uploads.MAX_UPLOAD // 1024 // 1024
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"The most is {most} MB")
     return await _check_manifest(name, data)
+
+
+class AiPostureOut(aiposture.AiPosture):
+    problem: str | None = None  # the cluster could not be read
+
+
+@router.get("/ai", response_model=AiPostureOut)
+async def get_ai_posture(
+    registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> AiPostureOut:
+    """AI workloads and what each could reach, read now, within the reader's namespaces."""
+    namespaces = _scope(user, cluster_id)
+    try:
+        api = registry.api_client(cluster_id)
+        found = await asyncio.to_thread(
+            aiposture.read, api, network_coverage, exposure.exposed_workloads
+        )
+    except ClusterNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except Exception as exc:
+        return AiPostureOut(problem=describe_error(exc))
+    return AiPostureOut(**aiposture.scoped(found, namespaces).model_dump())
 
 
 router.include_router(supply_api.router)

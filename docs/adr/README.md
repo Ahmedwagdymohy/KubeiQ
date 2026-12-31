@@ -45,3 +45,5 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0073](0073-supply-chain.md) | Supply chain tab: signatures against named signers, SBOMs on request, VEX that never hides | Accepted |
 | [0074](0074-policy-management.md) | Policy Management reads Kyverno, Gatekeeper and ValidatingAdmissionPolicy; drafts CEL policies, applies none | Accepted |
 | [0075](0075-compliance-evidence-packs.md) | Compliance evidence packs (Enterprise): a mapping to evidence for NIS2, DORA and the CRA, never a verdict | Accepted |
+| [0076](0076-ai-workload-posture.md) | AI workload posture: agents, MCP servers and model servers, and what each could reach | Accepted |
+| [0077](0077-agent-audit-and-identity.md) | Agent audit and identity (Enterprise): every tool call recorded with who made it, also as OpenTelemetry | Accepted |
