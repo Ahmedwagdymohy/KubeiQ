@@ -567,6 +567,14 @@ def test_everything_else_needs_a_sign_in(client: TestClient) -> None:
         ("post", "/api/v1/auth/sso/saml/acs"),
         ("get", "/api/v1/auth/sso/saml/finish"),
         ("post", "/api/v1/auth/sso/ldap/login"),
+        # OAuth for the MCP endpoint (ADR 0054): public facts, a registration that gives nothing
+        # until a signed-in person agrees, and doors that need a code or a token of their own.
+        ("get", "/api/v1/oauth/resource"),
+        ("get", "/api/v1/oauth/.well-known/oauth-authorization-server"),
+        ("get", "/api/v1/oauth/.well-known/openid-configuration"),
+        ("post", "/api/v1/oauth/register"),
+        ("post", "/api/v1/oauth/token"),
+        ("post", "/api/v1/oauth/revoke"),
     }
     paths = client.get("/openapi.json").json()["paths"]
     outside = stranger(client)

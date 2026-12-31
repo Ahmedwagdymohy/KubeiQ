@@ -16,7 +16,7 @@ from kubeiq.clusters.kube import (
     request,
     resource_path,
 )
-from kubeiq.products.manager import enrich, forward
+from kubeiq.products.manager import curated, enrich, forward
 from kubeiq.products.manager.models import (
     Column,
     KubeEvent,
@@ -47,8 +47,9 @@ def list_resources(
 ) -> ResourceList:
     path = resource_path(group, version, resource, namespace)
     enriched = (group, resource) in enrich.ENRICHED
+    view = curated.VIEWS.get((group, resource))
     query: list[tuple[str, Any]] = [("limit", LIST_LIMIT)]
-    if enriched:
+    if enriched or view:
         query.append(("includeObject", "Object"))  # the full object, for status details
     table = request(api, "GET", path, query=query, accept=TABLE)
     definitions = table.get("columnDefinitions") or []
@@ -62,6 +63,9 @@ def list_resources(
         for i in keep
     ]
     table_rows = table.get("rows") or []
+    truncated = bool((table.get("metadata") or {}).get("continue"))
+    if view:
+        return _curated_list(api, group, resource, namespace, view, table_rows, truncated)
     details = (
         enrich.extras(api, group, resource, namespace, [r.get("object") or {} for r in table_rows])
         if enriched
@@ -80,8 +84,39 @@ def list_resources(
                 extra=extra,
             )
         )
-    truncated = bool((table.get("metadata") or {}).get("continue"))
     return ResourceList(columns=columns, rows=rows, truncated=truncated)
+
+
+def _curated_list(
+    api: ApiClient,
+    group: str,
+    resource: str,
+    namespace: str | None,
+    view: curated.View,
+    table_rows: list[dict[str, Any]],
+    truncated: bool,
+) -> ResourceList:
+    """A kind KubeiQ knows (ADR 0058): its own columns, read from the objects."""
+    objects = [r.get("object") or {} for r in table_rows]
+    readings = curated.read(api, group, resource, namespace, objects)
+    names = ("Name", "Status", *view.columns, "Age")
+    rows = []
+    for obj, reading in zip(objects, readings, strict=True):
+        meta = obj.get("metadata") or {}
+        rows.append(
+            Row(
+                name=meta.get("name", ""),
+                namespace=meta.get("namespace"),
+                created=meta.get("creationTimestamp"),
+                cells=[meta.get("name", ""), *curated.cells(view, reading), None],
+                extra={"status": reading.status, "tone": reading.tone} if reading else None,
+            )
+        )
+    return ResourceList(
+        columns=[Column(name=name, type="string") for name in names],
+        rows=rows,
+        truncated=truncated,
+    )
 
 
 def clean(obj: dict[str, Any], secret: bool) -> dict[str, Any]:
@@ -106,11 +141,17 @@ def get_object(
     if secret:
         obj["kind"], obj["apiVersion"] = _HIDDEN_KINDS[resource], "v1"
     text = yaml.safe_dump(obj, sort_keys=False, allow_unicode=True, width=120)
+    reading = (
+        curated.read(api, group, resource, namespace, [obj])[0]
+        if (group, resource) in curated.VIEWS
+        else None
+    )
     return ObjectDetail(
         object=obj,
         yaml=text,
         values_hidden=secret,
         port_forward=forward.port_forward(group, resource, namespace, name, obj),
+        curated=reading,
     )
 
 

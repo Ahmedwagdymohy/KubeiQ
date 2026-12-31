@@ -12,6 +12,8 @@ from loguru import logger
 
 from kubeiq import __version__
 from kubeiq.api import health
+from kubeiq.api.null_origin import NullOriginMiddleware
+from kubeiq.api.v1 import oauth
 from kubeiq.api.v1.router import create_router
 from kubeiq.auth import plan, providers
 from kubeiq.auth.deps import current_principal
@@ -24,6 +26,7 @@ from kubeiq.core.extensions import Extensions, load_extensions
 from kubeiq.core.logging import setup_logging
 from kubeiq.db.migrate import upgrade_database
 from kubeiq.db.session import get_sessionmaker
+from kubeiq.detectors import packs as detector_packs
 from kubeiq.fixes import service as fixes
 from kubeiq.fixes.verify import checker
 from kubeiq.intake.engine import Intake
@@ -97,6 +100,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             await sync_clouds(session)
             await sync_token_clusters(session)
             await agents.sync(session)
+        detector_packs.active()  # read and checked now, so a mistake shows in the start log
         await get_hub().start()
         if interrupted:
             logger.warning("Marked {} interrupted investigation(s) as failed", interrupted)
@@ -122,7 +126,8 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         # Before the resumed investigations end, so none of them ends unheard.
         app.state.intake = Intake(get_registry(), get_runner())
         await app.state.intake.start()
-        app.state.mcp = create_manager([*TOOLS, *(tool for p in on for tool in p.tools)])
+        app.state.mcp_tools = [*TOOLS, *(tool for p in on for tool in p.tools)]
+        app.state.mcp = create_manager(app.state.mcp_tools)
         async with app.state.mcp.run():
             yield
         logger.info("KubeiQ shutting down")
@@ -147,8 +152,11 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    if settings.headlamp_desktop:
+        app.add_middleware(NullOriginMiddleware)
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health.router)
+    app.include_router(oauth.well_known)
     app.include_router(create_router(on))
     for router in extensions.public_routers:
         app.include_router(router, prefix="/api/v1")

@@ -23,7 +23,7 @@ import { useMe } from "@/hooks/use-me";
 import { usePreference, usePreferences } from "@/hooks/use-preferences";
 import { useProducts } from "@/hooks/use-products";
 import { api } from "@/lib/api";
-import { findResource, HELM_RELEASES, NAMESPACE_OVERVIEW } from "@/lib/navigation";
+import { findResource, GITOPS_APPS, HELM_RELEASES, NAMESPACE_OVERVIEW, ROLLOUTS } from "@/lib/navigation";
 import { INSIGHTS, PRODUCTS } from "@/lib/products";
 import { restoreClusterScope, setClusterScope, useClusterScope, resolveCluster } from "@/lib/scope";
 import { areaFromHash, SETTINGS_AREAS } from "@/lib/settings-nav";
@@ -100,7 +100,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       <TopBar pathname={pathname} location={location} kind={kind} onMenu={() => setMenuOpen(true)} />
 
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden bg-bg lg:mb-2 lg:mr-2 lg:rounded-2xl lg:border lg:border-border">
-        {!pathname.startsWith("/settings") && <StatusBar />}
+        {/* The status bar is about one cluster: not on Settings, and not on Fleet, which is about all. */}
+        {!pathname.startsWith("/settings") && !pathname.startsWith("/fleet") && <StatusBar />}
         <div id="sheet" className="flex min-h-0 flex-1 flex-col overflow-auto">
           {/* A page's code can arrive after the shell's requests are answered: rendering it only in
               the browser keeps data on its first render from clashing with the server's HTML. */}
@@ -217,9 +218,9 @@ function Breadcrumb({ pathname, location, kind }: { pathname: string; location: 
     const query = scope.toString();
     parts[0].href = query ? `/manager?${query}` : "/manager";
     scope.set("kind", kind);
-    const page = { [NAMESPACE_OVERVIEW]: "Namespace Overview", [HELM_RELEASES]: "Helm Releases" }[kind];
+    const page = { [NAMESPACE_OVERVIEW]: "Namespace Overview", [HELM_RELEASES]: "Helm Releases", [GITOPS_APPS]: "GitOps", [ROLLOUTS]: "Rollouts" }[kind];
     parts.push({ label: page ?? (findResource(kind)?.item.label ?? served?.label ?? r ?? kind), href: `/manager?${scope.toString()}` });
-    if (location.name) leaf = { name: location.name, sub: location.namespace };
+    if (location.name) leaf = { name: kind === GITOPS_APPS ? (location.name.split(":").at(-1) ?? location.name) : location.name, sub: location.namespace };
   }
 
   if (parts.length === 1 && !leaf)

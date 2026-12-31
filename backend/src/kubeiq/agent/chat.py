@@ -4,7 +4,14 @@ the read-only tools let the model check the live cluster."""
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from kubeiq.agent.agent import AgentFailedError, Tools, describe_call
+from kubeiq.agent.agent import (
+    AgentFailedError,
+    Outside,
+    Tools,
+    describe_call,
+    own_names,
+    with_outside,
+)
 from kubeiq.agent.diagnosis import Diagnosis
 from kubeiq.agent.llm import LLMClient
 from kubeiq.agent.prompts import CHAT_SYSTEM_PROMPT, build_chat_context
@@ -28,19 +35,25 @@ async def answer(
     max_steps: int,
     on_step: StepCallback | None = None,
     earlier: dict[str, Any] | None = None,
+    outside: Outside | None = None,
 ) -> str:
     """Answer one question. ``history`` holds earlier ``{"role", "content"}`` turns, oldest first.
-    Without ``tools`` (cluster unreachable) the model answers from the diagnosis alone."""
+    Without ``tools`` (cluster unreachable) the model answers from the diagnosis alone.
+    ``outside``: read-only tools of other systems an admin allowed (ADR 0055)."""
+    outside = outside if tools is not None else None
+    if outside:
+        outside.know(own_names(cluster_id, [diagnosis.workload, *diagnosis.affected]))
     return await converse(
-        CHAT_SYSTEM_PROMPT,
+        with_outside(CHAT_SYSTEM_PROMPT, outside),
         build_chat_context(diagnosis, cluster_id, earlier),
         history,
         question,
         llm,
         tools,
-        TOOL_SPECS,
+        TOOL_SPECS + outside.specs if outside else TOOL_SPECS,
         max_steps,
         on_step,
+        outside,
     )
 
 
@@ -54,6 +67,7 @@ async def converse(
     specs_available: list[dict[str, Any]],
     max_steps: int,
     on_step: StepCallback | None = None,
+    outside: Outside | None = None,
 ) -> str:
     """The tool-calling chat loop shared by incident follow-ups, log questions and the cluster
     assistant: the model picks the read-only tools it needs, each call is reported by
@@ -74,6 +88,12 @@ async def converse(
             return _clean(reply.content)
         messages.append(reply.as_message())
         for call in reply.tool_calls:
+            if outside and outside.has(call.name):
+                if on_step:
+                    await on_step(outside.describe(call.name))
+                result = await outside.run(call.name, call.arguments)
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+                continue
             if on_step and call.name in known:
                 await on_step(describe_call(call.name, call.arguments))
             result = await tools.run(call.name, call.arguments)

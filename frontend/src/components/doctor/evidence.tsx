@@ -44,6 +44,8 @@ function describeStep(step: AgentStep): string {
     case "describe_node":
       return `Node ${name}`;
     default:
+      // A tool of an outside system (MCP Sources): ext_<system>_<tool>.
+      if (step.tool.startsWith("ext_")) return `Outside tool ${step.tool.slice(4).replaceAll("_", " ")}`;
       return step.tool.replaceAll("_", " ");
   }
 }

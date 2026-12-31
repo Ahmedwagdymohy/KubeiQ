@@ -48,6 +48,16 @@
   --label-cyan: #0b7f96;
   --label-pink: #be2f7a;
   --label-slate: #5f6a75;
+  /* One per pod in a log of several pods. On the terminal ground, which is dark in both themes,
+     so they are set once. No red or amber: those mean error and warning in a log. */
+  --terminal-pod-1: #7fd4e6;
+  --terminal-pod-2: #9fd8a8;
+  --terminal-pod-3: #b9a5f5;
+  --terminal-pod-4: #f2a3cb;
+  --terminal-pod-5: #8fb6f7;
+  --terminal-pod-6: #6fd1b8;
+  --terminal-pod-7: #d3c08f;
+  --terminal-pod-8: #a9b4be;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -173,6 +183,14 @@
   --color-terminal-key: var(--terminal-key);
   --color-terminal-string: var(--terminal-string);
   --color-terminal-number: var(--terminal-number);
+  --color-terminal-pod-1: var(--terminal-pod-1);
+  --color-terminal-pod-2: var(--terminal-pod-2);
+  --color-terminal-pod-3: var(--terminal-pod-3);
+  --color-terminal-pod-4: var(--terminal-pod-4);
+  --color-terminal-pod-5: var(--terminal-pod-5);
+  --color-terminal-pod-6: var(--terminal-pod-6);
+  --color-terminal-pod-7: var(--terminal-pod-7);
+  --color-terminal-pod-8: var(--terminal-pod-8);
   --color-label-red: var(--label-red);
   --color-label-amber: var(--label-amber);
   --color-label-blue: var(--label-blue);

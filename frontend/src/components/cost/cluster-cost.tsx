@@ -10,10 +10,10 @@ import { OverviewView } from "@/components/cost/overview";
 import { PricesView } from "@/components/cost/prices";
 import { RightSizingView } from "@/components/cost/rightsizing";
 import { SavingsView } from "@/components/cost/savings";
-import { Preview } from "@/components/cost/shared";
 import { SleepView } from "@/components/cost/sleep";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState } from "@/components/states";
+import { Preview } from "@/components/ui";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
 import { api, type CostBasis } from "@/lib/api";
@@ -71,7 +71,7 @@ export function ClusterCost() {
       <div className="flex flex-col gap-1">
         <h1 className="flex flex-wrap items-center gap-3 text-2xl font-semibold tracking-tight">
           Cluster Cost
-          <Preview />
+          <Preview className="tracking-normal" />
         </h1>
         <p className="max-w-3xl text-sm text-muted">
           {r ? (

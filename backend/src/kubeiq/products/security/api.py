@@ -5,6 +5,8 @@ control plane) and framework scores need access to the whole cluster, like start
 """
 
 import asyncio
+from collections import Counter
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -22,19 +24,23 @@ from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.core.bodies import read_limited
 from kubeiq.core.config import get_settings
-from kubeiq.db.models import SecurityScan
+from kubeiq.db.models import SecurityAcceptance, SecurityScan
 from kubeiq.db.session import get_session
 from kubeiq.intake import service as intake
 from kubeiq.investigations.models import UtcDatetime
 from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
 from kubeiq.network.service import coverage as network_coverage
 from kubeiq.products.security import (
+    acceptances,
     admission_api,
     ai,
     aiposture,
+    digest,
     exposure,
+    groups,
     inuse,
     manifests,
+    merge,
     nodes,
     runtime,
     schedule,
@@ -81,6 +87,9 @@ class ToolOut(BaseModel):
     version: str
     installed: bool
     custom: bool  # an admin pointed KubeiQ at their own binary
+    # The first characters of the checksum the download must have. None for an admin's binary,
+    # which KubeiQ cannot vouch for, and where this platform has no build.
+    checksum: str | None = None
 
 
 class StatusOut(BaseModel):
@@ -117,8 +126,9 @@ class ChangesOut(BaseModel):
 class OverviewOut(BaseModel):
     scan: ScanOut
     cluster_wide: bool
-    findings: dict[str, int]
+    findings: dict[str, int]  # open ones: what was accepted is counted in ``accepted``
     vulnerabilities: dict[str, int]
+    accepted: dict[str, int]  # findings and vulnerabilities someone accepted, still listed
     fixable: int
     images: int
     images_failed: list[FailedImage]  # with access to the whole cluster only
@@ -186,6 +196,7 @@ async def get_status(session: Session, user: CurrentUser, cluster_id: ClusterId)
                 version=tools.REGISTRY[name].version,
                 installed=path is not None,
                 custom=bool(tools.override(name)),
+                checksum=tools.pinned(name),
             )
         )
     return StatusOut(
@@ -251,13 +262,27 @@ async def get_overview(session: Session, user: CurrentUser, cluster_id: ClusterI
     cluster_wide = namespaces is None
     findings = summary.get("findings") or {}
     vulnerabilities = summary.get("vulnerabilities") or {}
-    if namespaces is not None:
+    fixable = int(summary.get("fixable") or 0) if cluster_wide else 0
+    accepting = await acceptances.active(session, cluster_id)
+    accepted = {"findings": 0, "vulnerabilities": 0}
+    if accepting:
+        # The counts of the scan are of everything; what is accepted is counted apart.
+        found = [Finding.model_validate(r) for r in rows]
+        acceptances.mark(accepting, found)
+        accepted["findings"] = sum(1 for f in found if f.accepted)
+        findings = _by_severity(f.severity for f in found if f.accepted is None)
+        rows = [r for r, f in zip(rows, found, strict=True) if f.accepted is None]
+    elif namespaces is not None:
         findings = await service.count_for(session, scan.id, namespaces)
-        vulns = [
-            Vulnerability.model_validate(v)
-            for v in await service.items(session, scan.id, "vulnerability", namespaces)
-        ]
-        vulnerabilities = {s: sum(1 for v in vulns if v.severity == s) for s in findings}
+    if namespaces is not None or any(a.kind == "vulnerability" for a in accepting):
+        vulns = service.whole_vulnerabilities(
+            await service.items(session, scan.id, "vulnerability", namespaces)
+        )
+        acceptances.mark(accepting, vulnerabilities=vulns)
+        accepted["vulnerabilities"] = sum(1 for v in vulns if v.accepted)
+        still = [v for v in vulns if v.accepted is None]
+        vulnerabilities = _by_severity(v.severity for v in still)
+        fixable = sum(1 for v in still if v.fixed) if cluster_wide else 0
     ran = summary.get("tools") or []
     if not cluster_wide:
         ran = [t for t in ran if t.get("tool") != "kube-bench"]  # it is about the nodes
@@ -266,7 +291,8 @@ async def get_overview(session: Session, user: CurrentUser, cluster_id: ClusterI
         cluster_wide=cluster_wide,
         findings=findings,
         vulnerabilities=vulnerabilities,
-        fixable=int(summary.get("fixable") or 0) if cluster_wide else 0,
+        accepted=accepted,
+        fixable=fixable,
         images=int(summary.get("images") or 0),
         images_failed=summary.get("images_failed") or [] if cluster_wide else [],
         frameworks=summary.get("frameworks") or [] if cluster_wide else [],
@@ -281,6 +307,11 @@ async def get_overview(session: Session, user: CurrentUser, cluster_id: ClusterI
         else None,
         changes=await _changes(session, scan, rows, namespaces),
     )
+
+
+def _by_severity(found: Iterable[str]) -> dict[str, int]:
+    counts = Counter(found)
+    return {s: counts.get(s, 0) for s in SEVERITIES}
 
 
 def _point(scan: SecurityScan, cluster_wide: bool) -> Point:
@@ -334,7 +365,9 @@ async def get_findings(session: Session, user: CurrentUser, cluster_id: ClusterI
     namespaces = _scope(user, cluster_id)
     scan = await _completed(session, cluster_id)
     rows = await service.items(session, scan.id, "finding", namespaces)
-    return [Finding.model_validate(r) for r in rows[:MAX_ROWS]]
+    found = [Finding.model_validate(r) for r in rows[:MAX_ROWS]]
+    acceptances.mark(await acceptances.active(session, cluster_id), found)
+    return found
 
 
 @router.get("/vulnerabilities", response_model=list[Vulnerability])
@@ -343,18 +376,10 @@ async def get_vulnerabilities(
 ) -> list[Vulnerability]:
     namespaces = _scope(user, cluster_id)
     scan = await _completed(session, cluster_id)
-    merged: dict[tuple[str, str, str], Vulnerability] = {}
-    # Stored once per namespace that runs the image; put the workloads back together.
-    for row in await service.items(session, scan.id, "vulnerability", namespaces):
-        v = Vulnerability.model_validate(row)
-        key = (v.image, v.id, v.package)
-        if key in merged:
-            merged[key].workloads.extend(v.workloads)
-            merged[key].new |= v.new
-            merged[key].loaded = inuse.overall(merged[key].workloads)
-        else:
-            merged[key] = v
-    found = list(merged.values())[:MAX_ROWS]
+    found = service.whole_vulnerabilities(
+        await service.items(session, scan.id, "vulnerability", namespaces)
+    )[:MAX_ROWS]
+    acceptances.mark(await acceptances.active(session, cluster_id), vulnerabilities=found)
     return supply.apply_vex(found, await supply.statements(session))
 
 
@@ -376,13 +401,10 @@ async def get_in_use(
     usage = inuse.RuntimeUse.model_validate(raw) if raw else None
     if usage is not None and scan is not None and namespaces is not None:
         # Someone with some namespaces gets the numbers of those, not the cluster's.
-        seen: dict[tuple[str, str, str], Vulnerability] = {}
-        for row in await service.items(session, scan.id, "vulnerability", namespaces):
-            v = Vulnerability.model_validate(row)
-            if (found := seen.setdefault((v.image, v.id, v.package), v)) is not v:
-                found.workloads.extend(v.workloads)
-                found.loaded = inuse.overall(found.workloads)
-        marks = [v.loaded for v in seen.values()]
+        seen = service.whole_vulnerabilities(
+            await service.items(session, scan.id, "vulnerability", namespaces)
+        )
+        marks = [v.loaded for v in seen]
         usage = inuse.RuntimeUse(
             state=usage.state,
             note=usage.note,
@@ -553,13 +575,16 @@ async def summarize(body: ScanIn, session: Session, user: CurrentUser) -> ai.Pos
         return ai.PostureSummary.model_validate(scan.ai_summary)
     llm = await _llm(session, Task.SECURITY_SUMMARY)
     findings = [
-        Finding.model_validate(r)
-        for r in (await service.items(session, scan.id, "finding", None))[:20]
+        Finding.model_validate(r) for r in await service.items(session, scan.id, "finding", None)
     ]
     vulns = [
         Vulnerability.model_validate(r)
-        for r in (await service.items(session, scan.id, "vulnerability", None))[:15]
+        for r in await service.items(session, scan.id, "vulnerability", None)
     ]
+    # The summary is about what is open. What was accepted is not for the model to argue with.
+    acceptances.mark(await acceptances.active(session, body.cluster_id), findings, vulns)
+    findings = [f for f in findings if f.accepted is None][:20]
+    vulns = [v for v in vulns if v.accepted is None][:15]
     try:
         result = await ai.summarize(
             llm, ai.summary_input(scan.score, scan.summary or {}, findings, vulns)
@@ -603,6 +628,187 @@ async def fix_finding(
         ) from exc
     except Exception as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, describe_error(exc)) from exc
+
+
+# --- Fixes that close many results, and the weekly message about them --------------------------
+
+
+@router.get("/fixes", response_model=list[groups.FixGroup])
+async def get_fixes(
+    session: Session, user: CurrentUser, cluster_id: ClusterId
+) -> list[groups.FixGroup]:
+    """The fixes that close the most, first. From what the reader may see, without what was
+    accepted."""
+    namespaces = _scope(user, cluster_id)
+    scan = await _completed(session, cluster_id)
+    findings = [
+        Finding.model_validate(r)
+        for r in (await service.items(session, scan.id, "finding", namespaces))[:MAX_ROWS]
+    ]
+    vulns = service.whole_vulnerabilities(
+        await service.items(session, scan.id, "vulnerability", namespaces)
+    )
+    acceptances.mark(await acceptances.active(session, cluster_id), findings, vulns)
+    return await asyncio.to_thread(groups.build, findings, vulns)
+
+
+@router.get("/digest", response_model=digest.DigestOut)
+async def get_digest(session: Session, user: AdminUser) -> digest.DigestOut:
+    return await digest.load(session)
+
+
+@router.put("/digest", response_model=digest.DigestOut)
+async def save_digest(body: digest.DigestIn, session: Session, user: AdminUser) -> digest.DigestOut:
+    """It sends messages by itself from now on, so it is for admins."""
+    result = await digest.save(session, body, user.username)
+    await repository.record(session, user.username, "security.digest", detail=body.said())
+    return result
+
+
+# --- Accepting a result for a while (ADR 0057) --------------------------------------------------
+
+
+def _may_read(user: Principal, cluster_id: str, namespace: str | None) -> bool:
+    return user.access.can("read", cluster_id, namespace)
+
+
+@router.get("/acceptances", response_model=list[acceptances.AcceptanceOut])
+async def get_acceptances(
+    session: Session, user: CurrentUser, cluster_id: ClusterId
+) -> list[acceptances.AcceptanceOut]:
+    """Who accepted what, why and until when: the active ones and those that ended."""
+    namespaces = _scope(user, cluster_id)
+    now = datetime.now(UTC)
+    rows = [
+        r
+        for r in await acceptances.listed(session, cluster_id)
+        if _may_read(user, cluster_id, r.namespace)
+    ]
+    counts: dict[str, int] = {}
+    scan = await service.latest_completed(session, cluster_id)
+    current = [r for r in rows if acceptances.state(r, now) == "active"]
+    if scan is not None and current:
+        findings = [
+            Finding.model_validate(r)
+            for r in await service.items(session, scan.id, "finding", namespaces)
+        ]
+        vulns = service.whole_vulnerabilities(
+            await service.items(session, scan.id, "vulnerability", namespaces)
+        )
+        counts = acceptances.mark(current, findings, vulns)
+    rows.sort(key=lambda r: acceptances.state(r, now) != "active")
+    return [acceptances.out(r, now, counts.get(r.id, 0)) for r in rows]
+
+
+@router.post(
+    "/acceptances", response_model=acceptances.AcceptanceOut, status_code=status.HTTP_201_CREATED
+)
+async def accept(
+    body: acceptances.AcceptIn, session: Session, user: CurrentUser
+) -> acceptances.AcceptanceOut:
+    """Accept a finding or a vulnerability until a date. It is a decision about the object, so it
+    needs the right to edit there (the whole cluster for what belongs to no namespace). For every
+    object of a namespace at once, present and future, it needs an admin."""
+    namespaces = _scope(user, body.cluster_id)
+    now = datetime.now(UTC)
+    scan = await _completed(session, body.cluster_id)
+    row = SecurityAcceptance(
+        cluster_id=body.cluster_id,
+        kind=body.kind,
+        reason=body.reason.strip(),
+        created_by=user.username,
+        created_at=now,
+    )
+    if body.kind == "finding":
+        if not body.key:  # never the first finding that happens to have no key
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Name the finding")
+        if body.whole_namespace and not user.is_admin:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "Only admins can accept for a whole namespace"
+            )
+        rows = await service.items(session, scan.id, "finding", namespaces)
+        found = next((Finding.model_validate(r) for r in rows if r.get("key") == body.key), None)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "That finding is not in the latest scan")
+        if body.whole_namespace and found.target.namespace is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "This object belongs to no namespace"
+            )
+        row.namespace = found.target.namespace
+        if not body.whole_namespace:
+            row.target_kind, row.target_name = found.target.kind, found.target.name
+        row.checks = sorted({f"{c.tool}:{c.id}" for c in found.checks})
+        row.severity, row.title = found.severity, found.title[:300]
+        what = f"{found.title}"[:200]
+    else:
+        if not body.vulnerability or not body.image:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "Name the vulnerability and its image"
+            )
+        vulns = service.whole_vulnerabilities(
+            await service.items(session, scan.id, "vulnerability", namespaces)
+        )
+        known = next(
+            (
+                v
+                for v in vulns
+                if v.id == body.vulnerability
+                and v.image == body.image
+                and (
+                    body.namespace is None
+                    or any(w.namespace == body.namespace for w in v.workloads)
+                )
+            ),
+            None,
+        )
+        if known is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, "That vulnerability is not in the latest scan"
+            )
+        row.namespace = body.namespace
+        row.vulnerability, row.image = known.id, merge.image_repository(known.image)[:500]
+        row.severity, row.title = known.severity, (known.title or known.id)[:300]
+        what = f"{known.id} in {row.image}"
+    check(user, "edit", body.cluster_id, row.namespace)
+    try:
+        row.expires_at = acceptances.expiry(body.expires_at, now)
+        await acceptances.add(session, row, now)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    except acceptances.TooManyError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    await repository.record(
+        session,
+        user.username,
+        "security.accept",
+        target=what,
+        cluster_id=body.cluster_id,
+        namespace=row.namespace,
+        detail=f"Until {row.expires_at.date().isoformat()}: {row.reason}"[:500],
+    )
+    return acceptances.out(row, now)
+
+
+@router.delete("/acceptances/{acceptance_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def end_acceptance(
+    acceptance_id: str, session: Session, user: CurrentUser, cluster_id: ClusterId
+) -> None:
+    """End one early: what it covered is open again. The row stays, with who ended it."""
+    _scope(user, cluster_id)
+    row = await acceptances.one(session, acceptance_id, cluster_id)
+    if row is None or not _may_read(user, cluster_id, row.namespace):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "That acceptance does not exist")
+    check(user, "edit", cluster_id, row.namespace)
+    if row.ended_at is None:
+        await acceptances.end(session, row, user.username)
+        await repository.record(
+            session,
+            user.username,
+            "security.accept.end",
+            target=(row.vulnerability and f"{row.vulnerability} in {row.image}") or row.title[:200],
+            cluster_id=cluster_id,
+            namespace=row.namespace,
+        )
 
 
 # --- Manifests, before they are in a cluster ----------------------------------------------------

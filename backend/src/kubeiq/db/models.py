@@ -173,6 +173,8 @@ class Fix(Base):
     checked_at: Mapped[datetime | None] = mapped_column()
     undone_at: Mapped[datetime | None] = mapped_column()
     undone_by: Mapped[str | None] = mapped_column(String(254))
+    # The proposal of an AI tool this review was made from (ADR 0054), if any.
+    proposal_id: Mapped[str | None] = mapped_column(String(36), index=True)
 
 
 class ConnectCode(Base):
@@ -1246,3 +1248,340 @@ class CostLease(Base):
     org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
     holder: Mapped[str] = mapped_column(String(64))
     until: Mapped[datetime]
+
+
+class GitConnection(Base):
+    """A GitHub or GitLab host and the token KubeiQ uses there (ADR 0051). The token is
+    encrypted and write-only. ``owners`` lists the organisations, groups or repositories it is
+    for; ``all_repositories`` is the other choice, for reading only. ``clusters`` (and
+    ``namespaces``, when any are listed) say whose GitOps apps may use it: none listed means
+    none. ``pull_requests`` says whether KubeiQ may open pull requests with it."""
+
+    __tablename__ = "git_connections"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_git_connections_org_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    provider: Mapped[str] = mapped_column(String(16))  # github|gitlab
+    host: Mapped[str] = mapped_column(String(253))
+    token: Mapped[str] = mapped_column(Text)  # encrypted
+    token_hint: Mapped[str] = mapped_column(String(8), default="")
+    owners: Mapped[list[str]] = mapped_column(JSON, default=list)
+    all_repositories: Mapped[bool] = mapped_column(Boolean, default=False)
+    clusters: Mapped[list[str]] = mapped_column(JSON, default=list)
+    namespaces: Mapped[list[str]] = mapped_column(JSON, default=list)
+    pull_requests: Mapped[bool] = mapped_column(Boolean, default=False)
+    login: Mapped[str | None] = mapped_column(String(80))
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class GitOpsTrust(Base):
+    """The namespaces of one cluster whose Argo CD and Flux apps KubeiQ believes about what they
+    deliver and from where (ADR 0050). No row: the tools' own namespaces."""
+
+    __tablename__ = "gitops_trusted_namespaces"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    namespaces: Mapped[list[str]] = mapped_column(JSON, default=list)
+    updated_by: Mapped[str] = mapped_column(String(254))
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class FixPullRequest(Base):
+    """A pull request KubeiQ opened with a fix (ADR 0051), and what became of it."""
+
+    __tablename__ = "fix_pull_requests"
+    __table_args__ = (Index("ix_fix_pull_requests_incident", "investigation_id", "incident_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    investigation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("investigations.id", ondelete="SET NULL")
+    )
+    incident_id: Mapped[str | None] = mapped_column(String(512))
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str] = mapped_column(String(253))
+    target: Mapped[str] = mapped_column(String(512))  # "Deployment/web"
+    connection_id: Mapped[str | None] = mapped_column(String(36))
+    provider: Mapped[str] = mapped_column(String(16))
+    host: Mapped[str] = mapped_column(String(253))
+    repo: Mapped[str] = mapped_column(String(512))
+    number: Mapped[int] = mapped_column(Integer)
+    url: Mapped[str] = mapped_column(Text)
+    branch: Mapped[str] = mapped_column(String(255))
+    base: Mapped[str] = mapped_column(String(255))
+    path: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[str | None] = mapped_column(String(36))
+    username: Mapped[str] = mapped_column(String(254))
+    automatic: Mapped[bool] = mapped_column(Boolean, default=False)
+    state: Mapped[str] = mapped_column(String(16), default="open")  # open|merged|closed
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    checked_at: Mapped[datetime | None] = mapped_column()
+    merged_at: Mapped[datetime | None] = mapped_column()
+
+
+class RolloutCheck(Base):
+    """A rollout of a workload and what KubeiQ concluded about it (ADR 0052)."""
+
+    __tablename__ = "rollout_checks"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "cluster_id", "workload", "at", name="uq_rollout_checks_rollout"
+        ),
+        Index("ix_rollout_checks_cluster_at", "org_id", "cluster_id", "at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str] = mapped_column(String(255))
+    workload: Mapped[str] = mapped_column(String(512))  # "Deployment/shop/web"
+    at: Mapped[datetime]
+    verdict: Mapped[str] = mapped_column(String(16), default="watching")
+    detail: Mapped[str | None] = mapped_column(Text)
+    change: Mapped[dict[str, Any]]  # the journal's Change, with its source
+    failing_before: Mapped[bool] = mapped_column(Boolean, default=False)
+    commented: Mapped[bool] = mapped_column(Boolean, default=False)
+    decided_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class LogSource(Base):
+    """A log store an admin connected (ADR 0056): where it is, how to sign in, which clusters
+    it covers and how pods are named there. The secret is encrypted and never read back."""
+
+    __tablename__ = "log_sources"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_log_sources_org_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    kind: Mapped[str] = mapped_column(String(16))  # loki|elasticsearch|opensearch
+    url: Mapped[str] = mapped_column(String(2000))
+    auth: Mapped[str] = mapped_column(String(16), default="none")  # none|basic|bearer
+    username: Mapped[str | None] = mapped_column(String(255))
+    secret: Mapped[str | None] = mapped_column(Text)  # encrypted password or token
+    tenant: Mapped[str | None] = mapped_column(String(150))
+    index_pattern: Mapped[str | None] = mapped_column(String(1300))
+    clusters: Mapped[list[str]] = mapped_column(JSON, default=list)  # empty: every cluster
+    fields: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    cluster_field: Mapped[str | None] = mapped_column(String(255))
+    cluster_value: Mapped[str | None] = mapped_column(String(253))  # rows from before the map
+    # The cluster label's value per cluster id. NULL: saved before values were kept per cluster.
+    cluster_values: Mapped[dict[str, str] | None] = mapped_column(JSON, default=None)
+    ca_cert: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class ChangeProposal(Base):
+    """A change an AI tool proposed over MCP for a person to review (ADR 0054). It changes
+    nothing by itself: a signed-in person turns it into an Apply Fix review, or rejects it."""
+
+    __tablename__ = "change_proposals"
+    __table_args__ = (
+        Index("ix_change_proposals_incident", "investigation_id", "incident_id"),
+        Index("ix_change_proposals_status", "org_id", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    investigation_id: Mapped[str] = mapped_column(
+        ForeignKey("investigations.id", ondelete="CASCADE")
+    )
+    incident_id: Mapped[str] = mapped_column(String(512))
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str] = mapped_column(String(253))
+    target: Mapped[str] = mapped_column(String(512))  # "deployments/web", as in the activity log
+    change: Mapped[dict[str, Any]] = mapped_column(JSON)  # a typed change, never a command
+    summary: Mapped[str] = mapped_column(Text)  # KubeiQ's words for the change, from the plan
+    reason: Mapped[str] = mapped_column(Text, default="")  # the AI tool's words: untrusted text
+    user_id: Mapped[str] = mapped_column(String(36))  # whose token proposed it
+    username: Mapped[str] = mapped_column(String(254))
+    via: Mapped[str] = mapped_column(String(128))  # the token or connected tool it came through
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open | applied | rejected
+    fix_id: Mapped[str | None] = mapped_column(String(36))  # the review or fix made from it
+    decided_by: Mapped[str | None] = mapped_column(String(254))
+    decided_at: Mapped[datetime | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime] = mapped_column()
+
+
+class OAuthClient(Base):
+    """An AI tool registered to ask people for access to the MCP server (ADR 0054). A public
+    client: it has no secret, and PKCE protects the exchange."""
+
+    __tablename__ = "oauth_clients"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    name: Mapped[str] = mapped_column(String(64))  # what the tool calls itself: untrusted text
+    redirect_uris: Mapped[list[str]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    last_used_at: Mapped[datetime | None] = mapped_column()
+
+
+class OAuthCode(Base):
+    """An authorization code: one use, one minute, kept as a hash, bound to the client, the
+    redirect address and the PKCE challenge it was asked with."""
+
+    __tablename__ = "oauth_codes"
+    __table_args__ = (UniqueConstraint("code_hash", name="uq_oauth_codes_hash"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    client_id: Mapped[str] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    redirect_uri: Mapped[str] = mapped_column(String(2048))
+    challenge: Mapped[str] = mapped_column(String(128))  # S256
+    # Set when the code is used. Seeing the code again ends the connection it made.
+    used_grant_id: Mapped[str | None] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime] = mapped_column()
+
+
+class OAuthGrant(Base):
+    """One person's connection of one AI tool: the access token in use and the refresh token
+    that renews it, both as hashes. Read-only like a personal API token, and only for MCP."""
+
+    __tablename__ = "oauth_grants"
+    __table_args__ = (
+        UniqueConstraint("access_hash", name="uq_oauth_grants_access"),
+        UniqueConstraint("refresh_hash", name="uq_oauth_grants_refresh"),
+        Index("ix_oauth_grants_user", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    client_id: Mapped[str] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    client_name: Mapped[str] = mapped_column(String(64))  # as the person saw it when agreeing
+    returns_to: Mapped[str | None] = mapped_column(String(300))  # "this computer", "claude.ai"
+    access_hash: Mapped[str] = mapped_column(String(64))
+    access_expires_at: Mapped[datetime] = mapped_column()
+    refresh_hash: Mapped[str] = mapped_column(String(64))
+    # The refresh token before the last renewal: seeing it again means a copy was stolen.
+    previous_refresh_hash: Mapped[str | None] = mapped_column(String(64))
+    # Hash of the part every refresh token of this connection starts with: any older one that
+    # comes back is recognised by it, however many renewals ago it was replaced.
+    family_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime] = mapped_column()  # the connection ends then, renewals too
+    last_used_at: Mapped[datetime | None] = mapped_column()
+
+
+class McpSource(Base):
+    """An MCP server somebody else runs, whose ticked tools the agent may call (ADR 0055)."""
+
+    __tablename__ = "mcp_sources"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_mcp_sources_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    name: Mapped[str] = mapped_column(String(60))
+    url: Mapped[str] = mapped_column(String(2048))
+    # A JSON object of header names and values, encrypted (settings/crypto). Write-only.
+    headers: Mapped[str | None] = mapped_column(Text)
+    header_names: Mapped[list[str] | None] = mapped_column(JSON)  # for showing
+    enabled: Mapped[bool] = mapped_column(default=True)
+    # What the agent may put in a call's arguments: "identifiers" (names, namespaces, kinds,
+    # times and numbers) or "text" (anything, so also what was read in a cluster).
+    argument_mode: Mapped[str] = mapped_column(
+        String(16), default="identifiers", server_default="identifiers"
+    )
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    checked_at: Mapped[datetime | None] = mapped_column()  # the last time its tools were listed
+    problem: Mapped[str | None] = mapped_column(String(300))  # why that failed, in our words
+
+
+class McpSourceTool(Base):
+    """A tool of an MCP source, as last listed. Callable only while ``allowed`` and ``pin``
+    equals ``seen``: the tool is still what the admin reviewed."""
+
+    __tablename__ = "mcp_source_tools"
+    __table_args__ = (UniqueConstraint("source_id", "name", name="uq_mcp_source_tools_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    source_id: Mapped[str] = mapped_column(ForeignKey("mcp_sources.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(64))
+    description: Mapped[str] = mapped_column(Text, default="")  # outside text, cleaned and cut
+    schema: Mapped[str] = mapped_column(Text, default="{}")  # JSON, what arguments are checked by
+    read_only: Mapped[bool] = mapped_column(default=False)  # the server's own claim
+    seen: Mapped[str] = mapped_column(String(64))  # hash of what the server says now
+    pin: Mapped[str | None] = mapped_column(String(64))  # hash of what was reviewed
+    allowed: Mapped[bool] = mapped_column(default=False)
+    changed: Mapped[bool] = mapped_column(default=False)  # was allowed, then became another tool
+
+
+class SecurityAcceptance(Base):
+    """Someone decided to live with a finding or a vulnerability until a date, and said why
+    (ADR 0057). It is never deleted while it matters: ending one early is recorded on the row."""
+
+    __tablename__ = "security_acceptances"
+    __table_args__ = (Index("ix_security_acceptances_cluster", "org_id", "cluster_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512))
+    kind: Mapped[str] = mapped_column(String(16))  # finding|vulnerability
+    # Where it holds. None: a cluster-wide object, or an image wherever it runs in the cluster.
+    namespace: Mapped[str | None] = mapped_column(String(253))
+    # A finding: the object (both None: every object of the namespace) and the checks it had.
+    target_kind: Mapped[str | None] = mapped_column(String(63))
+    target_name: Mapped[str | None] = mapped_column(String(253))
+    checks: Mapped[list[str]] = mapped_column(JSON, default=list)  # "tool:id"
+    # A vulnerability: the CVE, and the image without its tag.
+    vulnerability: Mapped[str | None] = mapped_column(String(100))
+    image: Mapped[str | None] = mapped_column(String(500))
+    severity: Mapped[str] = mapped_column(String(16))  # when accepted: a worse one comes back
+    title: Mapped[str] = mapped_column(String(300))
+    reason: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    expires_at: Mapped[datetime]
+    ended_at: Mapped[datetime | None]
+    ended_by: Mapped[str | None] = mapped_column(String(254))
+
+
+class SecurityDigest(Base):
+    """When the weekly "fix these five" message goes out. ``next_run_at`` is also the claim, as
+    for scheduled scans. Whether it goes out at all is the notification rule ``security.digest``."""
+
+    __tablename__ = "security_digests"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    weekday: Mapped[int] = mapped_column(Integer, default=0)  # 0 is Monday
+    hour: Mapped[int] = mapped_column(Integer, default=8)  # in ``timezone``
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC")
+    next_run_at: Mapped[datetime | None]
+    last_sent_at: Mapped[datetime | None]
+    updated_by: Mapped[str] = mapped_column(String(254))
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class Runbook(Base):
+    """A team's own steps for a kind of problem (ADR 0058). ``match_kind`` says what
+    ``match_value`` is: the kind of problem the rules name (``problem``, as in
+    "CrashLoopBackOff"), or an alert label (``label``, as in "alertname=HighLatency")."""
+
+    __tablename__ = "runbooks"
+    __table_args__ = (Index("ix_runbooks_match", "org_id", "match_kind", "match_value"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    title: Mapped[str] = mapped_column(String(120))
+    match_kind: Mapped[str] = mapped_column(String(16))  # problem|label
+    match_value: Mapped[str] = mapped_column(String(320))  # lower case for a problem
+    body: Mapped[str] = mapped_column(Text)  # Markdown, bounded (runbooks/models.py)
+    updated_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)

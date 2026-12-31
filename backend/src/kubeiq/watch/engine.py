@@ -27,6 +27,8 @@ from kubeiq.db.session import get_sessionmaker
 from kubeiq.memory import service as memory
 from kubeiq.memory.conclusions import Concluded
 from kubeiq.memory.conclusions import record as record_conclusions
+from kubeiq.rollouts import service as rollouts
+from kubeiq.runbooks.service import for_incidents
 from kubeiq.settings.ai import effective_settings
 from kubeiq.watch import service
 
@@ -65,12 +67,17 @@ async def scan_cluster(
             skip_ai=known,
             changes=finder,
             memory=True,
+            runbooks=lambda problems: for_incidents(problems, None),
         ),
         SCAN_TIMEOUT,
     )
     async with get_sessionmaker()() as session:
         opened, resolved = await service.sync(session, report, now)
+        interval = timedelta(minutes=(await service.load(session)).interval_minutes)
     await _remember(report, opened, resolved, finder, now)
+    await rollouts.after_scan(
+        api, report, cluster_id.split(":", 1)[-1], now, rollouts.late_after(interval)
+    )
     # Fixes an admin allowed to run on their own (ADR 0070). Off unless turned on.
     autofix.runner.start(registry, await autofix.consider(registry, report, now))
     if opened or resolved:

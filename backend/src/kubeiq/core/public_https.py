@@ -5,8 +5,9 @@ public address, and the connection goes to the very address that was checked: lo
 again to connect would let its owner answer differently the second time. Redirects are returned,
 never followed. Blocks: call it from a thread.
 
-``get`` checks the address itself. ``post`` takes one that its caller checked, because a receiver
-an admin typed may be on a private network (``notifications/channels.check_address``).
+``get`` checks the address itself. ``post`` and ``send`` take one that their caller checked,
+because a receiver an admin typed may be on a private network
+(``notifications/channels.check_address``, ``git/http.py``).
 """
 
 import http.client
@@ -192,3 +193,34 @@ def post(
         "POST", parts.hostname, port, path, address, headers, body, deadline=deadline
     ) as response:
         return response.status
+
+
+def send(
+    method: str,
+    url: str,
+    address: addresses.IPAddress,
+    headers: dict[str, str],
+    body: bytes | None = None,
+    *,
+    deadline: float,
+    max_bytes: int,
+) -> Answer:
+    """Any request with its answer read, to an address its caller checked. HTTPS only."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise NotPublicError("not an HTTPS address")
+    if len(url) > MAX_URL or not url.isascii():
+        raise NotPublicError("not a valid address")
+    path = f"{parts.path or '/'}?{parts.query}" if parts.query else parts.path or "/"
+    port = parts.port or PORT
+    with _exchange(
+        method, parts.hostname, port, path, address, headers, body, deadline=deadline
+    ) as response:
+        data = bytearray()
+        while chunk := response.read1(_CHUNK):
+            data += chunk
+            if len(data) > max_bytes:
+                raise FetchError("its answer is too large")
+        if time.monotonic() >= deadline:
+            raise FetchError("it took too long")
+        return Answer(response.status, response.headers, bytes(data))

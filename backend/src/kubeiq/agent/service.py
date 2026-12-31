@@ -9,7 +9,7 @@ from typing import Any, Literal
 from kubernetes.client import ApiClient
 from loguru import logger
 
-from kubeiq.agent.agent import AgentFailedError, investigate
+from kubeiq.agent.agent import AgentFailedError, Outside, investigate
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport, from_agent, from_rules
 from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
 from kubeiq.agent.scoped import ScopedTools
@@ -23,11 +23,15 @@ from kubeiq.detectors.containers import unknown_tags
 from kubeiq.detectors.correlate import correlate
 from kubeiq.detectors.models import Incident
 from kubeiq.detectors.registry import run_detectors
+from kubeiq.gitops.models import Owner
 from kubeiq.intake.match import about
 from kubeiq.intake.models import Brief
+from kubeiq.logsources.evidence import add_earlier_logs
 from kubeiq.memory.service import seen_before
 from kubeiq.registries.lookup import look_up
 
+# Incident id -> the kind of problem; gives what a model may know of the team's runbooks.
+Runbooks = Callable[[dict[str, str | None]], Awaitable[dict[str, list[dict[str, Any]]]]]
 _Emit = Callable[[str, Literal["started", "completed", "failed"], str | None], Awaitable[None]]
 
 NO_LLM_NOTE = "Rules could not pin down the cause. Configure an LLM for a deeper AI investigation"
@@ -49,11 +53,15 @@ async def diagnose(
     changes: ChangeFinder | None = None,
     brief: Brief | None = None,
     memory: bool = False,
+    external: Outside | None = None,
+    runbooks: Runbooks | None = None,
 ) -> DiagnosisReport:
     """``skip_ai``: workloads the model has already looked at (Watch asks once per incident).
     ``changes``: finds what changed before each incident; None leaves that out.
     ``brief``: the alerts this scan is for. The model looks only at what they are about.
-    ``memory``: tell the model how earlier times of an incident ended."""
+    ``memory``: tell the model how earlier times of an incident ended.
+    ``external``: read-only tools of other systems an admin allowed (ADR 0055), for the model.
+    ``runbooks``: finds the team's runbooks for the incidents a model looks at (ADR 0058)."""
     started = time.monotonic()
 
     async def emit(
@@ -76,6 +84,8 @@ async def diagnose(
             if looked.failures
             else f"{close or 'No'} close tag{'' if close == 1 else 's'} found",
         )
+
+    await _earlier_logs(bundle, emit)
 
     await emit("detect", "started")
     incidents = correlate(run_detectors(bundle))
@@ -114,6 +124,9 @@ async def diagnose(
             if memory
             else {}
         )
+        guides = (
+            await runbooks({i.id: i.root.type for _, i in ai_jobs}) if runbooks is not None else {}
+        )
         # Investigate unclear incidents concurrently; each is independent.
         results = await asyncio.gather(
             *(
@@ -128,6 +141,9 @@ async def diagnose(
                     changes.for_model(incident, changed.get(incident.id, [])) if changes else [],
                     brief.alerts if brief else [],
                     earlier.get(incident.id),
+                    external,
+                    changes.owners.get(incident.id) if changes else None,
+                    guides.get(incident.id),
                 )
                 for _, incident in ai_jobs
             )
@@ -137,6 +153,7 @@ async def diagnose(
     for incident, result in zip(incidents, diagnoses, strict=True):
         if result is not None:
             result.changes = changed.get(incident.id)
+            result.managed_by = changes.owners.get(incident.id) if changes else None
 
     return DiagnosisReport(
         cluster_id=scope.cluster_id,
@@ -155,6 +172,21 @@ async def diagnose(
         llm_model=_models(diagnoses) or (llm.model if llm else None),
         duration_seconds=round(time.monotonic() - started, 2),
     )
+
+
+async def _earlier_logs(bundle: EvidenceBundle, emit: _Emit) -> None:
+    """Lines from before a restart, or of pods that are gone, when a log source covers the
+    cluster (ADR 0056). Without one this does nothing and says nothing."""
+    outcome = await add_earlier_logs(bundle)
+    if outcome is None:
+        return
+    if outcome.read:
+        detail = (
+            f"{outcome.read} earlier log{'' if outcome.read == 1 else 's'} from {outcome.source}"
+        )
+    else:
+        detail = outcome.error or f"{outcome.source} has nothing from before"
+    await emit("history", "failed" if outcome.error and not outcome.read else "completed", detail)
 
 
 def _wanted(incident: Incident, brief: Brief) -> bool:
@@ -178,6 +210,9 @@ async def _investigate_one(
     changes: list[Change],
     alerts: list[dict[str, str]],
     earlier: dict[str, Any] | None,
+    external: Outside | None,
+    managed_by: Owner | None = None,
+    runbooks: list[dict[str, Any]] | None = None,
 ) -> Diagnosis:
     name = incident.workload.split("/")[-1]
     await emit("agent", "started", f"{name}: investigating")
@@ -193,6 +228,9 @@ async def _investigate_one(
             changes,
             alerts,
             earlier,
+            managed_by=managed_by,
+            outside=external,
+            **({"runbooks": runbooks} if runbooks else {}),
         )
     except (LLMError, AgentFailedError) as exc:
         logger.warning("AI investigation failed for {}: {}", incident.id, exc)

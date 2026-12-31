@@ -94,6 +94,27 @@ export type Change = {
   relation: string | null;
   rollback: string[];
   rollback_note: string | null;
+  source?: ChangeSource | null; // the GitOps app that delivered it, and its commit
+  outside_git?: boolean; // made by hand to an object that Git describes
+};
+
+/** Where a change came from: the GitOps app, and the commit and pull request behind it. */
+export type ChangeSource = {
+  tool: string;
+  app: string;
+  app_kind: string;
+  app_namespace: string;
+  repo: string | null;
+  path: string | null;
+  revision: string | null;
+  commit: string | null;
+  exact: boolean;
+  commit_title: string | null;
+  commit_author: string | null;
+  commit_url: string | null;
+  pull_number: number | null;
+  pull_title: string | null;
+  pull_url: string | null;
 };
 
 /** A change made while an earlier incident was open. */
@@ -173,6 +194,7 @@ export type Diagnosis = {
   evidence: string[];
   proof?: EvidenceItem[]; // missing on reports saved before it existed
   changes?: Change[] | null; // null or missing: not looked at
+  managed_by?: import("@/lib/gitops").GitOpsOwner | null; // the Argo CD or Flux app that delivers it
   affected: string[];
   related: string[];
   source: "rules" | "ai";
@@ -269,7 +291,10 @@ export type Investigation = InvestigationSummary & {
   report: Report | null;
   events: ProgressEvent[];
   memory: Record<string, Recall>; // by incident id
+  runbooks?: Record<string, RunbookShown[]>; // the team's runbooks that fit, by incident id
 };
+/** A runbook beside a diagnosis, and the problem or alert label it is shown for. */
+export type RunbookShown = { id: string; title: string; body: string; matched: string; updated_by: string; updated_at: string };
 
 /** One diagnosis in a report; the times come from Watch and are null when it has no record. */
 export type IssueReport = {
@@ -941,6 +966,15 @@ export type ResourceList = {
   rows: ResourceRow[];
   truncated: boolean;
 };
+/** What KubeiQ knows about a popular custom resource (cert-manager, KEDA, Gateway API, ...). */
+export type CuratedView = {
+  status: string;
+  tone: "ok" | "warning" | "bad" | "done";
+  summary: string;
+  facts: { label: string; value: string }[];
+  conditions: { type: string; state: "ok" | "bad" | "waiting"; text: string; message: string | null; since: string | null }[];
+  related: { label: string; group: string; version: string; resource: string; namespace: string | null; name: string }[];
+};
 export type KubeObject = {
   object: Record<string, unknown> & {
     metadata?: {
@@ -956,6 +990,7 @@ export type KubeObject = {
   };
   yaml: string;
   values_hidden: boolean;
+  curated?: CuratedView | null;
   /** `kubectl port-forward` commands. Null for kinds without ports. */
   port_forward: PortForward | null;
 };
@@ -1209,8 +1244,21 @@ export type SecurityTarget = { kind: string; name: string; namespace: string | n
 /** ``access``: the registry asked for credentials, or refused those it got. */
 export type FailedImage = { image: string; reason: "access" | "other" };
 export type ImageRegistry = { host: string; username: string; password_set: boolean; created_by: string; updated_at: string };
-export type SecurityTool = "trivy" | "kubescape" | "kubelinter" | "gatekeeper" | "kubeiq" | "kube-bench";
-export type SecurityCheck = { tool: SecurityTool; id: string; name: string; frameworks: string[] };
+/** The last three are results other tools left in the cluster, which KubeiQ only reads. */
+export type SecurityTool =
+  | "trivy"
+  | "kubescape"
+  | "kubelinter"
+  | "gatekeeper"
+  | "kubeiq"
+  | "kube-bench"
+  | "trivy-operator"
+  | "policy-report"
+  | "kubescape-operator";
+/** ``version``: of the scanner that reported it. ``by``: the engine a policy report names, such as kyverno. */
+export type SecurityCheck = { tool: SecurityTool; id: string; name: string; frameworks: string[]; version?: string; by?: string };
+/** Someone accepted it until a date. It stays listed. */
+export type SecurityAccepted = { id: string; reason: string; by: string; at: string; until: string; scope: "object" | "namespace" | "image" };
 export type SecurityFinding = {
   key: string;
   title: string;
@@ -1228,6 +1276,7 @@ export type SecurityFinding = {
   line?: number | null;
   /** Not there in the scan before. */
   new?: boolean;
+  accepted?: SecurityAccepted | null;
 };
 export type ManifestReport = {
   findings: SecurityFinding[];
@@ -1255,6 +1304,8 @@ export type SecurityVulnerability = {
   /** what an uploaded VEX document says about it for this image */
   vex?: "not_affected" | "fixed" | "under_investigation" | "affected" | null;
   vex_note?: string | null;
+  scanners?: { tool: SecurityTool; version: string }[];
+  accepted?: SecurityAccepted | null;
 };
 export type SecurityControl = {
   framework: string;
@@ -1367,8 +1418,10 @@ export type PostureSummary = {
 export type SecurityOverview = {
   scan: SecurityScan;
   cluster_wide: boolean;
+  /** Open ones. What someone accepted is counted in ``accepted`` and stays listed. */
   findings: Record<SecuritySeverity, number>;
   vulnerabilities: Record<SecuritySeverity, number>;
+  accepted: { findings: number; vulnerabilities: number };
   fixable: number;
   images: number;
   images_failed: FailedImage[];
@@ -2293,3 +2346,6 @@ export function askIncident(
     signal,
   );
 }
+
+/** For feature modules that keep their own types and calls beside this file (lib/log-sources.ts). */
+export { request as apiRequest, json as jsonBody };

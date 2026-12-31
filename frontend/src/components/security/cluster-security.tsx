@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { timeAgo } from "@/components/doctor/history-list";
 import { ShieldIcon } from "@/components/icons";
+import { AcceptedView } from "@/components/security/accept";
 import { AdmissionView } from "@/components/security/admission";
 import { AiWorkloadsView } from "@/components/security/ai-workloads";
 import { ComplianceView } from "@/components/security/compliance";
@@ -23,11 +24,12 @@ import { useAccess } from "@/hooks/use-access";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
 
-type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network" | "runtime" | "supply" | "policies" | "ai" | "manifests";
+type Tab = "overview" | "findings" | "vulnerabilities" | "accepted" | "compliance" | "network" | "runtime" | "supply" | "policies" | "ai" | "manifests";
 const TABS: [Tab, string][] = [
   ["overview", "Overview"],
   ["findings", "Findings"],
   ["vulnerabilities", "Vulnerabilities"],
+  ["accepted", "Accepted"],
   ["compliance", "Compliance"],
   ["network", "Network"],
   ["runtime", "Runtime"],
@@ -84,7 +86,7 @@ export function ClusterSecurity() {
   useEffect(() => {
     if (!done || finished.current === done.id) return;
     if (finished.current !== null) {
-      for (const key of ["security-overview", "security-findings", "security-vulnerabilities", "security-controls", "security-network", "security-policies", "security-nodes", "security-runtime"]) {
+      for (const key of ["security-overview", "security-findings", "security-vulnerabilities", "security-controls", "security-network", "security-policies", "security-nodes", "security-runtime", "security-fixes", "security-acceptances"]) {
         void queryClient.invalidateQueries({ queryKey: [key, cluster] });
       }
     }
@@ -163,7 +165,7 @@ export function ClusterSecurity() {
           {missing.length > 0 && (
             <p className="text-sm text-subtle">
               The first scan installs {missing.map((t) => `${t.name === "trivy" ? "Trivy" : "Kubescape"} ${t.version}`).join(" and ")} (about
-              160 MB, checked against pinned checksums) and Trivy&apos;s vulnerability database. Scanning images also downloads their layers.
+              160 MB, each download checked against the checksum pinned in KubeiQ) and Trivy&apos;s vulnerability database. Scanning images also downloads their layers.
             </p>
           )}
           {!canScan && <p className="text-sm text-subtle">Ask an admin, or someone who may investigate the whole cluster, to run the first scan.</p>}
@@ -175,6 +177,7 @@ export function ClusterSecurity() {
           {tab === "overview" && <OverviewView cluster={cluster} aiEnabled={Boolean(ai.data?.enabled) && can("investigate", cluster, null)} onOpen={setOpen} onTab={goToHash} />}
           {tab === "findings" && <FindingsView key={hash} cluster={cluster} onlyNew={onlyNew} onOpen={setOpen} />}
           {tab === "vulnerabilities" && <VulnerabilitiesView key={hash} cluster={cluster} onlyNew={onlyNew} />}
+          {tab === "accepted" && <AcceptedView cluster={cluster} />}
           {tab === "network" && <NetworkView cluster={cluster} />}
           {tab === "compliance" && <ComplianceView cluster={cluster} />}
         </>

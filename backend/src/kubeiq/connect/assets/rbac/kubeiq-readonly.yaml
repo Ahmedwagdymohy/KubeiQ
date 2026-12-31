@@ -72,6 +72,20 @@ rules:
   - apiGroups: [gateway.networking.k8s.io]
     resources: [gateways, httproutes, grpcroutes, gatewayclasses]
     verbs: [get, list, watch]
+  # Cluster Manager's views for popular add-ons (ADR 0058): issuers, KEDA, Karpenter and Argo
+  # Rollouts. Read only; a group the cluster does not have is simply never asked for.
+  - apiGroups: [cert-manager.io]
+    resources: [issuers, clusterissuers]
+    verbs: [get, list, watch]
+  - apiGroups: [keda.sh]
+    resources: [scaledobjects]
+    verbs: [get, list, watch]
+  - apiGroups: [karpenter.sh]
+    resources: [nodepools, nodeclaims]
+    verbs: [get, list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [rollouts]
+    verbs: [get, list, watch]
   # Cluster Security and the Cluster Map's Network layer: what limits a workload's traffic when
   # Calico, Cilium, Istio or admin network policies are installed.
   - apiGroups: [crd.projectcalico.org, projectcalico.org]
@@ -85,6 +99,20 @@ rules:
     verbs: [get, list, watch]
   - apiGroups: [security.istio.io]
     resources: [peerauthentications]
+    verbs: [get, list, watch]
+  # GitOps awareness: what Argo CD and Flux deliver, their sync state and the revision in the
+  # cluster. Their repository credentials are in Secrets, which stay unreadable.
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list, watch]
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    verbs: [get, list, watch]
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    verbs: [get, list, watch]
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [gitrepositories, ocirepositories, helmrepositories]
     verbs: [get, list, watch]
   # OPA Gatekeeper's results. Every rule template makes its own kind, so they cannot be listed by
   # name; this API group holds nothing else.
@@ -119,6 +147,22 @@ rules:
     verbs: [get, list, watch]
   - apiGroups: [serving.kserve.io]
     resources: [inferenceservices]
+    verbs: [get, list, watch]
+  # Cluster Security: results that other scanners already left in the cluster (Trivy Operator,
+  # the Kubescape operator; Kyverno and other policy reports are granted above). Trivy Operator's
+  # exposedsecretreports are left out on purpose: they quote parts of what they found.
+  - apiGroups: [aquasecurity.github.io]
+    resources:
+      - vulnerabilityreports
+      - configauditreports
+      - rbacassessmentreports
+      - infraassessmentreports
+      - clusterconfigauditreports
+      - clusterrbacassessmentreports
+      - clusterinfraassessmentreports
+    verbs: [get, list, watch]
+  - apiGroups: [spdx.softwarecomposition.kubescape.io]
+    resources: [workloadconfigurationscans]
     verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

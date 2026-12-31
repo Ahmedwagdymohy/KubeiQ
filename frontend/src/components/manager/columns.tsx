@@ -229,6 +229,16 @@ export function buildColumns(
     const at = cols.findIndex((c) => c.id === "Age");
     return [...cols.slice(0, at), ...extra, ...cols.slice(at)];
   }
+  // Kinds KubeiQ has its own view for (cert-manager, KEDA, Gateway API, ...) say their status.
+  if (rows.some((r) => r.extra?.status)) {
+    return [
+      ...ns,
+      ...replace(server, "Status", {
+        render: (r) => (r.extra?.status ? <StatusPill text={r.extra.status} tone={r.extra.tone ?? "warning"} /> : null),
+        sort: (r) => `${r.extra?.tone === "bad" ? 0 : r.extra?.tone === "warning" ? 1 : 2}${r.extra?.status ?? ""}`,
+      }),
+    ];
+  }
   return [...ns, ...server];
 }
 

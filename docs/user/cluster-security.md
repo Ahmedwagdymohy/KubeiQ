@@ -7,7 +7,8 @@ gives them read-only access without Secrets, merges what they find and ranks it 
 
 1. Open **Cluster Security** and choose the cluster at the top.
 2. Select **Scan cluster**. You need access to the whole cluster. The first scan downloads the scanners
-   and Trivy's vulnerability database.
+   and Trivy's vulnerability database. Each download must match a checksum that is fixed in KubeiQ, and
+   every result names the scanner and the version that reported it.
 3. Read **Overview** first, then **Findings**. Kubernetes' own objects are hidden until you select
    **Show Kubernetes' own**.
 
@@ -37,6 +38,84 @@ nothing new, and when a scanner was updated, failed or got new rules, the page s
 When a scan finds something new and critical, KubeiQ sends one message to your channels with the counts and
 the first few. Vulnerabilities count when there is a fix. Turn it on or off under
 [When to Alert](watch-and-alerts.md#when-to-alert).
+
+## Fix These First
+
+**Fix These First** on **Overview** lists the fixes that close the most, the best first. KubeiQ works it
+out from the scan with rules, without an AI model.
+
+- **Update the image ...** One rebuild or one newer tag closes every vulnerability in that image that has
+  a fix. The line says how many, and names the packages that close the most.
+- **A setting on several objects**, such as "Runs as root user: the same change on 12 objects". It is
+  usually one change in a chart or a template.
+
+Fixes that close critical results come first, then high ones. Kubernetes' own objects and what you
+accepted are left out. Select a line to open the finding, or the image's vulnerabilities.
+
+### Get It Once a Week
+
+As an admin, select **Send Weekly** under the list. Choose the day, the hour and the time zone. It is off
+until you do.
+
+- Each cluster that was scanned in the last two weeks gets one message with its five best fixes.
+- It goes to the channels that cluster's alerts go to. Quiet hours apply.
+- The same switch is **Once a week, the five security fixes that close the most** under
+  [When to Alert](watch-and-alerts.md#when-to-alert).
+
+Turn on [scheduled scans](#scan-on-a-schedule) too, so that the digest is about this week.
+
+## Accept a Risk
+
+Some findings stay for a reason: a fix is planned, or something else already covers the risk. Accept them,
+so that the list shows what is left to do.
+
+1. Open a finding and select **Accept**. For a vulnerability, open its image under **Vulnerabilities** and
+   select **Accept** on its line.
+2. Choose where it holds:
+   - a finding: this object. Admins can also choose every object in its namespace;
+   - a vulnerability: wherever the image runs in the cluster, or one namespace.
+3. Enter the reason. Others read it when they ask why it is still there.
+4. Choose until when: 30, 90 or 180 days, or a date at most a year away.
+
+You need the right to edit the object: its namespace, or the whole cluster for objects without a
+namespace and for an image "wherever it runs". Accepting for every object in a namespace covers objects
+created later too, so only admins can do that. Viewers and API tokens cannot accept. Accepting changes
+nothing in the cluster, so it works with **Cluster Changes** off.
+
+**What happens then**
+
+- It leaves the open counts, **Highest risk**, **Fix These First**, the AI summary and the messages.
+- Nothing is hidden. **Findings** and **Vulnerabilities** get an **Accepted** list, and the **Accepted** tab
+  shows every acceptance with who made it, the reason, the date and how many results it covers.
+- When the date passes, it is open again by itself. To end it sooner, select **End now**.
+- It comes back before the date if it gets more severe than when you accepted it.
+- An accepted vulnerability holds for the image in every version. The same CVE in another image is not
+  accepted.
+- The score does not change. It is the scanners' compliance score.
+- Accepting and ending are recorded under **Settings › Activity**.
+
+## Results From Scanners in the Cluster
+
+If the cluster already runs one of these, KubeiQ reads what it found at each scan and puts it in the same
+list. KubeiQ installs none of them.
+
+| Tool | What is read |
+|------|--------------|
+| Trivy Operator | Vulnerability reports, configuration audits, RBAC and infrastructure assessments |
+| Kyverno, and other tools that write policy reports | Failed and warned results of `PolicyReport` and `ClusterPolicyReport` |
+| Kubescape operator | The configuration scan of each workload |
+
+- The same problem on the same object from several scanners shows once, with all of them under **Reported
+  by**. Each one shows its version, when the tool says it.
+- The same CVE in the same image from Trivy and from Trivy Operator is one line, **Found by** both.
+- Trivy Operator's exposed secret reports are not read: they quote what they found.
+- Whoever may create report objects in a namespace chooses what they say. KubeiQ lets a report speak only
+  about its own namespace, and never sends its words to the AI model. A report can add a finding, never
+  hide one.
+- Vulnerabilities that only a report in the cluster names are never marked **New**.
+
+Clusters connected before this version need the role updated first:
+[Update the role](connect-clusters.md#update-the-role).
 
 ## Network
 
@@ -288,6 +367,9 @@ service the registry names. The registry must use HTTPS with a domain name: addr
 | What you see | What to do |
 |--------------|------------|
 | "KubeiQ may not read ..." | [Update the role](connect-clusters.md#update-the-role), then scan again |
+| "... entries were left out: they named no object, or one outside the namespace of their report" | A report in the cluster names an object KubeiQ does not accept from it. Nothing to do, unless you expected those results |
+| An accepted finding is open again | Its date passed, someone ended it, or it got more severe. **Accepted** shows which |
+| The weekly digest does not arrive | Add a channel under **Settings › Notifications**, and check that the cluster was scanned in the last two weeks |
 | "Not scanned when it was due" | The reason follows. For a cluster that is down, KubeiQ tries again within the hour |
 | "... was updated since the scan before, so its results are not compared" | Normal after an update. The next scan compares again |
 | "kube-bench is installed ..., but its pod does not start" | `ErrImagePull` or `InvalidImageName`: the image or its digest is wrong. Run the install command again with the right one |

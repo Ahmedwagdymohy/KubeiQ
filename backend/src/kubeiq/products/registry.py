@@ -20,13 +20,21 @@ from kubeiq.products.cost import apply as cost_apply
 from kubeiq.products.cost import hold as cost_hold
 from kubeiq.products.cost import service as cost
 from kubeiq.products.cost import sleep as cost_sleep
-from kubeiq.products.doctor import diagnose, evidence, fixes, investigations, shares
+from kubeiq.products.doctor import (
+    diagnose,
+    evidence,
+    fixes,
+    investigations,
+    proposals,
+    shares,
+)
 from kubeiq.products.doctor import mcp_tools as doctor_tools
 from kubeiq.products.manager import api as manager
 from kubeiq.products.manager import mcp_tools as manager_tools
 from kubeiq.products.manager import terminal
 from kubeiq.products.map import api as map_api
 from kubeiq.products.security import api as security_api
+from kubeiq.products.security import mcp_tools as security_tools
 from kubeiq.products.security import schedule
 from kubeiq.products.security import service as security
 
@@ -81,6 +89,7 @@ PRODUCTS: tuple[Product, ...] = (
             investigations.router,
             fixes.router,
             shares.router,
+            proposals.router,
         ),
         tools=doctor_tools.TOOLS,
     ),
@@ -96,6 +105,7 @@ PRODUCTS: tuple[Product, ...] = (
         id="security",
         name="Cluster Security",
         routers=(security_api.router,),
+        tools=security_tools.TOOLS,
         prepare=security.sweep,
         background=_security_loops,
         shutdown=security.shutdown,

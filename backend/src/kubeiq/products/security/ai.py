@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from kubeiq.agent.llm import LLMClient
 from kubeiq.core.k8s import REQUEST_TIMEOUT
-from kubeiq.products.security.models import Finding, Target, Vulnerability
+from kubeiq.products.security.models import IN_CLUSTER, Finding, Target, Vulnerability
 from kubeiq.security.redaction import redact
 
 MAX_OBJECT_CHARS = 12_000
@@ -133,6 +133,14 @@ async def _ask(llm: LLMClient, system: str, content: str) -> dict[str, Any]:
         return _json((await llm.complete(messages)).content)
 
 
+def _title(finding: Finding) -> str:
+    if finding.target.kind == "Node":
+        return "A CIS Benchmark check of a node"
+    if finding.from_cluster:
+        return "A result read from a report in the cluster"
+    return finding.title
+
+
 def summary_input(
     score: int | None,
     summary: dict[str, Any],
@@ -149,8 +157,9 @@ def summary_input(
         ],
         "top_findings": [
             {
-                # kube-bench's words come from a pod's log, which others may write.
-                "title": f.title if f.target.kind != "Node" else "A CIS Benchmark check of a node",
+                # kube-bench's words come from a pod's log, and a report in the cluster from
+                # whoever may create one: others may write both.
+                "title": _title(f),
                 "severity": f.severity,
                 "object": f.target.ref,
                 "risk": f.risk,
@@ -256,13 +265,19 @@ async def fix(llm: LLMClient, api: ApiClient, finding: Finding) -> FindingFix:
         raise ValueError("This is changed on the node. The steps in the finding say how")
     obj = await asyncio.to_thread(read_object, api, finding.target)
     text = yaml.safe_dump(obj, sort_keys=False)[:MAX_OBJECT_CHARS] if obj else "(not available)"
+    # A report in the cluster is written by whoever may create one there: the model gets the
+    # check's number and the object, never those words.
+    own = not finding.from_cluster
     facts = {
-        "finding": finding.title,
+        "finding": _title(finding),
         "severity": finding.severity,
         "object": finding.target.ref,
-        "checks": [f"{c.tool}:{c.id} {c.name}" for c in finding.checks],
-        "description": finding.description[:1500],
-        "scanner_remediation": finding.remediation[:1500],
+        "checks": [
+            f"{c.tool}:{c.id} {c.name}" if c.tool not in IN_CLUSTER else f"{c.tool}:{c.id}"
+            for c in finding.checks
+        ],
+        "description": finding.description[:1500] if own else "",
+        "scanner_remediation": finding.remediation[:1500] if own else "",
         "fields_to_change": [f"{f.path} = {f.value or '<choose>'}" for f in finding.fixes][:20],
     }
     data = await _ask(llm, FIX_PROMPT, json.dumps(facts, indent=1) + "\n\nObject:\n" + text)

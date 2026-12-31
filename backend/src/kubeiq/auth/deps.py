@@ -9,11 +9,11 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.auth import repository, tokens
+from kubeiq.auth import mcp_oauth, repository, tokens
 from kubeiq.auth.access import Access, Grant, Permission
 from kubeiq.auth.master import is_master_key
 from kubeiq.core.config import get_settings
-from kubeiq.db.models import User
+from kubeiq.db.models import DEFAULT_ORG, User
 from kubeiq.db.session import get_session
 
 COOKIE = "kubeiq_session"
@@ -31,6 +31,13 @@ class Principal:
     @property
     def is_admin(self) -> bool:
         return self.role == "admin"
+
+
+def org_of(user: Principal | None = None) -> str:
+    """The organisation whose data a caller reads and writes; without a caller, the one
+    KubeiQ's own work (Watch, a scan) is for. One install is one organisation today. The hosted
+    version answers here, from the principal, and nowhere else."""
+    return DEFAULT_ORG
 
 
 async def admin_access(session: AsyncSession) -> Access:
@@ -70,6 +77,15 @@ def reads[F: Callable[..., Any]](endpoint: F) -> F:
     return endpoint
 
 
+_MCP = "__kubeiq_mcp_endpoint__"
+
+
+def mcp_endpoint[F: Callable[..., Any]](endpoint: F) -> F:
+    """Mark the one route a connected AI tool's OAuth token opens (ADR 0054)."""
+    setattr(endpoint, _MCP, True)
+    return endpoint
+
+
 _SETUP = "__kubeiq_before_two_factor__"
 
 
@@ -82,17 +98,34 @@ def before_two_factor[F: Callable[..., Any]](endpoint: F) -> F:
 
 async def _token_principal(request: Request, session: AsyncSession, value: str) -> Principal:
     """The token's user as they are now, limited to reading (ADR 0018)."""
-    found = await tokens.authenticate(session, value)
-    if found is None:
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            "This API token does not work. It may have expired or been revoked",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    ref, user = found
-    may_call = request.method in ("GET", "HEAD") or getattr(
-        request.scope.get("endpoint"), _READS, False
-    )
+    endpoint = request.scope.get("endpoint")
+    if mcp_oauth.is_access_token(value):
+        # Off means off: a token given while it was on opens nothing either.
+        on = get_settings().mcp_oauth
+        connected = await mcp_oauth.authenticate(session, value) if on else None
+        if connected is None:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "This connection does not work. It may have expired or been removed",
+                headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+            )
+        if not getattr(endpoint, _MCP, False):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "API tokens of a connected AI tool only open KubeiQ's MCP endpoint",
+            )
+        grant, user = connected
+        ref = tokens.TokenRef(grant.id, grant.client_name, "connected tool")
+    else:
+        found = await tokens.authenticate(session, value)
+        if found is None:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "This API token does not work. It may have expired or been revoked",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        ref, user = found
+    may_call = request.method in ("GET", "HEAD") or getattr(endpoint, _READS, False)
     if not may_call:
         # Changes to clusters, settings and users are audited, refused attempts included.
         await tokens.record_use(
@@ -117,7 +150,7 @@ async def current_principal(
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         value = auth[7:].strip()
-        if tokens.is_token(value):
+        if tokens.is_token(value) or mcp_oauth.is_access_token(value):
             return await _token_principal(request, session, value)
         if is_master_key(value):
             # API calls with the master key act as the built-in admin without touching the DB.

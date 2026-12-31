@@ -96,6 +96,11 @@ export const NAMESPACE_OVERVIEW = "overview";
 /** Cluster Manager's Helm releases: also a page of its own, because a release is not one object. */
 export const HELM_RELEASES = "helm";
 
+/** Cluster Manager's GitOps page: what Argo CD and Flux deliver to the cluster. */
+export const GITOPS_APPS = "gitops";
+/** Cluster Manager's Rollouts page: each rollout and whether the workload stayed healthy. */
+export const ROLLOUTS = "rollouts";
+
 export const resourceHref = (kind: string) => `/manager?kind=${kind}`;
 
 /** The group and item a Cluster Manager kind key belongs to. Versions may differ by cluster. */

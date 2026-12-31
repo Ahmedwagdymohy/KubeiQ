@@ -24,6 +24,9 @@ RuleId = Literal[
     "cost.revert",
     "cost.sleep",
     "cost.stuck",
+    "rollout.regressed",
+    "rollout.healthy",
+    "security.digest",
 ]
 # Said whatever rules are chosen: whoever turns automatic fixes on is told what they do (ADR 0070).
 ALWAYS: frozenset[str] = frozenset({"autofix.acted"})
@@ -47,6 +50,9 @@ RULES: list[tuple[str, str]] = [
         "cost.stuck",
         "KubeiQ could not take a right-sizing change back, or could not wake a namespace",
     ),
+    ("rollout.regressed", "A rollout made a workload worse: what changed and the commit behind it"),
+    ("rollout.healthy", "A rollout finished and the workload stayed healthy"),
+    ("security.digest", "Once a week, the five security fixes that close the most, per cluster"),
 ]
 # Fields that hold credentials, per channel type: stored encrypted, shown as "configured".
 SECRET_FIELDS: dict[str, set[str]] = {
@@ -95,6 +101,7 @@ DEFAULT_RULES: list[RuleId] = [
     "investigation.critical",
     "security.new",
     "cost.stuck",  # KubeiQ changed a cluster and cannot change it back: never silent
+    "rollout.regressed",
 ]
 
 

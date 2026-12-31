@@ -6,16 +6,20 @@ import { AboutSection } from "@/components/settings/about-section";
 import { AlertsSection } from "@/components/settings/alerts-section";
 import { NotificationsSection } from "@/components/settings/notifications-section";
 import { AppearanceSection, DangerSection, GeneralSection } from "@/components/settings/workspace-sections";
+import { GitSection } from "@/components/settings/git-section";
 import { LicenseSection } from "@/components/settings/license-section";
+import { LogSourcesSection } from "@/components/settings/log-sources-section";
 import { AccountSection } from "@/components/settings/account-section";
 import { ActivitySection } from "@/components/settings/activity-section";
 import { AISection } from "@/components/settings/ai-section";
 import { ChangesSection } from "@/components/settings/changes-section";
 import { ClustersSection } from "@/components/settings/clusters-section";
+import { McpSourcesSection } from "@/components/settings/mcp-sources-section";
 import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
 import { RegistriesSection } from "@/components/settings/registries-section";
 import { RegistryLookupSection } from "@/components/settings/registry-lookup-section";
+import { RunbooksSection } from "@/components/settings/runbooks-section";
 import { RolesSection } from "@/components/settings/roles-section";
 import { SharingSection } from "@/components/settings/sharing-section";
 import { SignInSection } from "@/components/settings/signin-section";
@@ -38,8 +42,10 @@ const VIEWS: Record<SettingsArea, (has: (product: ProductId) => boolean) => Reac
   license: () => <LicenseSection />,
   danger: () => <DangerSection />,
   ai: () => <AISection />,
+  "mcp-sources": (has) => (has("doctor") ? <McpSourcesSection /> : <p className="text-sm text-muted">MCP sources are used by Cluster Doctor, which is not turned on.</p>),
   clusters: () => <ClustersSection />,
   memory: () => <MemorySection />,
+  runbooks: () => <RunbooksSection />,
   registries: (has) => (
     <>
       {has("security") && <RegistriesSection />}
@@ -47,6 +53,8 @@ const VIEWS: Record<SettingsArea, (has: (product: ProductId) => boolean) => Reac
     </>
   ),
   changes: () => <ChangesSection />,
+  git: () => <GitSection />,
+  logs: () => <LogSourcesSection />,
   users: () => <UsersSection />,
   signin: () => (
     <>

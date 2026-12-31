@@ -10,6 +10,7 @@ import json
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
@@ -20,10 +21,12 @@ from kubeiq.agent.diagnosis import Diagnosis
 from kubeiq.agent.scoped import ScopedTools
 from kubeiq.agent.tools import AgentTools
 from kubeiq.api.v1 import clusters as clusters_api
+from kubeiq.api.v1 import fleet as fleet_api
 from kubeiq.api.v1 import watch as watch_api
 from kubeiq.auth import tokens
 from kubeiq.auth.access import Permission
 from kubeiq.auth.deps import Principal, check
+from kubeiq.changes import journal
 from kubeiq.clusters.registry import get_registry
 from kubeiq.core import products, toolcalls
 from kubeiq.db.models import WatchIncident
@@ -117,6 +120,22 @@ class LogsArgs(Args):
     previous: bool = Field(default=False, description="The run before the last crash")
 
 
+class HealthArgs(Args):
+    cluster: Cluster | None = Field(
+        default=None, description="Leave out for every cluster you may read"
+    )
+    namespace: Namespace | None = Field(default=None, description="Only with a cluster")
+
+
+class ChangesArgs(Args):
+    cluster: Cluster
+    namespace: Namespace
+    workload: Name | None = Field(
+        default=None, description="Only changes of the object named this, such as a Deployment"
+    )
+    hours: int = Field(default=24, ge=1, le=336, description="How far back to look")
+
+
 class ToolError(Exception):
     """A problem to tell the caller about, in words."""
 
@@ -129,6 +148,7 @@ class Tool:
     args: type[Args]
     run: Callable[[Principal, Any], Awaitable[Any]]
     reads_only: bool = True
+    records_itself: bool = False  # it writes its own entry in the activity log, every time
 
 
 def see(user: Principal, cluster_id: str) -> None:
@@ -249,6 +269,99 @@ async def get_diagnosis(user: Principal, args: DiagnosisArgs) -> Any:
     return result
 
 
+MAX_CLUSTERS = 20  # looked at in one health summary
+MAX_UNHEALTHY = 25  # workloads named per cluster
+MAX_CHANGES = 40
+
+
+async def _health(user: Principal, cluster_id: str, namespace: str | None) -> dict[str, Any]:
+    try:
+        found = await fleet_api.cluster_health(get_registry(), user, cluster_id, namespace)
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            raise
+        return {"cluster": cluster_id, "problem": str(exc.detail)}
+    result: dict[str, Any] = {
+        "cluster": cluster_id,
+        "namespace": found.namespace or "all you may read",
+        "workloads": found.total,
+        "failing": found.failing,
+        "degraded": found.degraded,
+        "healthy": found.healthy,
+        "unhealthy": [
+            w.model_dump(mode="json", include={"ref", "status", "problem", "reason", "since"})
+            for w in found.unhealthy[:MAX_UNHEALTHY]
+        ],
+        "checked_at": found.checked_at,
+    }
+    if len(found.unhealthy) > MAX_UNHEALTHY:
+        result["more_unhealthy"] = len(found.unhealthy) - MAX_UNHEALTHY
+    if found.gaps:
+        result["could_not_check"] = [g.model_dump(mode="json") for g in found.gaps]
+    return result
+
+
+async def get_health(user: Principal, args: HealthArgs) -> Any:
+    """Workload health of one cluster, or of every cluster the user may read."""
+    if args.cluster:
+        see(user, args.cluster)
+        return await _health(user, args.cluster, args.namespace)
+    if args.namespace:
+        raise ToolError("Give the cluster the namespace is in")
+    async with get_sessionmaker()() as session:
+        clusters = await clusters_api.list_clusters(get_registry(), user, session, probe=False)
+    ids = [c.id for c in clusters]
+    parts = await asyncio.gather(
+        *(_health(user, cluster_id, None) for cluster_id in ids[:MAX_CLUSTERS]),
+        return_exceptions=True,
+    )
+    result: dict[str, Any] = {
+        "clusters": [
+            part if isinstance(part, dict) else {"cluster": cluster_id, "problem": "Not readable"}
+            for cluster_id, part in zip(ids, parts, strict=False)
+        ]
+    }
+    if len(ids) > MAX_CLUSTERS:
+        result["more_clusters"] = len(ids) - MAX_CLUSTERS
+    return result
+
+
+async def list_changes(user: Principal, args: ChangesArgs) -> Any:
+    """What Watch's journal holds about a namespace (ADR 0019): rollouts, config edits, scaling."""
+    see(user, args.cluster)
+    check(user, "read", args.cluster, args.namespace)
+    after = datetime.now(UTC) - timedelta(hours=args.hours)
+    async with get_sessionmaker()() as session:
+        found = await journal.entries(session, args.cluster, after)
+    changes = [
+        f.change
+        for f in found
+        if f.change.namespace == args.namespace
+        and (args.workload is None or f.change.ref.rsplit("/", 1)[-1] == args.workload)
+    ]
+    result: dict[str, Any] = {
+        "changes": [_change(c) for c in changes[:MAX_CHANGES]],
+    }
+    if len(changes) > MAX_CHANGES:
+        result["more_changes"] = len(changes) - MAX_CHANGES
+    if not changes:
+        result["note"] = (
+            "No change on record. KubeiQ records changes while its scheduled scans (Watch) run "
+            "on this cluster, and keeps them for a limited time"
+        )
+    return result
+
+
+def _change(change: Any) -> dict[str, Any]:
+    return dict(
+        change.model_dump(
+            mode="json",
+            include={"kind", "ref", "at", "since", "title", "details", "by", "via", "headline"},
+            exclude_none=True,
+        )
+    )
+
+
 def _diagnosis(d: Diagnosis) -> dict[str, Any]:
     return {
         "title": d.title,
@@ -265,7 +378,7 @@ def _diagnosis(d: Diagnosis) -> dict[str, Any]:
         "affected": d.affected[:30],
         "related": d.related[:10],
         "diagnosed_by": d.source,
-    }
+    } | ({"changed_before_it_started": [_change(c) for c in d.changes[:5]]} if d.changes else {})
 
 
 def _scoped(
@@ -355,6 +468,23 @@ TOOLS: list[Tool] = [
         LogsArgs,
         _scoped("get_pod_logs", "logs"),
     ),
+    Tool(
+        "get_health",
+        "Get workload health",
+        "How many workloads are failing or degraded, and which, in one cluster or in every "
+        "cluster you may read. Counted by KubeiQ's rules, without starting an investigation.",
+        HealthArgs,
+        get_health,
+    ),
+    Tool(
+        "list_changes",
+        "List what changed",
+        "What changed in a namespace lately, newest first: rollouts with the image or setting "
+        "that changed, ConfigMap edits, scaling and restarts, with who or which tool did it "
+        "when that is known. Use it to see whether a problem began after a change.",
+        ChangesArgs,
+        list_changes,
+    ),
 ]
 
 
@@ -399,7 +529,8 @@ async def call(
     except Exception:
         logger.exception("MCP tool {} failed", name)
         text, ok, refused = "Something went wrong in KubeiQ. Its log has the details", False, False
-    await _record(user, name, args, text if refused else None)
+    if not (tool.records_itself and ok):
+        await _record(user, name, args, text if refused else None)
     if toolcalls.enabled():
         given = args.model_dump()
         target = given.get("pod") or given.get("workload") or given.get("name")

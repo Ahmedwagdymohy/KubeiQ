@@ -1,10 +1,13 @@
 """Cluster Manager: discovery, Secret safety, path validation and opt-in changes."""
 
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 
 from kubeiq.clusters.kube import InvalidPathError, resource_path
 from kubeiq.products.manager import actions
+from kubeiq.products.manager import watch as live
 from kubeiq.products.manager.discovery import _kinds, categorize, label
 from kubeiq.products.manager.models import Action
 from kubeiq.products.manager.resources import clean
@@ -23,19 +26,21 @@ CORE = {
 CRD = {
     "resources": [
         {"name": "certificates", "kind": "Certificate", "namespaced": True, "verbs": ["list"]},
+        {"name": "orders", "kind": "Order", "namespaced": True, "verbs": ["list"]},
     ]
 }
 
 
 def test_discovery_groups_kinds_into_categories() -> None:
     kinds = _kinds("", "v1", CORE) + _kinds("cert-manager.io", "v1", CRD)
-    assert [k.resource for k in kinds] == ["pods", "secrets", "nodes", "certificates"]
+    assert [k.resource for k in kinds] == ["pods", "secrets", "nodes", "certificates", "orders"]
     categories = {c.name: [k.resource for k in c.kinds] for c in categorize(kinds)}
     assert categories == {
         "Workloads": ["pods"],
+        "Network": ["certificates"],  # a kind KubeiQ has its own view for (ADR 0058)
         "Config": ["secrets"],
         "Cluster": ["nodes"],
-        "Custom Resources": ["certificates"],
+        "Custom Resources": ["orders"],
     }
 
 
@@ -43,6 +48,7 @@ def test_labels_are_plural_and_spaced() -> None:
     assert label("PersistentVolumeClaim") == "Persistent Volume Claims"
     assert label("Ingress") == "Ingresses"
     assert label("NetworkPolicy") == "Network Policies"
+    assert label("Gateway") == "Gateways"
 
 
 def test_secret_values_and_applied_config_are_dropped() -> None:
@@ -299,3 +305,90 @@ def test_logs_since_must_be_a_timestamp(client: TestClient) -> None:
         params={"cluster_id": "x", "namespace": "shop", "pod": "web-1", "since": "yesterday"},
     )
     assert response.status_code == 422
+
+
+async def test_a_kind_the_role_does_not_cover_says_to_apply_the_access_again() -> None:
+    """A cluster connected before a kind was added to the role answers 403 for it."""
+    from fastapi import HTTPException
+    from kubernetes.client.exceptions import ApiException
+
+    from kubeiq.products.manager import api
+
+    def refuse() -> None:
+        raise ApiException(status=403, reason="Forbidden")
+
+    with pytest.raises(HTTPException) as refused:
+        await api._call(refuse)
+    assert refused.value.status_code == 502
+    assert "apply the read-only access again" in refused.value.detail
+
+
+# ---------- Live lists: a watch that stays open ----------
+
+
+class _Watching:
+    """One open ``/manager/watch`` stream, read in the background."""
+
+    def __init__(self, user: str = "u1") -> None:
+        self.may = True
+        self.gone = False
+        self.events: list[str] = []
+        self.task = asyncio.create_task(self._read(user))
+
+    async def _read(self, user: str) -> None:
+        async def disconnected() -> bool:
+            return self.gone
+
+        async def allowed() -> bool:
+            return self.may
+
+        stream = live.changes(None, "", "v1", "pods", "shop", disconnected, user, allowed)  # type: ignore[arg-type]
+        async for event in stream:
+            self.events.append(event["event"])
+
+    async def first(self) -> str:
+        for _ in range(200):
+            if self.events:
+                return self.events[0]
+            await asyncio.sleep(0.01)
+        raise AssertionError("the watch said nothing")
+
+    async def close(self) -> None:
+        self.gone = True
+        await asyncio.wait_for(self.task, 3)
+
+
+@pytest.fixture
+def quiet_watch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(live, "_watch", lambda api, path, emit, stop: stop.wait(5))
+    monkeypatch.setattr(live, "_open", {})
+    monkeypatch.setattr(live, "RECHECK_SECONDS", 0.05)
+
+
+async def test_a_live_list_closes_when_its_reader_may_no_longer_read(quiet_watch: None) -> None:
+    watching = _Watching()
+    assert await watching.first() == "ready"
+    await asyncio.sleep(0.2)  # asked several times meanwhile, and still open
+    assert not watching.task.done() and live._open == {"u1": 1}
+    watching.may = False
+    await asyncio.wait_for(watching.task, 3)
+    assert watching.events == ["ready", "denied"]
+    assert live._open == {}
+
+
+async def test_live_lists_have_a_limit_for_one_person_and_for_everyone(
+    quiet_watch: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert live.MAX_WATCHES_EACH * 4 < live.MAX_WATCHES
+    monkeypatch.setattr(live, "MAX_WATCHES_EACH", 2)
+    monkeypatch.setattr(live, "MAX_WATCHES", 3)
+    open_ = [_Watching("u1"), _Watching("u1"), _Watching("u1"), _Watching("u2"), _Watching("u3")]
+    said = [await watching.first() for watching in open_]
+    assert said == ["ready", "ready", "busy", "ready", "busy"]
+    await asyncio.wait_for(open_[2].task, 3)  # a refused watch ends by itself
+    for watching in open_:
+        await watching.close()
+    assert live._open == {}
+    again = _Watching("u1")
+    assert await again.first() == "ready"
+    await again.close()

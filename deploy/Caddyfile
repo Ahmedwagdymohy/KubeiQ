@@ -34,6 +34,13 @@
 	handle /healthz {
 		reverse_proxy backend:8000
 	}
+	# Where MCP clients look for the OAuth metadata of the MCP endpoint (ADR 0054).
+	handle /.well-known/oauth-* {
+		reverse_proxy backend:8000
+	}
+	handle /.well-known/openid-configuration/* {
+		reverse_proxy backend:8000
+	}
 	handle {
 		encode zstd gzip
 		reverse_proxy frontend:3000

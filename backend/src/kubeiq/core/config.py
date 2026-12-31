@@ -64,10 +64,23 @@ class Settings(BaseSettings):
     # Notification webhooks may point into private networks (10.x, 192.168.x, ...). Off by
     # default; loopback and cloud metadata addresses are refused either way.
     allow_private_webhooks: bool = False
+    # Log sources and MCP sources may be inside the network around KubeiQ (in-cluster Loki, a
+    # private MCP server). False: only addresses on the public internet are called, and a test
+    # never repeats what the target answered. Cloud metadata addresses are refused either way.
+    allow_private_sources: bool = True
 
     # Ask public registries for existing tags when an image's tag does not exist (ADR 0030). The
     # switch in Settings overrides this once an admin has used it.
     registry_lookup: bool = False
+
+    # OAuth on the MCP endpoint (ADR 0054): AI tools register themselves and a signed-in person
+    # agrees. Off unless an admin turns it on: personal API tokens are then the only way in, and
+    # tokens given while it was on stop working.
+    mcp_oauth: bool = False
+
+    # Headlamp's desktop app sends the origin "null" (ADR 0059). True answers it for the four
+    # reads its plugin makes with an API token, never with a cookie. Off by default.
+    headlamp_desktop: bool = False
 
     # Cluster Security scanners (ADR 0016). Unset: KubeiQ installs pinned, verified versions into
     # <data_dir>/scanners on first use. Set to use binaries you provide (air-gapped installs).
@@ -113,6 +126,8 @@ class Settings(BaseSettings):
     # The same in US dollars. Only calls with a known price can be counted in money, so a call
     # without one runs under this cap only when the token cap above bounds it (ADR 0026).
     llm_daily_cost: float = 0
+    # A folder of detector packs: YAML rules, no code (docs/detector-packs.md). Read at start.
+    detector_packs_dir: str = ""
 
     # This KubeiQ runs on our servers for one customer (ADR 0085, ``core/hosted.py``): everything
     # it calls must be on the public internet, and it never uses this machine's kubeconfig or
@@ -169,6 +184,20 @@ class Settings(BaseSettings):
         if "in_cluster_name" in type(self).model_fields:
             object.__setattr__(self, "in_cluster_name", None)
         return self
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _named_origins(cls, value: list[str]) -> list[str]:
+        """Every entry is one page's address. ``null`` is what every page without an address of
+        its own sends (local files, sandboxed frames), and ``*`` is everyone: with either, any
+        such page could call KubeiQ with the signed-in person's cookie."""
+        for origin in value:
+            if origin.strip().lower() == "null" or "*" in origin:
+                raise ValueError(
+                    f"KUBEIQ_CORS_ORIGINS cannot hold {origin.strip()!r}: name each address, "
+                    "like https://headlamp.example.com"
+                )
+        return value
 
 
 @lru_cache

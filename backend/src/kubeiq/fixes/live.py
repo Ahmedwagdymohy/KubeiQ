@@ -139,7 +139,7 @@ def _message(exc: ApiException, secret: str | None) -> str:
     if secret:
         for quoted in (secret, json.dumps(secret)[1:-1]):
             text = text.replace(quoted, "***")
-    text = " ".join(redact(text).split())
+    text = " ".join(redact(text[:8192]).split())  # masking a very long text takes long
     return text if len(text) <= 300 else f"{text[:299].rstrip()}…"
 
 

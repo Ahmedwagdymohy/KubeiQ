@@ -41,9 +41,23 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0037](0037-product-flags.md) | Turning products on and off | Accepted |
 | [0038](0038-free-plan-limits.md) | The free plan: no user limit, 1 project, 5 clusters | Accepted |
 | [0039](0039-sign-in-tiers.md) | One OpenID Connect provider is free; SAML, LDAP and groups are Pro | Accepted |
-| [0080](0080-plan-matrix.md) | One list says which plan has what; Pro at $30 a month per install | Accepted |
-| [0081](0081-selling-paid-plans.md) | Selling paid plans: own keys, a merchant of record, issued by hand at first | Accepted; checkout proposed |
-| [0085](0085-kubeiq-cloud-one-instance-per-customer.md) | KubeiQ Cloud: one KubeiQ per customer, and hosted mode | Accepted |
+| [0050](0050-gitops-awareness.md) | GitOps awareness: reading Argo CD and Flux | Accepted |
+| [0051](0051-git-connections-and-fix-as-pull-request.md) | Git connections, the commit behind a change, and fixes as pull requests | Accepted |
+| [0052](0052-deployment-verification.md) | Deployment verification | Accepted |
+| [0053](0053-fleet-search-inventory-compare.md) | Fleet: search, inventory and compare across clusters | Accepted |
+| [0054](0054-mcp-server-v2.md) | MCP server v2: more to read, proposals a person approves, sign-in from the tool | Accepted |
+| [0055](0055-mcp-client.md) | MCP sources: the agent reads from other systems, through tools an admin allowed | Accepted |
+| [0056](0056-log-sources.md) | Log sources: history from Loki, Elasticsearch and OpenSearch | Accepted |
+| [0057](0057-security-quick-wins.md) | Accepted risks that expire, fixes that close many results, and reading reports already in the cluster | Accepted |
+| [0058](0058-curated-crd-views-runbooks-detector-packs.md) | Views for popular add-ons, the team's runbooks, and detector packs without code | Accepted |
+| [0059](0059-headlamp-plugin.md) | A Headlamp plugin that reads from KubeiQ | Accepted |
+| [0060](0060-cluster-cost.md) | Cluster Cost: a module that prices a cluster from what Kubernetes already says | Accepted |
+| [0061](0061-opencost.md) | An OpenCost in the cluster is read for its prices, never required | Accepted |
+| [0062](0062-waste-and-right-sizing.md) | Waste detectors and right-sizing: fixed rules, with the evidence shown | Accepted |
+| [0063](0063-apply-right-sizing.md) | Applying right-sizing: a reviewed change, watched, taken back when it goes wrong | Accepted |
+| [0064](0064-cost-budgets-and-alerts.md) | Cost budgets, anomalies and a weekly digest, through the existing notifications | Accepted |
+| [0065](0065-sleep-schedules.md) | Sleep schedules: namespaces that are not production scale to zero outside their hours | Accepted |
+| [0066](0066-gpu-view-and-autoscaler-advisor.md) | GPUs and the autoscaler advisor: read, explain, change nothing | Accepted |
 | [0070](0070-automatic-fixes.md) | Automatic fixes from an allowlist: rules only, per project, checked and put back | Accepted |
 | [0071](0071-runtime-aware-ranking.md) | Runtime-aware ranking from Kubescape's node agent, with no sensor of KubeiQ's own | Accepted |
 | [0072](0072-pinned-and-signed-engines.md) | Embedded engines pinned by digest, signatures verified when pinned | Accepted |
@@ -52,10 +66,6 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0075](0075-compliance-evidence-packs.md) | Compliance evidence packs (Enterprise): a mapping to evidence for NIS2, DORA and the CRA, never a verdict | Accepted |
 | [0076](0076-ai-workload-posture.md) | AI workload posture: agents, MCP servers and model servers, and what each could reach | Accepted |
 | [0077](0077-agent-audit-and-identity.md) | Agent audit and identity (Enterprise): every tool call recorded with who made it, also as OpenTelemetry | Accepted |
-| [0060](0060-cluster-cost.md) | Cluster Cost: a module that prices a cluster from what Kubernetes already says | Accepted |
-| [0061](0061-opencost.md) | An OpenCost in the cluster is read for its prices, never required | Accepted |
-| [0062](0062-waste-and-right-sizing.md) | Waste detectors and right-sizing: fixed rules, with the evidence shown | Accepted |
-| [0063](0063-apply-right-sizing.md) | Applying right-sizing: a reviewed change, watched, taken back when it goes wrong | Accepted |
-| [0064](0064-cost-budgets-and-alerts.md) | Cost budgets, anomalies and a weekly digest, through the existing notifications | Accepted |
-| [0065](0065-sleep-schedules.md) | Sleep schedules: namespaces that are not production scale to zero outside their hours | Accepted |
-| [0066](0066-gpu-view-and-autoscaler-advisor.md) | GPUs and the autoscaler advisor: read, explain, change nothing | Accepted |
+| [0080](0080-plan-matrix.md) | One list says which plan has what; Pro at $30 a month per install | Accepted |
+| [0081](0081-selling-paid-plans.md) | Selling paid plans: own keys, a merchant of record, issued by hand at first | Accepted; checkout proposed |
+| [0085](0085-kubeiq-cloud-one-instance-per-customer.md) | KubeiQ Cloud: one KubeiQ per customer, and hosted mode | Accepted |

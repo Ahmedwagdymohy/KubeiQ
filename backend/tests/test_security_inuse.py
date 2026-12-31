@@ -7,7 +7,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kubeiq.products.security import inuse, merge, service
-from kubeiq.products.security.models import ScanResult, Target, ToolRun, Vulnerability
+from kubeiq.products.security.models import (
+    Scanner,
+    ScanResult,
+    Target,
+    ToolRun,
+    Vulnerability,
+)
 from tests.fake_api import FakeApi
 from tests.test_security import CLUSTER, KUBECONFIG, _trivy, _viewer
 
@@ -94,6 +100,40 @@ def test_loaded_and_not_loaded(cluster: FakeApi) -> None:
         ("CVE-2024-0001", False),
         ("CVE-2024-0002", False),
     ]
+
+
+def test_a_vulnerability_two_scanners_report_is_marked_and_counted_once(cluster: FakeApi) -> None:
+    """The cluster's own Trivy Operator reports what KubeiQ's Trivy found (ADR 0057): the rows
+    become one before anything is marked, so the numbers count each vulnerability once."""
+    installed(cluster, manifest("frontend-nginx", "filtered", "CVE-2024-0003"))
+    found = inuse.collect(None)  # type: ignore[arg-type]
+    ours = _trivy()
+    theirs = ScanResult(
+        vulnerabilities=[
+            v.model_copy(
+                update={
+                    "image": f"docker.io/library/{v.image}",
+                    "scanners": [Scanner(tool="trivy-operator")],
+                },
+                deep=True,
+            )
+            for v in ours.vulnerabilities
+        ]
+    )
+    usage: list[inuse.RuntimeUse] = []
+    combined = merge.combine(
+        [ours, theirs], set(), lambda rows: usage.append(inuse.mark(rows, found))
+    )
+    assert (usage[0].loaded, usage[0].not_loaded, usage[0].unknown) == (1, 2, 0)
+    assert [(v.id, v.loaded) for v in combined.vulnerabilities] == [
+        ("CVE-2024-0003", True),
+        ("CVE-2024-0001", False),
+        ("CVE-2024-0002", False),
+    ]
+    assert all(
+        len(v.workloads) == 1 and [s.tool for s in v.scanners] == ["trivy", "trivy-operator"]
+        for v in combined.vulnerabilities
+    )
 
 
 def test_a_workload_without_results_stays_unknown(cluster: FakeApi) -> None:

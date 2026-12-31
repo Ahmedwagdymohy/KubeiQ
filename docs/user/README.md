@@ -17,20 +17,26 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 |------|----------------|
 | [Watch and Alerts](watch-and-alerts.md) | Scheduled scans, incidents, channels, alert rules, cooldown, quiet hours, alerts per cluster |
 | [Alert Intake](alert-intake.md) | Investigating alerts from Alertmanager, PagerDuty and Opsgenie: setup, matching labels, limits |
+| [Log Sources](log-sources.md) | Earlier logs from Loki, Elasticsearch or OpenSearch: adding a source, labels and fields, what a diagnosis reads, the range in a pod's logs |
 | [Incident Reports](incident-reports.md) | Sharing an investigation or one issue: a Slack message, a Markdown post-mortem, a PDF, a public link |
 | [Users and Projects](users-and-projects.md) | The master key admin, users, viewer, editor and custom roles, two-factor sign-in, projects, the free plan, license keys |
 | [Sign In with Google](google-sign-in.md) | The OAuth client, the redirect URI, allowing people by email |
 | [Company Sign-In](company-sign-in.md) | OpenID Connect in every plan, with people allowed by email. SAML, LDAP, and groups that decide roles with Pro |
+| [GitOps and Git](gitops.md) | What Argo CD and Flux deliver, the commit behind an incident, connecting GitHub or GitLab, opening a fix as a pull request |
 | [Cluster Changes](cluster-changes.md) | The admin switch, the changes role, applying a fix from Cluster Doctor, confirmations, production clusters, the terminal and files |
 | [Automatic Fixes](automatic-fixes.md) | Letting KubeiQ apply the fixes its rules know exactly: what can run, the switches per project, approvals, limits, and what is put back |
 | [Policy Management](policy-management.md) | See the cluster's admission policies, what breaks them and open exceptions; draft new policies |
 | [Compliance Evidence Packs](compliance-evidence.md) | What KubeiQ records, sorted by NIS2, DORA and CRA requirements, as a file for an auditor (Enterprise) |
 | [Activity Log](activity-log.md) | What is recorded, exporting it, how long it is kept, sending each event to your own collector |
+| [Fleet](fleet.md) | Every cluster at once: the inventory with add-ons and versions, search by name, and how a namespace differs between two clusters |
 | [KubeiQ Cloud](kubeiq-cloud.md) | The hosted KubeiQ: what differs from your own server, connecting with the Agent, public addresses only, who holds the master key |
-| [Overview, Map and Tables](map-and-manager.md) | Arranging the Overview, grouping the Cluster Map, large clusters, columns, the namespace overview, Helm releases, port-forward |
+| [Overview, Map and Tables](map-and-manager.md) | Arranging the Overview, grouping the Cluster Map, large clusters, columns, views for cert-manager, KEDA, Karpenter, Gateway API and Argo Rollouts, the namespace overview, Helm releases, port-forward |
+| [Runbooks](runbooks.md) | Your team's own steps beside a diagnosis: adding one, what it is shown for, what the AI model does with it |
 | [Cluster Security](cluster-security.md) | Scans and findings, network coverage, Gatekeeper, checking manifests before they are applied, private image registries |
 | [Cluster Cost](cluster-cost.md) | Preview. What a cluster costs, idle cost, your own prices, the price table |
-| [API Tokens and MCP](mcp.md) | Personal tokens, connecting Claude Code, Cursor and other AI tools, what they can read |
+| [Headlamp Plugin](headlamp-plugin.md) | KubeiQ's diagnosis inside Headlamp: install, the token, matching clusters, allowed origins |
+| [API Tokens and MCP](mcp.md) | Personal tokens, signing in from Claude Code, Cursor and other AI tools, what they can read, proposed changes, the context file |
+| [MCP Sources](mcp-sources.md) | Let investigations read from monitoring, tickets and other systems through their MCP servers, with a list of allowed tools |
 | [Backup and Upgrade](backup-and-upgrade.md) | What to back up, how to upgrade, upgrading from 0.3.0 |
 
 ## When Something Is Wrong

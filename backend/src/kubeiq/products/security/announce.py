@@ -24,13 +24,15 @@ def _vulnerability(v: Vulnerability) -> str:
 
 
 def message(scan_id: str, cluster_id: str, cluster: str, result: ScanResult) -> Alert | None:
-    findings = [f for f in result.findings if f.new and f.severity == "critical"]
+    findings = [
+        f for f in result.findings if f.new and f.severity == "critical" and f.accepted is None
+    ]
     # The same CVE and package in several images is one thing to fix.
     fixable = list(
         {
             (v.id, v.package): v
             for v in reversed(result.vulnerabilities)
-            if v.new and v.severity == "critical" and v.fixed
+            if v.new and v.severity == "critical" and v.fixed and v.accepted is None
         }.values()
     )[::-1]
     if not findings and not fixable:

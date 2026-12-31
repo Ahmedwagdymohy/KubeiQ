@@ -1,7 +1,7 @@
 # The commercial package; skipped when the folder is not there (the core never needs it).
 EE := $(wildcard ee/src)
 
-.PHONY: check check-backend check-ee check-frontend check-website check-agent fmt sync-connect up down
+.PHONY: check check-backend check-ee check-frontend check-website check-agent check-headlamp-plugin fmt sync-connect up down
 
 check: check-backend check-ee check-frontend check-website check-agent ## Run every check CI runs
 
@@ -25,6 +25,11 @@ check-agent: ## The Go agent (skipped without Go; CI always runs it)
 	@if command -v go >/dev/null; then \
 		cd agent && test -z "$$(gofmt -l .)" && go vet ./... && go test ./...; \
 	else echo "Go is not installed: skipping the agent checks (CI runs them)"; fi
+
+check-headlamp-plugin: ## The Headlamp plugin; not part of `check` (skipped until `npm install` ran there)
+	@if [ -d integrations/headlamp-plugin/node_modules ]; then \
+		cd integrations/headlamp-plugin && npm run tsc && npm run lint && CI=true npm test && npm run build; \
+	else echo "integrations/headlamp-plugin has no node_modules: skipping (run npm install there first)"; fi
 
 sync-connect: ## Copy what the backend serves from deploy/: connect.sh, rbac and kube-bench.yaml
 	cp deploy/connect.sh backend/src/kubeiq/connect/assets/connect.sh

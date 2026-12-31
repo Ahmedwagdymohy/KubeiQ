@@ -82,12 +82,3 @@ export const TD = "px-3 py-2.5 align-top text-sm";
 export const OUTLINED = "h-9 rounded-lg border border-control px-3.5 text-sm font-medium transition-colors hover:bg-surface disabled:opacity-60";
 export const PRIMARY = "h-9 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-strong disabled:opacity-60";
 export const INPUT = "h-9 rounded-lg border border-control bg-bg px-3 text-sm";
-
-/** Cluster Cost is new: its numbers and its changes to clusters have had little time in real ones. */
-export function Preview() {
-  return (
-    <span title="New, and still being proven on real clusters" className="rounded-full border border-border px-2 py-0.5 text-xs font-medium tracking-normal text-muted">
-      Preview
-    </span>
-  );
-}

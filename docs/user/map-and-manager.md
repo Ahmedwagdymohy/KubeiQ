@@ -66,6 +66,47 @@ resize a column, or Tab to the edge and use the left and right arrow keys (with 
 steps). Double-click the edge, or press Enter on it, and the column fits its content again. All of it
 is saved for you, per kind. **Reset** in the Columns menu forgets it.
 
+## Certificates, Autoscalers, Gateways and Rollouts
+
+For the add-ons below, Cluster Manager shows more than YAML: a list with the columns that matter,
+and an **Overview** tab that says in plain words what state the object is in and why.
+
+| Add-on | Kinds | What the list shows |
+|--------|-------|---------------------|
+| cert-manager | Certificates, Issuers, Cluster Issuers | Status, when it expires and renews, the issuer, the Secret |
+| KEDA | Scaled Objects | Status, the workload it scales, the triggers, replicas now and wanted, the range |
+| Karpenter | Node Pools, Node Claims | Status, nodes and capacity in use, limits; for a claim its node, pool, instance type, zone |
+| Gateway API | Gateways, HTTP Routes | Status, class, addresses, listeners, attached routes; for a route its hostnames, gateways and backends |
+| Argo Rollouts | Rollouts | Status, strategy, the step it is on, the canary weight, ready replicas |
+
+A kind is in the list on the left only when the cluster has it: certificates, issuers, gateways and
+routes under **Network**, scaled objects under **Config**, node pools and claims under **Cluster**,
+rollouts under **Workloads**.
+
+The **Overview** tab of one object has:
+
+- The status and one sentence about it. When something is wrong, the sentence ends with what the
+  controller itself reports
+- The facts of the list, and a few more
+- **Related**: the objects it depends on, as links. A certificate links to its issuer and its
+  Secret, a route to its gateways and backend Services, a scaled object to its workload
+- **Conditions**: each one with what it means, how long it has been so, and the controller's own
+  message when it is not met
+
+The status is about what matters, not only what the controller says. A certificate that is past its
+date is **Expired** even while its Ready condition is still true, and one with less than 14 days
+left is **Expires soon**.
+
+KubeiQ only reads these objects. A Secret that a certificate points to is a link; its content is
+never read.
+
+| What you see | What to do |
+|--------------|------------|
+| The kind is missing from the list | The cluster does not have that add-on's definitions, or KubeiQ's list of kinds is up to five minutes old |
+| A message that KubeiQ may not read the kind | The cluster was connected before KubeiQ could read these kinds. Run the connect command for it again ([Connect Clusters](connect-clusters.md)); it only adds read access |
+| **Replicas** is empty for a scaled object | KEDA has not created the autoscaler yet, or the object is not ready |
+| Status **Waiting** or **Not attached** | No controller has reported on the object. Check that the gateway class, or the gateway a route names, exists |
+
 ## Namespace Overview
 
 The first entry of the kind list in Cluster Manager shows one namespace on a page:
@@ -117,3 +158,46 @@ below 1024 get a local port you may use without being an administrator: 80 becom
 
 It uses your own access to the cluster, which needs permission to forward ports. KubeiQ does not open the
 app itself: an app served through KubeiQ's address could act with your KubeiQ session.
+
+## Logs of Several Pods
+
+The **Logs** tab of a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job or Service opens on **All
+pods**: the logs of every pod as one stream, in time order. Each line starts with its pod, in that
+pod's colour. Choose one pod in the first menu to read it alone, with **Before last restart** and
+**Analyze**.
+
+- **Following** keeps up with a rollout. New pods join when their containers start, from their first
+  line. Pods that are gone leave the list, and the lines they wrote stay.
+- **Filter lines** shows only the lines that contain the text, or that come from a pod with that name.
+  Click a pod under the tools to hide it or show it again.
+- **Following** pauses and resumes. While paused, new lines wait and are counted.
+- **Change**, next to the selector, follows any label selector in the same namespace instead, for
+  example `app in (web, api)` or `tier=front,!canary`. Leave it empty to go back to the workload.
+- **Copy** and **Download** take what is shown, with the pod's name on each line.
+
+It needs the **Read logs** permission in that namespace. KubeiQ checks it again every 30 seconds
+while the view is open: when your role or project changes, or your session ends, the view closes
+and says so.
+
+| Limit | Value |
+|-------|-------|
+| Pods followed at once | 20 (and 40 containers). The page says "Following 20 of 57 pods"; a narrower selector chooses which |
+| Earlier lines per container | 10, 50, 100 or 500 |
+| Lines kept in the page | 5,000; the oldest go first |
+| A pod that writes faster than a page can show | Its oldest lines are left out, and a note in the stream says how many. The other pods are not held up |
+| One line | 4,000 characters |
+| Views open at once | 2 per person, 16 for everyone |
+
+Closing the tab or the panel closes the streams to the cluster. Lines of the same instant from
+different pods can come in either order: each node stamps its own lines.
+
+Lists in Cluster Manager update by themselves in the same way, through a watch that stays open.
+KubeiQ asks every 30 seconds whether you may still read the kind and closes the watch when you may
+not. One person can keep 12 lists live at once, everyone together 96. A list beyond that still
+works: it refreshes every few seconds instead.
+
+### Earlier Logs
+
+When a [log source](log-sources.md) covers the cluster, a pod's **Logs** tab gets a second menu:
+**Live**, or the last hour, 6 hours, 24 hours or 7 days as Loki, Elasticsearch or OpenSearch kept them.
+Search, wrap, copy and download work the same. It needs the same **Read logs** permission as live logs.
