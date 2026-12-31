@@ -6,12 +6,15 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from kubernetes.client.exceptions import ApiException
+from loguru import logger
+from sqlalchemy import select
 
 from kubeiq.clusters.registry import get_registry
-from kubeiq.db.models import CostSleep
+from kubeiq.db.models import AlertOutbox, CostSleep
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes import live
-from kubeiq.products.cost import sleep
+from kubeiq.products.cost import hold, lease, service, sleep
 from tests.fake_cluster import FakeCluster, refused
 from tests.fake_cost import Cluster
 from tests.fake_cost import cost_cluster as cost_cluster
@@ -157,7 +160,10 @@ def test_a_schedule_goes_through_the_gate(client: TestClient, shop: FakeCluster)
     system = client.post("/api/v1/cost/sleep", json={**OFFICE, "namespace": "kube-system"})
     assert system.status_code == 422 and "cannot sleep" in system.json()["detail"]
     own = client.post("/api/v1/cost/sleep", json={**OFFICE, "namespace": "kubeiq"})
-    assert own.status_code == 422 and "where KubeiQ runs" in own.json()["detail"]
+    assert own.status_code == 422 and "where KubeiQ or its agent runs" in own.json()["detail"]
+    for ours in ("kubeiq-agent", "kubeiq-node-checks"):
+        agent = client.post("/api/v1/cost/sleep", json={**OFFICE, "namespace": ours})
+        assert agent.status_code == 422 and "could not wake anything" in agent.json()["detail"]
 
     made = scheduled(ed)
     assert made["state"] == "awake" and made["username"] == "ed" and made["paused"] is None
@@ -340,3 +346,307 @@ def test_turning_a_schedule_off_wakes_the_namespace(editor: TestClient, shop: Fa
     assert off.json()["next_change"] is None and replicas(shop)["web"] == 2
     moved = editor.put(f"/api/v1/cost/sleep/{made['id']}", json={**OFFICE, "namespace": "lab"})
     assert moved.status_code == 422
+
+
+# --- What KubeiQ scaled down is never lost (the record comes first) ----------------------------
+
+
+def held_now(browser: TestClient) -> set[tuple[str, int]]:
+    return {(h["name"], h["replicas"]) for h in listed(browser)["schedules"][0]["held"]}
+
+
+def fail_writes_after(fake: FakeCluster, good: int) -> None:
+    """The API server answers ``good`` writes, then 503 to every one after."""
+    left = [good]
+
+    def before(dry: bool) -> None:
+        left[0] -= 1
+        if left[0] < 0:
+            raise ApiException(status=503, reason="apiserver busy")
+
+    fake.before = before
+
+
+def test_a_list_that_fails_before_anything_is_scaled(
+    editor: TestClient, shop: FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewer's case: a 503 on the StatefulSet list in the first round."""
+    scheduled(editor)
+    import kubeiq.core.k8s as k8s
+
+    real, calls = k8s.get_json, [0]
+
+    def flaky(api: Any, path: str, *args: Any) -> dict[str, Any]:
+        if path == STATEFULSETS:
+            calls[0] += 1
+            if calls[0] == 1:
+                raise ApiException(status=503, reason="apiserver busy")
+        return real(api, path, *args)
+
+    monkeypatch.setattr("kubeiq.core.k8s.get_json", flaky)
+    run(NIGHT)
+    run(NIGHT + timedelta(minutes=1))
+    assert held_now(editor) == {("web", 2), ("api", 1), ("db", 1)}
+    run(MORNING)
+    assert replicas(shop) == {"web": 2, "api": 1, "db": 1, "parked": 0, "synced": 3, "pinned": 1}
+
+
+def test_a_sleep_cut_short_is_finished_by_the_next_round(
+    editor: TestClient, shop: FakeCluster
+) -> None:
+    scheduled(editor)
+    fail_writes_after(shop, 1)  # web goes down, then the API server stops answering
+    run(NIGHT)
+    assert replicas(shop)["web"] == 0 and replicas(shop)["api"] is None
+    # Written down before it was touched: web, and api, whose patch nobody answered.
+    assert held_now(editor) == {("web", 2), ("api", 1)}
+    assert listed(editor)["schedules"][0]["state"] == "asleep"  # shown as asleep, not as awake
+    shop.before = None
+    run(NIGHT + timedelta(minutes=1))
+    assert replicas(shop) == {"web": 0, "api": 0, "db": 0, "parked": 0, "synced": 3, "pinned": 1}
+    assert held_now(editor) == {("web", 2), ("api", 1), ("db", 1)}
+    run(MORNING)
+    assert replicas(shop) == {"web": 2, "api": 1, "db": 1, "parked": 0, "synced": 3, "pinned": 1}
+
+
+def test_a_sleep_cut_short_is_given_back_in_the_morning(
+    editor: TestClient, shop: FakeCluster
+) -> None:
+    """The cluster stays unreachable all night. In the morning everything KubeiQ touched has
+    its replicas back, from the record alone."""
+    scheduled(editor)
+    fail_writes_after(shop, 2)
+    run(NIGHT)
+    assert (replicas(shop)["web"], replicas(shop)["api"], replicas(shop)["db"]) == (0, 0, 1)
+    shop.before = None
+    run(MORNING)
+    assert replicas(shop) == {"web": 2, "api": 1, "db": 1, "parked": 0, "synced": 3, "pinned": 1}
+    now = listed(editor)["schedules"][0]
+    assert now["state"] == "awake" and now["held"] == []
+
+
+def test_the_note_on_a_workload_is_never_believed(editor: TestClient, shop: FakeCluster) -> None:
+    """Anyone in the namespace can write ``kubeiq.io/sleep-replicas``. KubeiQ wakes from its own
+    record: a forged note neither changes a count nor adopts a workload."""
+    scheduled(editor)
+    run(NIGHT)
+    shop.objects[f"{DEPLOYMENTS}/web"]["metadata"]["annotations"][sleep.HELD] = "50"
+    shop.touch(f"{DEPLOYMENTS}/web")
+    shop.objects[f"{DEPLOYMENTS}/parked"]["metadata"]["annotations"] = {sleep.HELD: "50"}
+    shop.touch(f"{DEPLOYMENTS}/parked")
+    run(MORNING)
+    assert replicas(shop)["web"] == 2 and replicas(shop)["parked"] == 0
+
+
+def test_a_new_workload_of_the_same_name_is_not_the_one_that_slept(
+    editor: TestClient, shop: FakeCluster
+) -> None:
+    scheduled(editor)
+    run(NIGHT)
+    # Deleted and made again overnight, at zero on purpose.
+    again = workload("web", 0)
+    again["metadata"].update(uid="uid-web-2", resourceVersion="900")
+    shop.objects[f"{DEPLOYMENTS}/web"] = again
+    run(MORNING)
+    assert replicas(shop)["web"] == 0 and replicas(shop)["api"] == 1
+    assert listed(editor)["schedules"][0]["state"] == "awake"
+
+
+def test_kubeiqs_agent_stays_up_wherever_it_runs(editor: TestClient, shop: FakeCluster) -> None:
+    agent = workload("kubeiq-agent", 1)
+    agent["metadata"]["labels"] = {"app.kubernetes.io/name": "kubeiq-agent"}
+    agent["metadata"]["resourceVersion"] = "100"
+    shop.objects[f"{DEPLOYMENTS}/kubeiq-agent"] = agent
+    scheduled(editor)
+    preview = editor.post("/api/v1/cost/sleep/preview", json=OFFICE).json()
+    assert "kubeiq-agent" in {s["name"] for s in preview["skipped"]}
+    run(NIGHT)
+    assert replicas(shop)["kubeiq-agent"] == 1 and replicas(shop)["web"] == 0
+    skipped = {s["name"]: s["reason"] for s in listed(editor)["schedules"][0]["skipped"]}
+    assert skipped["kubeiq-agent"] == "Part of KubeiQ, which has to stay up to wake the rest"
+
+
+def test_the_preview_says_what_would_be_scaled_down(
+    client: TestClient, editor: TestClient, shop: FakeCluster
+) -> None:
+    """Shown for the person to confirm before the schedule is saved. Changes nothing."""
+    far = (datetime.now(UTC).weekday() + 3) % 7
+    body = {**OFFICE, "days": [far], "wake_at": "00:00", "sleep_at": "00:01"}
+    got = editor.post("/api/v1/cost/sleep/preview", json=body)
+    assert got.status_code == 200, got.text
+    preview = got.json()
+    assert preview["asleep_now"] and preview["next_change"]
+    assert {(w["kind"], w["name"], w["replicas"]) for w in preview["workloads"]} == {
+        ("Deployment", "web", 2),
+        ("Deployment", "api", 1),
+        ("StatefulSet", "db", 1),
+    }
+    assert {s["name"] for s in preview["skipped"]} == {"synced", "pinned"}
+    assert shop.writes == 0 and listed(editor)["schedules"] == []
+    other = editor.post("/api/v1/cost/sleep/preview", json={**body, "namespace": "other"})
+    assert other.status_code == 403
+    assert (
+        client.post(
+            "/api/v1/cost/sleep/preview", json={**body, "namespace": "kube-system"}
+        ).status_code
+        == 422
+    )
+
+
+def test_the_saving_is_what_the_sleeping_workloads_cost(
+    editor: TestClient, shop: FakeCluster
+) -> None:
+    """Not the namespace's whole bill: its volumes and load balancer cost the same all night,
+    and what was left running was not put to sleep."""
+    made = scheduled(editor)
+    run(NIGHT)
+
+    async def read() -> tuple[float, float, list[dict[str, Any]]]:
+        async with get_sessionmaker()() as session:
+            row = await session.get(CostSleep, made["id"])
+            assert row is not None
+            priced = (await service.see(session, get_registry(), CLUSTER)).priced
+            whole = sum(
+                x.cost
+                for x in [*priced.pods, *priced.claims, *priced.balancers]
+                if x.namespace == "shop"
+            )
+            return row.hourly, whole, list(row.held)
+
+    hourly, whole, held = asyncio.run(read())
+    assert 0 < hourly < whole
+    assert hourly == pytest.approx(sum(h["hourly"] for h in held))
+    assert {h["name"] for h in held if h["hourly"] > 0} == {"web", "db"}  # api runs no pod
+
+
+def test_two_copies_of_kubeiq_do_not_both_act(editor: TestClient, shop: FakeCluster) -> None:
+    made = scheduled(editor)
+
+    async def run_while_another_holds() -> None:
+        assert await lease.take(f"sleep:{made['id']}", 60, "the-other-copy")
+        await sleep.run_once(get_registry(), NIGHT)
+
+    asyncio.run(run_while_another_holds())
+    assert shop.writes == 0  # the other copy is on it
+    asyncio.run(lease.give_back(f"sleep:{made['id']}", "the-other-copy"))
+    run(NIGHT)
+    assert replicas(shop)["web"] == 0
+
+
+def test_people_are_told_about_the_first_night_and_a_namespace_that_will_not_wake(
+    client: TestClient, editor: TestClient, shop: FakeCluster
+) -> None:
+    made = scheduled(editor)
+    offered = {r["id"] for r in client.get("/api/v1/settings/notifications").json()["available"]}
+    assert "cost.sleep" in offered and "cost.revert" in offered
+
+    def keys() -> list[str]:
+        async def read() -> list[str]:
+            async with get_sessionmaker()() as session:
+                found = await session.scalars(select(AlertOutbox.key))
+                return sorted(k for k in found.all() if k.startswith("cost.sleep"))
+
+        return asyncio.run(read())
+
+    run(NIGHT)
+    assert keys() == [f"cost.sleep:{made['id']}:first"]
+    run(MORNING)
+    run(NIGHT + timedelta(days=4))  # Monday night: not the first any more
+    assert keys() == [f"cost.sleep:{made['id']}:first"]
+
+    def webhook(dry: bool) -> None:
+        raise refused(422, "quota exceeded")
+
+    shop.before = webhook
+    run(MORNING + timedelta(days=4))
+    assert keys() == [f"cost.sleep:{made['id']}:first", f"cost.sleep:{made['id']}:stuck:2027-01-05"]
+
+
+# --- Before KubeiQ stops making changes, it gives back what it holds ---------------------------
+
+
+def test_turning_changes_off_wakes_what_sleeps_first(
+    client: TestClient, editor: TestClient, shop: FakeCluster
+) -> None:
+    far = (datetime.now(UTC).weekday() + 3) % 7
+    scheduled(editor, days=[far], wake_at="00:00", sleep_at="00:01")
+    run(datetime.now(UTC))
+    assert replicas(shop)["web"] == 0
+    # The page asks first what KubeiQ holds, to show it in the confirmation.
+    shown = client.get("/api/v1/settings/changes").json()
+    assert shown["enabled"] and len(shown["held"]) == 1
+    assert "shop is asleep" in shown["held"][0]["what"]
+    assert "kubectl -n shop scale deployment/web --replicas=2" in shown["held"][0]["restore"]
+
+    off = client.put("/api/v1/settings/changes", json={"enabled": False})
+    assert off.status_code == 200 and off.json() == {"enabled": False, "force": False, "held": []}
+    assert replicas(shop) == {"web": 2, "api": 1, "db": 1, "parked": 0, "synced": 3, "pinned": 1}
+    writes = shop.writes
+    run(datetime.now(UTC))  # off: KubeiQ writes nothing, the schedule waits
+    assert shop.writes == writes and "turned off" in listed(editor)["schedules"][0]["paused"]
+
+
+def test_the_switch_does_not_go_off_while_something_cannot_be_given_back(
+    client: TestClient, editor: TestClient, shop: FakeCluster
+) -> None:
+    far = (datetime.now(UTC).weekday() + 3) % 7
+    scheduled(editor, days=[far], wake_at="00:00", sleep_at="00:01")
+    run(datetime.now(UTC))
+
+    def down(dry: bool) -> None:
+        raise ApiException(status=503, reason="apiserver busy")
+
+    shop.before = down
+    refused_off = client.put("/api/v1/settings/changes", json={"enabled": False})
+    assert refused_off.status_code == 409
+    assert "shop is asleep" in refused_off.json()["detail"]
+    assert "Nothing was turned off" in refused_off.json()["detail"]
+    assert client.get("/api/v1/settings/changes").json()["enabled"] is True
+
+    # Said and confirmed: it goes off, and the way back by hand is on record.
+    forced = client.put("/api/v1/settings/changes", json={"enabled": False, "force": True})
+    assert forced.status_code == 200 and len(forced.json()["held"]) == 1
+    log = client.get("/api/v1/audit").json()
+    said = next(e for e in log if e["action"] == "settings.changes" and "off" in e["detail"])
+    assert "kubectl -n shop scale deployment/web --replicas=2" in said["detail"]
+    assert "kubectl -n shop scale statefulset/db --replicas=1" in said["detail"]
+
+
+def test_a_removed_cluster_leaves_the_way_to_wake_it_on_record(
+    client: TestClient, editor: TestClient, shop: FakeCluster
+) -> None:
+    scheduled(editor)
+    run(NIGHT)
+
+    async def forget() -> None:
+        async with get_sessionmaker()() as session:
+            await service.forget_clusters(session, {CLUSTER})
+
+    asyncio.run(forget())
+    log = client.get("/api/v1/audit").json()
+    last = next(e for e in log if e["action"] == sleep.WAKE and not e["ok"])
+    assert "The cluster was removed while this namespace was asleep" in last["detail"]
+    assert "kubectl -n shop scale deployment/web --replicas=2" in last["detail"]
+
+
+def test_starting_without_cluster_cost_says_what_it_still_holds(
+    editor: TestClient, shop: FakeCluster
+) -> None:
+    said: list[str] = []
+    sink = logger.add(lambda message: said.append(str(message)), level="WARNING")
+
+    async def start() -> None:
+        async with get_sessionmaker()() as session:
+            await hold.warn_when_off(session)
+
+    try:
+        asyncio.run(start())
+        assert said == []  # nothing held: nothing to say
+        scheduled(editor)
+        run(NIGHT)
+        asyncio.run(start())
+    finally:
+        logger.remove(sink)
+    text = "".join(said)
+    assert "Cluster Cost is turned off" in text and "KUBEIQ_PRODUCTS" in text
+    assert "kubectl -n shop scale deployment/web --replicas=2" in text

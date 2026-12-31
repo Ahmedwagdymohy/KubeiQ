@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -76,8 +77,12 @@ def test_a_budget_message_says_it_once_a_month_per_state() -> None:
 # --- Anomalies ---------------------------------------------------------------------------------
 
 
-def test_a_clear_rise_over_last_week_is_an_anomaly() -> None:
-    past = {"*": days(8, 15, 100.0), "shop": days(8, 15, 40.0), "lab": days(8, 15, 1.0)}
+def test_a_day_that_cost_clearly_more_than_the_week_before_is_an_anomaly() -> None:
+    past = {
+        "*": [*days(8, 14, 100.0), *days(15, 15, 144.0)],
+        "shop": [*days(8, 14, 40.0), *days(15, 15, 60.0)],
+        "lab": [*days(8, 14, 1.0), *days(15, 15, 2.4)],
+    }
     hourly = {"*": 6.0, "shop": 2.5, "lab": 0.1, "*idle": 99.0}
     found = budgets.anomalies(past, hourly, RULES, NOW)
     assert [a.scope for a in found] == ["*", "shop"]  # lab doubled, by 1.40 a day: not worth it
@@ -85,18 +90,29 @@ def test_a_clear_rise_over_last_week_is_an_anomaly() -> None:
     assert round(100 * found[1].more) == 50
 
 
+def test_what_it_costs_this_minute_is_not_an_anomaly() -> None:
+    """A batch job at the moment of the look is a peak. A day is compared with days."""
+    steady = {"*": days(8, 15, 100.0)}
+    assert budgets.anomalies(steady, {"*": 50.0}, RULES, NOW) == []
+
+
 def test_no_anomaly_without_enough_full_days() -> None:
     hourly = {"*": 10.0}
     assert budgets.anomalies({"*": days(14, 15, 100.0)}, hourly, RULES, NOW) == []
     # Days that were only partly seen do not make an average.
-    assert budgets.anomalies({"*": days(8, 15, 50.0, hours=12)}, hourly, RULES, NOW) == []
-    # Today is not part of its own average.
-    today = {"*": [*days(13, 15, 100.0), ("2026-12-16", 5.0, 24.0)]}
+    partly = {"*": [*days(8, 14, 50.0, hours=12), *days(15, 15, 144.0)]}
+    assert budgets.anomalies(partly, hourly, RULES, NOW) == []
+    # Yesterday itself was not seen whole: nothing to compare.
+    half = {"*": [*days(8, 14, 100.0), *days(15, 15, 144.0, hours=12)]}
+    assert budgets.anomalies(half, hourly, RULES, NOW) == []
+    # Today is part of neither side.
+    today = {"*": [*days(11, 14, 100.0), *days(15, 15, 144.0), ("2026-12-16", 5.0, 24.0)]}
     assert [a.usual for a in budgets.anomalies(today, hourly, RULES, NOW)] == [100]
     # A small rise is not one.
-    assert budgets.anomalies({"*": days(8, 15, 100.0)}, {"*": 5.0}, RULES, NOW) == []
+    small = {"*": [*days(8, 14, 100.0), *days(15, 15, 120.0)]}
+    assert budgets.anomalies(small, hourly, RULES, NOW) == []
     wide = AlertSettings(anomaly_percent=10)
-    assert len(budgets.anomalies({"*": days(8, 15, 100.0)}, {"*": 5.0}, wide, NOW)) == 1
+    assert len(budgets.anomalies(small, hourly, wide, NOW)) == 1
 
 
 def test_one_anomaly_message_a_day_names_what_rose() -> None:
@@ -106,13 +122,23 @@ def test_one_anomaly_message_a_day_names_what_rose() -> None:
     ]
     alert = budgets.anomaly_alert(found, "c1", "prod", "USD", NOW)
     assert alert is not None and alert.key == "cost.anomaly:c1:2026-12-16"
-    assert alert.title == "prod costs 44% more a day than last week"
-    assert "shop: 60.00 USD a day now, 40.00 USD on an average day of the last 7 (50% more)" in (
+    assert alert.title == "prod cost 44% more yesterday than on a usual day"
+    assert "shop: 60.00 USD yesterday, 40.00 USD on an average day of the 7 before (50% more)" in (
         alert.text
     )
     only = budgets.anomaly_alert(found[1:], "c1", "prod", "USD", NOW)
-    assert only is not None and only.title.startswith("Namespace shop in prod costs 50% more")
+    assert only is not None and only.title.startswith("Namespace shop in prod cost 50% more")
     assert budgets.anomaly_alert([], "c1", "prod", "USD", NOW) is None
+
+
+def test_a_budget_in_another_currency_is_not_compared() -> None:
+    """The sheet went from dollars to euros. KubeiQ does not convert: the budget says so, is
+    never "over" because of it, and sends nothing."""
+    b = budgets.measure(row(150), days(1, 15, 10.0), 0.5, NOW, "EUR")
+    assert b.state == "unknown" and b.spent == 0 and b.sheet_currency == "EUR"
+    assert budgets.budget_alert(b, "prod") is None
+    same = budgets.measure(row(150), days(1, 15, 10.0), 0.5, NOW, "USD")
+    assert same.state == "over" and same.sheet_currency is None
 
 
 # --- The digest --------------------------------------------------------------------------------
@@ -205,13 +231,18 @@ def test_the_sampler_leaves_each_message_once(client: TestClient, cost_cluster: 
         now = datetime.now(UTC)
         async with get_sessionmaker()() as session:
             seen = await service.see(session, get_registry(), CLUSTER)
-            # A week in which the cluster cost a tenth of what it costs now.
+            # A week in which the cluster cost a tenth of what it cost yesterday.
             for back in range(1, 9):
                 day = (now - timedelta(days=back)).date().isoformat()
                 for scope, hourly in trend.spent(seen.priced).items():
                     session.add(
                         CostDaily(
-                            cluster_id=CLUSTER, day=day, scope=scope, cost=hourly * 2.4, hours=24
+                            cluster_id=CLUSTER,
+                            day=day,
+                            scope=scope,
+                            cost=hourly * (24 if back == 1 else 2.4),
+                            hours=24,
+                            currency=seen.priced.currency,
                         )
                     )
             await session.commit()
@@ -223,6 +254,42 @@ def test_the_sampler_leaves_each_message_once(client: TestClient, cost_cluster: 
     first, again, keys = asyncio.run(run())
     assert "cost.budget" in first and "cost.anomaly" in first and again == []
     assert sum(k.startswith("cost.") for k in keys) == len(first)
+
+
+def test_the_waste_is_worked_out_for_a_digest_once(
+    client: TestClient, cost_cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The digest is due all week after its hour. The rules behind it are the expensive part
+    of a sample: they run for the digest that is still to be written, not at every sample."""
+    member(client, "dev", [])
+    client.put(
+        "/api/v1/cost/alerts",
+        json={"anomaly_percent": 30, "anomaly_min_daily": 5, "digest_weekday": 0, "digest_hour": 0},
+    )
+    sized = 0
+    real = service.size
+
+    async def counted(*args: Any, **kw: Any) -> Any:
+        nonlocal sized
+        sized += 1
+        return await real(*args, **kw)
+
+    monkeypatch.setattr(service, "size", counted)
+
+    async def run() -> None:
+        async with get_sessionmaker()() as session:
+            seen = await service.see(session, get_registry(), CLUSTER)
+            # Nothing was recorded last week: there is no digest to write, so no waste either.
+            await service._alerts(session, get_registry(), CLUSTER, "staging", seen)
+            assert sized == 0
+            day = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
+            session.add(CostDaily(cluster_id=CLUSTER, day=day, scope="*", cost=5, hours=24))
+            await session.commit()
+            for _ in range(3):
+                await service._alerts(session, get_registry(), CLUSTER, "staging", seen)
+
+    asyncio.run(run())
+    assert sized == 1
 
 
 def test_removing_a_cluster_removes_its_budgets(client: TestClient, cost_cluster: Cluster) -> None:

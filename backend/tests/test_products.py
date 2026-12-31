@@ -416,6 +416,8 @@ def test_only_rules_that_can_fire_are_offered(client: TestClient) -> None:
         "cost.budget",
         "cost.anomaly",
         "cost.digest",
+        "cost.revert",
+        "cost.sleep",
     }
     # Off is not forgotten: they are as they were when the product is back.
     assert client.get("/api/v1/settings/notifications").json()["rules"] == saved

@@ -21,11 +21,13 @@ from kubeiq.products.cost import (
     apply,
     budgets,
     gpu,
+    lease,
     prices,
     report,
     rightsize,
     service,
     sleep,
+    sources,
     trend,
     waste,
 )
@@ -91,7 +93,7 @@ async def get_report(
     built.opencost = found.open_cost
     built.source = "opencost" if found.open_cost.used else "kubeiq"
     if not user.is_admin:
-        built.opencost = built.opencost.model_copy(update={"grant": None})
+        built.opencost = built.opencost.model_copy(update={"grant": None, "suggested": []})
     return built
 
 
@@ -138,7 +140,8 @@ async def get_trend(
     namespaces = scope(user, cluster_id)
     sheet = await prices.sheet(session)
     return Trend(
-        currency=sheet.currency, points=await trend.points(session, cluster_id, days, namespaces)
+        currency=sheet.currency,
+        points=await trend.points(session, cluster_id, days, namespaces, sheet.currency),
     )
 
 
@@ -194,7 +197,7 @@ async def get_gpu(
             "workloads": mine,
             "waiting": [w for w in found.waiting if w.namespace in namespaces],
             "idle_monthly": sum(w.monthly for w in mine if "idle" in w.flags),
-            "dcgm": found.dcgm.model_copy(update={"grant": None}),
+            "dcgm": found.dcgm.model_copy(update={"grant": None, "suggested": []}),
         }
     )
 
@@ -279,11 +282,14 @@ async def _schedule(
 ) -> sleep.Schedule:
     """One schedule as it stands. The cluster not answering leaves the money at zero."""
     try:
-        hourly = trend.spent((await service.see(session, registry, row.cluster_id)).priced)
+        priced = (await service.see(session, registry, row.cluster_id)).priced
+        # Only what would sleep: its Deployments' and StatefulSets' pods, not the volumes and
+        # load balancers that keep costing.
+        hourly = sum(sleep.costs(priced, row.namespace).values())
     except Exception:
-        hourly = {}
+        hourly = 0.0
     why = await sleep.paused(session, registry, row.cluster_id) if row.enabled else None
-    return sleep.schedule(row, hourly.get(row.namespace, 0.0), why, datetime.now(UTC))
+    return sleep.schedule(row, hourly, why, datetime.now(UTC))
 
 
 @router.get("/sleep", response_model=sleep.Schedules)
@@ -335,6 +341,20 @@ async def add_sleep(
     return await _schedule(session, registry, row)
 
 
+@router.post("/sleep/preview", response_model=sleep.Preview)
+async def preview_sleep(
+    body: sleep.ScheduleIn, session: Session, registry: Registry, user: CurrentUser
+) -> sleep.Preview:
+    """What a schedule would scale down and when, read from the cluster now. Changes nothing:
+    the page shows it for the person to confirm before the schedule is saved (ADR 0009)."""
+    check(user, "read", body.cluster_id, body.namespace)
+    sleep.allowed(body, await production_name(session, registry, body.cluster_id) is not None)
+    found = await seen(session, registry, body.cluster_id)
+    return await _read(
+        sleep.preview(registry.api_client(body.cluster_id), body, found.priced, datetime.now(UTC))
+    )
+
+
 @router.put("/sleep/{schedule_id}", response_model=sleep.Schedule)
 async def change_sleep(
     schedule_id: str,
@@ -383,9 +403,14 @@ async def _settle(
     """Act on the schedule now, and say so when the cluster would not."""
     try:
         await sleep.act(session, registry, row, datetime.now(UTC), by)
+    except lease.BusyError:
+        raise HTTPException(
+            status_code=409,
+            detail="KubeiQ is changing this namespace right now. Try again in a moment",
+        ) from None
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
-    service.forget_cache()
+    service.forget_cluster(row.cluster_id)
 
 
 @router.post("/sleep/{schedule_id}/wake", response_model=sleep.Schedule)
@@ -409,7 +434,7 @@ async def wake_sleep(
     row.awake_until = datetime.now(UTC) + timedelta(hours=body.hours)
     await session.commit()
     await _settle(session, registry, row, user.username)
-    if row.state == "asleep":
+    if row.held:
         raise HTTPException(status_code=409, detail=row.last_error or "Some workloads did not wake")
     return await _schedule(session, registry, row)
 
@@ -437,7 +462,7 @@ async def remove_sleep(
     row.enabled = False
     await session.commit()
     await _settle(session, registry, row, user.username)
-    if row.state == "asleep":
+    if row.held:
         raise HTTPException(
             status_code=409,
             detail=row.last_error or "The namespace could not be woken, so the schedule stays",
@@ -531,8 +556,44 @@ async def _prices(session: AsyncSession) -> PricesOut:
 
 
 @router.get("/prices", response_model=PricesOut)
-async def get_prices(session: Session, user: CurrentUser) -> PricesOut:
+async def get_prices(session: Session, admin: AdminUser) -> PricesOut:
+    """The price sheet holds what the company negotiated with its cloud: for admins only. Every
+    other page shows the result, and which kind of price it rests on."""
     return await _prices(session)
+
+
+@router.get("/sources", response_model=sources.Sources)
+async def get_sources(session: Session, admin: AdminUser, cluster_id: ClusterId) -> sources.Sources:
+    """The services in this cluster an admin said KubeiQ may read prices and GPU use from."""
+    return await sources.of(session, cluster_id)
+
+
+@router.put("/sources", response_model=sources.Sources)
+async def put_sources(
+    body: sources.SourcesIn, session: Session, registry: Registry, admin: AdminUser
+) -> sources.Sources:
+    """Confirm, or take back, the OpenCost Service and the GPU exporter's namespace of one
+    cluster. Until an admin does, KubeiQ only shows what it found and reads none of it."""
+    try:
+        registry.api_client(body.cluster_id)
+    except ClusterNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    value = sources.Sources(opencost=body.opencost, dcgm_namespace=body.dcgm_namespace)
+    await sources.save(session, body.cluster_id, value)
+    service.forget_cluster(body.cluster_id)
+    said = (
+        f"OpenCost: {value.opencost.namespace}/{value.opencost.name}:{value.opencost.port}"
+        if value.opencost
+        else "OpenCost: none"
+    )
+    await audit.record(
+        session,
+        admin.username,
+        "cost.sources",
+        cluster_id=body.cluster_id,
+        detail=f"{said}. GPU exporter namespace: {value.dcgm_namespace or 'none'}",
+    )
+    return value
 
 
 @router.put("/prices", response_model=PricesOut)

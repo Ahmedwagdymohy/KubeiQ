@@ -12,6 +12,7 @@ from kubeiq.products.cost.models import Point
 KEEP_DAYS = 400
 TOTAL = "*"
 IDLE = "*idle"
+DAY_HOURS = 24.0
 
 
 def spent(priced: Priced) -> dict[str, float]:
@@ -52,20 +53,35 @@ async def record(
         if row is None:
             row = CostDaily(cluster_id=cluster_id, day=day, scope=scope[:253], cost=0, hours=0)
             session.add(row)
-        row.cost += hourly * hours
-        row.hours += hours
+        elif row.currency != priced.currency:
+            # The price sheet changed currency today. Two currencies are never added up: the
+            # day starts again in the new one, and counts for less than it was.
+            row.cost, row.hours = 0, 0
+        # A day has 24 hours, whoever sampled it and however often.
+        add = min(hours, DAY_HOURS - row.hours)
         row.currency = priced.currency
+        if add <= 0:
+            continue
+        row.cost += hourly * add
+        row.hours += add
     await session.commit()
 
 
 async def points(
-    session: AsyncSession, cluster_id: str, days: int, namespaces: set[str] | None
+    session: AsyncSession,
+    cluster_id: str,
+    days: int,
+    namespaces: set[str] | None,
+    currency: str | None = None,
 ) -> list[Point]:
-    """One point a day. ``namespaces``: what the reader may see; None is the whole cluster."""
+    """One point a day. ``namespaces``: what the reader may see; None is the whole cluster.
+    ``currency``: days recorded in another one are left out, not shown as if they were this."""
     since = (datetime.now(UTC) - timedelta(days=days)).date().isoformat()
     query = select(CostDaily).where(
         CostDaily.org_id == DEFAULT_ORG, CostDaily.cluster_id == cluster_id, CostDaily.day >= since
     )
+    if currency is not None:
+        query = query.where(CostDaily.currency == currency)
     if namespaces is None:
         query = query.where(CostDaily.scope.in_([TOTAL, IDLE]))
     else:

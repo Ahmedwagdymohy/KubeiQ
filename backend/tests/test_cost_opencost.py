@@ -1,9 +1,12 @@
 """Cluster Cost reading an OpenCost that runs in the cluster (ADR 0061)."""
 
+import io
 from typing import Any
 
 import pytest
+import urllib3
 from fastapi.testclient import TestClient
+from kubernetes.client import rest
 from kubernetes.client.exceptions import ApiException
 
 from kubeiq.products.cost import opencost, service
@@ -37,21 +40,88 @@ this line is not a metric
 """
 
 
-def test_the_service_is_found_by_name_or_label() -> None:
-    assert opencost.find([SERVICE]) == opencost.Where(
-        namespace="opencost", name="opencost", port=9003
-    )
+WHERE = opencost.Where(namespace="opencost", name="opencost", port=9003)
+
+
+class Api:
+    """An API client that answers like the real one: a ``RESTResponse`` around a urllib3
+    response that was not read yet."""
+
+    def __init__(self, body: bytes = PAGE.encode(), status: int = 200) -> None:
+        self.body, self.status, self.paths = body, status, []  # type: ignore[var-annotated]
+
+    def param_serialize(self, **kw: Any) -> tuple[Any, ...]:
+        self.paths.append(kw["resource_path"])
+        return "GET", "http://cluster" + kw["resource_path"], {}, None, None
+
+    def call_api(self, *_: Any, **__: Any) -> rest.RESTResponse:
+        raw = urllib3.HTTPResponse(
+            body=io.BytesIO(self.body), preload_content=False, status=self.status
+        )
+        return rest.RESTResponse(raw)
+
+
+def confirm(client: TestClient, **what: Any) -> Any:
+    return client.put("/api/v1/cost/sources", json={"cluster_id": CLUSTER, **what})
+
+
+def test_services_that_look_like_opencost_are_suggested() -> None:
     kubecost = {
         "metadata": {"name": "kc", "namespace": "kubecost", "labels": {"app": "cost-analyzer"}},
         "spec": {"ports": [{"port": 9090}, {"port": 9003}]},
     }
-    assert opencost.find([kubecost]) == opencost.Where(namespace="kubecost", name="kc", port=9003)
+    posing = {**SERVICE, "metadata": {**SERVICE["metadata"], "namespace": "anyones"}}
     other = {"metadata": {"name": "web", "namespace": "shop"}, "spec": {"ports": [{"port": 9003}]}}
     no_port = {
         "metadata": {"name": "opencost", "namespace": "x"},
         "spec": {"ports": [{"port": 80}]},
     }
-    assert opencost.find([other, no_port]) is None
+    found = opencost.candidates([posing, other, kubecost, no_port, SERVICE])
+    # The namespaces an install by the book uses come first. All are only suggestions.
+    assert found == [
+        opencost.Where(namespace="kubecost", name="kc", port=9003),
+        WHERE,
+        opencost.Where(namespace="anyones", name="opencost", port=9003),
+    ]
+
+
+def test_a_page_is_read_through_the_real_client_with_a_limit() -> None:
+    """The client's ``RESTResponse.read()`` takes no size: the body is read from the connection
+    underneath, at most as many bytes as asked for."""
+    assert opencost.page(Api(), "/x") == PAGE  # type: ignore[arg-type]
+    cut = opencost.page(Api(b"a 1\nb 2\nc 3"), "/x", most=6)  # type: ignore[arg-type]
+    assert cut == "a 1\n"  # the half line at the cut is dropped, not read as a number
+    with pytest.raises(ApiException) as refused:
+        opencost.page(Api(b"no", 403), "/x")  # type: ignore[arg-type]
+    assert refused.value.status == 403
+
+
+def test_only_the_confirmed_service_is_read() -> None:
+    """Anyone who may create a Service could pose as OpenCost and set every price. Nothing is
+    read until an admin confirms a namespace and a name."""
+    posing = {**SERVICE, "metadata": {**SERVICE["metadata"], "namespace": "evil"}}
+    api = Api()
+    status, known = opencost.read(api, [posing], None)  # type: ignore[arg-type]
+    assert known is None and not status.found and not status.used and api.paths == []
+    assert status.suggested == [opencost.Where(namespace="evil", name="opencost", port=9003)]
+    # Confirmed elsewhere: the one in "evil" is still not read.
+    status, known = opencost.read(api, [posing], WHERE)  # type: ignore[arg-type]
+    assert known is None and api.paths == []
+    assert status.error == "The Service an admin confirmed is no longer there"
+    # Through the real client, all the way to prices.
+    status, known = opencost.read(api, [posing, SERVICE], WHERE)  # type: ignore[arg-type]
+    assert status.used and known is not None and set(known.nodes) == {"node-a"}
+    assert api.paths == ["/api/v1/namespaces/opencost/services/opencost:9003/proxy/metrics"]
+
+
+def test_a_confirmed_service_is_a_name_not_a_path() -> None:
+    for bad in ("../../nodes", "a/b", "Open Cost", ""):
+        with pytest.raises(ValueError):
+            opencost.Where(namespace=bad, name="opencost", port=9003)
+        with pytest.raises(ValueError):
+            opencost.Where(namespace="opencost", name=bad, port=9003)
+    with pytest.raises(ValueError):
+        opencost.Where(namespace="opencost", name="opencost", port=0)
 
 
 def test_prices_are_read_from_the_metrics_page() -> None:
@@ -90,35 +160,44 @@ def test_a_total_without_a_split_is_split_like_any_node() -> None:
 
 
 def test_reading_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert opencost.read(None, [], True) == (opencost.Status(), None)  # type: ignore[arg-type]
+    assert opencost.read(None, [], None) == (opencost.Status(), None)  # type: ignore[arg-type]
 
-    def refused(*_: Any) -> str:
-        raise ApiException(status=403, reason="Forbidden")
-
-    monkeypatch.setattr(opencost, "fetch", refused)
-    status, known = opencost.read(None, [SERVICE], True)  # type: ignore[arg-type]
+    status, known = opencost.read(Api(b"no", 403), [SERVICE], WHERE)  # type: ignore[arg-type]
     assert known is None and status.found and not status.used
     assert status.error == "KubeiQ's account may not read it"
     assert status.grant and "--resource-name=opencost:9003" in status.grant
     assert "-n opencost" in status.grant and "--verb=get" in status.grant
 
+    status, known = opencost.read(Api(b"down", 503), [SERVICE], WHERE)  # type: ignore[arg-type]
+    assert known is None and status.error == "It did not answer (503)" and status.grant is None
+
     def broken(*_: Any) -> str:
         raise OSError("connection reset")
 
     monkeypatch.setattr(opencost, "fetch", broken)
-    status, known = opencost.read(None, [SERVICE], True)  # type: ignore[arg-type]
+    status, known = opencost.read(None, [SERVICE], WHERE)  # type: ignore[arg-type]
     assert known is None and status.error == "It did not answer" and status.grant is None
 
-    monkeypatch.setattr(opencost, "fetch", lambda *_: "go_goroutines 3\n")
-    status, _ = opencost.read(None, [SERVICE], True)  # type: ignore[arg-type]
+    # A mistake in KubeiQ's own code is not "it did not answer": it is not swallowed.
+    def bug(*_: Any) -> str:
+        raise TypeError("read() takes 1 positional argument")
+
+    monkeypatch.setattr(opencost, "fetch", bug)
+    with pytest.raises(TypeError):
+        opencost.read(None, [SERVICE], WHERE)  # type: ignore[arg-type]
+    monkeypatch.undo()
+
+    api = Api(b"go_goroutines 3\n")
+    status, _ = opencost.read(api, [SERVICE], WHERE)  # type: ignore[arg-type]
     assert status.error == "It has no node prices yet"
 
-    monkeypatch.setattr(opencost, "fetch", lambda *_: PAGE)
-    status, known = opencost.read(None, [SERVICE], True)  # type: ignore[arg-type]
+    status, known = opencost.read(Api(), [SERVICE], WHERE)  # type: ignore[arg-type]
     assert status.used and status.nodes == 1 and known is not None and status.error is None
     # Turned off under Prices: found, and left alone.
-    status, known = opencost.read(None, [SERVICE], False)  # type: ignore[arg-type]
+    api = Api()
+    status, known = opencost.read(api, [SERVICE], WHERE, False)  # type: ignore[arg-type]
     assert status.found and not status.used and known is None and status.error is None
+    assert api.paths == []
 
 
 def test_the_report_says_where_its_prices_come_from(
@@ -133,6 +212,29 @@ def test_the_report_says_where_its_prices_come_from(
     cost_cluster.put("services", *cost_cluster.answers["/api/v1/services"], SERVICE)
     monkeypatch.setattr(opencost, "fetch", lambda *_: PAGE)
     service.forget_cache()
+    # Found, shown to the admin as a suggestion, and not read.
+    body = client.get("/api/v1/cost/report", params=params).json()
+    assert body["source"] == "kubeiq" and not body["opencost"]["used"]
+    assert body["opencost"]["suggested"] == [WHERE.model_dump()]
+    assert {n["basis"] for n in body["nodes"]} == {"list"}
+    dev = sign_in(client, "dev", "dev-password")
+    assert dev.get("/api/v1/cost/report", params=params).json()["opencost"]["suggested"] == []
+
+    # Confirming is for admins, is recorded, and takes names only.
+    assert dev.put("/api/v1/cost/sources", json={"cluster_id": CLUSTER}).status_code == 403
+    assert dev.get("/api/v1/cost/sources", params=params).status_code == 403
+    bad = {"namespace": "../kube-system", "name": "opencost", "port": 9003}
+    assert confirm(client, opencost=bad).status_code == 422
+    assert confirm(client, opencost=WHERE.model_dump()).status_code == 200
+    assert client.get("/api/v1/cost/sources", params=params).json() == {
+        "opencost": WHERE.model_dump(),
+        "dcgm_namespace": None,
+    }
+    log = client.get("/api/v1/audit").json()
+    assert [e["detail"] for e in log if e["action"] == "cost.sources"] == [
+        "OpenCost: opencost/opencost:9003. GPU exporter namespace: none"
+    ]
+
     body = client.get("/api/v1/cost/report", params=params).json()
     assert body["source"] == "opencost" and body["opencost"]["used"]
     nodes = {n["name"]: n for n in body["nodes"]}
@@ -154,8 +256,8 @@ def test_the_report_says_where_its_prices_come_from(
         "kubectl -n opencost"
     )
     assert {n["basis"] for n in body["nodes"]} == {"list"}
-    dev = sign_in(client, "dev", "dev-password").get("/api/v1/cost/report", params=params).json()
-    assert dev["opencost"]["error"] and dev["opencost"]["grant"] is None
+    seen = dev.get("/api/v1/cost/report", params=params).json()
+    assert seen["opencost"]["error"] and seen["opencost"]["grant"] is None
     monkeypatch.setattr(opencost, "fetch", lambda *_: PAGE)
 
     sheet = client.get("/api/v1/cost/prices").json()["sheet"]
@@ -165,9 +267,15 @@ def test_the_report_says_where_its_prices_come_from(
     assert body["source"] == "kubeiq" and body["opencost"] == {
         "found": True,
         "used": False,
+        "suggested": [WHERE.model_dump()],
         "namespace": "opencost",
         "name": "opencost",
         "nodes": 0,
         "error": None,
         "grant": None,
     }
+    # Taken back: nothing is read again.
+    assert confirm(client).status_code == 200
+    client.put("/api/v1/cost/prices", json={**sheet, "opencost": True})
+    body = client.get("/api/v1/cost/report", params=params).json()
+    assert body["source"] == "kubeiq" and not body["opencost"]["found"]

@@ -13,10 +13,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.db.models import DEFAULT_ORG, CostBudget, CostDaily
+from kubeiq.db.models import DEFAULT_ORG, AlertOutbox, CostBudget, CostDaily
 from kubeiq.notifications import outbox
 from kubeiq.notifications.models import Alert
 from kubeiq.products.cost import trend
@@ -31,7 +31,8 @@ MIN_BASE_DAYS = 3
 MAX_BUDGETS = 200
 NEVER = timedelta(days=3650)
 
-State = Literal["ok", "near", "forecast", "over"]
+# "unknown": the budget is in another currency than the price sheet, so nothing can be compared.
+State = Literal["ok", "near", "forecast", "over", "unknown"]
 _SAID: dict[State, str] = {
     "near": "has used {share}% of its budget",
     "forecast": "is on course to go over its budget",
@@ -56,6 +57,7 @@ class Budget(BudgetIn):
     elapsed_days: float  # days of this month that have passed
     month_days: int
     state: State
+    sheet_currency: str | None = None  # set when it differs from the budget's
 
 
 class AlertSettings(BaseModel):
@@ -68,7 +70,7 @@ class AlertSettings(BaseModel):
 
 class Anomaly(BaseModel):
     scope: str  # a namespace, or "*" for the whole cluster
-    daily: float  # what a day costs now
+    daily: float  # what its last full day cost
     usual: float  # the average day of the last week
     days: int  # days the average rests on
 
@@ -89,13 +91,35 @@ async def save_settings(session: AsyncSession, value: AlertSettings) -> None:
 
 
 def measure(
-    row: CostBudget, days: list[tuple[str, float, float]], hourly: float, now: datetime
+    row: CostBudget,
+    days: list[tuple[str, float, float]],
+    hourly: float,
+    now: datetime,
+    currency: str | None = None,
 ) -> Budget:
     """Where a budget stands. ``days``: (day, cost, hours) of its scope; ``hourly``: what the
     scope costs now. Hours of this month KubeiQ did not see are estimated at the present rate, in
-    the forecast only, never in what was spent."""
+    the forecast only, never in what was spent. ``currency``: the price sheet's. A budget set in
+    another one is not compared with anything: KubeiQ does not convert money."""
     month = now.strftime("%Y-%m")
     month_days = calendar.monthrange(now.year, now.month)[1]
+    if currency is not None and currency != row.currency:
+        return Budget(
+            id=row.id,
+            name=row.name,
+            cluster_id=row.cluster_id,
+            namespace=row.namespace,
+            monthly=row.monthly,
+            currency=row.currency,
+            spent=0.0,
+            forecast=0.0,
+            run_rate=0.0,
+            seen_days=0.0,
+            elapsed_days=now.day - 1 + now.hour / 24,
+            month_days=month_days,
+            state="unknown",
+            sheet_currency=currency,
+        )
     mine = [(cost, hours) for day, cost, hours in days if day.startswith(month)]
     spent = sum(cost for cost, _ in mine)
     seen = min(sum(min(hours, 24.0) for _, hours in mine), month_days * 24.0)
@@ -125,9 +149,10 @@ def measure(
 
 
 async def history(
-    session: AsyncSession, cluster_id: str, days: int, now: datetime
+    session: AsyncSession, cluster_id: str, days: int, now: datetime, currency: str | None = None
 ) -> dict[str, list[tuple[str, float, float]]]:
-    """Every scope of a cluster: its (day, cost, hours), oldest first. One query."""
+    """Every scope of a cluster: its (day, cost, hours), oldest first. One query. Only days
+    recorded in ``currency``."""
     since = (now - timedelta(days=days)).date().isoformat()
     rows = await session.execute(
         select(CostDaily.scope, CostDaily.day, CostDaily.cost, CostDaily.hours)
@@ -135,6 +160,7 @@ async def history(
             CostDaily.org_id == DEFAULT_ORG,
             CostDaily.cluster_id == cluster_id,
             CostDaily.day >= since,
+            *([CostDaily.currency == currency] if currency is not None else []),
         )
         .order_by(CostDaily.day)
     )
@@ -159,7 +185,7 @@ async def standing(
     found = await rows(session, cluster_id)
     if not found:
         return []
-    past = await history(session, cluster_id, 32, now)
+    past = await history(session, cluster_id, 32, now, priced.currency)
     hourly = trend.spent(priced)
     return [
         measure(
@@ -167,6 +193,7 @@ async def standing(
             past.get(row.namespace or trend.TOTAL, []),
             hourly.get(row.namespace or trend.TOTAL, 0.0),
             now,
+            priced.currency,
         )
         for row in found
     ]
@@ -193,20 +220,29 @@ def anomalies(
     rules: AlertSettings,
     now: datetime,
 ) -> list[Anomaly]:
-    """Scopes that cost clearly more a day now than on their average day of the last week. The
-    whole cluster first, then namespaces by how much money it is."""
+    """Scopes whose last full day cost clearly more than their average day of the week before.
+    The whole cluster first, then namespaces by how much money it is.
+
+    A day is compared with days. What the scope costs this minute is not used: a batch job or a
+    scale-up at the moment of the look is a peak, and a day's average would always lose to it.
+    """
     today = now.date().isoformat()
     found = []
-    for scope, per_hour in hourly.items():
+    for scope in hourly:
         if scope == trend.IDLE:
             continue
         full = [
-            cost for day, cost, hours in past.get(scope, []) if day < today and hours >= FULL_DAY
+            (day, cost)
+            for day, cost, hours in past.get(scope, [])
+            if day < today and hours >= FULL_DAY
         ]
-        base = full[-BASE_DAYS:]
+        if not full or full[-1][0] != (now.date() - timedelta(days=1)).isoformat():
+            continue  # yesterday was not seen whole
+        daily = full[-1][1]
+        base = [cost for _, cost in full[:-1]][-BASE_DAYS:]
         if len(base) < MIN_BASE_DAYS:
             continue
-        usual, daily = sum(base) / len(base), per_hour * 24
+        usual = sum(base) / len(base)
         if daily - usual < rules.anomaly_min_daily or daily < usual * (
             1 + rules.anomaly_percent / 100
         ):
@@ -214,6 +250,30 @@ def anomalies(
         found.append(Anomaly(scope=scope, daily=daily, usual=usual, days=len(base)))
     found.sort(key=lambda a: (a.scope != trend.TOTAL, -(a.daily - a.usual)))
     return found
+
+
+async def digest_wanted(
+    session: AsyncSession, cluster_id: str, week: str, currency: str, now: datetime
+) -> bool:
+    """Whether this week's digest of the cluster is still to be written: not written yet, and
+    there is a last week to write about."""
+    key = f"cost.digest:{cluster_id}:{week}"
+    if await session.get(AlertOutbox, (DEFAULT_ORG, key)) is not None:
+        return False
+    days = await session.scalar(
+        select(func.count())
+        .select_from(CostDaily)
+        .where(
+            CostDaily.org_id == DEFAULT_ORG,
+            CostDaily.cluster_id == cluster_id,
+            CostDaily.scope == trend.TOTAL,
+            CostDaily.day >= (now.date() - timedelta(days=7)).isoformat(),
+            CostDaily.day < now.date().isoformat(),
+            CostDaily.cost > 0,
+            CostDaily.currency == currency,
+        )
+    )
+    return bool(days)
 
 
 def _money(value: float, currency: str) -> str:
@@ -225,7 +285,7 @@ def _where(namespace: str | None, cluster: str) -> str:
 
 
 def budget_alert(budget: Budget, cluster: str) -> Alert | None:
-    if budget.state == "ok":
+    if budget.state in ("ok", "unknown"):
         return None
     share = round(100 * budget.spent / budget.monthly)
     said = _SAID[budget.state].format(share=share)
@@ -255,8 +315,8 @@ def anomaly_alert(
     name = cluster if first.scope == trend.TOTAL else f"Namespace {first.scope} in {cluster}"
     lines = [
         f"{'The whole cluster' if a.scope == trend.TOTAL else a.scope}: "
-        f"{_money(a.daily, currency)} a day now, {_money(a.usual, currency)} on an average day of "
-        f"the last {a.days} ({round(100 * a.more)}% more)"
+        f"{_money(a.daily, currency)} yesterday, {_money(a.usual, currency)} on an average day "
+        f"of the {a.days} before ({round(100 * a.more)}% more)"
         for a in found[:5]
     ]
     return Alert(
@@ -264,7 +324,7 @@ def anomaly_alert(
         rule="cost.anomaly",
         cluster_id=cluster_id,
         cluster=cluster,
-        title=f"{name} costs {round(100 * first.more)}% more a day than last week",
+        title=f"{name} cost {round(100 * first.more)}% more yesterday than on a usual day",
         text="\n".join(lines) + "\nEstimates from KubeiQ's prices, not the cloud bill.",
         link="/cost",
     )
@@ -345,7 +405,7 @@ async def check(
     per state, an anomaly once a day, the digest once a week. Returns what was left."""
     now = now or datetime.now(UTC)
     rules = await settings(session)
-    past = await history(session, cluster_id, 40, now)
+    past = await history(session, cluster_id, 40, now, priced.currency)
     hourly = trend.spent(priced)
     found = await rows(session, cluster_id)
     standing_now = [
@@ -354,6 +414,7 @@ async def check(
             past.get(row.namespace or trend.TOTAL, []),
             hourly.get(row.namespace or trend.TOTAL, 0.0),
             now,
+            priced.currency,
         )
         for row in found
     ]

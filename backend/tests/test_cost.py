@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from kubeiq.clusters.registry import get_registry
 from kubeiq.db.session import get_sessionmaker
-from kubeiq.products.cost import collect, prices, report, service, trend, usage
+from kubeiq.products.cost import collect, lease, prices, report, service, trend, usage
 from kubeiq.products.cost.allocate import Priced, price
 from kubeiq.products.cost.prices import HOURS_PER_MONTH, PriceSheet, node_rates, parse_table
 from tests.fake_cost import TABLE, Cluster, container, node, pod, read, shop
@@ -281,7 +281,8 @@ def test_usage_is_kept_by_the_hour(client: TestClient) -> None:
     assert web.cpu_peak == pytest.approx(0.12) and web.cpu_p95 == pytest.approx(0.12)
     assert web.cpu_mean == pytest.approx(0.11)  # the mean of its two pods
     assert web.memory_peak == 300 * 2**20
-    assert ("lab", "Pod", "train", "job") in got
+    # A pod nobody owns is kept per namespace, not under its own passing name.
+    assert ("lab", "Pod", usage.ROLLED_UP, "job") in got
 
 
 def test_each_day_adds_up_what_was_seen(client: TestClient) -> None:
@@ -374,7 +375,9 @@ def test_a_kind_that_cannot_be_read_is_a_gap(client: TestClient, cost_cluster: C
 def test_prices_are_for_admins_to_set(client: TestClient, cost_cluster: Cluster) -> None:
     member(client, "dev", [])
     dev = sign_in(client, "dev", "dev-password")
-    shown = dev.get("/api/v1/cost/prices").json()
+    # The sheet holds negotiated discounts: only admins see it.
+    assert dev.get("/api/v1/cost/prices").status_code == 403
+    shown = client.get("/api/v1/cost/prices").json()
     assert shown["sheet"]["mode"] == "auto" and not shown["table"]["loaded"]
     sheet = {**shown["sheet"], "mode": "custom", "currency": "eur", "cpu_core_hour": 0.01}
     assert dev.put("/api/v1/cost/prices", json=sheet).status_code == 403
@@ -431,12 +434,14 @@ def test_the_sampler_records_usage_and_cost(client: TestClient, cost_cluster: Cl
 
     async def run() -> None:
         assert await service.sample_once(get_registry(), 300) == 1
-        assert await service.sample_once(get_registry(), 300) == 1
+        # A second copy of KubeiQ, or a second round too soon, does not count the same
+        # minutes again: one sample of a cluster per interval.
+        assert await service.sample_once(get_registry(), 300) == 0
 
     asyncio.run(run())
     points = client.get("/api/v1/cost/trend", params={"cluster_id": CLUSTER}).json()["points"]
     (today,) = points
-    assert 300 / 3600 <= today["hours"] < 0.2  # the first sample counts whole, the second barely
+    assert today["hours"] == pytest.approx(300 / 3600)
     assert today["cost"] > 0 and today["idle"] > 0
 
     async def measured_rows() -> int:
@@ -452,3 +457,89 @@ def test_the_sampler_records_usage_and_cost(client: TestClient, cost_cluster: Cl
 
     asyncio.run(forget())
     assert client.get("/api/v1/cost/trend", params={"cluster_id": CLUSTER}).json()["points"] == []
+
+
+def test_a_day_never_holds_more_than_24_hours_or_two_currencies(client: TestClient) -> None:
+    found = priced(shop())
+    day = datetime(2026, 12, 30, 12, tzinfo=UTC)
+
+    async def run() -> list[tuple[str, float, float]]:
+        async with get_sessionmaker()() as session:
+            await trend.record(session, "c", found, 20.0, day)
+            await trend.record(session, "c", found, 20.0, day)  # sampled twice over
+            whole = await trend.of_scope(session, "c", trend.TOTAL, 400, day)
+            found.currency = "EUR"
+            await trend.record(session, "c", found, 1.0, day)
+            return [*whole, *await trend.of_scope(session, "c", trend.TOTAL, 400, day)]
+
+    first, second = asyncio.run(run())
+    assert first[2] == 24.0 and first[1] == pytest.approx(found.total * 24)
+    # The sheet changed currency: the day starts again, dollars and euros are not added up.
+    assert second[2] == 1.0 and second[1] == pytest.approx(found.total)
+
+
+def test_caches_forget_the_cluster_read_longest_ago() -> None:
+    cache: dict[str, int] = {}
+    for i in range(service.MAX_CACHED + 5):
+        service._keep(cache, f"c{i}", i)
+    assert len(cache) == service.MAX_CACHED and "c0" not in cache and "c5" in cache
+    service._keep(cache, "c5", 0)  # used again: the newest now
+    service._keep(cache, "new", 1)
+    assert "c5" in cache and "c6" not in cache
+
+
+def test_the_lease_lets_one_copy_act(client: TestClient) -> None:
+    async def run() -> None:
+        assert await lease.take("loop:x", 60, "one")
+        assert not await lease.take("loop:x", 60, "two")
+        assert await lease.take("loop:x", 60, "one")  # renewed by its holder
+        await lease.give_back("loop:x", "one")
+        assert await lease.take("loop:x", 0, "two")
+        assert await lease.take("loop:x", 60, "one")  # run out: taken over
+        async with lease.only("thing"):
+            with pytest.raises(lease.BusyError):
+                async with lease.only("thing"):
+                    pass
+        async with lease.only("thing"):  # given back
+            pass
+
+    asyncio.run(run())
+
+
+def test_the_database_adds_usage_up_like_the_rule_says(client: TestClient) -> None:
+    """A month of a large cluster is too many rows to load: the sums, the peak and the 95th
+    percentile of the hourly peaks come from the database, and are the same numbers."""
+    from kubeiq.db.models import CostUsage
+
+    key = ("shop", "Deployment", "web", "app")
+    peaks = [0.01 * n for n in range(1, 41)]  # 40 hours
+    start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+
+    async def run() -> usage.ContainerUsage:
+        async with get_sessionmaker()() as session:
+            for back, peak in enumerate(peaks, 1):
+                session.add(
+                    CostUsage(
+                        cluster_id="c",
+                        series=usage.series_id(key),
+                        namespace=key[0],
+                        kind=key[1],
+                        name=key[2],
+                        container=key[3],
+                        hour=start - timedelta(hours=back),
+                        samples=2,
+                        cpu_sum=peak,
+                        cpu_max=peak,
+                        memory_sum=200.0,
+                        memory_max=100.0 + back,
+                    )
+                )
+            await session.commit()
+            return (await usage.containers(session, "c", 7))[0][key]
+
+    got = asyncio.run(run())
+    assert got.hours == 40 and got.samples == 80
+    assert got.cpu_p95 == pytest.approx(usage.percentile(peaks, 95)) == pytest.approx(0.38)
+    assert got.cpu_peak == pytest.approx(0.4) and got.cpu_mean == pytest.approx(sum(peaks) / 80)
+    assert got.memory_peak == 140 and got.memory_mean == pytest.approx(100)
+    assert got.first == start - timedelta(hours=40) and got.last == start - timedelta(hours=1)

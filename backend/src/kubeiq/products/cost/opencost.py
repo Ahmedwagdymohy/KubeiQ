@@ -15,7 +15,8 @@ from typing import Any
 
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from urllib3.exceptions import HTTPError
 
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 
@@ -26,17 +27,25 @@ _LINE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?\s+(\S+)(?:\s+\d+)?
 _LABEL = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"')
 
 
+_DNS = r"^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"
+
+
 class Where(BaseModel):
-    namespace: str
-    name: str
-    port: int
+    """A Service. An admin may type these, and they become part of a path on the API server."""
+
+    namespace: str = Field(min_length=1, max_length=253, pattern=_DNS)
+    name: str = Field(min_length=1, max_length=253, pattern=_DNS)
+    port: int = Field(ge=1, le=65535)
 
 
 class Status(BaseModel):
     """What the page says about OpenCost in this cluster."""
 
-    found: bool = False
+    found: bool = False  # an admin confirmed one, and it is there
     used: bool = False
+    # Services that look like OpenCost. None is read until an admin confirms it: anyone who may
+    # create a Service could otherwise set every price on the page.
+    suggested: list[Where] = []
     namespace: str | None = None
     name: str | None = None
     nodes: int = 0  # nodes it gave a price for
@@ -60,8 +69,15 @@ class Known:
     volume_gb_hour: dict[str, float] = field(default_factory=dict)  # by PersistentVolume name
 
 
-def find(services: list[dict[str, Any]]) -> Where | None:
-    """The OpenCost service among the cluster's services, if there is one."""
+MAX_SUGGESTED = 5
+# Where an install by the book puts it. Shown first; still not read until confirmed.
+USUAL_NAMESPACES = ("opencost", "kubecost")
+READ_ERRORS = (HTTPError, OSError, TimeoutError, ValueError)
+
+
+def candidates(services: list[dict[str, Any]]) -> list[Where]:
+    """Every Service that looks like OpenCost, the usual namespaces first."""
+    found: list[Where] = []
     for item in services:
         meta, spec = item.get("metadata") or {}, item.get("spec") or {}
         labels: dict[str, str] = meta.get("labels") or {}
@@ -71,12 +87,17 @@ def find(services: list[dict[str, Any]]) -> Where | None:
             continue
         for port in spec.get("ports") or []:
             if port.get("port") in PORTS:
-                return Where(namespace=str(meta.get("namespace")), name=name, port=port["port"])
-    return None
+                found.append(
+                    Where(namespace=str(meta.get("namespace")), name=name, port=port["port"])
+                )
+                break
+    found.sort(key=lambda w: (w.namespace not in USUAL_NAMESPACES, w.namespace, w.name))
+    return found[:MAX_SUGGESTED]
 
 
-def page(api: ApiClient, path: str) -> str:
-    """A metrics page as text, read through the API server with KubeiQ's own account."""
+def page(api: ApiClient, path: str, most: int = MAX_BYTES) -> str:
+    """A metrics page as text, read through the API server with KubeiQ's own account. At most
+    ``most`` bytes are read: the body is taken from the connection, never loaded whole."""
     method, url, headers, _, _ = api.param_serialize(
         method="GET",
         resource_path=path,
@@ -86,9 +107,16 @@ def page(api: ApiClient, path: str) -> str:
     response: Any = api.call_api(
         method, url, header_params=headers, _request_timeout=REQUEST_TIMEOUT
     )
-    data: bytes = response.read(MAX_BYTES) or b""
-    if not 200 <= response.status < 300:
-        raise ApiException(status=response.status, reason=response.reason)
+    raw = response.response  # urllib3's, not read yet: the client never preloads
+    try:
+        if not 200 <= response.status < 300:
+            raise ApiException(status=response.status, reason=response.reason)
+        data: bytes = raw.read(most, decode_content=True) or b""
+    finally:
+        raw.release_conn()
+    # A page cut short ends in half a line: drop it rather than read a wrong number.
+    if len(data) >= most:
+        data = data[: data.rfind(b"\n") + 1]
     return data.decode(errors="replace")
 
 
@@ -167,25 +195,39 @@ def grant(where: Where) -> str:
     )
 
 
-def read(api: ApiClient, services: list[dict[str, Any]], use: bool) -> tuple[Status, Known | None]:
-    """Look for OpenCost and read its prices. Never raises: a cluster without OpenCost, or with
-    one KubeiQ cannot read, is priced by KubeiQ's own table and the page says why."""
-    where = find(services)
-    if where is None:
-        return Status(), None
-    status = Status(found=True, namespace=where.namespace, name=where.name)
+def read(
+    api: ApiClient, services: list[dict[str, Any]], confirmed: Where | None, use: bool = True
+) -> tuple[Status, Known | None]:
+    """Read the prices of the OpenCost an admin confirmed. Never raises: a cluster without one,
+    or with one KubeiQ cannot read, is priced by KubeiQ's own table and the page says why."""
+    found = candidates(services)
+    status = Status(suggested=found)
+    if confirmed is None:
+        return status, None
+    status.namespace, status.name = confirmed.namespace, confirmed.name
+    # Compared with all Services, not with the few suggested.
+    there = any(
+        (s.get("metadata") or {}).get("namespace") == confirmed.namespace
+        and (s.get("metadata") or {}).get("name") == confirmed.name
+        and any(p.get("port") == confirmed.port for p in (s.get("spec") or {}).get("ports") or [])
+        for s in services
+    )
+    if not there:
+        status.error = "The Service an admin confirmed is no longer there"
+        return status, None
+    status.found = True
     if not use:
         return status, None
     try:
-        known = parse(fetch(api, where))
+        known = parse(fetch(api, confirmed))
     except ApiException as exc:
         if exc.status in (401, 403):
             status.error = "KubeiQ's account may not read it"
-            status.grant = grant(where)
+            status.grant = grant(confirmed)
         else:
             status.error = f"It did not answer ({exc.status or 'no reply'})"
         return status, None
-    except Exception:
+    except READ_ERRORS:
         status.error = "It did not answer"
         return status, None
     if not known.nodes:

@@ -3,8 +3,10 @@ samples every cluster, and the fleet's totals."""
 
 import asyncio
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from loguru import logger
 from sqlalchemy import delete, select
@@ -30,9 +32,11 @@ from kubeiq.products.cost import (
     budgets,
     collect,
     gpu,
+    lease,
     opencost,
     prices,
     rightsize,
+    sources,
     trend,
     usage,
     waste,
@@ -81,10 +85,33 @@ _locks: dict[str, asyncio.Lock] = {}
 _last_sample: dict[str, float] = {}
 _gpus: dict[str, tuple[float, gpu.GpuReport]] = {}
 _advice: dict[str, tuple[float, advisor.Autoscaling]] = {}
+# Per cluster: since when each GPU pod's every reading was under the idle line (gpu.py).
+_quiet: dict[str, dict[tuple[str, str], datetime]] = {}
+
+
+MAX_CACHED = 64  # clusters each cache remembers; the one read longest ago goes first
+
+
+def _keep(cache: dict[Any, Any], key: Any, value: Any) -> None:
+    """Remember ``value``, and forget the oldest entries beyond ``MAX_CACHED``."""
+    cache.pop(key, None)
+    cache[key] = value
+    while len(cache) > MAX_CACHED:
+        del cache[next(iter(cache))]
+
+
+def forget_cluster(cluster_id: str) -> None:
+    """Something changed in this cluster just now: read it again for the next page."""
+    _cache.pop(cluster_id, None)
+    _gpus.pop(cluster_id, None)
+    _advice.pop(cluster_id, None)
+    for key in [k for k in _sized if k[0] == cluster_id]:
+        del _sized[key]
 
 
 def forget_cache() -> None:
     """Prices changed, or a test starts: nothing read earlier is used again."""
+    _quiet.clear()
     _cache.clear()
     _sized.clear()
     _history.clear()
@@ -109,12 +136,14 @@ async def see(
         table, sheet = await prices.table(session), await prices.sheet(session)
         snapshot = await asyncio.wait_for(asyncio.to_thread(collect.snapshot, api), READ_TIMEOUT)
         use = sheet.opencost and sheet.mode != "custom"
+        confirmed = (await sources.of(session, cluster_id)).opencost
         status, known = await asyncio.wait_for(
-            asyncio.to_thread(opencost.read, api, snapshot.of("services"), use), READ_TIMEOUT
+            asyncio.to_thread(opencost.read, api, snapshot.of("services"), confirmed, use),
+            READ_TIMEOUT,
         )
         priced = price_snapshot(snapshot, table, sheet, known)
         seen = Seen(priced, table, sheet, time.monotonic(), status)
-        _cache[cluster_id] = seen
+        _keep(_cache, cluster_id, seen)
         return seen
 
 
@@ -152,24 +181,32 @@ async def size(
     if kept is None or time.monotonic() - kept[0] > HISTORY_SECONDS:
         found, source = await usage.containers(session, cluster_id, days)
         kept = (time.monotonic(), found, source)
-        _history[(cluster_id, days)] = kept
+        _keep(_history, (cluster_id, days), kept)
     _, history, source = kept
     signals = rightsize.Signals(
         oom=await _oom(session, cluster_id), scaled=rightsize.autoscaled(seen.priced)
     )
     recommendations = rightsize.recommend(seen.priced, history, source, signals)
-    held = {
-        (namespace, h["kind"], h["name"])
-        for namespace, rows in (
-            await session.execute(
-                select(CostSleep.namespace, CostSleep.held).where(
-                    CostSleep.org_id == DEFAULT_ORG, CostSleep.cluster_id == cluster_id
-                )
+    schedules = (
+        await session.execute(
+            select(CostSleep.namespace, CostSleep.held, CostSleep.enabled, CostSleep.state).where(
+                CostSleep.org_id == DEFAULT_ORG, CostSleep.cluster_id == cluster_id
             )
-        ).all()
-        for h in rows
-    }
-    findings = waste.detect(seen.priced, history, recommendations, lambda *key: tuple(key) in held)
+        )
+    ).all()
+    held = {(namespace, h["kind"], h["name"]) for namespace, rows, _, _ in schedules for h in rows}
+    # A namespace with a schedule that is on, or that still sleeps: what is at zero there, and
+    # what that needs when it wakes, is not waste.
+    asleep = frozenset(
+        namespace for namespace, rows, on, state in schedules if on or rows or state != "awake"
+    )
+    findings = waste.detect(
+        seen.priced,
+        history,
+        recommendations,
+        lambda *key: tuple(key) in held,
+        sleeping_namespaces=asleep,
+    )
     sized = Sized(
         recommendations=recommendations,
         findings=findings,
@@ -177,7 +214,7 @@ async def size(
         source=source,
         of=seen.at,
     )
-    _sized[(cluster_id, days)] = sized
+    _keep(_sized, (cluster_id, days), sized)
     return seen, sized
 
 
@@ -193,12 +230,21 @@ async def gpus(session: AsyncSession, registry: ClusterRegistry, cluster_id: str
     queued: tuple[bool, list[gpu.Waiting]] = (False, [])
     if any(n.gpus > 0 for n in seen.priced.nodes) or any(p.gpus > 0 for p in seen.priced.pods):
         api = registry.api_client(cluster_id)
+        confirmed = (await sources.of(session, cluster_id)).dcgm_namespace
         status, readings = await asyncio.wait_for(
-            asyncio.to_thread(gpu.read_dcgm, api, seen.priced), READ_TIMEOUT
+            asyncio.to_thread(gpu.read_dcgm, api, seen.priced, confirmed), READ_TIMEOUT
         )
         queued = await asyncio.wait_for(asyncio.to_thread(gpu.read_kueue, api), READ_TIMEOUT)
-    found = gpu.report(cluster_id, seen.priced, status, readings, queued)
-    _gpus[cluster_id] = (seen.at, found)
+    # A pod is quiet since the first of an unbroken row of low readings. The sampler reads the
+    # exporter every few minutes, so "idle" rests on many readings and never on one.
+    now = datetime.now(UTC)
+    quiet = _quiet.get(cluster_id, {})
+    quiet = {
+        key: quiet.get(key, now) for key, r in readings.items() if r.percent < gpu.IDLE_PERCENT
+    }
+    _keep(_quiet, cluster_id, quiet)
+    found = gpu.report(cluster_id, seen.priced, status, readings, queued, quiet_since=quiet)
+    _keep(_gpus, cluster_id, (seen.at, found))
     return found
 
 
@@ -213,7 +259,7 @@ async def autoscaling(
         asyncio.to_thread(advisor.read_extra, registry.api_client(cluster_id)), READ_TIMEOUT
     )
     found = advisor.advise(cluster_id, seen.priced, extra)
-    _advice[cluster_id] = (seen.at, found)
+    _keep(_advice, cluster_id, (seen.at, found))
     return found
 
 
@@ -235,7 +281,11 @@ async def _alerts(
 ) -> None:
     """Budgets, anomalies and the weekly digest of one cluster (ADR 0064)."""
     possible = None
-    if budgets.digest_due(await budgets.settings(session), datetime.now(UTC)):
+    now = datetime.now(UTC)
+    week = budgets.digest_due(await budgets.settings(session), now)
+    # The digest wants the waste, which is the expensive part: only worked out for a digest
+    # that is still to be written, once a week and not at every sample.
+    if week and await budgets.digest_wanted(session, cluster_id, week, seen.priced.currency, now):
         _, sized = await size(session, registry, cluster_id)
         possible = sum(f.monthly for f in sized.findings)
     await budgets.check(session, cluster_id, name, seen.priced, possible)
@@ -252,6 +302,10 @@ async def sample_once(registry: ClusterRegistry, interval: float) -> int:
     async def one(cluster_id: str) -> None:
         nonlocal done
         async with gate, get_sessionmaker()() as session:
+            # One sample of a cluster per interval, whichever copy of KubeiQ takes it: the
+            # claim is a row in the database, so two copies cannot both count the same minutes.
+            if not await lease.take(f"sample:{cluster_id}", 0.8 * interval, uuid.uuid4().hex):
+                return
             try:
                 seen = await see(session, registry, cluster_id, fresh=True)
             except Exception as exc:
@@ -265,6 +319,11 @@ async def sample_once(registry: ClusterRegistry, interval: float) -> int:
             await usage.record(session, cluster_id, seen.priced)
             await trend.record(session, cluster_id, seen.priced, hours)
             done += 1
+            if any(n.gpus > 0 for n in seen.priced.nodes):
+                try:
+                    await gpus(session, registry, cluster_id)  # one more reading of GPU use
+                except Exception as exc:
+                    logger.debug("GPU reading failed for {}: {}", cluster_id, describe_error(exc))
             try:
                 await _alerts(
                     session, registry, cluster_id, names.get(cluster_id, cluster_id), seen
@@ -332,7 +391,45 @@ async def fleet(session: AsyncSession, registry: ClusterRegistry, cluster_ids: l
 
 
 async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
-    """These clusters were removed: what was measured and added up for them goes too."""
+    """These clusters were removed: what was measured and added up for them goes too.
+
+    The platform has KubeiQ give back what it holds in a cluster before it removes one (see
+    ``hold.py``). If something is still held here, a namespace at zero or a watched change, this
+    is the last moment KubeiQ knows about it: the way to restore it by hand goes to the activity
+    log and the server log before the record is deleted.
+    """
+    sleeping = (
+        await session.scalars(
+            select(CostSleep).where(
+                CostSleep.org_id == DEFAULT_ORG, CostSleep.cluster_id.in_(cluster_ids)
+            )
+        )
+    ).all()
+    for row in sleeping:
+        if not row.held:
+            continue
+        by_hand = "; ".join(
+            f"kubectl -n {row.namespace} scale {h['kind'].lower()}/{h['name']} "
+            f"--replicas={h['replicas']}"
+            for h in row.held
+        )
+        logger.warning(
+            "Cluster {} was removed while namespace {} was asleep. Wake it by hand: {}",
+            row.cluster_id,
+            row.namespace,
+            by_hand,
+        )
+        await auth_repository.record(
+            session,
+            "KubeiQ",
+            "cost.wake",
+            target=f"namespace/{row.namespace}",
+            cluster_id=row.cluster_id,
+            namespace=row.namespace,
+            detail=f"The cluster was removed while this namespace was asleep. KubeiQ can no "
+            f"longer wake it. By hand: {by_hand}"[:2000],
+            ok=False,
+        )
     for model in (CostUsage, CostDaily, CostBudget, CostChange, CostSleep):
         await session.execute(
             delete(model)
@@ -340,12 +437,11 @@ async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
             .execution_options(synchronize_session=False)
         )
     await session.commit()
+    await sources.forget(session, cluster_ids)
     for cluster_id in cluster_ids:
-        _cache.pop(cluster_id, None)
+        forget_cluster(cluster_id)
         _last_sample.pop(cluster_id, None)
-        _gpus.pop(cluster_id, None)
-        _advice.pop(cluster_id, None)
-    for key in [k for k in _sized if k[0] in cluster_ids]:
-        _sized.pop(key, None)
+        _quiet.pop(cluster_id, None)
+        _locks.pop(cluster_id, None)
     for key in [k for k in _history if k[0] in cluster_ids]:
         _history.pop(key, None)

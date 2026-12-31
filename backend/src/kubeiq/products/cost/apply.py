@@ -5,14 +5,21 @@ the person may fix here, production names are typed, every attempt is recorded. 
 a workload and nothing else. The server works the recommendation out again, plans it on the live
 object, has the API server try it (dry run) and keeps the exact edits. Applying names that review.
 
-After a change KubeiQ watches the workload. If its new pods are killed for memory, keep
-restarting or cannot be scheduled, the old values go back by themselves. Each change is a line in
-the savings ledger.
+After a change KubeiQ watches the workload. If the pods of this rollout are killed for memory,
+keep restarting or cannot be scheduled, and the change could be the cause, the old values go back
+by themselves. Each change is a line in the savings ledger, which counts a saving only for the
+hours KubeiQ saw the values still in place and the workload running.
+
+Every step is written down before it is taken: a change is "applying" and in the activity log
+before it is sent, so an answer that never came is still watched and settled.
 """
 
 import asyncio
+import hashlib
+import json
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
@@ -30,18 +37,25 @@ from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.kube import resource_path
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.core import k8s
+from kubeiq.core.products import Holding
 from kubeiq.core.times import UtcDatetime
 from kubeiq.db.models import DEFAULT_ORG, CostChange
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes import live, plan
 from kubeiq.fixes.live import Owner, RefusalError
 from kubeiq.fixes.plan import Edit
+from kubeiq.notifications import outbox
+from kubeiq.notifications.models import Alert
+from kubeiq.products.cost import guard, lease
 from kubeiq.products.cost.prices import HOURS_PER_MONTH
 from kubeiq.products.cost.rightsize import Amount, Recommendation
+from kubeiq.settings.service import changes_enabled
 from kubeiq.usage.quantity import parse
 
 APPLY = "cost.rightsize"
 REVERT = "cost.rightsize.revert"
+WATCH = "cost.rightsize.watch"  # what the watch found, when it changed nothing
+RULE = "cost.revert"
 KUBEIQ = "KubeiQ"  # who took a change back when nobody did
 REVIEW_FOR = timedelta(minutes=10)
 WATCH_SECONDS = 60
@@ -50,6 +64,12 @@ RESTARTS = 3  # of one container of a new pod: it does not stay up
 KEEP = timedelta(days=400)
 BACK_TRIES = 5
 BACK_PAUSE = 0.5  # seconds
+MIN_WATCH_MINUTES = 30
+SETTLE_AFTER = timedelta(minutes=2)  # an unanswered change that is not there by then never came
+RECHECK = timedelta(hours=1)  # how often a change in effect is looked at again
+PAGE = 500
+MAX_PAGES = 10
+_REVISION = "deployment.kubernetes.io/revision"
 
 
 class BusyError(Exception):
@@ -59,6 +79,7 @@ class BusyError(Exception):
 
 Status = Literal[
     "review",  # planned and tried, nothing changed yet
+    "applying",  # sent, and the cluster has not said whether it took it
     "applied",  # in the cluster, and watched
     "kept",  # the watch ended with nothing wrong
     "reverted",  # KubeiQ took it back after a regression
@@ -66,8 +87,10 @@ Status = Literal[
     "changed",  # someone else changed the same fields since: no longer KubeiQ's to judge
     "gone",  # the workload was deleted
     "failed",  # taking it back did not work: a person has to look
+    "dropped",  # the cluster never took it
 ]
 IN_EFFECT = ("applied", "kept")
+WATCHED = ("applying", "applied")
 
 
 class ReviewIn(BaseModel):
@@ -80,7 +103,7 @@ class ReviewIn(BaseModel):
 class ApplyIn(BaseModel):
     confirm: str | None = Field(default=None, max_length=128)
     # How long KubeiQ watches the workload and takes the change back if it gets worse.
-    watch_minutes: int = Field(default=60, ge=10, le=1440)
+    watch_minutes: int = Field(default=60, ge=MIN_WATCH_MINUTES, le=1440)
 
 
 class ConfirmIn(BaseModel):
@@ -124,7 +147,8 @@ class Entry(BaseModel):
     lines: list[Line]
     status: Status
     monthly: float  # the estimate when it was applied; negative: it costs more
-    saved: float  # so far, for the time it was in effect
+    # So far: only hours KubeiQ saw the values in place and the workload running. Never more.
+    saved: float
     currency: str
     username: str
     applied_at: UtcDatetime | None
@@ -138,8 +162,10 @@ class Entry(BaseModel):
 class Ledger(BaseModel):
     cluster_id: str
     currency: str
+    # Both only of entries in ``currency``: amounts in different currencies are never added up.
     in_effect_monthly: float  # what the changes still in the cluster save a month
-    saved: float  # so far, by every change for as long as it was in effect
+    saved: float  # so far, by every change for as long as it was seen in effect
+    other_currencies: list[str] = []  # entries in these are listed, not counted
     entries: list[Entry]
     confirm_name: str | None = None  # production: the name to type before taking one back
 
@@ -166,7 +192,9 @@ def edits_for(obj: dict[str, Any], recs: list[Recommendation]) -> list[Edit]:
     for rec in recs:
         base = ["spec", "template", "spec", "containers", f"name={rec.container}", "resources"]
         if plan.read(obj, base[:-1]) is None:
-            raise plan.PlanError(f"Container {rec.container} is no longer there", stale=True)
+            # Not in the template: a sidecar a webhook adds to each pod (istio-proxy), or a
+            # container that was removed. There is nothing of it to write here.
+            continue
         parts: list[tuple[str, Amount, Any]] = [
             ("cpu", rec.cpu, cpu),
             ("memory", rec.memory, memory),
@@ -180,7 +208,12 @@ def edits_for(obj: dict[str, Any], recs: list[Recommendation]) -> list[Edit]:
                     continue
                 at = [*base, section, resource]
                 now = plan.read(obj, at)
-                if not _same(now, seen):
+                known = now
+                if now is None and section == "requests":
+                    # A template with a limit and no request: Kubernetes runs the pod with
+                    # the limit as its request, and that is what the recommendation saw.
+                    known = plan.read(obj, [*base, "limits", resource])
+                if not _same(known, seen):
                     raise plan.PlanError(
                         "The workload changed since this was recommended. Load the page again",
                         stale=True,
@@ -223,10 +256,8 @@ def _aware(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
 
 
-def entry(row: CostChange, now: datetime | None = None) -> Entry:
-    now = now or datetime.now(UTC)
+def entry(row: CostChange) -> Entry:
     applied, ended = _aware(row.applied_at), _aware(row.ended_at)
-    hours = ((ended or now) - applied).total_seconds() / 3600 if applied else 0.0
     return Entry(
         id=row.id,
         namespace=row.namespace,
@@ -236,7 +267,7 @@ def entry(row: CostChange, now: datetime | None = None) -> Entry:
         lines=lines_of(_edits(row)),
         status=cast(Status, row.status),
         monthly=row.monthly,
-        saved=row.monthly * max(hours, 0.0) / HOURS_PER_MONTH,
+        saved=row.saved or 0.0,
         currency=row.currency,
         username=row.username,
         applied_at=applied,
@@ -292,10 +323,16 @@ async def review(
     recs = [r for r in recs if r.applicable]
     if not recs:
         raise HTTPException(status_code=409, detail="There is no recommendation for it any more")
+    if blocked := next((r.blocked for r in recs if r.blocked), None):
+        raise HTTPException(status_code=422, detail=blocked)
     try:
         api = registry.api_client(body.cluster_id)
         path = _path(body.kind, body.namespace, body.name)
         now = await _cluster(live.get, api, path)
+        if guard.is_ours(body.namespace, now):
+            raise plan.PlanError("This is part of KubeiQ. KubeiQ does not resize itself")
+        if stuck := _no_rollout(body.kind, now):
+            raise plan.PlanError(stuck)
         edits = edits_for(now, recs)
         ops, _ = plan.patch(now, edits)
         result = await _cluster(live.send, api, path, ops, dry_run=True)
@@ -326,8 +363,6 @@ async def review(
     edits = [e.model_copy(update={"after": plan.read(result, e.at)}) for e in edits]
     lines = lines_of(edits)
     warnings = ["Its pods are replaced with new ones, as the workload's own rollout rules say"]
-    if (now.get("spec") or {}).get("paused"):
-        warnings = ["This Deployment is paused: its pods are not replaced until it is resumed"]
     healthy = _healthy(now)
     if not healthy:
         warnings.append(
@@ -402,6 +437,72 @@ async def _note(
     )
 
 
+def _clock(value: str | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")) if value else None
+    except ValueError:
+        return None
+
+
+def template_hash(obj: dict[str, Any]) -> str:
+    """The pod template as it is stored. It changes with every rollout anyone starts."""
+    template = (obj.get("spec") or {}).get("template") or {}
+    return hashlib.sha256(json.dumps(template, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _no_rollout(kind: str, obj: dict[str, Any]) -> str | None:
+    """Why new values would reach no pod: KubeiQ could neither watch nor count such a change."""
+    spec = obj.get("spec") or {}
+    if kind == "Deployment" and spec.get("paused"):
+        return "This Deployment is paused, so its pods would keep the old values. Resume it first"
+    strategy = (spec.get("updateStrategy") or {}).get("type")
+    if kind in ("StatefulSet", "DaemonSet") and strategy == "OnDelete":
+        return (
+            f"This {kind} replaces its pods only when someone deletes them (OnDelete), so the "
+            "new values would reach no pod. Change it with your own rollout"
+        )
+    return None
+
+
+def _landed(row: CostChange, obj: dict[str, Any], now: datetime) -> None:
+    """The change is in the cluster. Its time is the cluster's own, because the pods it is
+    compared with carry the cluster's clock too."""
+    row.status, row.ops = "applied", []
+    row.applied_at = _clock(live.written_at(obj)) or now
+    row.template_hash = template_hash(obj)
+    row.accrued_at = now
+
+
+async def _tell(session: AsyncSession, row: CostChange, what: str, title: str, text: str) -> None:
+    """Leave a message for the notification channels."""
+    alert = Alert(
+        key=f"{RULE}:{row.id}:{what}",
+        rule=RULE,
+        cluster_id=row.cluster_id,
+        cluster=None,
+        title=title,
+        text=text,
+        link="/cost#rightsizing",
+    )
+    await outbox.put(session, alert)
+
+
+def undo_commands(row: CostChange) -> list[str]:
+    """What puts the old values back by hand. Fields that were not set before cannot be said in
+    one command and are left out."""
+    per: dict[str, dict[str, list[str]]] = {}
+    for e in _edits(row):
+        if e.before is None:
+            continue
+        container = next(x for x in e.at if x.startswith("name=")).removeprefix("name=")
+        per.setdefault(container, {}).setdefault(e.at[-2], []).append(f"{e.at[-1]}={e.before}")
+    return [
+        f"kubectl -n {row.namespace} set resources {row.kind.lower()}/{row.name} -c {container} "
+        + " ".join(f"--{section}={','.join(values)}" for section, values in sorted(parts.items()))
+        for container, parts in per.items()
+    ]
+
+
 async def apply(
     session: AsyncSession,
     registry: ClusterRegistry,
@@ -423,63 +524,117 @@ async def apply(
         _target(row),
         permission="fix",
     )
+    try:
+        async with lease.only(f"change:{row.id}"):
+            await session.refresh(row)
+            return await _apply(session, registry, user, row, body)
+    except lease.BusyError:
+        raise HTTPException(status_code=409, detail="This change is being applied now") from None
+
+
+async def _apply(
+    session: AsyncSession,
+    registry: ClusterRegistry,
+    user: Principal,
+    row: CostChange,
+    body: ApplyIn,
+) -> Entry:
     created = _aware(row.created_at) or datetime.now(UTC)
     if row.status != "review" or row.username != user.username:
         raise HTTPException(status_code=409, detail="This review was already used. Review again")
     if datetime.now(UTC) - created > REVIEW_FOR:
         raise HTTPException(status_code=409, detail="This review is too old. Review again")
+    # Written down before it is sent: whatever happens to the answer, the change is known,
+    # in the activity log, and watched.
+    now = datetime.now(UTC)
+    ops = list(row.ops)
+    row.status, row.applied_at = "applying", now
+    row.watch_until = now + timedelta(minutes=body.watch_minutes)
+    await _note(session, row, user.username, APPLY, f"Sending: {row.summary}", True)
+    await session.commit()
     try:
         api = registry.api_client(row.cluster_id)
-        await _cluster(live.send, api, _path(row.kind, row.namespace, row.name), row.ops)
+        result = await _cluster(live.send, api, _path(row.kind, row.namespace, row.name), ops)
     except RefusalError as exc:
+        # A clear no: nothing changed.
+        row.status, row.applied_at, row.watch_until = "review", None, None
         await _note(session, row, user.username, APPLY, f"Refused: {exc}", False)
+        await session.commit()
         raise HTTPException(status_code=exc.status, detail=exc.shown) from None
     except Exception as exc:
-        # Nobody knows whether it went through: the watch finds out from the object itself.
+        # Nobody knows whether it went through. It stays "applying": the watch reads the
+        # workload and settles it either way.
+        row.ops = []
         await _note(session, row, user.username, APPLY, f"No answer: {describe_error(exc)}", False)
+        await session.commit()
         raise HTTPException(
             status_code=502,
-            detail=f"The cluster did not answer ({describe_error(exc)}). Check the workload "
-            "before trying again",
+            detail=f"The cluster did not answer ({describe_error(exc)}). KubeiQ keeps checking "
+            "the workload and shows in the ledger whether the change went through",
         ) from None
-    now = datetime.now(UTC)
-    row.status, row.applied_at = "applied", now
-    row.watch_until = now + timedelta(minutes=body.watch_minutes)
-    row.ops = []
+    _landed(row, result, datetime.now(UTC))
     await _note(session, row, user.username, APPLY, row.summary, True)
     await session.commit()
     return entry(row)
 
 
-def regression(
-    pods: list[dict[str, Any]], since: datetime, healthy_before: bool, now: datetime
-) -> str | None:
-    """Why the change should go back, from the pods that started after it; None when all is well.
+@dataclass(frozen=True)
+class Effect:
+    """What a change could cause. A change that only raised values cannot be why a pod runs out
+    of memory; one that only lowered them cannot be why a pod fits on no node."""
 
-    Out-of-memory kills always count. Restarts and pods that cannot be scheduled count only when
-    the workload was healthy before, because otherwise they prove nothing about the change.
+    memory_lowered: bool = True
+    lowered: bool = True
+    raised: bool = True
+
+
+def effect_of(edits: list[Edit]) -> Effect:
+    memory_lowered = lowered = raised = False
+    for e in edits:
+        limit = e.at[-2] == "limits"
+        if e.before is None or e.after is None:
+            # A new limit holds the container tighter; a new request asks the node for more.
+            down, up = limit and e.after is not None, not limit and e.after is not None
+        else:
+            before, after = parse(e.before), parse(e.after)
+            down, up = after < before, after > before
+        lowered, raised = lowered or down, raised or (up and not limit)
+        memory_lowered = memory_lowered or (down and e.at[-1] == "memory")
+    return Effect(memory_lowered=memory_lowered, lowered=lowered, raised=raised)
+
+
+def regression(
+    pods: list[dict[str, Any]],
+    since: datetime,
+    healthy_before: bool,
+    now: datetime,
+    effect: Effect | None = None,
+) -> str | None:
+    """Why the change should go back, from the pods of its rollout; None when all is well.
+
+    Only what the change could have caused counts (``effect``). Restarts and pods that cannot be
+    scheduled count only when the workload was healthy before, because otherwise they prove
+    nothing about the change.
     """
+    effect = effect or Effect()
     for pod in pods:
         meta, status = pod.get("metadata") or {}, pod.get("status") or {}
-        try:
-            created = datetime.fromisoformat(
-                str(meta.get("creationTimestamp")).replace("Z", "+00:00")
-            )
-        except ValueError:
-            continue
-        if created < since - timedelta(seconds=5):
+        created = _clock(meta.get("creationTimestamp"))
+        if created is None or created < since - timedelta(seconds=5):
             continue  # a pod of the old template
         name = str(meta.get("name"))
         for c in status.get("containerStatuses") or []:
             for state in (c.get("state") or {}, c.get("lastState") or {}):
-                if (state.get("terminated") or {}).get("reason") == "OOMKilled":
+                killed = (state.get("terminated") or {}).get("reason") == "OOMKilled"
+                if killed and effect.memory_lowered:
                     return f"{name} was killed for running out of memory"
-            if not healthy_before:
+            if not (healthy_before and effect.lowered):
                 continue
             waiting = ((c.get("state") or {}).get("waiting") or {}).get("reason")
             if waiting == "CrashLoopBackOff" or int(c.get("restartCount") or 0) >= RESTARTS:
                 return f"{name} keeps restarting ({int(c.get('restartCount') or 0)} times)"
-        if healthy_before and status.get("phase") == "Pending" and now - created > UNSCHEDULED_FOR:
+        late = status.get("phase") == "Pending" and now - created > UNSCHEDULED_FOR
+        if healthy_before and effect.raised and late:
             for condition in status.get("conditions") or []:
                 if (
                     condition.get("type") == "PodScheduled"
@@ -487,6 +642,37 @@ def regression(
                 ):
                     return f"{name} does not fit on any node"
     return None
+
+
+async def _end(
+    session: AsyncSession,
+    row: CostChange,
+    status: Status,
+    reason: str,
+    now: datetime,
+    *,
+    by: str = KUBEIQ,
+    action: str = WATCH,
+    ok: bool = True,
+) -> None:
+    """Move a change to a state it stays in, and say so in the activity log."""
+    row.status, row.reason = status, reason[:500]
+    if status != "kept":
+        row.ended_at = now
+    await _note(session, row, by, action, f"{row.summary}. {reason}"[:2000], ok)
+    await session.commit()
+
+
+async def _needs_person(session: AsyncSession, row: CostChange, why: str, now: datetime) -> None:
+    by_hand = "; ".join(undo_commands(row)) or "set the old values again"
+    await _tell(
+        session,
+        row,
+        "failed",
+        f"A right-sizing change of {row.name} needs a person",
+        f"{why}. To put the old values back by hand: {by_hand}",
+    )
+    await _end(session, row, "failed", why, now, action=REVERT, ok=False)
 
 
 async def _back(session: AsyncSession, api: Any, row: CostChange, by: str, reason: str) -> None:
@@ -498,10 +684,8 @@ async def _back(session: AsyncSession, api: Any, row: CostChange, by: str, reaso
         for attempt in range(BACK_TRIES):
             obj = await _cluster(live.get, api, path)
             if not plan.holds(obj, edits, "after"):
-                row.status, row.ended_at = "changed", now
-                row.reason = "Someone changed these values since, so KubeiQ left them alone"
-                await _note(session, row, by, REVERT, f"Not taken back: {row.reason}", False)
-                await session.commit()
+                why = "Someone changed these values since, so KubeiQ left them alone"
+                await _end(session, row, "changed", why, now, by=by, action=REVERT, ok=False)
                 return
             back = [Edit(at=e.at, before=e.after, after=e.before) for e in edits]
             ops, _ = plan.patch(obj, back)
@@ -518,16 +702,23 @@ async def _back(session: AsyncSession, api: Any, row: CostChange, by: str, reaso
                 await asyncio.sleep(BACK_PAUSE)
     except RefusalError as exc:
         if "no longer exists" in str(exc):
-            row.status, row.reason = "gone", "The workload was deleted"
+            await _end(session, row, "gone", "The workload was deleted", now, by=by)
         else:
-            row.status, row.reason = "failed", f"{reason}. Taking it back was refused: {exc}"[:500]
-        row.ended_at = now
-        await _note(session, row, by, REVERT, row.reason or "", False)
-        await session.commit()
+            await _needs_person(
+                session, row, f"{reason}. Taking it back was refused: {exc}"[:500], now
+            )
         return
     row.status = "reverted" if by == KUBEIQ else "undone"
     row.ended_at, row.ended_by, row.reason = now, by, reason[:500]
     await _note(session, row, by, REVERT, f"{row.summary}. Taken back: {reason}", True)
+    if by == KUBEIQ:
+        await _tell(
+            session,
+            row,
+            "reverted",
+            f"KubeiQ took a right-sizing change of {row.name} back",
+            f"{reason}. The old values are in place again: {row.summary}",
+        )
     await session.commit()
 
 
@@ -550,17 +741,22 @@ async def undo(
         _target(row),
         permission="fix",
     )
-    if row.status not in IN_EFFECT:
-        raise HTTPException(status_code=409, detail="This change is no longer in effect")
+    busy = HTTPException(
+        status_code=409,
+        detail="The workload is changing right now, so nothing was taken back. Try again "
+        "in a moment",
+    )
     try:
-        api = registry.api_client(row.cluster_id)
-        await _back(session, api, row, user.username, "Taken back by hand")
-    except BusyError:
-        raise HTTPException(
-            status_code=409,
-            detail="The workload is changing right now, so nothing was taken back. Try again "
-            "in a moment",
-        ) from None
+        async with lease.only(f"change:{row.id}"):
+            await session.refresh(row)
+            if row.status not in IN_EFFECT:
+                raise HTTPException(status_code=409, detail="This change is no longer in effect")
+            api = registry.api_client(row.cluster_id)
+            await _back(session, api, row, user.username, "Taken back by hand")
+    except (BusyError, lease.BusyError):
+        raise busy from None
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from None
     if row.status in ("changed", "failed"):
@@ -568,67 +764,215 @@ async def undo(
     return entry(row)
 
 
-def _pods(api: Any, namespace: str, obj: dict[str, Any]) -> list[dict[str, Any]]:
+def _owned_by(item: dict[str, Any], uids: set[str]) -> bool:
+    owners = (item.get("metadata") or {}).get("ownerReferences") or []
+    return any(o.get("uid") in uids for o in owners)
+
+
+def _listed(api: Any, path: str, selector: str | None) -> list[dict[str, Any]]:
+    """Every item, a page at a time, up to a bound."""
+    found: list[dict[str, Any]] = []
+    token: str | None = None
+    for _ in range(MAX_PAGES):
+        query = [("limit", str(PAGE))]
+        if selector:
+            query.append(("labelSelector", selector))
+        if token:
+            query.append(("continue", token))
+        page = k8s.get_json(api, path, query)
+        found += page.get("items") or []
+        token = (page.get("metadata") or {}).get("continue")
+        if not token:
+            break
+    return found
+
+
+def _pods(api: Any, kind: str, namespace: str, obj: dict[str, Any]) -> list[dict[str, Any]]:
+    """The pods of the workload's present rollout, found by who owns them. Labels only narrow
+    the read: other workloads may carry the same labels, and a selector need not have any."""
+    meta = obj.get("metadata") or {}
     labels = ((obj.get("spec") or {}).get("selector") or {}).get("matchLabels") or {}
-    if not labels:
-        return []
-    selector = ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
-    path = f"/api/v1/namespaces/{namespace}/pods"
-    found = k8s.get_json(api, path, [("labelSelector", selector), ("limit", "500")])
-    return list(found.get("items") or [])
+    selector = ",".join(f"{k}={v}" for k, v in sorted(labels.items())) or None
+    owners = {str(meta.get("uid"))}
+    if kind == "Deployment":
+        revision = (meta.get("annotations") or {}).get(_REVISION)
+        sets = _listed(api, f"/apis/apps/v1/namespaces/{namespace}/replicasets", selector)
+        owners = {
+            str(rs["metadata"].get("uid"))
+            for rs in sets
+            if _owned_by(rs, owners)
+            and (rs["metadata"].get("annotations") or {}).get(_REVISION) == revision
+        }
+    pods = [
+        p
+        for p in _listed(api, f"/api/v1/namespaces/{namespace}/pods", selector)
+        if _owned_by(p, owners)
+    ]
+    revision = (obj.get("status") or {}).get("updateRevision")
+    if kind == "StatefulSet" and revision:
+        pods = [
+            p
+            for p in pods
+            if ((p.get("metadata") or {}).get("labels") or {}).get("controller-revision-hash")
+            == revision
+        ]
+    return pods
 
 
 async def check(
     session: AsyncSession, registry: ClusterRegistry, row: CostChange, now: datetime
 ) -> None:
-    """One look at one applied change: take it back, keep it, or leave it for the next look."""
+    """One look at one watched change: settle it, take it back, keep it, or leave it for the
+    next look. With cluster changes turned off it writes nothing to the cluster."""
     api = registry.api_client(row.cluster_id)
     try:
         obj = await _cluster(live.get, api, _path(row.kind, row.namespace, row.name))
     except RefusalError as exc:
         if "no longer exists" in str(exc):
-            row.status, row.ended_at, row.reason = "gone", now, "The workload was deleted"
-            await session.commit()
+            await _end(session, row, "gone", "The workload was deleted", now)
         return
     edits = _edits(row)
+    sent = _aware(row.applied_at) or now
+    if row.status == "applying":
+        if plan.holds(obj, edits, "after"):
+            _landed(row, obj, now)
+            await _note(session, row, KUBEIQ, WATCH, f"{row.summary}. It went through", True)
+            await session.commit()
+        elif now - sent < SETTLE_AFTER:
+            return  # the request may still be on its way
+        else:
+            await _end(session, row, "dropped", "The cluster never took this change", now)
+            return
     if not plan.holds(obj, edits, "after"):
-        row.status, row.ended_at = "changed", now
-        row.reason = "Someone changed these values since, so KubeiQ stopped watching"
-        await session.commit()
+        why = "Someone changed these values since, so KubeiQ stopped watching"
+        await _end(session, row, "changed", why, now)
         return
-    applied = _aware(row.applied_at) or now
-    pods = await asyncio.to_thread(_pods, api, row.namespace, obj)
-    reason = regression(pods, applied, row.healthy_before, now)
-    if reason:
+    if row.template_hash and template_hash(obj) != row.template_hash:
+        why = (
+            "Another rollout changed this workload during the watch. Its pods are no longer "
+            "the ones KubeiQ's change made, so KubeiQ stopped watching and left the values"
+        )
+        await _end(session, row, "kept", why, now)
+        return
+    pods = await asyncio.to_thread(_pods, api, row.kind, row.namespace, obj)
+    reason = regression(pods, sent, row.healthy_before, now, effect_of(edits))
+    if reason and not await changes_enabled(session):
+        await _needs_person(
+            session,
+            row,
+            f"{reason}. Cluster changes are turned off, so KubeiQ did not take it back",
+            now,
+        )
+    elif reason:
         await _back(session, api, row, KUBEIQ, reason)
     elif now >= (_aware(row.watch_until) or now):
-        row.status = "kept"
-        await session.commit()
+        await _end(session, row, "kept", "The watch ended with nothing wrong", now)
 
 
-async def watch_once(registry: ClusterRegistry, now: datetime | None = None) -> int:
-    """Look at every change that is still watched. Returns how many there were."""
-    now = now or datetime.now(UTC)
-    async with get_sessionmaker()() as session:
-        ids = (
-            await session.scalars(
-                select(CostChange.id).where(
-                    CostChange.org_id == DEFAULT_ORG, CostChange.status == "applied"
-                )
-            )
-        ).all()
+def _running_share(kind: str, obj: dict[str, Any]) -> float:
+    """How much of the workload runs with the new values: 0 when it is scaled to zero (asleep),
+    paused, or its rollout never happened."""
+    spec, status = obj.get("spec") or {}, obj.get("status") or {}
+    if spec.get("paused"):
+        return 0.0
+    if kind == "DaemonSet":
+        wanted = status.get("desiredNumberScheduled") or 0
+        updated = status.get("updatedNumberScheduled") or 0
+    else:
+        wanted = 1 if spec.get("replicas") is None else spec["replicas"]
+        updated = status.get("updatedReplicas") or 0
+    return min(updated / wanted, 1.0) if wanted > 0 else 0.0
+
+
+async def accrue(
+    session: AsyncSession, registry: ClusterRegistry, row: CostChange, now: datetime
+) -> None:
+    """Look at a change in effect again and count what it saved since the last look. Nothing is
+    counted for time KubeiQ did not look, for a workload at zero, or once the values are gone."""
+    api = registry.api_client(row.cluster_id)
+    try:
+        obj = await _cluster(live.get, api, _path(row.kind, row.namespace, row.name))
+    except RefusalError as exc:
+        if "no longer exists" in str(exc):
+            await _end(session, row, "gone", "The workload was deleted", now)
+        return
+    if not plan.holds(obj, _edits(row), "after"):
+        if row.status == "kept":  # a watched one is settled by ``check``
+            why = "These values were changed since, so the saving is no longer counted"
+            await _end(session, row, "changed", why, now)
+        return
+    last = _aware(row.accrued_at)
+    if last is not None:
+        most = 2 * RECHECK.total_seconds()  # a longer gap is time nobody looked
+        hours = min(max((now - last).total_seconds(), 0.0), most) / 3600
+        row.saved = (row.saved or 0.0) + (
+            row.monthly * hours * _running_share(row.kind, obj) / HOURS_PER_MONTH
+        )
+    row.accrued_at = now
+    await session.commit()
+
+
+async def _each(
+    registry: ClusterRegistry,
+    ids: list[str],
+    statuses: tuple[str, ...],
+    act: Callable[..., Any],
+    now: datetime,
+) -> None:
     for change_id in ids:
         # Its own session: one cluster that does not answer leaves the others alone.
         async with get_sessionmaker()() as session:
-            row = await session.get(CostChange, change_id)
-            if row is None or row.status != "applied":
-                continue
             try:
-                await check(session, registry, row, now)
+                async with lease.only(f"change:{change_id}"):
+                    row = await session.get(CostChange, change_id, populate_existing=True)
+                    if row is None or row.status not in statuses:
+                        continue
+                    try:
+                        await act(session, registry, row, now)
+                    except BusyError:
+                        await session.rollback()
+                        row = await session.get(CostChange, change_id, populate_existing=True)
+                        said = "The workload is changing, so the old values are not back yet"
+                        if row is not None and row.reason != said:
+                            row.reason = said
+                            await _note(
+                                session, row, KUBEIQ, REVERT, f"{said}. Trying again", False
+                            )
+                            await session.commit()
+            except lease.BusyError:
+                continue  # a person, or another copy of KubeiQ, is on it
             except Exception as exc:
-                # No answer, or the workload was busy: look again next time. The watch does
-                # not run out while a regression is waiting to be taken back.
+                # No answer: look again next time. The watch does not run out while a
+                # regression is waiting to be taken back.
                 logger.debug("Watching {} failed: {}", change_id, describe_error(exc))
+
+
+async def watch_once(registry: ClusterRegistry, now: datetime | None = None) -> int:
+    """Look at every change that is still watched, and once an hour at every change still in
+    effect. Returns how many were watched."""
+    now = now or datetime.now(UTC)
+    async with get_sessionmaker()() as session:
+        mine = CostChange.org_id == DEFAULT_ORG
+        watched = list(
+            (
+                await session.scalars(
+                    select(CostChange.id).where(mine, CostChange.status.in_(WATCHED))
+                )
+            ).all()
+        )
+        due = list(
+            (
+                await session.scalars(
+                    select(CostChange.id).where(
+                        mine,
+                        CostChange.status.in_(IN_EFFECT),
+                        CostChange.accrued_at.is_(None) | (CostChange.accrued_at <= now - RECHECK),
+                    )
+                )
+            ).all()
+        )
+    await _each(registry, watched, WATCHED, check, now)
+    await _each(registry, due, IN_EFFECT, accrue, now)
     async with get_sessionmaker()() as session:
         await session.execute(
             delete(CostChange).where(
@@ -637,13 +981,66 @@ async def watch_once(registry: ClusterRegistry, now: datetime | None = None) -> 
         )
         await session.execute(delete(CostChange).where(CostChange.created_at < now - KEEP))
         await session.commit()
-    return len(ids)
+    return len(watched)
+
+
+async def holding(session: AsyncSession, cluster_ids: set[str] | None = None) -> list[Holding]:
+    """Changes KubeiQ still watches and would take back, with the commands that do it by hand."""
+    rows = (
+        await session.scalars(
+            select(CostChange).where(
+                CostChange.org_id == DEFAULT_ORG, CostChange.status.in_(WATCHED)
+            )
+        )
+    ).all()
+    return [
+        Holding(
+            product="cost",
+            cluster_id=row.cluster_id,
+            what=f"A right-sizing change of {row.namespace}/{row.name} is still watched",
+            restore=undo_commands(row),
+        )
+        for row in rows
+        if cluster_ids is None or row.cluster_id in cluster_ids
+    ]
+
+
+async def release(
+    session: AsyncSession, registry: ClusterRegistry, cluster_ids: set[str] | None, by: str
+) -> list[Holding]:
+    """Settle every watched change before KubeiQ stops making changes: one last look, which takes
+    back what got worse, then the watch ends. Returns what could not be looked at."""
+    now = datetime.now(UTC)
+    found = await session.execute(
+        select(CostChange.id, CostChange.name, CostChange.cluster_id).where(
+            CostChange.org_id == DEFAULT_ORG, CostChange.status.in_(WATCHED)
+        )
+    )
+    for change_id, name, cluster_id in found.all():
+        if cluster_ids is not None and cluster_id not in cluster_ids:
+            continue
+        try:
+            async with lease.only(f"change:{change_id}"):
+                row = await session.get(CostChange, change_id, populate_existing=True)
+                if row is None:
+                    continue
+                if row.status in WATCHED:
+                    await check(session, registry, row, now)
+                if row.status == "applied":
+                    why = f"{by} stopped KubeiQ's changes here, so the watch ended early"
+                    await _end(session, row, "kept", why, now, by=by)
+        except Exception as exc:
+            await session.rollback()
+            logger.warning("Could not settle {}: {}", name, describe_error(exc))
+    return await holding(session, cluster_ids)
 
 
 async def watch_forever(registry: ClusterRegistry) -> None:
     while True:
         try:
-            await watch_once(registry)
+            # One copy of KubeiQ watches; another takes over if it stops.
+            if await lease.take("loop:watch", 3 * WATCH_SECONDS):
+                await watch_once(registry)
         except Exception:
             logger.exception("Watching right-sizing changes failed")
         await asyncio.sleep(WATCH_SECONDS)
@@ -665,10 +1062,12 @@ async def ledger(
         )
     ).all()
     entries = [entry(r) for r in rows if namespaces is None or r.namespace in namespaces]
+    mine = [e for e in entries if e.currency == currency]
     return Ledger(
         cluster_id=cluster_id,
         currency=currency,
-        in_effect_monthly=sum(e.monthly for e in entries if e.status in IN_EFFECT),
-        saved=sum(e.saved for e in entries),
+        in_effect_monthly=sum(e.monthly for e in mine if e.status in IN_EFFECT),
+        saved=sum(e.saved for e in mine),
+        other_currencies=sorted({e.currency for e in entries} - {currency}),
         entries=entries,
     )

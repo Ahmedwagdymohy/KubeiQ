@@ -3,14 +3,17 @@ working hours and brought back before them.
 
 A person sets the schedule through the one gate for changes (ADR 0009). KubeiQ then acts on it by
 itself, and before every action looks again: cluster changes are still on, and the cluster is not
-labelled production. What it scaled down is written on the workload too, so it can be undone with
-kubectl when KubeiQ is gone.
+labelled production. With cluster changes off it writes nothing at all.
+
+What it scales down is written to the database first and to the cluster second, one workload at a
+time. Whatever happens in between, KubeiQ knows what it may have touched and gives exactly that
+back. The count on the workload (``kubeiq.io/sleep-replicas``) is a note for people with kubectl:
+KubeiQ never reads it back, because anyone in the namespace can write it.
 """
 
 import asyncio
 import uuid
 from datetime import UTC, datetime, time, timedelta
-from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -25,12 +28,16 @@ from kubeiq.auth.changes import production_name
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.core import k8s
+from kubeiq.core.products import Holding
 from kubeiq.core.times import UtcDatetime
 from kubeiq.db.models import DEFAULT_ORG, CostSleep
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes import live
 from kubeiq.fixes.live import RefusalError
-from kubeiq.products.cost import service, trend
+from kubeiq.notifications import outbox
+from kubeiq.notifications.models import Alert
+from kubeiq.products.cost import guard, lease, service
+from kubeiq.products.cost.allocate import Priced
 from kubeiq.products.cost.apply import KUBEIQ, _aware, _cluster, _path
 from kubeiq.products.cost.prices import HOURS_PER_MONTH
 from kubeiq.products.cost.waste import _system
@@ -39,10 +46,11 @@ from kubeiq.settings.service import changes_enabled
 SET = "cost.sleep.schedule"
 SLEEP = "cost.sleep"
 WAKE = "cost.wake"
+RULE = "cost.sleep"
 LOOP_SECONDS = 60
 MAX_SCHEDULES = 200
 WEEK_MINUTES = 7 * 24 * 60
-# Written on a workload KubeiQ scaled to zero: the replicas to give back.
+# Written on a workload KubeiQ scaled to zero, for people: the replicas it had.
 HELD = "kubeiq.io/sleep-replicas"
 # Set by the workload's owner: "never" keeps it running through every schedule.
 OPT_OUT = "kubeiq.io/sleep"
@@ -51,20 +59,7 @@ KINDS = {"Deployment": "deployments", "StatefulSet": "statefulsets"}
 _RECONCILED = ("Argo CD", "Flux")
 _CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
 
-# Where a pod finds the namespace it runs in.
-_OWN = Path("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
-
 State = Literal["awake", "asleep"]
-
-
-def own_namespaces() -> set[str]:
-    """Namespaces KubeiQ may be running in itself: put to sleep, it could never wake anything."""
-    names = {"kubeiq"}
-    try:
-        names.add(_OWN.read_text().strip())
-    except OSError:
-        pass  # not in a cluster
-    return names
 
 
 class ScheduleIn(BaseModel):
@@ -106,6 +101,8 @@ class Held(BaseModel):
     kind: str
     name: str
     replicas: int
+    uid: str | None = None  # the object it was read from: a new one of the same name is not it
+    hourly: float = 0.0  # what its pods cost as it fell asleep
 
 
 class Skipped(BaseModel):
@@ -142,6 +139,15 @@ class Schedules(BaseModel):
     production: bool  # schedules cannot be set here
     changes: bool  # cluster changes are on
     schedules: list[Schedule]
+
+
+class Preview(BaseModel):
+    """What a schedule would do, shown before it is saved (ADR 0009: a change is confirmed)."""
+
+    asleep_now: bool  # the hours say asleep at this moment: it scales down within a minute
+    next_change: UtcDatetime | None
+    workloads: list[Held]
+    skipped: list[Skipped]
 
 
 def zone(name: str) -> ZoneInfo:
@@ -196,14 +202,14 @@ def asleep_share(row: CostSleep) -> float:
 
 def _saved(row: CostSleep, now: datetime) -> float:
     since = _aware(row.asleep_since)
-    running = (now - since).total_seconds() / 3600 if row.state == "asleep" and since else 0.0
+    running = (now - since).total_seconds() / 3600 if row.state != "awake" and since else 0.0
     return row.saved + row.hourly * max(running, 0.0)
 
 
 def schedule(row: CostSleep, hourly: float, paused: str | None, now: datetime) -> Schedule:
-    """``hourly``: what the namespace costs as it runs now. Asleep, that is what it cost when it
-    went to sleep."""
-    rate = row.hourly if row.state == "asleep" else hourly
+    """``hourly``: what the workloads that would sleep cost as they run now. Asleep, it is what
+    the workloads KubeiQ holds cost when they went to sleep."""
+    rate = row.hourly if row.state != "awake" else hourly
     until = _aware(row.awake_until)
     return Schedule(
         id=row.id,
@@ -214,7 +220,7 @@ def schedule(row: CostSleep, hourly: float, paused: str | None, now: datetime) -
         sleep_at=row.sleep_at,
         timezone=row.timezone,
         enabled=row.enabled,
-        state="asleep" if row.state == "asleep" else "awake",
+        state="awake" if row.state == "awake" else "asleep",
         held=[Held.model_validate(h) for h in row.held],
         skipped=[Skipped.model_validate(s) for s in row.skipped],
         next_change=next_change(row, now) if row.enabled else None,
@@ -251,10 +257,11 @@ def allowed(body: ScheduleIn, production: bool) -> None:
             detail="Sleep schedules are for clusters that are not production. This one is "
             "labelled production",
         )
-    if body.namespace in own_namespaces():
+    if guard.is_ours(body.namespace):
         raise HTTPException(
             status_code=422,
-            detail=f"{body.namespace} is where KubeiQ runs. Asleep, it could not wake anything",
+            detail=f"{body.namespace} is where KubeiQ or its agent runs. Asleep, it could not "
+            "wake anything",
         )
     if _system(body.namespace):
         raise HTTPException(
@@ -314,7 +321,9 @@ def _scale(obj: dict[str, Any], to: int, note: str | None) -> list[dict[str, Any
     return [*steps, {"op": op, "path": "/spec/replicas", "value": to}, *_annotation(obj, note)]
 
 
-def _why_not(obj: dict[str, Any]) -> str | None:
+def _why_not(namespace: str, obj: dict[str, Any]) -> str | None:
+    if guard.is_ours(namespace, obj):
+        return "Part of KubeiQ, which has to stay up to wake the rest"
     notes = (obj.get("metadata") or {}).get("annotations") or {}
     if notes.get(OPT_OUT) == "never":
         return "Marked to never sleep"
@@ -327,6 +336,67 @@ def _why_not(obj: dict[str, Any]) -> str | None:
 def _names(found: list[Held]) -> str:
     shown = ", ".join(h.name for h in found[:8])
     return shown + (f" and {len(found) - 8} more" if len(found) > 8 else "")
+
+
+def restore_commands(row: CostSleep) -> list[str]:
+    """What gives back by hand what KubeiQ holds, from its own record."""
+    return [
+        f"kubectl -n {row.namespace} scale {h['kind'].lower()}/{h['name']} "
+        f"--replicas={h['replicas']}"
+        for h in row.held
+    ]
+
+
+def costs(priced: Priced, namespace: str) -> dict[tuple[str, str], float]:
+    """Per hour, the pods of each Deployment and StatefulSet in the namespace. Only compute:
+    their volumes and load balancers keep costing while they sleep."""
+    found: dict[tuple[str, str], float] = {}
+    for pod in priced.pods:
+        if pod.namespace == namespace and pod.workload.kind in KINDS and pod.node:
+            key = (pod.workload.kind, pod.workload.name)
+            found[key] = found.get(key, 0.0) + pod.cost
+    return found
+
+
+async def _listed(api: Any, namespace: str) -> list[tuple[str, dict[str, Any]]]:
+    found = []
+    for kind, plural in KINDS.items():
+        listed = await asyncio.to_thread(
+            k8s.get_json, api, f"/apis/apps/v1/namespaces/{namespace}/{plural}"
+        )
+        found += [(kind, item) for item in listed.get("items") or []]
+    return found
+
+
+async def preview(api: Any, body: ScheduleIn, priced: Priced, now: datetime) -> Preview:
+    """What this schedule would scale down, read from the cluster now. Changes nothing."""
+    row = CostSleep(
+        days=body.days, wake_at=body.wake_at, sleep_at=body.sleep_at, timezone=body.timezone
+    )
+    paid = costs(priced, body.namespace)
+    workloads, skipped = [], []
+    for kind, item in await _listed(api, body.namespace):
+        name = str(item["metadata"]["name"])
+        if _replicas(item) == 0:
+            continue
+        reason = _why_not(body.namespace, item)
+        if reason:
+            skipped.append(Skipped(kind=kind, name=name, reason=reason))
+        else:
+            workloads.append(
+                Held(
+                    kind=kind,
+                    name=name,
+                    replicas=_replicas(item),
+                    hourly=paid.get((kind, name), 0.0),
+                )
+            )
+    return Preview(
+        asleep_now=body.enabled and not awake(row, now),
+        next_change=next_change(row, now) if body.enabled else None,
+        workloads=workloads,
+        skipped=skipped,
+    )
 
 
 async def _note(
@@ -344,46 +414,92 @@ async def _note(
     )
 
 
+async def _tell(session: AsyncSession, row: CostSleep, what: str, title: str, text: str) -> None:
+    """Leave a message for the notification channels. Said once per ``what``."""
+    alert = Alert(
+        key=f"{RULE}:{row.id}:{what}",
+        rule=RULE,
+        cluster_id=row.cluster_id,
+        cluster=None,
+        title=title,
+        text=text,
+        link="/cost#sleep",
+    )
+    await outbox.put(session, alert)
+
+
+def _keep(row: CostSleep, held: dict[tuple[str, str], Held]) -> None:
+    row.held = [h.model_dump() for h in held.values()]
+
+
 async def put_to_sleep(
-    session: AsyncSession, api: Any, row: CostSleep, hourly: float, now: datetime
+    session: AsyncSession, api: Any, row: CostSleep, priced: Priced | None, now: datetime
 ) -> None:
-    """Scale every Deployment and StatefulSet of the namespace to zero, and remember each."""
-    held = [Held.model_validate(h) for h in row.held]
+    """Scale every Deployment and StatefulSet of the namespace to zero.
+
+    Each workload is written down before it is touched, and that is committed. If the cluster or
+    KubeiQ fails halfway, the schedule stays "falling asleep" with a true list of what it may
+    hold: the next round finishes the job, and waking gives back everything on the list.
+    """
+    if row.state == "awake":
+        row.state, row.asleep_since, row.skipped = "falling", now, []
+        await session.commit()
+    held = {(h["kind"], h["name"]): Held.model_validate(h) for h in row.held}
+    paid = costs(priced, row.namespace) if priced else {}
     skipped: list[Skipped] = []
-    for kind, plural in KINDS.items():
-        listed = await asyncio.to_thread(
-            k8s.get_json, api, f"/apis/apps/v1/namespaces/{row.namespace}/{plural}"
-        )
-        for item in listed.get("items") or []:
-            name = item["metadata"]["name"]
-            replicas = _replicas(item)
-            if replicas == 0:
+    for kind, item in await _listed(api, row.namespace):
+        name, key = str(item["metadata"]["name"]), (kind, str(item["metadata"]["name"]))
+        replicas = _replicas(item)
+        if replicas == 0:
+            continue  # asleep already, ours or not
+        reason = _why_not(row.namespace, item)
+        if reason is None:
+            # Intent first: the record exists before the cluster changes.
+            held[key] = Held(
+                kind=kind,
+                name=name,
+                replicas=replicas,
+                uid=item["metadata"].get("uid"),
+                hourly=paid.get(key, 0.0),
+            )
+            _keep(row, held)
+            await session.commit()
+            try:
+                path = _path(kind, row.namespace, name)
+                await _cluster(live.send, api, path, _scale(item, 0, str(replicas)))
                 continue
-            reason = _why_not(item)
-            if reason is None:
-                try:
-                    path = _path(kind, row.namespace, name)
-                    await _cluster(live.send, api, path, _scale(item, 0, str(replicas)))
-                    held.append(Held(kind=kind, name=name, replicas=replicas))
-                    continue
-                except RefusalError as exc:
-                    reason = str(exc)
-            skipped.append(Skipped(kind=kind, name=name, reason=reason[:300]))
-    row.held = [h.model_dump() for h in held]
+            except RefusalError as exc:
+                reason = str(exc)
+        if held.pop(key, None):  # it runs, so KubeiQ holds nothing of it
+            _keep(row, held)
+            await session.commit()
+        skipped.append(Skipped(kind=kind, name=name, reason=reason[:300]))
     row.skipped = [s.model_dump() for s in skipped]
-    row.state, row.asleep_since, row.hourly, row.last_error = "asleep", now, hourly, None
-    detail = f"Put {len(held)} workloads to sleep" + (f": {_names(held)}" if held else "")
+    row.state, row.last_error = "asleep", None
+    row.hourly = sum(h.hourly for h in held.values())
+    row.runs = (row.runs or 0) + 1
+    found = list(held.values())
+    detail = f"Put {len(found)} workloads to sleep" + (f": {_names(found)}" if found else "")
     if skipped:
         detail += f". Left {len(skipped)} running"
     await _note(session, row, SLEEP, detail, True)
+    if row.runs == 1:
+        await _tell(
+            session,
+            row,
+            "first",
+            f"{row.namespace} went to sleep for the first time",
+            f"{detail}. It wakes as its schedule says: {hours(row)}.",
+        )
     await session.commit()
 
 
 async def wake(
     session: AsyncSession, api: Any, row: CostSleep, now: datetime, why: str, who: str = KUBEIQ
 ) -> bool:
-    """Give every workload its replicas back. One that somebody already started, or deleted, is
-    left as it is. False: some could not be woken, and stay on the list for the next try."""
+    """Give every workload on the record its replicas back. One that somebody already started,
+    deleted or made anew is left as it is. False: some could not be woken, and stay on the
+    record for the next try."""
     left: list[Held] = []
     woken: list[Held] = []
     error: str | None = None
@@ -391,6 +507,8 @@ async def wake(
         path = _path(held.kind, row.namespace, held.name)
         try:
             obj = await _cluster(live.get, api, path)
+            if held.uid and obj["metadata"].get("uid") != held.uid:
+                continue  # another object with the same name: not the one KubeiQ scaled
             if _replicas(obj) == 0:
                 await _cluster(live.send, api, path, _scale(obj, held.replicas, None))
                 woken.append(held)
@@ -401,13 +519,27 @@ async def wake(
                 continue
             left.append(held)
             error = f"{held.name} could not be woken: {exc}"[:500]
+        except Exception as exc:  # no answer: nobody knows, so it stays on the record
+            left.append(held)
+            error = f"{held.name} could not be woken: {describe_error(exc)}"[:500]
     since = _aware(row.asleep_since)
-    if since and row.state == "asleep":
+    if since and row.state != "awake":
         row.saved += row.hourly * max((now - since).total_seconds(), 0.0) / 3600
         row.asleep_since = now if left else None
     row.held = [h.model_dump() for h in left]
+    row.hourly = sum(h.hourly for h in left)
     row.last_error = error
-    if not left:
+    if left:
+        row.state = "asleep"
+        await _tell(
+            session,
+            row,
+            f"stuck:{now.date().isoformat()}",
+            f"{row.namespace} could not be woken",
+            f"{error}. Still at zero: {_names(left)}. To wake by hand: "
+            + "; ".join(restore_commands(row)[:5]),
+        )
+    else:
         row.state, row.skipped = "awake", []
     detail = f"Woke {len(woken)} workloads ({why})" + (f": {_names(woken)}" if woken else "")
     await _note(session, row, WAKE, detail if not error else f"{detail}. {error}", not left, who)
@@ -435,26 +567,76 @@ async def act(
     by: str | None = None,
 ) -> None:
     """Bring one namespace in line with its schedule. ``by``: the person whose request this
-    is; nobody when the clock did it."""
-    until = _aware(row.awake_until)
-    if until and until <= now:
-        row.awake_until = until = None
-    want_asleep = row.enabled and until is None and not awake(row, now)
-    if want_asleep == (row.state == "asleep"):
-        await session.commit()
-        return
-    if not await changes_enabled(session):
-        return  # the switch covers waking too: an admin turned every change off
-    api = registry.api_client(row.cluster_id)
-    if not want_asleep:
-        why = "kept awake by hand" if until else "as scheduled" if row.enabled else "schedule off"
-        await wake(session, api, row, now, why, by or KUBEIQ)
-        return
-    if await paused(session, registry, row.cluster_id) or row.namespace in own_namespaces():
-        return
-    seen = await service.see(session, registry, row.cluster_id)
-    hourly = trend.spent(seen.priced).get(row.namespace, 0.0)
-    await put_to_sleep(session, api, row, hourly, now)
+    is; nobody when the clock did it. Raises ``lease.BusyError`` when another copy of KubeiQ, or
+    another request, is on the same schedule."""
+    async with lease.only(f"sleep:{row.id}"):
+        await session.refresh(row)  # what the last actor left
+        until = _aware(row.awake_until)
+        if until and until <= now:
+            row.awake_until = until = None
+        want_asleep = row.enabled and until is None and not awake(row, now)
+        # "falling": a sleep that was cut short. It is finished, or given back, like any other.
+        done = row.state == "asleep" if want_asleep else row.state == "awake" and not row.held
+        if done:
+            await session.commit()
+            return
+        if not await changes_enabled(session):
+            await session.commit()
+            return  # the switch is off: KubeiQ writes nothing, waking included
+        api = registry.api_client(row.cluster_id)
+        if not want_asleep:
+            why = "kept awake by hand" if until else "as scheduled" if row.enabled else "off"
+            await wake(session, api, row, now, why, by or KUBEIQ)
+            return
+        if await paused(session, registry, row.cluster_id) or guard.is_ours(row.namespace):
+            await session.commit()
+            return
+        try:
+            priced: Priced | None = (await service.see(session, registry, row.cluster_id)).priced
+        except Exception:
+            priced = None  # it still sleeps; its saving is counted as nothing
+        await put_to_sleep(session, api, row, priced, now)
+        service.forget_cluster(row.cluster_id)
+
+
+async def holding(session: AsyncSession, cluster_ids: set[str] | None = None) -> list[Holding]:
+    """What KubeiQ holds at zero now, with the commands that give it back by hand."""
+    return [
+        Holding(
+            product="cost",
+            cluster_id=row.cluster_id,
+            what=f"Namespace {row.namespace} is asleep: "
+            + ", ".join(f"{h['name']} ({h['replicas']})" for h in row.held),
+            restore=restore_commands(row),
+        )
+        for row in await rows(session)
+        if row.held and (cluster_ids is None or row.cluster_id in cluster_ids)
+    ]
+
+
+async def release(
+    session: AsyncSession, registry: ClusterRegistry, cluster_ids: set[str] | None, by: str
+) -> list[Holding]:
+    """Wake everything KubeiQ holds, before it loses the right or the way to do so (the switch
+    goes off, a cluster is removed). Returns what it could not give back."""
+    now = datetime.now(UTC)
+    found = [
+        (row.id, row.namespace)
+        for row in await rows(session)
+        if row.held and (cluster_ids is None or row.cluster_id in cluster_ids)
+    ]
+    for schedule_id, namespace in found:
+        try:
+            async with lease.only(f"sleep:{schedule_id}"):
+                row = await session.get(CostSleep, schedule_id, populate_existing=True)
+                if row is None or not row.held:
+                    continue
+                api = registry.api_client(row.cluster_id)
+                await wake(session, api, row, now, "before KubeiQ stops making changes", by)
+        except Exception as exc:
+            await session.rollback()
+            logger.warning("Could not wake {}: {}", namespace, describe_error(exc))
+    return await holding(session, cluster_ids)
 
 
 async def run_once(registry: ClusterRegistry, now: datetime | None = None) -> int:
@@ -469,6 +651,8 @@ async def run_once(registry: ClusterRegistry, now: datetime | None = None) -> in
                 continue
             try:
                 await act(session, registry, row, now)
+            except lease.BusyError:
+                continue  # another copy of KubeiQ is on it
             except Exception as exc:
                 logger.debug("Sleep schedule {} failed: {}", schedule_id, describe_error(exc))
     return len(ids)
@@ -477,7 +661,9 @@ async def run_once(registry: ClusterRegistry, now: datetime | None = None) -> in
 async def run_forever(registry: ClusterRegistry) -> None:
     while True:
         try:
-            await run_once(registry)
+            # One copy of KubeiQ runs the schedules; another takes over if it stops.
+            if await lease.take("loop:sleep", 3 * LOOP_SECONDS):
+                await run_once(registry)
         except Exception:
             logger.exception("Running sleep schedules failed")
         await asyncio.sleep(LOOP_SECONDS)

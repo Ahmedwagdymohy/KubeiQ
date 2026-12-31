@@ -13,10 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.clusters.registry import get_registry
 from kubeiq.core.config import Settings
-from kubeiq.core.products import Forget, ProductId
+from kubeiq.core.products import Forget, Held, ProductId, Release
 from kubeiq.mcp.tools import Tool
 from kubeiq.products.cost import api as cost_api
 from kubeiq.products.cost import apply as cost_apply
+from kubeiq.products.cost import hold as cost_hold
 from kubeiq.products.cost import service as cost
 from kubeiq.products.cost import sleep as cost_sleep
 from kubeiq.products.doctor import diagnose, evidence, fixes, investigations, shares
@@ -48,6 +49,12 @@ class Product:
     shutdown: Callable[[], Awaitable[None]] | None = None
     # Also asked while the product is off: its data of a removed cluster goes either way.
     forget_clusters: Forget | None = None
+    # What it changed in clusters and means to change back, and how to give that back before
+    # KubeiQ stops making changes (the switch goes off, a cluster is removed). Asked while off too.
+    held: Held | None = None
+    release: Release | None = None
+    # Once at every start while the product is off: what it left behind is said, not forgotten.
+    when_off: Callable[[AsyncSession], Awaitable[object]] | None = None
 
 
 def _security_loops(settings: Settings) -> list[Coroutine[Any, Any, None]]:
@@ -100,6 +107,9 @@ PRODUCTS: tuple[Product, ...] = (
         routers=(cost_api.router,),
         background=_cost_loops,
         forget_clusters=cost.forget_clusters,
+        held=cost_hold.held,
+        release=cost_hold.release,
+        when_off=cost_hold.warn_when_off,
     ),
 )
 

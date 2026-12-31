@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.api.v1.connect import _code, base_url
+from kubeiq.api.v1.holdings import give_back
 from kubeiq.auth import membership
 from kubeiq.auth import repository as audit
 from kubeiq.auth.deps import AdminUser, require_admin
@@ -164,9 +165,12 @@ async def revoke_agent(name: str, session: SessionDep, user: AdminUser) -> Agent
 
 
 @admin.delete("/{name}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_agent_cluster(name: str, session: SessionDep, user: AdminUser) -> None:
+async def delete_agent_cluster(
+    name: str, session: SessionDep, user: AdminUser, force: bool = False
+) -> None:
     row = await _row(session, name)
     cluster_id = service.cluster_id(row.name)
+    await give_back(session, {cluster_id}, user.username, force)
     await service.delete(session, row)
     await get_hub().disconnect(name, "removed")
     await membership.remove(session, cluster_id)

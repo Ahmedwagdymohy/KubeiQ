@@ -1,19 +1,20 @@
 """Cluster Cost: the GPU view and the autoscaler advisor (ADR 0066)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from kubernetes.client.exceptions import ApiException
 
-from kubeiq.products.cost import advisor, gpu, opencost
+from kubeiq.products.cost import advisor, gpu, opencost, service
 from kubeiq.products.cost.advisor import Extra
 from kubeiq.products.cost.allocate import Priced, price
 from kubeiq.products.cost.prices import PriceSheet
 from tests.fake_cost import TABLE, Cluster, container, node, pod, read
 from tests.fake_cost import cost_cluster as cost_cluster
 from tests.test_api_tokens import CLUSTER, member, sign_in
+from tests.test_cost_opencost import Api
 
 NOW = datetime(2026, 12, 31, 12, tzinfo=UTC)
 ONE_GPU = {"nvidia.com/gpu": "1"}
@@ -84,7 +85,14 @@ DCGM_FI_DEV_GPU_TEMP{gpu="0",Hostname="gpu-a",namespace="ml",pod="train-1"} 70
 """
 
 
-def report(cluster: Cluster, page: str | Exception | None = DCGM_PAGE) -> gpu.GpuReport:
+def report(
+    cluster: Cluster,
+    page: str | Exception | None = DCGM_PAGE,
+    namespace: str | None = "gpu-operator",
+    quiet_for: timedelta = timedelta(hours=2),
+) -> gpu.GpuReport:
+    """``namespace``: the one an admin confirmed. ``quiet_for``: how long the notebook's every
+    reading has been low."""
     found = priced(cluster)
 
     def fetch(_api: Any, path: str) -> str:
@@ -96,10 +104,11 @@ def report(cluster: Cluster, page: str | Exception | None = DCGM_PAGE) -> gpu.Gp
     original = opencost.page
     opencost.page = fetch  # type: ignore[assignment]
     try:
-        status, readings = gpu.read_dcgm(None, found)  # type: ignore[arg-type]
+        status, readings = gpu.read_dcgm(None, found, namespace)  # type: ignore[arg-type]
     finally:
         opencost.page = original
-    return gpu.report("c", found, status, readings, (False, []), NOW)
+    quiet = {("ml", "nb-0"): NOW - quiet_for}
+    return gpu.report("c", found, status, readings, (False, []), NOW, quiet)
 
 
 def test_who_holds_the_gpus_and_what_it_costs() -> None:
@@ -130,6 +139,9 @@ def test_dcgm_says_which_gpu_is_idle() -> None:
     assert notebook.flags == ["idle", "notebook"]
     assert found.idle_monthly == pytest.approx(notebook.monthly)
 
+    # One low reading is a model between two requests. Idle is half an hour of them.
+    briefly = report(ml(Cluster()), quiet_for=timedelta(minutes=5))
+    assert {w.name: w.flags for w in briefly.workloads}["nb"] == ["notebook"]
     # A pod that started minutes ago is loading its model, not idle.
     cluster = ml(Cluster())
     cluster.answers["/api/v1/pods"][1]["metadata"]["creationTimestamp"] = "2026-12-31T11:40:00Z"
@@ -152,7 +164,60 @@ def test_without_dcgm_nothing_is_called_idle() -> None:
     cluster.answers["/api/v1/pods"] = [
         p for p in cluster.answers["/api/v1/pods"] if p["metadata"]["name"] != "dcgm-x"
     ]
-    assert report(cluster).dcgm.state == "none"
+    assert report(cluster, namespace=None).dcgm.state == "none"
+
+
+def test_only_the_confirmed_namespaces_exporter_is_read() -> None:
+    """A pod with the exporter's label in any namespace could report any GPU as idle, and have
+    the API server fetch a page from a pod its author chose. Nothing is read until an admin
+    confirms the namespace, and then only pods in it."""
+    cluster = ml(Cluster())
+    posing = pod(
+        "dcgm-fake",
+        namespace="anyones",
+        on="gpu-a",
+        owner=("DaemonSet", "dcgm"),
+        labels={"app": "nvidia-dcgm-exporter"},
+    )
+    cluster.answers["/api/v1/pods"].append(posing)
+    found = priced(cluster)
+    api = Api(DCGM_PAGE.encode())
+    status, readings = gpu.read_dcgm(api, found, None)  # type: ignore[arg-type]
+    assert status.state == "found" and readings == {} and api.paths == []
+    assert status.suggested == ["gpu-operator", "anyones"] and status.grant is None
+    # Confirmed, and read through the real client: the impostor's page is never asked for.
+    status, readings = gpu.read_dcgm(api, found, "gpu-operator")  # type: ignore[arg-type]
+    assert status.state == "read" and status.exporters == 1 and status.namespace == "gpu-operator"
+    assert api.paths == ["/api/v1/namespaces/gpu-operator/pods/dcgm-x:9400/proxy/metrics"]
+    assert readings[("ml", "train-1")].percent == 91
+
+
+def test_one_exporter_that_refuses_does_not_stop_the_others() -> None:
+    cluster = ml(Cluster())
+    second = pod(
+        "dcgm-y",
+        namespace="gpu-operator",
+        on="gpu-b",
+        owner=("DaemonSet", "dcgm"),
+        labels={"app": "nvidia-dcgm-exporter"},
+    )
+    cluster.answers["/api/v1/pods"].append(second)
+    found = priced(cluster)
+    asked = []
+
+    def fetch(_api: Any, path: str) -> str:
+        asked.append(path)
+        if "dcgm-x" in path:
+            raise ApiException(status=403)
+        return DCGM_PAGE
+
+    original = opencost.page
+    opencost.page = fetch  # type: ignore[assignment]
+    try:
+        status, readings = gpu.read_dcgm(None, found, "gpu-operator")  # type: ignore[arg-type]
+    finally:
+        opencost.page = original
+    assert len(asked) == 2 and status.state == "read" and ("ml", "nb-0") in readings
 
 
 def test_what_waits_for_a_gpu_and_why() -> None:
@@ -218,13 +283,51 @@ def test_the_gpu_page_keeps_to_what_a_reader_may_see(
     member(client, "dev", ["shop"])
     whole = client.get("/api/v1/cost/gpu", params={"cluster_id": CLUSTER}).json()
     assert len(whole["nodes"]) == 2 and len(whole["workloads"]) == 3
+    # Found and not read: no admin confirmed its namespace yet.
+    assert whole["dcgm"]["state"] == "found" and whole["dcgm"]["suggested"] == ["gpu-operator"]
+    saved = client.put(
+        "/api/v1/cost/sources", json={"cluster_id": CLUSTER, "dcgm_namespace": "gpu-operator"}
+    )
+    assert saved.status_code == 200
+    whole = client.get("/api/v1/cost/gpu", params={"cluster_id": CLUSTER}).json()
     assert whole["dcgm"]["state"] in ("error", "forbidden")  # the fake cluster has no proxy
+    assert whole["dcgm"]["namespace"] == "gpu-operator"
 
     dev = sign_in(client, "dev", "dev-password")
     mine = dev.get("/api/v1/cost/gpu", params={"cluster_id": CLUSTER}).json()
     assert mine["nodes"] == [] and mine["workloads"] == [] and mine["waiting"] == []
     refused = dev.get("/api/v1/cost/autoscaling", params={"cluster_id": CLUSTER})
     assert refused.status_code == 403
+
+
+def test_idle_needs_readings_that_stayed_low(
+    client: TestClient, cost_cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One reading of 0% is a model between two requests. A GPU is idle when every reading of
+    half an hour was low, and one busy reading starts the count again."""
+    ml(cost_cluster)
+    member(client, "dev", [])
+    client.put(
+        "/api/v1/cost/sources", json={"cluster_id": CLUSTER, "dcgm_namespace": "gpu-operator"}
+    )
+    page = [DCGM_PAGE]
+    monkeypatch.setattr(opencost, "page", lambda *_: page[0])
+
+    def notebook() -> list[str]:
+        service._gpus.clear()  # the next look reads the exporter again
+        got = client.get("/api/v1/cost/gpu", params={"cluster_id": CLUSTER}).json()
+        assert got["dcgm"]["state"] == "read"
+        return list(next(w for w in got["workloads"] if w["name"] == "nb")["flags"])
+
+    assert notebook() == ["notebook"]  # the first reading
+    quiet = service._quiet[CLUSTER]
+    assert set(quiet) == {("ml", "nb-0")}  # train-1 is at 91%
+    quiet[("ml", "nb-0")] -= timedelta(minutes=40)
+    assert notebook() == ["idle", "notebook"]
+    page[0] = DCGM_PAGE.replace('pod="nb-0",container="app"} 0', 'pod="nb-0",container="app"} 80')
+    assert notebook() == ["notebook"]
+    page[0] = DCGM_PAGE
+    assert notebook() == ["notebook"]  # low again, and counted from now
 
 
 # --- the autoscaler advisor ---------------------------------------------------------------
