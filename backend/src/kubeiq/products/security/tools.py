@@ -6,18 +6,22 @@ at preinstalled binaries instead (``KUBEIQ_TRIVY_PATH``, ``KUBEIQ_KUBESCAPE_PATH
 air-gapped installs. A scanner on PATH is never used: its version and output format are unknown.
 """
 
+import asyncio
 import hashlib
 import io
 import os
 import platform
 import sys
 import tarfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urljoin
 
 import httpx
 
+from kubeiq.core import public_https
 from kubeiq.core.config import get_settings
 
 ToolName = Literal["trivy", "kubescape"]
@@ -155,6 +159,28 @@ def extract(name: ToolName, archive: bytes, sha256: str) -> bytes:
     raise ToolError(f"The {name} download has no {binary} binary")
 
 
+MAX_ARCHIVE = 400 * 1024 * 1024
+MAX_HOPS = 5
+
+
+def _download_public(name: str, url: str) -> bytes:
+    """On KubeiQ Cloud: every hop of the download is HTTPS to a public address, and the
+    connection goes to the address that was checked (ADR 0085). Blocks."""
+    deadline = time.monotonic() + 600
+    try:
+        for _ in range(MAX_HOPS):
+            answer = public_https.get(url, {}, deadline=deadline, max_bytes=MAX_ARCHIVE)
+            if answer.status == 200:
+                return answer.body
+            where = answer.headers.get("Location")
+            if answer.status not in (301, 302, 303, 307, 308) or not where:
+                raise ToolError(f"Could not download {name}: the server answered {answer.status}")
+            url = urljoin(url, where)
+    except public_https.FetchError as exc:
+        raise ToolError(f"Could not download {name}: {exc}") from exc
+    raise ToolError(f"Could not download {name}: too many redirects")
+
+
 async def install(name: ToolName, client: httpx.AsyncClient | None = None) -> Path:
     """Download, verify and install one scanner. Safe to call when it is already there."""
     if (path := resolve(name)) is not None:
@@ -163,17 +189,20 @@ async def install(name: ToolName, client: httpx.AsyncClient | None = None) -> Pa
     asset = tool.assets.get(platform_key())
     if asset is None:
         raise ToolError(f"{name} has no build for {platform_key()}")
-    own = client is None
-    http = client or httpx.AsyncClient(follow_redirects=True, timeout=600)
-    try:
-        response = await http.get(asset.url)
-        response.raise_for_status()
-        archive = response.content
-    except httpx.HTTPError as exc:
-        raise ToolError(f"Could not download {name}: {exc}") from exc
-    finally:
-        if own:
-            await http.aclose()
+    if client is None and get_settings().hosted:
+        archive = await asyncio.to_thread(_download_public, name, asset.url)
+    else:
+        own = client is None
+        http = client or httpx.AsyncClient(follow_redirects=True, timeout=600)
+        try:
+            response = await http.get(asset.url)
+            response.raise_for_status()
+            archive = response.content
+        except httpx.HTTPError as exc:
+            raise ToolError(f"Could not download {name}: {exc}") from exc
+        finally:
+            if own:
+                await http.aclose()
     binary = extract(name, archive, asset.sha256)
     target = installed_path(name)
     target.parent.mkdir(parents=True, exist_ok=True)

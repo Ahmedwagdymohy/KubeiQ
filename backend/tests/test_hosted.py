@@ -212,9 +212,12 @@ def test_a_stored_address_is_checked_again_when_it_is_used(hosted_env: None) -> 
     [
         ("https://public.example.com/v1", True),
         ("http://127.0.0.1:11434", False),
+        ("https://127.0.0.1:11434", False),
         ("http://inside.example.com:4000", False),
+        ("https://inside.example.com:4000", False),
         ("https://both.example.com", False),
         ("http://postgres:5432", False),
+        ("http://public.example.com/v1", False),  # public, but in the open
     ],
 )
 def test_an_ai_endpoint_must_be_on_the_public_internet(
@@ -224,7 +227,8 @@ def test_an_ai_endpoint_must_be_on_the_public_internet(
     response = cloud.post("/api/v1/settings/ai/connections", json=body)
     assert response.status_code == (201 if ok else 422), response.text
     if not ok:
-        assert "public internet" in response.text or "Could not find" in response.text
+        said = ("public internet", "Could not find", "must start with https://")
+        assert any(text in response.text for text in said)
 
 
 def test_a_provider_that_signs_in_as_the_server_is_not_offered(cloud: TestClient) -> None:
@@ -451,3 +455,53 @@ def test_endpoints_a_public_provider_names_must_be_public_too(
     document["jwks_uri"] = "http://public.example.com/keys"
     with pytest.raises(SignInError, match="without https"):
         protocol._discover(provider, ("k", "k"))
+
+
+# ---------- Second round of the review ----------
+
+
+async def test_an_ai_endpoint_must_be_encrypted(hosted_env: None) -> None:
+    from kubeiq.agent import llm
+
+    with pytest.raises(llm.LLMError, match="must start with https://"):
+        await llm.check_endpoint("http://public.example.com/v1")
+    await llm.check_endpoint("https://public.example.com/v1")
+
+
+async def test_a_scanner_download_is_checked_at_every_hop(
+    hosted_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The release host redirects to where the file is: each hop is public HTTPS, or it ends."""
+    from email.message import Message
+
+    from kubeiq.core import public_https
+    from kubeiq.products.security import tools
+
+    asked: list[str] = []
+
+    def answer(status: int, location: str = "") -> public_https.Answer:
+        headers = Message()
+        if location:
+            headers["Location"] = location
+        return public_https.Answer(status, headers, b"archive" if status == 200 else b"")
+
+    hops = {
+        "https://public.example.com/a.tar.gz": answer(302, "/b.tar.gz"),
+        "https://public.example.com/b.tar.gz": answer(302, "https://inside.example.com/c"),
+    }
+    real = public_https._checked
+
+    def get(url: str, headers: dict[str, str], **_: Any) -> public_https.Answer:
+        asked.append(url)
+        real(url)  # the real check of the address
+        return hops[url]
+
+    monkeypatch.setattr(public_https, "get", get)
+    with pytest.raises(tools.ToolError, match="Could not download trivy"):
+        tools._download_public("trivy", "https://public.example.com/a.tar.gz")
+    assert asked[-1] == "https://inside.example.com/c" and len(asked) == 3
+    for bad in ("http://public.example.com/x", "https://public.example.com:8443/x"):
+        with pytest.raises(tools.ToolError):
+            tools._download_public("trivy", bad)
+    hops["https://public.example.com/b.tar.gz"] = answer(200)
+    assert tools._download_public("trivy", "https://public.example.com/a.tar.gz") == b"archive"

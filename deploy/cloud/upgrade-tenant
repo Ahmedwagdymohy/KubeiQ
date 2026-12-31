@@ -26,12 +26,18 @@ upgrade() {
   say "$name: backing up before the upgrade from $old to $version"
   backup="$(take_backup "$name" "")" || fail "$name: no backup, so no upgrade"
   set_var "$(tenant_env "$name")" TENANT_VERSION "$version"
+  # "checking": the new version is not reachable until both checks passed on it.
+  set_var "$(tenant_env "$name")" TENANT_STATUS checking
   t_images "$name"
+  t_hide "$name"
   t_up "$name"
   until t_ready "$name" && t_python "$name" "$ABOUT_PY" >/dev/null 2>&1; do
     tries=$((tries + 1))
     if [ "$tries" -ge 150 ]; then
       alert "KubeiQ Cloud: upgrading $name to $version failed"
+      set_var "$(tenant_env "$name")" TENANT_STATUS suspended
+      set_var "$(tenant_env "$name")" TENANT_SUSPENDED "$(now) stopped by deploy/cloud: the upgrade to $version failed"
+      t_suspend "$name" >/dev/null 2>&1 || true
       fail "$name did not come back on $version ($(t_logs_hint "$name")). To go back:
     $CLOUD_DIR/restore-tenant $name $backup --version $old --confirm $name"
     fi
@@ -39,6 +45,7 @@ upgrade() {
   done
   guard "$name" "To go back:
     $CLOUD_DIR/restore-tenant $name $backup --version $old --confirm $name"
+  set_var "$(tenant_env "$name")" TENANT_STATUS active
   set_var "$(tenant_env "$name")" TENANT_UPGRADED "$(now)"
   t_expose "$name"
   say "$name runs KubeiQ $ABOUT_VERSION ($(t_health "$name"))"

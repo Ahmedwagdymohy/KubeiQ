@@ -58,6 +58,7 @@ t_remember_host() { :; }
 t_allocate() { :; }
 t_images() { :; }
 t_expose() { t_up "$1"; }
+t_hide() { :; } # the next t_up takes the ingress away
 t_forget() { :; }
 
 # The namespace with its guard rails. Applied at every start, so a changed limit takes effect.
@@ -188,19 +189,21 @@ t_load_beside() {
 }
 
 # t_switch NAME: the database and the API share one pod, so the API cannot be stopped alone.
-# The keys from the backup go in first, the two databases are swapped in one moment, and the pod
-# starts again on the restored data.
-t_switch() {
-  local name="$1"
-  t_up "$name"
-  _psql "$name" \
-    -c "ALTER DATABASE kubeiq WITH ALLOW_CONNECTIONS false" \
-    -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'kubeiq'" \
-    -c "DROP DATABASE IF EXISTS kubeiq_before_restore WITH (FORCE)" \
-    -c "ALTER DATABASE kubeiq RENAME TO kubeiq_before_restore" \
-    -c "ALTER DATABASE kubeiq_restore RENAME TO kubeiq" \
-    -c "ALTER DATABASE kubeiq WITH ALLOW_CONNECTIONS true" </dev/null >/dev/null
-  _k -n "$(_ns "$name")" rollout restart "statefulset/$RELEASE" >/dev/null
+# The restored database takes the live one's place closed to every connection: the API still
+# running with the old keys never reads it.
+t_switch() { swap_databases "$1" closed; }
+
+# t_switch_start NAME: a new pod with the keys from the backup, and only then the database opens
+t_switch_start() {
+  local name="$1" tries=0
+  t_suspend "$name" || return 1
+  t_up "$name" || return 1
+  _k -n "$(_ns "$name")" scale "statefulset/$RELEASE" --replicas=1 >/dev/null || return 1
+  until open_database "$name" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -ge 90 ] && return 1
+    sleep 2
+  done
   _k -n "$(_ns "$name")" rollout status "statefulset/$RELEASE" --timeout=300s >/dev/null
 }
 
@@ -229,7 +232,11 @@ t_suspend() {
   _k -n "$(_ns "$1")" wait --for=delete "pod/$RELEASE-0" --timeout=120s >/dev/null 2>&1 || true
 }
 
-t_resume() { _k -n "$(_ns "$1")" scale "statefulset/$RELEASE" --replicas=1 >/dev/null; }
+# The release is applied again first: while the customer is not "active" it has no ingress.
+t_resume() {
+  t_up "$1"
+  _k -n "$(_ns "$1")" scale "statefulset/$RELEASE" --replicas=1 >/dev/null
+}
 
 # The release, then the namespace with the volume and the keys in it. The caller took the backup.
 t_destroy() {
@@ -254,25 +261,54 @@ t_health() {
   printf ok
 }
 
-# From inside the customer's pod, an address inside the cluster that is known to answer: the
-# Kubernetes API's own service. With the NetworkPolicy of isolation.yaml enforced, the attempt
-# goes nowhere. If it connects, this cluster's network does not enforce policies.
+# From inside the customer's pod: places it must not reach, and that are known to answer, so
+# that silence means "blocked" and not "nothing there".
+# - its own node's kubelet (KQ_NODE, port 10250), which listens on every node;
+# - the Kubernetes API behind its service, when the API's real addresses (KQ_API) are private.
+#   Where the control plane has a public address the policy allows it like any public address,
+#   so a connection there proves nothing and it is not tried;
+# - the cloud's metadata service, which only counts when it connects.
+# Without one private place that is known to answer, the check cannot decide and says so.
 EGRESS_PY='
-import os, socket
-host, port = os.environ.get("KUBERNETES_SERVICE_HOST"), int(os.environ.get("KUBERNETES_SERVICE_PORT", "443"))
-if not host:
-    print("the pod does not know the address of the Kubernetes API, so the check could not run")
-else:
+import ipaddress, os, socket
+def attempt(address, port):
     s = socket.socket()
     s.settimeout(4)
-    code = s.connect_ex((host, port))
-    s.close()
-    print("closed" if code != 0 else "not blocked: %s:%s connected" % (host, port))
+    try:
+        return s.connect_ex((address, port)) == 0
+    except OSError:
+        return False
+    finally:
+        s.close()
+def private(text):
+    try:
+        return not ipaddress.ip_address(text).is_global
+    except ValueError:
+        return False
+known = []
+node = os.environ.get("KQ_NODE", "")
+if private(node):
+    known.append((node, int(os.environ.get("KQ_NODE_PORT", "10250")), "its node"))
+api = os.environ.get("KQ_API", "").split()
+service = os.environ.get("KUBERNETES_SERVICE_HOST")
+if service and api and all(private(a) for a in api):
+    known.append((service, int(os.environ.get("KUBERNETES_SERVICE_PORT", "443")), "the Kubernetes API"))
+reached = ["%s (%s:%s)" % (what, a, p) for a, p, what in known if attempt(a, p)]
+if attempt("169.254.169.254", 80):
+    reached.append("the metadata service (169.254.169.254:80)")
+if reached:
+    print("not blocked: " + ", ".join(reached))
+elif not known:
+    print("the check cannot decide: neither the node nor the Kubernetes API has a private address to try")
+else:
+    print("closed")
 '
 
 t_egress() {
-  local found
-  found="$(t_python "$1" "$EGRESS_PY" 2>/dev/null | tail -n 1)"
+  local name="$1" found node api
+  node="$(_k -n "$(_ns "$name")" get pod "$RELEASE-0" -o 'jsonpath={.status.hostIP}' 2>/dev/null || true)"
+  api="$(_k -n default get endpoints kubernetes -o 'jsonpath={.subsets[*].addresses[*].ip}' 2>/dev/null || true)"
+  found="$(t_python "$name" "$EGRESS_PY" "KQ_NODE=$node" "KQ_API=$api" 2>/dev/null | tail -n 1)"
   printf '%s' "${found:-the check could not run in the pod}"
 }
 

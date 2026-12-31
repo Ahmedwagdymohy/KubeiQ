@@ -134,8 +134,12 @@ _write_site() {
   [ "$(cloud KUBEIQ_CLOUD_TLS acme)" = internal ] && tls=$'\ttls internal\n'
   # Only a customer that passed its checks has an address. One still being set up or restored
   # is reachable by nobody, whatever another command reloads the proxy for.
-  case "$(tenant "$name" TENANT_STATUS)" in active | suspended) ;; *) rm -f "$file"; return 0 ;; esac
-  if [ "$(tenant "$name" TENANT_STATUS)" = suspended ]; then
+  case "$(tenant "$name" TENANT_STATUS)" in active | suspended | checking) ;; *) rm -f "$file"; return 0 ;; esac
+  if [ "$(tenant "$name" TENANT_STATUS)" = checking ]; then
+    # Starting again after an upgrade or a suspension: not reachable until its checks passed.
+    printf '%s {\n%s\trespond "This KubeiQ workspace is being updated. It is back in a few minutes." 503\n}\n' \
+      "$(tenant "$name" TENANT_HOST)" "$tls" >"$file"
+  elif [ "$(tenant "$name" TENANT_STATUS)" = suspended ]; then
     printf '%s {\n%s\trespond "This KubeiQ workspace is suspended. Write to KubeiQ support to open it again." 503\n}\n' \
       "$(tenant "$name" TENANT_HOST)" "$tls" >"$file"
   else
@@ -207,6 +211,7 @@ t_up() {
 }
 
 t_expose() { _edge_sync; }
+t_hide() { _edge_sync; } # the address answers for the customer's state, not from its KubeiQ
 
 # t_ready NAME: the API answers and reaches its database
 t_ready() {
@@ -244,17 +249,17 @@ t_load_beside() {
   return 1
 }
 
-# t_switch NAME: the loaded database takes the live one's place in one transaction-less moment
-# (two renames), with the API stopped; then KubeiQ starts on it with the keys now in secrets.env.
+# t_switch NAME: with the API stopped, the loaded database takes the live one's place. When that
+# does not work the API starts again on what it had, and 1 is returned: nothing changed.
 t_switch() {
   _compose "$1" stop backend >/dev/null 2>&1 || true
-  _psql "$1" \
-    -c "DROP DATABASE IF EXISTS kubeiq_before_restore WITH (FORCE)" \
-    -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'kubeiq' AND pid <> pg_backend_pid()" \
-    -c "ALTER DATABASE kubeiq RENAME TO kubeiq_before_restore" \
-    -c "ALTER DATABASE kubeiq_restore RENAME TO kubeiq" </dev/null >/dev/null
-  t_up "$1"
+  swap_databases "$1" && return 0
+  t_up "$1" >/dev/null 2>&1 || warn "Could not start $1 again: $(t_logs_hint "$1")"
+  return 1
 }
+
+# t_switch_start NAME: KubeiQ starts on the restored data, with the keys now in secrets.env
+t_switch_start() { t_up "$1"; }
 
 # t_switch_done NAME: KubeiQ is healthy on the restored data; what it replaced can go
 t_switch_done() {
@@ -276,10 +281,7 @@ t_suspend() {
   _edge_sync
 }
 
-t_resume() {
-  t_up "$1"
-  _edge_sync
-}
+t_resume() { t_up "$1"; } # the caller opens the address once the checks passed
 
 # t_destroy NAME: containers, network and volumes. The caller took the final backup.
 t_destroy() {
@@ -327,10 +329,15 @@ t_health() {
   esac
 }
 
-# Tries addresses a customer's KubeiQ must never reach, from inside its own container. With the
-# rules of egress-firewall in place every attempt is rejected at once, with the error those
-# rules send (network or host "unreachable"). Anything else is not proof: a connection, a
-# refusal by a real machine, or a timeout all mean a packet may have left.
+# Tries addresses a customer's KubeiQ must never reach, from inside its own container, and
+# reads the answers as a signature of our own rules (egress-firewall):
+# - the canary 192.0.0.8:9, an address nothing can be at, is refused with a TCP reset. Only our
+#   chain does that, so it proves the chain is in this container's path;
+# - private and metadata addresses are rejected at once as "network unreachable";
+# - this host itself as "host unreachable".
+# Anything else is not proof. A connection, a refusal by a real machine or a timeout mean a
+# packet may have left; "unreachable" without the canary can be another firewall or a missing
+# route, which says nothing about the other addresses.
 EGRESS_PY='
 import errno, socket, sys
 def gateway():
@@ -339,24 +346,47 @@ def gateway():
             f = line.split()
             if f[1] == "00000000":
                 return socket.inet_ntoa(bytes.fromhex(f[2])[::-1])
-targets = [("169.254.169.254", 80), ("10.255.255.254", 443), ("192.168.255.254", 443), ("172.31.255.254", 443), ("100.64.0.1", 443), ("168.63.129.16", 80)]
-host = gateway()
-if host:
-    targets.append((host, 22))
-open_ = []
-for address, port in targets:
+def attempt(address, port):
     s = socket.socket()
     s.settimeout(3)
     code = s.connect_ex((address, port))
     s.close()
-    if code not in (errno.ENETUNREACH, errno.EHOSTUNREACH):
-        open_.append("%s:%s %s" % (address, port, "connected" if code == 0 else errno.errorcode.get(code, code)))
+    return code
+def name(code):
+    return "connected" if code == 0 else errno.errorcode.get(code, str(code))
+canary = attempt("192.0.0.8", 9)
+if canary != errno.ECONNREFUSED:
+    print("the egress rules are not in the path of this container (the canary answered %s)" % name(canary))
+    sys.exit()
+targets = [("169.254.169.254", 80), ("10.255.255.254", 443), ("192.168.255.254", 443), ("172.31.255.254", 443), ("100.64.0.1", 443), ("168.63.129.16", 80)]
+open_ = []
+for address, port in targets:
+    code = attempt(address, port)
+    if code != errno.ENETUNREACH:
+        open_.append("%s:%s %s" % (address, port, name(code)))
+host = gateway()
+if host:
+    code = attempt(host, 22)
+    if code != errno.EHOSTUNREACH:
+        open_.append("this host %s:22 %s" % (host, name(code)))
 print("closed" if not open_ else "not blocked: " + ", ".join(open_[:3]))
 '
+
+# The same question asked of iptables, where this command can ask it: as root, with Docker on
+# this machine.
+_rules_missing() {
+  [ "$(id -u)" = 0 ] && [ -z "${DOCKER_HOST:-}" ] && command -v iptables >/dev/null 2>&1 || return 1
+  case "$(cloud KUBEIQ_CLOUD_DOCKER_CONTEXT default)" in default | "") ;; *) return 1 ;; esac
+  ! "$CLOUD_DIR/egress-firewall" status >/dev/null 2>&1
+}
 
 # t_egress NAME: "closed", or what was not blocked
 t_egress() {
   local found
+  if _rules_missing; then
+    printf 'the egress rules are not in iptables on this host'
+    return 0
+  fi
   found="$(t_python "$1" "$EGRESS_PY" 2>/dev/null | tail -n 1)"
   printf '%s' "${found:-the check could not run in kq-$1-backend}"
 }
