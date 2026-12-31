@@ -165,7 +165,20 @@ def test_some_addresses_are_never_called(monkeypatch: pytest.MonkeyPatch, ip: st
         addresses.may_call("http://prom.example.com")
 
 
-@pytest.mark.parametrize("ip", ["127.0.0.1", "10.0.0.8", "192.168.1.5", "172.16.0.1", "::1"])
+@pytest.mark.parametrize(
+    "ip",
+    [
+        "127.0.0.1",
+        "10.0.0.8",
+        "192.168.1.5",
+        "172.16.0.1",
+        "::1",
+        "100.64.0.1",
+        "192.88.99.1",
+        "198.18.0.1",
+        "fc00::1",
+    ],
+)
 def test_the_private_network_is_called_only_where_it_is_the_customer_s_own(
     monkeypatch: pytest.MonkeyPatch, ip: str
 ) -> None:

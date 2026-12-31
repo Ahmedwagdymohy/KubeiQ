@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from kubeiq.agent import chat, vetting
-from kubeiq.agent.agent import investigate
+from kubeiq.agent.agent import MAX_CALLS_PER_REPLY, TOO_MANY_CALLS, investigate
 from kubeiq.agent.diagnosis import INSTRUCTED_CAP, from_agent
 from kubeiq.agent.llm import LLMReply, ToolCall
 from kubeiq.agent.neighbourhood import MAX_OBJECTS, neighbourhood
@@ -504,6 +504,16 @@ async def test_chat_fences_the_diagnosis_and_tool_results_and_drops_new_links() 
     token = system["content"].split("<<DATA ")[1].split()[0]
     assert context["content"].startswith(f"framing\n\n<<DATA {token} context>>\nthe diagnosis")
     assert llm.calls[1][-1]["content"].startswith(f"<<DATA {token} result of get_pod_logs>>")
+
+
+async def test_one_chat_reply_cannot_ask_for_reads_without_end() -> None:
+    many = [ToolCall(str(i), "list_pods", {"namespace": "shop"}) for i in range(40)]
+    llm = FakeLLM([LLMReply(content=None, tool_calls=many), LLMReply(content="done")])
+    tools = FakeTools()
+    assert await chat.converse("system", "framing", [], "why?", llm, tools, [], 3) == "done"  # type: ignore[arg-type]
+    assert len(tools.calls) == MAX_CALLS_PER_REPLY
+    answered = [m for m in llm.calls[-1] if m.get("role") == "tool"]
+    assert len(answered) == 40 and answered[-1]["content"] == TOO_MANY_CALLS
 
 
 # --- What is around the workload ---------------------------------------------------------------

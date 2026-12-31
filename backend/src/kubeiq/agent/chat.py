@@ -4,7 +4,13 @@ the read-only tools let the model check the live cluster."""
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from kubeiq.agent.agent import AgentFailedError, Tools, describe_call
+from kubeiq.agent.agent import (
+    MAX_CALLS_PER_REPLY,
+    TOO_MANY_CALLS,
+    AgentFailedError,
+    Tools,
+    describe_call,
+)
 from kubeiq.agent.diagnosis import Diagnosis
 from kubeiq.agent.llm import LLMClient
 from kubeiq.agent.prompts import CHAT_SYSTEM_PROMPT, build_chat_context
@@ -86,7 +92,12 @@ async def converse(
         if not reply.tool_calls or tools is None:
             return _checked(reply.content, shown, question, fence)
         messages.append(reply.as_message())
-        for call in reply.tool_calls:
+        for position, call in enumerate(reply.tool_calls):
+            if position >= MAX_CALLS_PER_REPLY:  # answered, not run: as in an investigation
+                messages.append(
+                    {"role": "tool", "tool_call_id": call.id, "content": TOO_MANY_CALLS}
+                )
+                continue
             if on_step and call.name in known:
                 await on_step(describe_call(call.name, call.arguments))
             result = await tools.run(call.name, call.arguments)

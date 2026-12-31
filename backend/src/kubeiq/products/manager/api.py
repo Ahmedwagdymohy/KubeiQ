@@ -344,6 +344,7 @@ async def apply_yaml(
             "k8s.edit" if body.existing else "k8s.create",
             f"{str(obj.get('kind', 'object')).lower()}/{name}",
             permission=permission,
+            applied=obj,
         )
 
     await allow("edit", namespace)
@@ -359,6 +360,10 @@ async def apply_yaml(
         # The YAML names a namespace the object does not live in: it needs the whole cluster.
         namespace = None
         await allow("edit", None)
+    if kind.namespaced and not namespace:
+        # Where it will really go (edit.apply): the rules are asked about that namespace.
+        namespace = edit.FALLBACK_NAMESPACE
+        await allow("edit", namespace)
     if (kind.group, kind.resource) == ("", "nodes"):
         await allow("drain", None)  # a taint or "unschedulable" in YAML does what these do
     target = f"{kind.resource}/{obj['metadata']['name']}"
