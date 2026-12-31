@@ -25,7 +25,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | [Activity Log](activity-log.md) | What is recorded, exporting it, how long it is kept, sending each event to your own collector |
 | [Overview, Map and Tables](map-and-manager.md) | Arranging the Overview, grouping the Cluster Map, large clusters, columns, the namespace overview, Helm releases, port-forward |
 | [Cluster Security](cluster-security.md) | Scans and findings, network coverage, Gatekeeper, checking manifests before they are applied, private image registries |
-| [API Tokens and MCP](mcp.md) | Personal tokens, connecting Claude Code, Cursor and other AI tools, what they can read |
+| [API Tokens and MCP](mcp.md) | Personal tokens, signing in from Claude Code, Cursor and other AI tools, what they can read, proposed changes, the context file |
 | [Backup and Upgrade](backup-and-upgrade.md) | What to back up, how to upgrade, upgrading from 0.3.0 |
 
 ## When Something Is Wrong

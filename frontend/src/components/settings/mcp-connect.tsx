@@ -190,7 +190,7 @@ export function ContextFiles() {
             {file.append ? "Add this to " : "Save this as "}
             <code className="font-mono text-xs">{file.path}</code> in your repository. It lists the tools this KubeiQ offers, and holds no address and no token.
           </p>
-          <CodeBlock text={file.content} className="max-h-80" />
+          <CodeBlock text={file.content} className="max-h-80 whitespace-pre-wrap break-words" />
           <div>
             <button type="button" className={secondaryButton} onClick={download}>
               Download

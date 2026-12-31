@@ -169,9 +169,7 @@ function IncidentRow({
             </div>
           )}
 
-          {diagnosis.change && (
-            <ApplyFix investigationId={investigationId} incidentId={diagnosis.incident_id} clusterId={clusterId} target={diagnosis.change.target} />
-          )}
+          <ApplyFix investigationId={investigationId} incidentId={diagnosis.incident_id} clusterId={clusterId} target={diagnosis.change?.target ?? null} />
 
           <Proposals investigationId={investigationId} incidentId={diagnosis.incident_id} />
 
