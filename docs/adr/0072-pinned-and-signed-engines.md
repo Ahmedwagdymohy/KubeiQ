@@ -59,6 +59,15 @@ KubeiQ embeds, adds the publisher's signature, and says where each check happens
   in the code as well would, and is the next step.
 - **CI runs the verifier** when a pin changes: `.github/workflows/pins.yml`.
 
+## Revised again 2026-12-31, after the second round of that review
+- **The unpacked programs are pinned in the code too.** `tools.py` holds, beside the digest of
+  each Trivy and Kubescape archive, the digest of the program inside it. That is what the
+  installed file is held to before every use, and what an install compares the unpacked
+  program with. The file that was written beside the binary is gone: nothing on disk says
+  what the binary should be. An existing install is not downloaded again when it matches.
+- `pins.py` unpacks every verified archive and compares the program with its pin, so the two
+  digests cannot drift apart. The workflow's actions are pinned by commit.
+
 ## Consequences
 - Updating a scanner is a reviewed code change: new version, new digests, `released`, `pinned`,
   a green `pins` run, parser tests.

@@ -15,7 +15,7 @@ it works the same with no AI model configured. The decision record is
 
 | Kind | When |
 |------|------|
-| Probe port | A readiness or liveness probe checks a port the container does not listen on |
+| Probe port | A readiness or liveness probe checks a port that refuses the connection, and the container declares one other port |
 | Memory limit | A container is killed at its memory limit. The limit is doubled, up to a ceiling (see Limits) |
 | Service selector | A Service selects no pods because one label value is wrong |
 | Autoscaler target | An autoscaler points at a workload that is not there |
@@ -27,6 +27,8 @@ A fix that needs a value or a judgement from a person never runs on its own:
   it. Which version should run is a person's decision: a tag taken from another pod could be an
   old or a debug build, and anyone who may create a pod could plant one.
 - A CPU or memory **request**. Setting one changes where pods fit and how an autoscaler counts.
+- A probe whose port **answers** (a 404, a timeout). The ports a container declares are a note
+  in its spec, so a port that is not declared may still be the right one.
 - A missing environment variable.
 
 Restart, roll back and scale are not automatic fixes either: use Cluster Manager.
@@ -83,9 +85,12 @@ It leaves the fix to a person when:
 - An autoscaler would resize its new target at once, or that target already has an autoscaler.
 - A pod that shows the problem is not owned by the workload. KubeiQ follows the owner references
   by uid (pod, ReplicaSet, Deployment), so a pod that only carries the workload's labels cannot
-  steer a fix onto it.
+  steer a fix onto it. This is checked before anything else: such a pod gets no request, no
+  message, and does not use up the workload's try of the day. Nothing is recorded for it.
 - A memory limit would go above its ceiling (see Limits).
-- The object changed while KubeiQ was checking it.
+- The object kept changing while KubeiQ was checking it. A workload that keeps crashing changes
+  all the time, so KubeiQ checks again, up to three times. If it still cannot, the result says
+  **Will look again**: nothing was changed, and the next scan may try (three times a day).
 - The namespace is also in another project that does not allow this kind of fix. When projects
   overlap, the most careful one wins.
 - The project is paused.
@@ -112,6 +117,9 @@ API tokens and MCP clients cannot approve.
 | A memory limit, compared with the limit KubeiQ first found on that container | at most 4 times |
 | A memory limit, whatever it was | at most 8192 Mi (8 Gi) |
 
+The first step for a small limit is always allowed: a container with 16 Mi is raised to 256 Mi,
+the smallest step KubeiQ makes, and not further.
+
 Both memory ceilings are set in **Settings › Cluster Changes**. Doubling has no end of its own: a
 leak would be fed until the node is full. At the ceiling KubeiQ stops and says that a person
 should look at why the container needs so much.
@@ -121,6 +129,20 @@ should look at why the container needs so much.
 - KubeiQ pauses a project by itself when two fixes there were put back within a day, or when one
   could not be put back. An admin resumes it in Settings after looking at what happened.
 - To forbid automatic fixes for an install whatever Settings say, set `KUBEIQ_AUTOFIX=false`.
+
+## Known Limits
+
+Automatic fixes are a Preview.
+
+- The owner check is for workloads. A Service selector, an Ingress backend and an autoscaler
+  target are fixed from the object itself and from what it points at: KubeiQ checks that the
+  Service or Ingress reaches no ready pod now and that the new target exists, and cannot tie
+  the finding to pods by uid. Use **Ask first** for these kinds where others can create
+  objects in the namespace.
+- The hourly limits hold within one copy of KubeiQ. Two copies deciding at the same instant
+  could pass a limit by one.
+- An object a pipeline applies with plain `kubectl apply` is not recognised as managed (see
+  above).
 
 ## How Often Is It Wrong?
 

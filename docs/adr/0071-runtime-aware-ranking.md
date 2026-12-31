@@ -45,6 +45,19 @@ workload's namespace must agree before anything is lowered. Whether real manifes
 status of their own was not checked against a real node agent: one without a status counts
 through its profile.
 
+## Revised again 2026-12-31, after the second round of that review
+- **Only a profile that is `completed` and `complete` counts.** "ready" is a profile still
+  learning, and a completion of "partial" means the agent missed the start of the container.
+  A profile that does not say both is not finished for KubeiQ.
+- **A list speaks for its own image only.** Lists are kept per workload and image (the
+  `kubescape.io/image-tag` and `image-id` of the manifest), never merged per workload: a
+  sidecar without a list of its own is "not known", not "not loaded". A list that does not
+  say which image it is about leaves the whole workload "not known".
+- **None of Kubescape's label names and status values were checked against a real install.**
+  They are taken from its source and documentation. Where they differ, the result is "not
+  known" for everything, never a wrong "not loaded". Checking them on a cluster with the node
+  agent is open, and the feature stays Preview until it is done.
+
 ## Consequences
 - The read-only role gains `get, list` on three kinds of that API group. Clusters connected
   before need the role applied again for the mark to appear; the scan says so when it is refused.

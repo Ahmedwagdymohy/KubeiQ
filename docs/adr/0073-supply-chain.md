@@ -48,6 +48,9 @@ take a maker's statement that a CVE does not affect their image.
 - **An SBOM is asked for with a POST**, by a signed-in person, one at a time each and two in
   all, with no database connection held while the image is read. It was a link any reader or
   API token could follow, which started a pull of up to ten minutes.
+- **A package URL without a repository names no image.** `pkg:oci/nginx` says a last name, not
+  whose nginx. It counts only for the image with the very digest it carries; with
+  `repository_url` it counts for that repository. Before, it matched any registry's `nginx`.
 
 ## Consequences
 - Verifying needs the registries, and for keyless signatures Sigstore's public services. An

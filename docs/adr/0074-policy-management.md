@@ -54,6 +54,10 @@ pods: it is not something a tool should apply on its own.
 - **Debug containers are covered**: drafts match the `pods/ephemeralcontainers` subresource and
   check those containers too, except where a debug container cannot comply.
 - The note of an enforcing draft says that it also refuses changes to a pod.
+- **A draft looks at a new pod, or at a change to a pod's spec, and at nothing else**
+  (a match condition: `request.operation != 'UPDATE' || object.spec != oldObject.spec`).
+  Without it an enforcing policy also refused every update of a pod that already broke it,
+  the removal of a finalizer included, which can leave such a pod unable to go away.
 
 ## Consequences
 - The read-only role gains `get, list, watch` on Kyverno's kinds, policy reports and

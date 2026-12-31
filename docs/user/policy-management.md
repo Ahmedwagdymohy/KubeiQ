@@ -73,8 +73,10 @@ Choose a policy, the engine to write it for, and whether it should refuse or onl
 - For Kyverno, KubeiQ writes a `ValidatingPolicy`. It does not write the older `ClusterPolicy`.
 - For Kubernetes itself, it writes a `ValidatingAdmissionPolicy` and its binding. No engine needed.
 - A draft only reports unless you choose otherwise, and leaves out system namespaces.
-- A refusing policy refuses new pods and changes to a pod that would break it. Pods that
-  already run keep running.
+- A refusing policy refuses new pods that break it, and a change to the spec of a pod that
+  breaks it (its image, a debug container). Pods that already run keep running, and an update
+  that leaves their spec alone (a label, a finalizer) is not looked at, so they can still be
+  changed and removed.
 - Debug containers (`kubectl debug`) are checked too, except by the rules they cannot meet: a
   memory limit and a read-only root filesystem.
 
