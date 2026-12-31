@@ -88,6 +88,39 @@ Read the notes first:
 hours and "under a day measured" before that. KubeiQ measures by itself once the cluster is connected and keeps 30 days. It needs
 metrics-server in the cluster.
 
+## Apply a Recommendation
+
+KubeiQ can set the recommended requests itself. This changes the cluster, so it needs
+[cluster changes](cluster-changes.md) turned on and a role that may apply fixes in that namespace.
+
+1. Under **Right-Sizing**, open a row and select **Review and Apply**.
+2. Read the review. The cluster has already tried the change without saving it. You see the fields
+   that change, the YAML as it would be stored, warnings if Argo CD, Flux or Helm manages the
+   workload, and what depends on it.
+3. Choose how long KubeiQ watches the new pods (one hour to start with).
+4. Select **Apply Change**. On a production cluster, type the cluster's name first.
+
+The workload's pods are replaced with new ones under its own rollout rules. The change covers every
+container of the workload that has a recommendation.
+
+**KubeiQ puts the old values back by itself** if, during the watch, a new pod is killed for running
+out of memory, keeps restarting, or does not fit on any node. Restarts and scheduling count only if
+every pod was ready before the change; the review tells you when that is not so.
+
+**Changes KubeiQ made** lists every change, who made it, how it ended and what it has saved so far.
+Select **Take Back** to restore the old values yourself.
+
+| Now | What it means |
+|-----|---------------|
+| Being watched | Applied. KubeiQ is watching the new pods |
+| In effect | The watch ended with nothing wrong |
+| Taken back by KubeiQ | A new pod got worse, and the old values are back. The reason is shown |
+| Taken back | A person restored the old values |
+| Changed by someone else | The values are no longer the ones KubeiQ set, so it left them alone |
+| Needs a look | KubeiQ tried to put the old values back and the cluster refused. Check the workload |
+
+If Argo CD or Flux manages the workload, make the same change in Git, or the next sync undoes it.
+
 ## Set a Budget
 
 1. Open **Budgets** and select **Add Budget**.
