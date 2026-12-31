@@ -194,7 +194,8 @@ def editor(client: TestClient) -> TestClient:
 
 
 def connect(client: TestClient, **more: Any) -> None:
-    body = {"name": "Deploy", "provider": "github", "token": TOKEN, "pull_requests": True} | more
+    body = {"name": "Deploy", "provider": "github", "token": TOKEN, "pull_requests": True}
+    body |= {"owners": ["acme"], "clusters": [CLUSTER]} | more
     assert client.post("/api/v1/settings/git", json=body).status_code == 201
 
 
@@ -226,6 +227,8 @@ def managed(investigation: str) -> None:
             "health": "degraded",
             "repo": REPO,
             "path": "apps/shop",
+            "trusted": True,
+            "verified": True,
         }
         row.report = report
 
@@ -351,7 +354,7 @@ def test_gitlab_merge_requests_and_what_became_of_them(
     repo = git.repo("platform/deploy", host)
     repo.commit("main", "Add the shop", dict(FILES))
     delivered[0] = app(repo=f"git@{host}:platform/deploy.git")
-    connect(client, name="GitLab", provider="gitlab", host=host, token=token)
+    connect(client, name="GitLab", provider="gitlab", host=host, token=token, owners=["platform"])
     investigation = investigated()
     proposal = preview(editor, investigation).json()
     pull = open_pull(editor, investigation, proposal["digest"]).json()

@@ -90,12 +90,11 @@ async def _delivered(
         return
     try:
         state = await gitops.state_of(cluster_id, api)
-        owner = gitops.owner_in(state, target.kind, target.namespace, target.name)
-        app = gitops.app_of(state, owner) if owner else None
+        app = gitops.delivering(state, target.kind, target.namespace, target.name)
         if app is None:
             return
         correlate.attach(app, [change])
-        await git.enrich(session, [change])
+        await git.enrich(session, cluster_id, app, [change])
     except Exception as exc:
         logger.debug("Rollout {}: source not found: {}", change.ref, type(exc).__name__)
 
@@ -322,7 +321,13 @@ async def _comment(session: AsyncSession, row: RolloutCheck, cluster: str) -> No
     if not source or not source.exact or not source.pull_number or row.commented:
         return
     repo = repos.parse(source.repo)
-    connection = await connections.for_repo(session, repo, write=True) if repo else None
+    connection = (
+        await connections.for_source(
+            session, row.cluster_id, source, namespace=row.namespace, write=True
+        )
+        if repo
+        else None
+    )
     if repo is None or connection is None:
         return
     try:

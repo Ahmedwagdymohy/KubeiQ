@@ -120,21 +120,24 @@ async def owner(
     name: Name,
     namespace: Namespace | None = None,
 ) -> Owner | None:
-    """The app that manages one object, or nothing."""
+    """The app that manages one object, or nothing. An app that is not believed about it (it
+    is outside the cluster's trusted GitOps namespaces, or only a label on the object names it)
+    is shown to those who may read the app itself."""
     check(user, "read", cluster_id, namespace or None)
     api = _client(registry, cluster_id)
     try:
-        found = await service.owner_of(cluster_id, api, kind, namespace or None, name)
-        if found is None and kind in _PATHS and namespace:
-            state = await service.state_of(cluster_id, api)
-            if state.apps:
-                labels, annotations = await _labels(api, kind, namespace, name)
-                found = service.owner_in(state, kind, namespace, name, labels, annotations)
+        state = await service.state_of(cluster_id, api)
+        found = service.owner_in(state, kind, namespace or None, name)
+        if found is None and kind in _PATHS and namespace and state.apps:
+            labels, annotations = await _labels(api, kind, namespace, name)
+            found = service.owner_in(state, kind, namespace, name, labels, annotations)
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
-    return found
+    return service.shown(
+        found, bool(found and user.access.can("read", cluster_id, found.namespace))
+    )
 
 
 async def _labels(

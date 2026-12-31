@@ -977,8 +977,10 @@ class SecurityItem(Base):
 
 class GitConnection(Base):
     """A GitHub or GitLab host and the token KubeiQ uses there (ADR 0051). The token is
-    encrypted and write-only. ``owners`` limits it to some organisations, groups or
-    repositories; ``pull_requests`` says whether KubeiQ may open pull requests with it."""
+    encrypted and write-only. ``owners`` lists the organisations, groups or repositories it is
+    for; ``all_repositories`` is the other choice, for reading only. ``clusters`` (and
+    ``namespaces``, when any are listed) say whose GitOps apps may use it: none listed means
+    none. ``pull_requests`` says whether KubeiQ may open pull requests with it."""
 
     __tablename__ = "git_connections"
     __table_args__ = (UniqueConstraint("org_id", "name", name="uq_git_connections_org_name"),)
@@ -991,10 +993,26 @@ class GitConnection(Base):
     token: Mapped[str] = mapped_column(Text)  # encrypted
     token_hint: Mapped[str] = mapped_column(String(8), default="")
     owners: Mapped[list[str]] = mapped_column(JSON, default=list)
+    all_repositories: Mapped[bool] = mapped_column(Boolean, default=False)
+    clusters: Mapped[list[str]] = mapped_column(JSON, default=list)
+    namespaces: Mapped[list[str]] = mapped_column(JSON, default=list)
     pull_requests: Mapped[bool] = mapped_column(Boolean, default=False)
     login: Mapped[str | None] = mapped_column(String(80))
     created_by: Mapped[str] = mapped_column(String(254))
     created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class GitOpsTrust(Base):
+    """The namespaces of one cluster whose Argo CD and Flux apps KubeiQ believes about what they
+    deliver and from where (ADR 0050). No row: the tools' own namespaces."""
+
+    __tablename__ = "gitops_trusted_namespaces"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    namespaces: Mapped[list[str]] = mapped_column(JSON, default=list)
+    updated_by: Mapped[str] = mapped_column(String(254))
     updated_at: Mapped[datetime] = mapped_column(default=_now)
 
 

@@ -218,11 +218,36 @@ class GitHub(GitClient):
         return [self._commit(c) for c in data or [] if isinstance(c, dict)]
 
     def files(self, repo: str, ref: str, folder: str) -> tuple[list[TreeFile], bool]:
-        data = self._call("GET", f"/repos/{self._repo(repo)}/git/trees/{_seg(ref)}?recursive=1")
         prefix = folder.strip("/").removeprefix("./").strip("/")
         prefix = "" if prefix in ("", ".") else prefix + "/"
+        base = f"/repos/{self._repo(repo)}/git/trees"
+        try:
+            data = self._call("GET", f"{base}/{_seg(ref)}?recursive=1")
+        except GitError as exc:
+            # A repository too large to list whole is answered with 502.
+            if exc.status not in (502, 504) or not prefix:
+                raise
+            data = {"truncated": True}
+        under = ""
+        if data.get("truncated") and prefix:
+            # List only the app's folder: walk down to it, one level a request.
+            sha = _seg(ref)
+            for part in prefix.strip("/").split("/"):
+                level = self._call("GET", f"{base}/{sha}")
+                entry = next(
+                    (
+                        e
+                        for e in level.get("tree") or []
+                        if isinstance(e, dict) and e.get("path") == part and e.get("type") == "tree"
+                    ),
+                    None,
+                )
+                if entry is None or not isinstance(entry.get("sha"), str):
+                    return [], False  # the repository has no such folder
+                sha = _seg(entry["sha"])
+            data, under, prefix = self._call("GET", f"{base}/{sha}?recursive=1"), prefix, ""
         found = [
-            TreeFile(path=str(e["path"]), size=e.get("size"))
+            TreeFile(path=under + str(e["path"]), size=e.get("size"))
             for e in data.get("tree") or []
             if isinstance(e, dict)
             and e.get("type") == "blob"

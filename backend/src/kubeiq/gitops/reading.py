@@ -28,6 +28,7 @@ from kubeiq.gitops.models import (
     Sync,
     Tool,
 )
+from kubeiq.security.redaction import redact
 
 MAX_APPS = 500  # per kind
 MAX_RESOURCES = 300  # per app
@@ -115,6 +116,13 @@ def _text(value: Any) -> str | None:
     return " ".join(value.split())[:MAX_MESSAGE]
 
 
+def _message(value: Any) -> str | None:
+    """What a tool says went wrong. A failed fetch can quote an address with a password in it,
+    so it is redacted before anyone sees it."""
+    text = _text(value)
+    return redact(text)[:MAX_MESSAGE] if text else None
+
+
 def _list(api: ApiClient, path: str, most: int = MAX_APPS) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     token = ""
@@ -185,16 +193,16 @@ def argo_app(item: dict[str, Any]) -> App | None:
     sync_status, health_status = _dict(status.get("sync")), _dict(status.get("health"))
     operation = _dict(status.get("operationState"))
     sync: Sync = _ARGO_SYNC.get(str(sync_status.get("status")), "unknown")
-    message = _text(health_status.get("message"))
+    message = _message(health_status.get("message"))
     phase = operation.get("phase")
     if phase == "Running":
         sync = "progressing"
     elif phase in ("Failed", "Error") and sync != "synced":
         sync = "failed"
-        message = _text(operation.get("message")) or message
+        message = _message(operation.get("message")) or message
     if message is None:
         problems = [c for c in _dicts(status.get("conditions")) if "Error" in str(c.get("type"))]
-        message = _text(problems[0].get("message")) if problems else None
+        message = _message(problems[0].get("message")) if problems else None
     listed = _dicts(status.get("resources"))
     resources = [
         Resource(
@@ -204,7 +212,7 @@ def argo_app(item: dict[str, Any]) -> App | None:
             group=str(r.get("group") or ""),
             sync=_ARGO_SYNC.get(str(r.get("status")), "unknown"),
             health=_ARGO_HEALTH.get(str(_dict(r.get("health")).get("status"))),
-            message=_text(_dict(r.get("health")).get("message")),
+            message=_message(_dict(r.get("health")).get("message")),
         )
         for r in listed[:MAX_RESOURCES]
         if r.get("kind") and r.get("name")
@@ -250,7 +258,7 @@ def _flux_state(spec: dict[str, Any], status: dict[str, Any]) -> tuple[Sync, Hea
         return "suspended", "suspended", None
     ready = _ready(status)
     state, reason = ready.get("status"), str(ready.get("reason") or "")
-    message = _text(ready.get("message"))
+    message = _message(ready.get("message"))
     if state == "True":
         return "synced", "healthy", None
     if state == "Unknown" or reason in ("Progressing", "DependencyNotReady"):
@@ -310,6 +318,7 @@ def _flux_source(
         kind=_SOURCE_KINDS.get(kind, "unknown"),
         repo=clean_repo(spec.get("url")),
         target=_text(target),
+        namespace=key[1] if key[2] else None,
     )
 
 
@@ -382,6 +391,8 @@ def helm_release(
     history.sort(key=lambda d: d.at, reverse=True)
     attempted = status.get("lastAttemptedRevision")
     current = history[0].revision if history else None
+    # Newer versions of Flux list what a release made, as a Kustomization does.
+    resources, cut = _inventory(status)
     return App(
         tool="flux",
         kind="HelmRelease",
@@ -397,6 +408,8 @@ def helm_release(
         else None,
         synced_at=history[0].at if history else None,
         target_namespace=_text(spec.get("targetNamespace")) or namespace,
+        resources=resources,
+        resources_cut=cut,
         history=history,
     )
 
@@ -419,9 +432,19 @@ _RELEASE_NAMESPACE = "helm.toolkit.fluxcd.io/namespace"
 _WORKLOADS = {"deployments": "Deployment", "statefulsets": "StatefulSet", "daemonsets": "DaemonSet"}
 
 
+def release_delivers_to(app: App, namespace: Any) -> bool:
+    """A label naming a release is only believed on an object where that release installs:
+    anyone who may edit an object can write a label on it."""
+    return isinstance(namespace, str) and namespace in (app.target_namespace, app.namespace)
+
+
 def _release_workloads(api: ApiClient, releases: list[App]) -> None:
-    """A HelmRelease does not list what it made; its workloads carry its name as labels."""
-    by_name = {(a.namespace, a.name): a for a in releases}
+    """An older HelmRelease does not list what it made; its workloads carry its name as labels.
+    A release that has its own list keeps it: that is what Flux wrote, not what an object
+    claims."""
+    by_name = {(a.namespace, a.name): a for a in releases if not a.resources}
+    if not by_name:
+        return
     for resource, kind in _WORKLOADS.items():
         try:
             items = get_json(
@@ -439,6 +462,8 @@ def _release_workloads(api: ApiClient, releases: list[App]) -> None:
             key = (str(labels.get(_RELEASE_NAMESPACE)), str(labels.get(_RELEASE_NAME)))
             app = by_name.get(key)
             if app is None or not meta.get("name"):
+                continue
+            if not release_delivers_to(app, meta.get("namespace")):
                 continue
             if len(app.resources) >= MAX_RESOURCES:
                 app.resources_cut = True

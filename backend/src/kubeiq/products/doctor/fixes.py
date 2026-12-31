@@ -217,9 +217,10 @@ async def pull_offer(
     if repo is None:
         return PullOffer(available=False, pulls=shown)
     name = f"{repo.host}/{repo.path}"
-    writer = await connections.for_repo(session, repo, write=True)
+    cluster, namespace = investigation.cluster_id, change.target.namespace
+    writer = await connections.for_owner(session, cluster, owner, namespace=namespace, write=True)
     if writer is None:
-        reading = await connections.for_repo(session, repo)
+        reading = await connections.for_owner(session, cluster, owner, namespace=namespace)
         why = (
             f"The Git connection {reading.name} may not open pull requests. An admin can allow "
             "it in Settings"
