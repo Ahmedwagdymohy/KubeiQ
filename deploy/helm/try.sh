@@ -49,7 +49,7 @@ case "$host" in
 esac
 
 kubectl() { command kubectl --kubeconfig "$kubeconfig" --context "$context" "$@"; }
-helm() { "$HELM" --kubeconfig "$kubeconfig" --kube-context "$context" "$@"; }
+helm() { command "$HELM" --kubeconfig "$kubeconfig" --kube-context "$context" "$@"; }
 tag=""
 [ -z "${KUBEIQ_TRY_TAG:-}" ] || tag="--set images.tag=$KUBEIQ_TRY_TAG"
 
