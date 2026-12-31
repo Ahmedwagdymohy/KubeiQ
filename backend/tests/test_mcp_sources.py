@@ -694,6 +694,22 @@ def test_identifiers_only_limits_how_much_can_leave(
     assert outside._refused(_takes(schema), arguments) == getattr(outside, why)
 
 
+def test_a_pattern_an_outside_server_wrote_is_never_run() -> None:
+    """A slow regular expression holds every thread: none of theirs is evaluated."""
+    slow = {"type": "string", "pattern": "^(a+)+$"}
+    schema = {
+        "type": "object",
+        "properties": {"q": slow},
+        "patternProperties": {"^(x+)+$": {"type": "string"}},
+    }
+    started = time.monotonic()
+    for identifiers in (True, False):
+        tool = outside._Tool("1", "M", "https://x", {}, "search", "p", schema, "", identifiers)
+        assert outside._refused(tool, {"q": "a" * 60 + "b"}) is None
+    assert time.monotonic() - started < 2
+    assert outside._refused(tool, {"q": 5}) == "the arguments do not fit the tool (at q)"
+
+
 def test_a_field_for_a_name_takes_only_names_of_the_investigation() -> None:
     names = {"type": "array", "items": {"type": "string"}}
     optional = {"anyOf": [names, {"type": "null"}]}
@@ -879,7 +895,7 @@ def test_an_install_can_be_told_to_call_public_addresses_only(
         tools = load()
         assert tools is not None
         answer = asyncio.run(tools.run("ext_monitoring_alerts", {"service": "worker"}))
-        assert answer.startswith("error: Monitoring could not be asked. 127.0.0.1 is inside")
+        assert answer.startswith("error: Monitoring could not be asked. 127.0.0.1 is not a public")
         assert len(monitoring.headers) == before and ALERT not in answer
     finally:
         monkeypatch.delenv("KUBEIQ_ALLOW_PRIVATE_SOURCES")

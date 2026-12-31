@@ -229,7 +229,7 @@ def dig(document: Any, field: str) -> Any:
 def _when(value: Any) -> int | None:
     if isinstance(value, int | float) and not isinstance(value, bool):
         return int(value * 1_000_000)  # epoch milliseconds
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) > 64:  # the store's text: short, or not a time
         return None
     found = re.match(
         r"^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)(?:[.,](\d{1,9}))?(Z|[+-]\d\d:?\d\d)?$", value

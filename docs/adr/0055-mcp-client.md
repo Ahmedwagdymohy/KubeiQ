@@ -147,3 +147,7 @@ at any time, and all of it ends up in front of a model.
 - **What this does not do.** Other fields (`service`, `query`) still take any single word, so a
   few words read in a cluster can leave. The user guide and Settings say so; nothing claims
   that no log text leaves.
+- **No regular expression of an outside server is ever run.** `pattern` and
+  `patternProperties` are left out when a tool is listed, and again when its arguments are
+  validated (`client.evaluated`), so a row that did not come through the listing gets the same.
+  Python's `re` cannot be interrupted, so one slow pattern would stop every thread.

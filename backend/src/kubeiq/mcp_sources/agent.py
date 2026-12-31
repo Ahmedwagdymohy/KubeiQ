@@ -221,7 +221,9 @@ def _refused(
         if problem := _beyond(arguments, tool.schema, known):
             return problem
     try:
-        jsonschema.Draft202012Validator(tool.schema).validate(arguments)
+        # Never a regular expression an outside server wrote: one slow ``pattern`` would stop
+        # every thread. Listing leaves them out already; a row from elsewhere gets the same.
+        jsonschema.Draft202012Validator(client.evaluated(tool.schema)).validate(arguments)
     except jsonschema.ValidationError as exc:
         where = "/".join(str(p) for p in exc.absolute_path)[:80]
         return f"the arguments do not fit the tool{f' (at {where})' if where else ''}"

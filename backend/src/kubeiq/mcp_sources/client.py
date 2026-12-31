@@ -169,6 +169,12 @@ def _plain(schema: Any, depth: int = 0) -> Any:
     return schema
 
 
+def evaluated(schema: dict[str, Any]) -> dict[str, Any]:
+    """A stored schema as it may be validated against: without what KubeiQ never evaluates."""
+    plain = _plain(schema)
+    return plain if isinstance(plain, dict) else {}
+
+
 def _listed(tool: Any) -> Listed | None:
     """None for a tool KubeiQ cannot offer: an odd name, or a schema too large to review."""
     if not isinstance(tool.name, str) or not _NAME.fullmatch(tool.name):
