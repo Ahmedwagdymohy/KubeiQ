@@ -1,24 +1,96 @@
-KubeiQ Enterprise License
+================================================================================
+DRAFT. NOT REVIEWED BY A LAWYER. NOT THE FINAL TERMS.
 
-Copyright (c) 2026 KubeiQ
+This text says what the KubeiQ authors intend. It must be reviewed and finished
+by legal counsel before any license is sold. Words in [SQUARE BRACKETS] are
+choices that are still open; they are listed in ee/README.md under "License:
+What Is Still Open". Until this notice is removed, treat every right below as
+subject to change, and ask before relying on it.
+================================================================================
 
-The software and files in this "ee" directory and its subdirectories (the
-"Enterprise Software") are licensed under this KubeiQ Enterprise License, not
-under the Apache License 2.0 that applies to the rest of this repository.
+KubeiQ Commercial License (draft)
 
-1. You may use, copy, and modify the Enterprise Software for development and
-   testing purposes without a subscription.
-2. Production use of the Enterprise Software requires a valid KubeiQ Pro or
-   Enterprise subscription and license key, used in compliance with its terms.
-3. You may not distribute, sublicense, sell, or offer the Enterprise Software
-   (or modified versions) as a hosted or managed service without a separate
-   written agreement.
-4. All rights not expressly granted are reserved.
+Copyright (c) 2026 [LICENSOR: THE LEGAL NAME OF THE PERSON OR COMPANY THAT SELLS KUBEIQ]
 
-THE ENTERPRISE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THE
-ENTERPRISE SOFTWARE.
+1. What this covers
 
-This license is a placeholder and must be reviewed by legal counsel before any
-commercial release.
+   The software and files in the "ee" directory of the KubeiQ repository and
+   its subdirectories (the "Commercial Software"), in source form and as part
+   of any image or package the Licensor publishes. Everything outside "ee" is
+   licensed under the Apache License 2.0 and is not affected by this license.
+
+   "Paid Features" are the functions of the Commercial Software that a license
+   key turns on. "Subscription" means a paid KubeiQ Pro or Enterprise plan, or
+   a written agreement with the Licensor, that is in force.
+
+2. Running KubeiQ without a Subscription
+
+   You may run the Commercial Software, unmodified and as the Licensor
+   published it, without a Subscription and at no charge. Without a license
+   key the Paid Features stay off. This is what the published images do for
+   everyone on the Free plan.
+
+3. Using Paid Features
+
+   You may use Paid Features in production only with a Subscription, with the
+   license key issued for it, and within the plan and the limits that key
+   carries.
+
+   [CHOICE A: You may also use Paid Features without a Subscription for
+   development and testing that serves no production purpose.]
+
+4. When a Subscription ends
+
+   The Commercial Software keeps what you already have working and stops
+   adding more, as described in the KubeiQ documentation. Continuing to run it
+   in that state is permitted. Changing it to act as if the Subscription were
+   still in force is not.
+
+5. Source code
+
+   You may read the source code of the Commercial Software.
+   [CHOICE B: You may modify it for your own internal use while you have a
+   Subscription.] You may send changes to the Licensor
+   [CHOICE C: under the contributor terms the Licensor publishes].
+
+6. What you may not do
+
+   a. Remove, disable or work around a license key check or a limit, or change
+      the list of public keys the Commercial Software trusts.
+   b. Give, sell, rent or sublicense the Commercial Software, a changed
+      version of it, or a license key to anyone else.
+   c. Offer the Commercial Software, or a product that includes Paid Features,
+      to others as a hosted or managed service, without a written agreement
+      with the Licensor.
+   d. Remove or change copyright, license or attribution notices.
+
+7. Names and marks
+
+   This license gives no right to use the KubeiQ name or logo, except to say
+   truthfully that you use KubeiQ.
+
+8. Ending
+
+   Your rights under this license end if you break it and do not put that
+   right within [30] days of being told. Sections 6 to 10 continue to apply.
+
+9. No warranty
+
+   THE COMMERCIAL SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR
+   A PARTICULAR PURPOSE AND NONINFRINGEMENT. [A SUBSCRIPTION MAY ADD SUPPORT
+   TERMS; IT ADDS NO WARRANTY UNLESS A SIGNED AGREEMENT SAYS SO.]
+
+10. Limit of liability
+
+   TO THE EXTENT THE LAW ALLOWS, THE LICENSOR IS NOT LIABLE FOR INDIRECT,
+   SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES, OR FOR LOST PROFITS OR DATA,
+   AND ITS TOTAL LIABILITY IS LIMITED TO [THE AMOUNT YOU PAID FOR THE
+   SUBSCRIPTION IN THE 12 MONTHS BEFORE THE CLAIM].
+
+11. Law
+
+   This license is governed by the law of [JURISDICTION], and disputes go to
+   the courts of [VENUE].
+
+All rights not expressly granted are reserved.

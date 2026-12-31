@@ -28,31 +28,36 @@ make check-ee     # part of `make check`
 (Apache-2.0, BSD) for SAML and `ldap3` (LGPL-3.0, unchanged) for LDAP. The group is installed by
 default; `uv sync --no-group ee` leaves it out, for a core without this folder. The tests use providers that run inside the test.
 
-## Before the First License Is Sold
+## Selling
 
-No license key works yet, because `TRUSTED_KEYS` is empty. Once, on a machine you trust:
+Making the signing key, issuing a license key in under a minute, renewals, and what a customer
+sees when a license ends: [docs/selling.md](../docs/selling.md). What each plan includes:
+[docs/plans.md](../docs/plans.md).
 
-1. Make the key pair. The file is protected with a passphrase, and must stay out of any repository.
-
-   ```bash
-   cd backend
-   uv run python ../ee/tools/license_tool.py keygen --key-id 2027-a --out ~/kubeiq-license-2027-a.pem
-   ```
-
-2. Paste the line it prints into `TRUSTED_KEYS` in `src/kubeiq_ee/licensing/keys.py` and release.
-   It is the public key, so it is safe to commit.
-3. Store the private key file and its passphrase offline, in two places. Without them no new license
-   can be signed; anyone who has them can sign licenses.
-
-## Sign a License
+No license key works yet, because `TRUSTED_KEYS` in `src/kubeiq_ee/licensing/keys.py` is empty.
+The vendor makes the production key pair himself, offline; it is never generated into or stored in
+this repository.
 
 ```bash
-cd backend
-uv run python ../ee/tools/license_tool.py sign --key-id 2027-a \
-  --private-key ~/kubeiq-license-2027-a.pem \
-  --customer "Acme GmbH" --plan pro \
-  --users 25 --projects 10 --clusters unlimited --days 365
+ee/tools/issue-license.sh pro "Acme GmbH" | pbcopy     # 12 months, the plan's limits and features
 ```
 
-The key is printed on standard output and its content on standard error. `show <key>` reads one
-back. To renew, sign a new one; the customer adds it over the old one.
+## License: What Is Still Open
+
+[`ee/LICENSE`](LICENSE) is a **draft** that says what is intended. A lawyer must finish it before a
+license is sold. The choices it leaves open:
+
+| In the draft | The choice | What it changes |
+|--------------|------------|-----------------|
+| `[LICENSOR]` | The seller's legal name: the founder in person, or a company | Who customers contract with, and who can enforce the license |
+| Section 2 | Whether running the published image, which contains `ee/`, without a key needs any wording beyond this | The image ships to every Free user (ADR 0020), so this must be clearly allowed |
+| Choice A | Whether paid features may be used unpaid for development and testing | Friendlier to evaluators; harder to tell from unpaid production use. With offline keys there is no trial key yet, so today a trial means issuing a short key |
+| Choice B | Whether customers may change the code in `ee/` for their own use | Some buyers ask for it; it makes support harder |
+| Choice C | Contributions to `ee/`: a contributor agreement, or no outside contributions | Without one, a contributor keeps rights in commercial code |
+| Section 6c | Whether a customer may host KubeiQ for its own customers (agencies, managed service providers) | A second price list, or a flat no |
+| Section 8 | The days to fix a breach | |
+| Sections 9, 10 | Warranty and the liability cap, and whether a paid plan promises anything about support or uptime | "Support by email" is in the Pro plan; nothing says how fast |
+| Section 11 | Governing law and courts | Usually where the seller is |
+| Not in the draft | A separate order form or master agreement for Enterprise; a data processing agreement; export rules | Enterprise buyers send their own paper |
+| Not in the draft | Whether the Apache-2.0 core needs a trademark policy for the name KubeiQ | Forks can use the code; the name is the only thing that separates them |
+

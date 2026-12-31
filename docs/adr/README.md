@@ -42,3 +42,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0038](0038-free-plan-limits.md) | The free plan: no user limit, 1 project, 5 clusters | Accepted |
 | [0039](0039-sign-in-tiers.md) | One OpenID Connect provider is free; SAML, LDAP and groups are Pro | Accepted |
 | [0080](0080-plan-matrix.md) | One list says which plan has what; Pro at $30 a month per install | Accepted |
+| [0081](0081-selling-paid-plans.md) | Selling paid plans: own keys, a merchant of record, issued by hand at first | Accepted; checkout proposed |
