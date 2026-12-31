@@ -1,5 +1,8 @@
 # Headlamp Plugin
 
+> **Preview.** The plugin is tested with its own test suite, not yet published or run in every
+> Headlamp setup. Tell us what you find.
+
 If your team works in [Headlamp](https://headlamp.dev), the KubeiQ plugin shows KubeiQ's
 diagnosis there, beside the failing workload. It only reads: it calls KubeiQ with a personal API
 token, makes no request to a cluster and never runs a command. It is in the free core, in

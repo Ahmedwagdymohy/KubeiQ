@@ -1,5 +1,8 @@
 # Log Sources
 
+> **Preview.** Log sources are tested against stand-in stores, not yet against every real Loki,
+> Elasticsearch and OpenSearch setup. Tell us what you find.
+
 Kubernetes keeps little of what a container wrote: the current run, one run before it, and nothing of
 a pod that is gone. If you keep logs in **Loki**, **Elasticsearch** or **OpenSearch**, connect it and
 KubeiQ reads the earlier lines from there:

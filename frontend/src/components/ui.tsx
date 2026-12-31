@@ -45,6 +45,18 @@ export function TimeAgo({ value, className = "" }: { value: string | number | Da
   );
 }
 
+/** Marks a feature that has not been run against the real outside service yet. */
+export function Preview() {
+  return (
+    <span
+      className="inline-flex h-5 shrink-0 items-center rounded-full bg-surface-2 px-2 align-middle text-xs font-medium text-muted"
+      title="New, and not yet proven with every provider. Tell us what you find"
+    >
+      Preview
+    </span>
+  );
+}
+
 export function SectionLabel({ children }: { children: ReactNode }) {
   return <p className="text-sm font-medium text-muted">{children}</p>;
 }

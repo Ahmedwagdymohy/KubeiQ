@@ -46,6 +46,7 @@ export function LogSourcesSection() {
     <Section
       id="logs"
       title="Log Sources"
+      preview
       description="Kubernetes keeps one earlier run of a container, and nothing of a pod that is gone. Connect Loki, Elasticsearch or OpenSearch and KubeiQ reads the earlier lines from there"
     >
       <div className="flex flex-col gap-6">

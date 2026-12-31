@@ -8,7 +8,7 @@ import { StatusPill } from "@/components/manager/columns";
 import { ProductLink } from "@/components/shared/product-link";
 import { control, secondaryButton } from "@/components/settings/fields";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
-import { TimeAgo } from "@/components/ui";
+import { Preview, TimeAgo } from "@/components/ui";
 import { investigateHref, managerHref } from "@/lib/fleet";
 import { pullMark } from "@/lib/git";
 import { rolloutsApi, VERDICT, type Rollout } from "@/lib/rollouts";
@@ -116,6 +116,7 @@ export function Rollouts({
     <div className="flex h-full flex-col">
       <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2.5 sm:px-5">
         <h2 className="font-semibold">Rollouts</h2>
+        <Preview />
         {list.data && <span className="text-sm tabular-nums text-subtle">{q ? `${rows.length} of ${all.length}` : all.length}</span>}
         {regressed > 0 && <span className="text-sm text-danger">{regressed} regressed</span>}
         <input
