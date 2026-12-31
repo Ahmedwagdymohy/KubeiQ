@@ -48,8 +48,10 @@ text as untrusted; nothing did the same for the cluster's own text.
      (`patch`, `edit`, `label`, `annotate`, `set`, `scale`, `rollout`) name one object of a
      namespace's own kinds: never a namespace, a node, a role, a binding, a CRD or a webhook, and
      never `--all`. `delete` checks every object it names, takes a selector of `key=value` only,
-     and never a PVC or a Secret. `helm` only reads (`status`, `history`, `list`, `get manifest|
-     notes|hooks|metadata`): `get values` can print secrets and `rollback` is a change. Sentences
+     and never a PVC or a Secret. No command prints a Secret's data:
+     Secrets may be listed and described, never shown with `-o yaml` or a template, nor edited.
+     `helm` only reads (`status`, `history`, `list`, `get notes|metadata`): `get values`,
+     `manifest` and `hooks` can print secrets and `rollback` is a change. Sentences
      are joined only by `&&` and piped only into `grep`, `head`, `tail`, `wc`, `cut` or `uniq`
      with no file. Outside quotes a word holds letters, digits and `_ . / : = , @ % + -`: no
      braces, no `* ? [ ] ~`, no `$`, backtick, backslash or redirection, so the words KubeiQ

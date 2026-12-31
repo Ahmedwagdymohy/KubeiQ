@@ -38,8 +38,13 @@ write the file word".
 - Nothing that says which cluster or who (``--server``, ``--token``, ``--kubeconfig``,
   ``--as``, ``--context``, ...): those are in no verb's flags.
 
-**helm** only reads: ``status``, ``history``, ``list``, and ``get manifest|notes|hooks|
-metadata``. Not ``get values`` (values hold secrets) and not ``rollback`` (a change).
+**Secret values** are never printed: a command that names Secrets may list or describe them, but
+not with an ``-o`` that shows their data, not with ``edit``, and ``set env`` never lists what it
+read from one.
+
+**helm** only reads: ``status``, ``history``, ``list``, and ``get notes|metadata``. Not ``get
+values``, ``manifest`` or ``hooks``, nor ``status -o yaml`` (they hold secrets), and not
+``rollback`` (a change).
 
 An address (``https://...``) is kept only when the evidence showed it.
 
@@ -108,6 +113,8 @@ _CREATED = {
     "quota", "resourcequota",
 }  # fmt: skip
 _SECRET_TYPES = {"generic", "docker-registry", "tls"}
+_SECRETS = {"secret", "secrets"}
+_NO_VALUES = {"name", "wide"}  # -o formats that show no field of the object
 
 
 @dataclass(frozen=True)
@@ -197,7 +204,7 @@ _HELM: dict[str, frozenset[str]] = {
 _HELM_COMMON = frozenset(
     {"-n=", "--namespace=", "-A", "--all-namespaces", "-o=", "--output=", "--timeout="}
 )
-_HELM_GET = {"manifest", "notes", "hooks", "metadata"}  # not values or all: values hold secrets
+_HELM_GET = {"notes", "metadata"}  # values, manifest, hooks and all can print a Secret's data
 # filter -> flags that take a value. Any other dash word is a switch; no file is ever named.
 _FILTERS: dict[str, set[str]] = {
     "grep": {"-e", "-m", "-A", "-B", "-C", "--max-count", "--regexp", "--context"},
@@ -388,6 +395,13 @@ def _kubectl(words: Words, known_text: str) -> None:
     else:
         sub = ""
 
+    # ``create secret ... --dry-run=client -o yaml`` prints only what the reader typed.
+    if verb != "create" and any(_names_secrets(word) for word in plain):
+        if verb == "edit" or set(_has(given, "-o", "--output")) - _NO_VALUES:
+            raise _Refused
+    if verb == "set" and "--list" in given and "--from" in given:
+        raise _Refused
+
     if rule.nodes:
         if verb == "taint":  # taint nodes NAME key=value:Effect
             if len(plain) < 3 or plain[0] not in _NODES or not _NAME.match(plain[1]):
@@ -436,6 +450,11 @@ def _kubectl(words: Words, known_text: str) -> None:
             raise _Refused
     elif not all(_readable(word) for word in plain):
         raise _Refused
+
+
+def _names_secrets(word: str) -> bool:
+    """``secret``, ``secret/db``, ``pods,secrets``. A pod called "secret" counts too: harmless."""
+    return any(_kind(part.partition("/")[0]) in _SECRETS for part in word.split(","))
 
 
 def _readable(word: str) -> bool:
@@ -489,7 +508,9 @@ def _helm(words: Words) -> None:
     if not words or words[0] not in _HELM:
         raise _Refused
     plain, given = _flags(words[1:], _HELM_COMMON | _HELM[words[0]])
-    if set(_has(given, "-o", "--output")) - _HELM_OUTPUT:
+    # ``status -o yaml`` is the whole release, its values and manifest with it.
+    formats = {"table"} if words[0] == "status" else _HELM_OUTPUT
+    if set(_has(given, "-o", "--output")) - formats:
         raise _Refused
     if not all(_NAME.match(value) for value in _has(given, "-n", "--namespace")):
         raise _Refused
