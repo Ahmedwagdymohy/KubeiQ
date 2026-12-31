@@ -27,13 +27,20 @@ from kubeiq.db.session import get_session
 from kubeiq.intake import service as intake
 from kubeiq.investigations.models import UtcDatetime
 from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
+from kubeiq.network.service import coverage as network_coverage
 from kubeiq.products.security import (
+    admission_api,
     ai,
+    aiposture,
+    exposure,
+    inuse,
     manifests,
     nodes,
     runtime,
     schedule,
     service,
+    supply,
+    supply_api,
     tools,
     uploads,
 )
@@ -344,9 +351,50 @@ async def get_vulnerabilities(
         if key in merged:
             merged[key].workloads.extend(v.workloads)
             merged[key].new |= v.new
+            merged[key].loaded = inuse.overall(merged[key].workloads)
         else:
             merged[key] = v
-    return list(merged.values())[:MAX_ROWS]
+    found = list(merged.values())[:MAX_ROWS]
+    return supply.apply_vex(found, await supply.statements(session))
+
+
+class InUseOut(BaseModel):
+    """Runtime-aware ranking: what the last scan knew, and how to get it when it knew nothing."""
+
+    usage: inuse.RuntimeUse | None  # None: scanned before KubeiQ looked, or never
+    command: str  # installs Kubescape's node agent; KubeiQ never runs it
+
+
+@router.get("/in-use", response_model=InUseOut)
+async def get_in_use(
+    session: Session, registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> InUseOut:
+    """How many of the vulnerabilities the reader may see are loaded at runtime."""
+    namespaces = _scope(user, cluster_id)
+    scan = await service.latest_completed(session, cluster_id)
+    raw = (scan.summary or {}).get("in_use") if scan else None
+    usage = inuse.RuntimeUse.model_validate(raw) if raw else None
+    if usage is not None and scan is not None and namespaces is not None:
+        # Someone with some namespaces gets the numbers of those, not the cluster's.
+        seen: dict[tuple[str, str, str], Vulnerability] = {}
+        for row in await service.items(session, scan.id, "vulnerability", namespaces):
+            v = Vulnerability.model_validate(row)
+            if (found := seen.setdefault((v.image, v.id, v.package), v)) is not v:
+                found.workloads.extend(v.workloads)
+                found.loaded = inuse.overall(found.workloads)
+        marks = [v.loaded for v in seen.values()]
+        usage = inuse.RuntimeUse(
+            state=usage.state,
+            note=usage.note,
+            loaded=sum(1 for m in marks if m),
+            not_loaded=sum(1 for m in marks if m is False),
+            unknown=sum(1 for m in marks if m is None),
+        )
+    try:
+        name = registry.get_cluster(cluster_id).name
+    except ClusterNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    return InUseOut(usage=usage, command=inuse.install_command(name))
 
 
 @router.get("/controls")
@@ -603,3 +651,29 @@ async def upload_manifest(
         most = uploads.MAX_UPLOAD // 1024 // 1024
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"The most is {most} MB")
     return await _check_manifest(name, data)
+
+
+class AiPostureOut(aiposture.AiPosture):
+    problem: str | None = None  # the cluster could not be read
+
+
+@router.get("/ai", response_model=AiPostureOut)
+async def get_ai_posture(
+    registry: Registry, user: CurrentUser, cluster_id: ClusterId
+) -> AiPostureOut:
+    """AI workloads and what each could reach, read now, within the reader's namespaces."""
+    namespaces = _scope(user, cluster_id)
+    try:
+        api = registry.api_client(cluster_id)
+        found = await asyncio.to_thread(
+            aiposture.read, api, network_coverage, exposure.exposed_workloads
+        )
+    except ClusterNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except Exception as exc:
+        return AiPostureOut(problem=describe_error(exc))
+    return AiPostureOut(**aiposture.scoped(found, namespaces).model_dump())
+
+
+router.include_router(supply_api.router)
+router.include_router(admission_api.router)

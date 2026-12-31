@@ -63,6 +63,8 @@ A test fails while this page and the list differ.
 | Activity export (CSV, JSON Lines) |  |  | Yes |
 | Activity retention rules |  |  | Yes |
 | Live activity stream to your own collector |  |  | Yes |
+| Compliance evidence packs for NIS2, DORA and the CRA |  |  | Yes |
+| Record of every AI tool call, with who made it |  |  | Yes |
 
 ### Support
 

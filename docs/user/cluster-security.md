@@ -54,6 +54,134 @@ the first few. Vulnerabilities count when there is a fix. Turn it on or off unde
 To close a namespace, start with a policy that allows what must work, DNS included, on one workload.
 A policy that denies everything stops name lookups too.
 
+## Loaded at Runtime
+
+*Preview: new, and not yet tried against a real Kubescape node agent. It may still change.*
+
+Most vulnerable packages in an image are never loaded by the workload. When a cluster runs the
+Kubescape operator with its node agent, KubeiQ reads which packages each workload loads and marks
+every vulnerability on **Vulnerabilities**:
+
+| Mark | Meaning |
+|------|---------|
+| **Loaded** | A workload that runs the image loads the vulnerable package. These lead their severity |
+| **Not loaded** | Kubescape has a finished, complete list for this image in every workload that runs it, and the package is on none. These come last |
+| No mark | Not known. These keep the place their severity gives them |
+
+"Not loaded" lowers a vulnerability, so KubeiQ says it only when it can:
+
+- The node agent's profile of the workload says it is completed and complete. One that is still
+  learning ("ready"), or that missed the start of a container ("partial"), does not count.
+- The answer comes from the image's own list. A workload has one list per container; a sidecar
+  without a list of its own stays not known, whatever the list of the main container says.
+- The list is finished, no longer than KubeiQ reads (20,000 entries), and among the lists KubeiQ
+  reads in one scan (400).
+
+The line above the list says how many workloads have a list KubeiQ could not use.
+
+The names and values KubeiQ reads from Kubescape (its labels, "completed", "complete") come from
+Kubescape's source and documentation and have not been checked against a real install. If your
+version writes them differently, everything stays not known, never wrongly "not loaded"; tell us
+what you see.
+
+The line above the list says how many are loaded, and **Only loaded at runtime** filters to them.
+Severity is not changed: a critical that is not loaded is still shown as critical, lower down.
+
+KubeiQ has no sensor of its own and does not install one. To add the node agent, open the hint
+**Rank by what is loaded at runtime** on **Vulnerabilities** and run the Helm command it shows. It
+installs an eBPF agent on every node, so read Kubescape's own documentation first. Results appear
+after the agent's learning period, on the next scan.
+
+A cluster connected before this version needs KubeiQ's read-only role applied again, or the scan
+says that it may not read Kubescape's results:
+
+```bash
+kubectl apply -f https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/rbac/kubeiq-readonly.yaml
+```
+
+## Supply Chain
+
+*Preview: new, and tried on a test cluster only. It may still change.*
+
+**Supply chain** lists the images of the pods running now: how many pods use each, whether the
+spec names it by digest or by a tag that can move, and the digest the node pulled. It needs no scan.
+
+### Signatures
+
+An image counts as signed only when someone you trust signed it. An admin adds the signers under
+**Trusted signers**:
+
+| Field | Meaning |
+|-------|---------|
+| Images | One repository (`ghcr.io/acme/web`), every repository under a folder (`ghcr.io/acme` or `ghcr.io/acme/`), a whole registry (`ghcr.io`), or `*` for every image. A folder ends at a `/`: `ghcr.io/acme` does not cover `ghcr.io/acme-other` |
+| Public key | The contents of `cosign.pub`, for images signed with a key |
+| Keyless identity | The identity and issuer in the certificate, for images signed in CI without a key |
+
+**Verify signatures** then checks every running image with Cosign, against the digest that runs:
+
+| Answer | Meaning |
+|--------|---------|
+| Signed by *name* | That signer's signature is valid for these bytes |
+| Not signed | The image has no signature |
+| Tag signed, not what runs | The tag has a valid signature in the registry, but the pod runs a different digest: the image was loaded onto the node (as kind does), or the tag has moved since the pod started |
+| Signed by someone else | It has a signature, but not from a signer saved for its repository |
+| No signer saved | Nobody is trusted for this repository, so nothing was checked |
+| Could not be checked | The registry could not be read. Private registries need the logins under **Scan Private Images** |
+
+KubeiQ reports this. It does not stop unsigned images from running: that takes an admission
+policy (see [Policy Management](policy-management.md)).
+
+### SBOM
+
+**CycloneDX** and **SPDX** beside an image make its software bill of materials, read from the
+image's registry at that moment, and download it. It can take minutes for a large image. Each
+person can have one being made at a time, and KubeiQ makes two at a time in all; an API token
+cannot ask for one.
+
+### VEX
+
+An image's maker can state that a vulnerability does not affect the image, in an
+[OpenVEX](https://openvex.dev) file. An admin adds the file under **VEX documents**. On
+**Vulnerabilities**, what a document settles is marked *Not affected (VEX)* or *Fixed (VEX)* and
+moves to the end of the list. Nothing is removed, and every upload is in the activity log.
+
+A statement counts only for the images it names, as an image reference or a package URL
+(`pkg:oci/...`). A package URL needs its `repository_url`: `pkg:oci/nginx` alone does not say
+whose nginx, and counts only for the image with the digest it carries. A product named another way (a CPE, a hash) is left out, and a document with a
+statement that names no product is refused: a statement never comes to mean every image.
+
+## AI Workloads
+
+*Preview: new, and tried on a test cluster only. It may still change.*
+
+**AI workloads** lists the agents, MCP servers, model servers and GPU workloads in the cluster,
+and what each could reach. An agent acts on the text it reads, so what it can reach is what
+someone who controls that text can reach. It needs no scan.
+
+KubeiQ recognises a workload by its image, its name, the name of a model API key in its
+environment, or a GPU. Variable values are never read. To mark one it missed, or to correct a
+wrong guess, label the pod template:
+
+```yaml
+metadata:
+  labels:
+    kubeiq.io/ai-role: agent   # or mcp-server, model-server
+```
+
+Open a workload to see its checks, worst first:
+
+| Check | Why it matters |
+|-------|----------------|
+| Its service account can do anything, read Secrets, or run commands in pods | A prompt that makes it call the Kubernetes API gets that access |
+| It can reach any address | Nothing stops it from sending data out. KubeiQ writes a network policy to review |
+| It runs privileged, shares the node's namespaces or mounts a folder of the node | It can leave its container |
+| It may run as root | Code it is talked into running would be root |
+| Secrets are in its environment | An agent made to print its environment gives them away |
+| An MCP or model server can be reached from outside the cluster | These often have no sign-in of their own |
+
+To stop new agents from getting these, open **Policies**, choose a policy under **AI workloads**
+and limit it to pods with the label `kubeiq.io/ai-role=agent`.
+
 ## Gatekeeper
 
 With OPA Gatekeeper installed, **Compliance** lists its rules, what each does and how many objects

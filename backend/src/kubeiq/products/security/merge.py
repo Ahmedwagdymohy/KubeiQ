@@ -203,7 +203,8 @@ def rank(
     for v in vulnerabilities:
         if v.severity == "critical" and v.fixed:
             for w in v.workloads:
-                fixable[w.ref] += 1
+                if w.loaded is not False:  # a package nothing loads does not raise the risk
+                    fixable[w.ref] += 1
     for f in findings:
         ref = f.target.ref
         risk = WEIGHT[f.severity] * 10
@@ -245,8 +246,16 @@ def combine(results: list[ScanResult], exposed: set[str]) -> ScanResult:
     weighted = next((r for r in results if r.passed_weight + r.failed_weight), ScanResult())
     findings = merge_findings(_in_its_namespace(f) for r in results for f in r.findings)
     vulnerabilities = [v for r in results for v in r.vulnerabilities]
+    # What no workload loads at runtime comes after everything else (inuse.py).
     vulnerabilities.sort(
-        key=lambda v: (SEVERITIES.index(v.severity), v.fixed is None, v.image, v.id)
+        key=lambda v: (
+            v.loaded is False,
+            SEVERITIES.index(v.severity),
+            v.loaded is not True,
+            v.fixed is None,
+            v.image,
+            v.id,
+        )
     )
     return ScanResult(
         findings=rank(findings, vulnerabilities, exposed),

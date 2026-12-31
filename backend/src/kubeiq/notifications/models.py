@@ -17,7 +17,10 @@ RuleId = Literal[
     "alert.diagnosed",
     "security.new",
     "runtime.alert",
+    "autofix.acted",
 ]
+# Said whatever rules are chosen: whoever turns automatic fixes on is told what they do (ADR 0070).
+ALWAYS: frozenset[str] = frozenset({"autofix.acted"})
 RULES: list[tuple[str, str]] = [
     ("cluster.unreachable", "A cluster becomes unreachable, and when it is back"),
     ("cluster.no_access", "KubeiQ loses read access to a cluster"),

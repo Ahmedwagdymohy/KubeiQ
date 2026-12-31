@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import plan, repository, roles, two_factor
 from kubeiq.auth.access import BUILT_IN
+from kubeiq.auth.models import RESERVED_USERNAMES
 from kubeiq.auth.oauth import SignInError
 from kubeiq.auth.oidc.accounts import known
 from kubeiq.auth.oidc.person import Person
@@ -176,7 +177,7 @@ def username_for(person: Person) -> str:
     """A name people recognise. Only a label: it opens nothing."""
     for name in person.names:
         clean = re.sub(r"[^a-z0-9._@+-]+", "-", name.strip().lower())[:254].strip("._@+-")
-        if len(clean) >= 2:
+        if len(clean) >= 2 and clean not in RESERVED_USERNAMES:
             return clean
     return f"user-{repository.token_hash(person.issuer + person.subject)[:12]}"
 

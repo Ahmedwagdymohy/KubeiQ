@@ -11,6 +11,7 @@ import {
   type CSSProperties,
 } from "react";
 
+import { AutofixRequests } from "@/components/doctor/autofix-requests";
 import { NoCluster, ScanPanel, SuggestedScopes } from "@/components/doctor/cluster-panel";
 import { HistoryList } from "@/components/doctor/history-list";
 import { AskKubeiQ } from "@/components/doctor/incident-chat";
@@ -212,6 +213,7 @@ function DoctorView() {
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
+      <AutofixRequests />
       <div
         style={{ "--sidebar": `${width}px` } as CSSProperties}
         className="grid w-full flex-1 grid-cols-[minmax(0,1fr)] gap-px bg-border max-lg:grid-rows-[auto_auto_1fr] lg:grid-cols-[var(--sidebar)_minmax(0,1fr)]"

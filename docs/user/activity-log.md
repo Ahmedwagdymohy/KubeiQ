@@ -82,3 +82,29 @@ standard output, for collectors that read container logs. It works with or witho
 | `The receiver took longer than 10 seconds` | It must answer before it does its own work |
 | `The address redirects elsewhere. Use the final address` | KubeiQ follows no redirects |
 | `... is an internal address` | For a receiver in your own network set `KUBEIQ_ALLOW_PRIVATE_WEBHOOKS=true`. Addresses of this machine and of cloud metadata are always refused |
+
+## Agent Tool Calls and OpenTelemetry
+
+*Enterprise license.*
+
+With the agent audit feature, every tool call an agent makes is an activity event named
+`tool.<agent>.<tool>`:
+
+| Field | Holds |
+|-------|-------|
+| User | The person, or `kubeiq` when KubeiQ investigates by itself |
+| Action | `tool.doctor.…` for investigations, `tool.chat.…` for questions about an incident, `tool.mcp.…` for outside agents |
+| Target, cluster, namespace | What was read |
+| Detail | `agent`, `session` (the investigation), `token` (the API token's name), `ms`, and `refused=access` when the caller's access did not cover it |
+
+What a tool returned is not recorded: the log says a pod's logs were read and by whom, not
+what they said. Filter the log on `tool.` to see only these.
+
+To send activity to an OpenTelemetry collector:
+
+- **Export**: choose **OpenTelemetry logs**. Each line of the file is one OTLP JSON request.
+- **Live stream**: turn on **Send events as OpenTelemetry logs**. Each event is posted as an
+  OTLP JSON log request to the address you saved.
+
+Tool calls carry `gen_ai.operation.name`, `gen_ai.tool.name`, `gen_ai.agent.name` and
+`session.id`, so they sit beside the traces of your other agents.

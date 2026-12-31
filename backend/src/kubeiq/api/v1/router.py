@@ -33,6 +33,7 @@ from kubeiq.api.v1 import (
     users,
     watch,
 )
+from kubeiq.api.v1 import autofix as autofix_api
 from kubeiq.auth.deps import current_principal
 from kubeiq.products.insights import api as insights_api
 from kubeiq.products.registry import Product
@@ -76,6 +77,7 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(memory.router)
     protected.include_router(insights_api.router)
     protected.include_router(oidc.admin)
+    protected.include_router(autofix_api.router)
     for product in products:
         for product_router in product.routers:
             protected.include_router(product_router)

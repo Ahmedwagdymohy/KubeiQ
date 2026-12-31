@@ -132,6 +132,20 @@ FEATURES: tuple[Feature, ...] = (
         flag="audit-stream",
     ),
     Feature(
+        id="evidence-packs",
+        name="Compliance evidence packs for NIS2, DORA and the CRA",
+        plan="enterprise",
+        area=RECORD,
+        flag="evidence-packs",
+    ),
+    Feature(
+        id="agent-audit",
+        name="Record of every AI tool call, with who made it",
+        plan="enterprise",
+        area=RECORD,
+        flag="agent-audit",
+    ),
+    Feature(
         id="team-ai-keys",
         name="AI keys per team",
         plan="enterprise",

@@ -22,6 +22,9 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | [Sign In with Google](google-sign-in.md) | The OAuth client, the redirect URI, allowing people by email |
 | [Company Sign-In](company-sign-in.md) | OpenID Connect in every plan, with people allowed by email. SAML, LDAP, and groups that decide roles with Pro |
 | [Cluster Changes](cluster-changes.md) | The admin switch, the changes role, applying a fix from Cluster Doctor, confirmations, production clusters, the terminal and files |
+| [Automatic Fixes](automatic-fixes.md) | Letting KubeiQ apply the fixes its rules know exactly: what can run, the switches per project, approvals, limits, and what is put back |
+| [Policy Management](policy-management.md) | See the cluster's admission policies, what breaks them and open exceptions; draft new policies |
+| [Compliance Evidence Packs](compliance-evidence.md) | What KubeiQ records, sorted by NIS2, DORA and CRA requirements, as a file for an auditor (Enterprise) |
 | [Activity Log](activity-log.md) | What is recorded, exporting it, how long it is kept, sending each event to your own collector |
 | [KubeiQ Cloud](kubeiq-cloud.md) | The hosted KubeiQ: what differs from your own server, connecting with the Agent, public addresses only, who holds the master key |
 | [Overview, Map and Tables](map-and-manager.md) | Arranging the Overview, grouping the Cluster Map, large clusters, columns, the namespace overview, Helm releases, port-forward |

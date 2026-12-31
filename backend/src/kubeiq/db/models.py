@@ -21,6 +21,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     text,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -85,6 +86,8 @@ class Investigation(Base):
     tokens: Mapped[int | None] = mapped_column(Integer)  # model tokens this run used
     # Who started it when it was not a person: "alert:<alert source id>" (ADR 0024).
     origin: Mapped[str | None] = mapped_column(String(64))
+    # Who asked for it. None: KubeiQ itself (Watch, an alert, an automatic fix).
+    started_by: Mapped[str | None] = mapped_column(String(254))
     # What they cost in US dollars; None when the price of any of them is not known.
     cost: Mapped[float | None] = mapped_column(Float)
 
@@ -996,3 +999,113 @@ class SecurityItem(Base):
     namespace: Mapped[str | None] = mapped_column(String(253))
     severity: Mapped[str] = mapped_column(String(16))
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class AutofixPolicy(Base):
+    """One kind of fix an admin allowed to run on its own in one project (ADR 0070). No row: a
+    person applies it."""
+
+    __tablename__ = "autofix_policies"
+    __table_args__ = (
+        UniqueConstraint("org_id", "project_id", "kind", name="uq_autofix_policies_kind"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(32))  # a change type of detectors/changes.py
+    mode: Mapped[str] = mapped_column(String(16), default="approval")  # "auto" or "approval"
+    production: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    set_by: Mapped[str] = mapped_column(String(254))
+    set_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class AutofixRun(Base):
+    """One fix KubeiQ considered making on its own, and how it ended (ADR 0070)."""
+
+    __tablename__ = "autofix_runs"
+    __table_args__ = (
+        Index("ix_autofix_runs_workload", "org_id", "cluster_id", "workload", "created_at"),
+        Index("ix_autofix_runs_status", "org_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    project_id: Mapped[str] = mapped_column(String(36))
+    cluster_id: Mapped[str] = mapped_column(String(255))
+    namespace: Mapped[str] = mapped_column(String(253))
+    workload: Mapped[str] = mapped_column(String(512))  # "Deployment/shop/web"
+    kind: Mapped[str] = mapped_column(String(32))
+    problem: Mapped[str] = mapped_column(String(64))  # the rule's name for it
+    summary: Mapped[str] = mapped_column(Text, default="")  # what the fix changes
+    mode: Mapped[str] = mapped_column(String(16))
+    production: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # pending | running | applied | fixed | reverted | stuck | refused | rejected | expired | gone
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    detail: Mapped[str | None] = mapped_column(Text)
+    investigation_id: Mapped[str | None] = mapped_column(String(36))
+    fix_id: Mapped[str | None] = mapped_column(String(36))
+    decided_by: Mapped[str | None] = mapped_column(String(254))  # who approved or rejected
+    decided_at: Mapped[datetime | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column()
+    # The exact change the rules proposed, as JSON: what an approver said yes to. A run applies
+    # this change or nothing.
+    change: Mapped[str | None] = mapped_column(Text)
+    # When the process that runs it last said so. A run without a recent one was cut short.
+    heartbeat_at: Mapped[datetime | None] = mapped_column()
+
+
+class SupplySigner(Base):
+    """Whose image signatures count, and for which repositories (ADR 0073). A public key or a
+    keyless identity: neither is a secret."""
+
+    __tablename__ = "supply_signers"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    images: Mapped[str] = mapped_column(String(300))
+    public_key: Mapped[str | None] = mapped_column(Text)
+    identity: Mapped[str | None] = mapped_column(String(500))
+    issuer: Mapped[str | None] = mapped_column(String(300))
+    transparency_log: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class SupplyCheck(Base):
+    """The last signature check of one image running in a cluster."""
+
+    __tablename__ = "supply_checks"
+    __table_args__ = (Index("ix_supply_checks_cluster", "org_id", "cluster_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512))
+    image: Mapped[str] = mapped_column(String(500))
+    digest: Mapped[str | None] = mapped_column(String(80))
+    state: Mapped[str] = mapped_column(String(16))
+    signer: Mapped[str | None] = mapped_column(String(80))
+    detail: Mapped[str | None] = mapped_column(Text)
+    checked_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class VexStatement(Base):
+    """One statement of an uploaded OpenVEX document: a vulnerability, a product, a status."""
+
+    __tablename__ = "vex_statements"
+    __table_args__ = (Index("ix_vex_statements_vulnerability", "org_id", "vulnerability"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    document: Mapped[str] = mapped_column(String(36))  # one upload
+    document_name: Mapped[str] = mapped_column(String(300))
+    author: Mapped[str] = mapped_column(String(200))
+    vulnerability: Mapped[str] = mapped_column(String(64))
+    product: Mapped[str] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(24))
+    justification: Mapped[str | None] = mapped_column(String(100))
+    note: Mapped[str | None] = mapped_column(String(500))
+    uploaded_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)

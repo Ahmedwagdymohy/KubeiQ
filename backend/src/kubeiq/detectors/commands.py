@@ -13,6 +13,7 @@ from collections import Counter
 from shlex import quote
 
 from kubeiq.collectors.models import EvidenceBundle, NodeSnapshot
+from kubeiq.detectors.helpers import workload_of
 
 _MUTATING = {
     "annotate",
@@ -119,11 +120,17 @@ def image_repository(image: str) -> str:
     return name[:colon] if colon > slash else name
 
 
-def running_image(bundle: EvidenceBundle, repository: str, exclude: str) -> str | None:
-    """Most common image of the same repository that a running container already pulled."""
+def running_image(
+    bundle: EvidenceBundle, repository: str, exclude: str, workload: str | None = None
+) -> str | None:
+    """Most common image of the same repository that a running container already pulled.
+
+    With ``workload``: only among that workload's own pods (as the rules tie pods to workloads,
+    by name and labels). Without: anywhere in the scan, which says only that the tag exists."""
     seen = Counter(
         c.image
         for p in bundle.pods
+        if workload is None or workload_of(p) == workload
         for c in p.containers
         if c.state == "running" and c.image != exclude and image_repository(c.image) == repository
     )
@@ -155,6 +162,9 @@ def format_memory(mebibytes: float) -> str:
     return f"{mi // 1024}Gi" if mi >= 1024 and mi % 1024 == 0 else f"{mi}Mi"
 
 
+MIN_MEMORY_MI = 256
+
+
 def raised_memory(limit: str | None) -> str | None:
     """Next memory limit to try: double, and at least 256Mi.
 
@@ -164,7 +174,7 @@ def raised_memory(limit: str | None) -> str | None:
     current = to_mebibytes(limit)
     if current is None:
         return None
-    return format_memory(max(current * 2, 256))
+    return format_memory(max(current * 2, MIN_MEMORY_MI))
 
 
 def to_millicores(quantity: str | None) -> int | None:

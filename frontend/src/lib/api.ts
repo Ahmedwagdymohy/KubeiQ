@@ -739,9 +739,11 @@ export type StreamState = {
 export type ActivitySettings = {
   can_export: boolean;
   retention: { licensed: boolean; days: number | null };
-  stream: { licensed: boolean; host: string | null; secret_set: boolean; webhook: StreamState; log: StreamState };
+  stream: { licensed: boolean; host: string | null; secret_set: boolean; format?: ActivityStreamFormat; webhook: StreamState; log: StreamState };
 };
-export type ActivityStreamInput = { webhook: boolean; log: boolean; url?: string; secret?: string };
+/** otlp: each event as an OpenTelemetry log request */
+export type ActivityStreamFormat = "kubeiq" | "otlp";
+export type ActivityStreamInput = { webhook: boolean; log: boolean; format?: ActivityStreamFormat; url?: string; secret?: string };
 export type ActivityFilters = { action?: string; username?: string; cluster_id?: string; q?: string };
 
 export type WorkloadPod = { name: string; status: string; ready: string; restarts: number };
@@ -1248,6 +1250,11 @@ export type SecurityVulnerability = {
   url: string | null;
   workloads: SecurityTarget[];
   new?: boolean;
+  /** loaded at runtime in one of these workloads; false: in none; null: not known */
+  loaded?: boolean | null;
+  /** what an uploaded VEX document says about it for this image */
+  vex?: "not_affected" | "fixed" | "under_investigation" | "affected" | null;
+  vex_note?: string | null;
 };
 export type SecurityControl = {
   framework: string;
@@ -1381,7 +1388,7 @@ export type FindingFix = {
   caution: string | null;
 } & AnsweredBy;
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -1415,12 +1422,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const encodeCluster = (id: string) => id.split("/").map(encodeURIComponent).join("/");
 
-const json = (method: string, body?: unknown): RequestInit => ({
+export const json = (method: string, body?: unknown): RequestInit => ({
   method,
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
-const query = (params: Record<string, string | number | boolean | null | undefined>) =>
+export const query = (params: Record<string, string | number | boolean | null | undefined>) =>
   Object.entries(params)
     .filter(([, v]) => v !== null && v !== undefined && v !== "")
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
@@ -1776,7 +1783,7 @@ export function fileDownloadUrl(clusterId: string, namespace: string, pod: strin
 }
 
 /** A link, not a request: the browser writes the file as it arrives, however long the log is. */
-export function activityExportUrl(format: "csv" | "jsonl", range: { since?: string; until?: string }, filters: ActivityFilters) {
+export function activityExportUrl(format: "csv" | "jsonl" | "otlp", range: { since?: string; until?: string }, filters: ActivityFilters) {
   return `${API_BASE_URL}/api/v1/audit/export?${query({ format, ...range, ...filters })}`;
 }
 

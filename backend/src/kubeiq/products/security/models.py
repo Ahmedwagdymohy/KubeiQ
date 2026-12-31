@@ -28,6 +28,9 @@ class Target(BaseModel):
     kind: str
     name: str
     namespace: str | None = None
+    # Only on the workloads of a vulnerability: whether this one loads the package at runtime
+    # (inuse.py). None: not known.
+    loaded: bool | None = None
 
     @property
     def ref(self) -> str:
@@ -87,6 +90,11 @@ class Vulnerability(BaseModel):
     url: str | None = None
     workloads: list[Target] = Field(default_factory=list)
     new: bool = False  # not in at least one of these workloads before (compare.py)
+    # Loaded at runtime in at least one of these workloads; False: in none; None: not known.
+    loaded: bool | None = None
+    # What an uploaded VEX document says about it for this image (supply.py); None: nothing.
+    vex: str | None = None
+    vex_note: str | None = None
 
 
 class Control(BaseModel):

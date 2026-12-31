@@ -51,6 +51,7 @@ class StreamOut(BaseModel):
     licensed: bool
     host: str | None  # the address is write-only: it can hold a key
     secret_set: bool
+    format: stream.Format = "kubeiq"
     webhook: DestinationOut
     log: DestinationOut
 
@@ -71,6 +72,8 @@ class StreamIn(BaseModel):
 
     webhook: bool
     log: bool
+    # None keeps the saved one. "otlp": each event as an OpenTelemetry log request.
+    format: stream.Format | None = None
     url: SecretStr | None = Field(default=None, max_length=2048)
     secret: SecretStr | None = Field(default=None, min_length=16, max_length=256)
 
@@ -135,6 +138,7 @@ async def _view(session: AsyncSession) -> ActivityOut:
             licensed=plan.has_feature(STREAM),
             host=config.host,
             secret_set=config.secret is not None,
+            format=config.format,
             webhook=await _destination(session, config, "webhook"),
             log=await _destination(session, config, "log"),
         ),
@@ -180,19 +184,20 @@ def build_router(streaming: stream.Stream, cleaning: Loop) -> APIRouter:
         )
         filters = {"user": username, "action": action, "cluster": cluster_id, "text": q}
         used = [f"{name} {value}" for name, value in filters.items() if value]
-        name = {"csv": "CSV", "jsonl": "JSON Lines"}[kind]
+        name = {"csv": "CSV", "jsonl": "JSON Lines", "otlp": "OpenTelemetry logs"}[kind]
         await audit.record(
             session,
             admin.username,
             "settings.activity.export",
             detail=", ".join([f"{total} events as {name}", _range(since, until), *used]),
         )
+        ending = "otlp.jsonl" if kind == "otlp" else kind
         return StreamingResponse(
             export.lines(conditions, kind),
             media_type="text/csv" if kind == "csv" else "application/x-ndjson",
             headers={
                 "Content-Disposition": "attachment; "
-                f'filename="kubeiq-activity-{datetime.now(UTC):%Y%m%d-%H%M%S}.{kind}"',
+                f'filename="kubeiq-activity-{datetime.now(UTC):%Y%m%d-%H%M%S}.{ending}"',
                 "Cache-Control": "no-store",
             },
         )
@@ -235,6 +240,8 @@ def build_router(streaming: stream.Stream, cleaning: Loop) -> APIRouter:
         if body.webhook and not (config.url and config.secret):
             raise _refuse("Fill in the address and the signing secret")
         config.webhook, config.log = body.webhook, body.log
+        if body.format:
+            config.format = body.format
         await stream.save(session, config)
         to = [f"to {config.host}"] * config.webhook + ["to the app's log"] * config.log
         await audit.record(

@@ -44,3 +44,11 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0080](0080-plan-matrix.md) | One list says which plan has what; Pro at $30 a month per install | Accepted |
 | [0081](0081-selling-paid-plans.md) | Selling paid plans: own keys, a merchant of record, issued by hand at first | Accepted; checkout proposed |
 | [0085](0085-kubeiq-cloud-one-instance-per-customer.md) | KubeiQ Cloud: one KubeiQ per customer, and hosted mode | Accepted |
+| [0070](0070-automatic-fixes.md) | Automatic fixes from an allowlist: rules only, per project, checked and put back | Accepted |
+| [0071](0071-runtime-aware-ranking.md) | Runtime-aware ranking from Kubescape's node agent, with no sensor of KubeiQ's own | Accepted |
+| [0072](0072-pinned-and-signed-engines.md) | Embedded engines pinned by digest, signatures verified when pinned | Accepted |
+| [0073](0073-supply-chain.md) | Supply chain tab: signatures against named signers, SBOMs on request, VEX that never hides | Accepted |
+| [0074](0074-policy-management.md) | Policy Management reads Kyverno, Gatekeeper and ValidatingAdmissionPolicy; drafts CEL policies, applies none | Accepted |
+| [0075](0075-compliance-evidence-packs.md) | Compliance evidence packs (Enterprise): a mapping to evidence for NIS2, DORA and the CRA, never a verdict | Accepted |
+| [0076](0076-ai-workload-posture.md) | AI workload posture: agents, MCP servers and model servers, and what each could reach | Accepted |
+| [0077](0077-agent-audit-and-identity.md) | Agent audit and identity (Enterprise): every tool call recorded with who made it, also as OpenTelemetry | Accepted |

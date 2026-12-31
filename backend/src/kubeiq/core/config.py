@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     # Watch: scheduled scans that keep incidents. False stops the loop whatever Settings say
     # (tests, or a replica that should not scan).
     watch: bool = True
+    # Automatic fixes (ADR 0070). False forbids them whatever Settings say: the kill switch an
+    # operator has without signing in.
+    autofix: bool = True
     # What Changed (ADR 0019): days Watch keeps its journal of spec changes. 0 keeps none.
     change_journal_days: int = 14
     # Notification webhooks may point into private networks (10.x, 192.168.x, ...). Off by
@@ -70,6 +73,8 @@ class Settings(BaseSettings):
     # <data_dir>/scanners on first use. Set to use binaries you provide (air-gapped installs).
     trivy_path: str | None = None
     kubescape_path: str | None = None
+    # Cosign, for verifying image signatures (ADR 0072). Installed on first use, like the scanners.
+    cosign_path: str | None = None
     # KubeLinter, for the manifest check beside Trivy. Only used when it is set here.
     kube_linter_path: str | None = None
     security_scan_minutes: int = 20  # a scan that takes longer is stopped
@@ -110,6 +115,17 @@ class Settings(BaseSettings):
     # it calls must be on the public internet, and it never uses this machine's kubeconfig or
     # cloud identity. Set by ``deploy/cloud``, never by a customer.
     hosted: bool = False
+
+    @field_validator("admin_username")
+    @classmethod
+    def _not_the_platform(cls, value: str) -> str:
+        # The names the activity log gives to what KubeiQ does by itself (auth/models.py).
+        if value.strip().lower() in ("kubeiq", "kubeiq-autofix"):
+            raise ValueError(
+                f"KUBEIQ_ADMIN_USERNAME cannot be {value!r}: KubeiQ records its own actions "
+                "under that name. Choose another name for the admin"
+            )
+        return value
 
     @field_validator("products", mode="before")
     @classmethod

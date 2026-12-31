@@ -44,7 +44,7 @@ export function ActivityExport({ filters }: { filters: ActivityFilters }) {
 }
 
 function ExportDialog({ filters, onClose }: { filters: ActivityFilters; onClose: () => void }) {
-  const [format, setFormat] = useState<"csv" | "jsonl">("csv");
+  const [format, setFormat] = useState<"csv" | "jsonl" | "otlp">("csv");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const backwards = Boolean(from && to && from > to);
@@ -67,6 +67,9 @@ function ExportDialog({ filters, onClose }: { filters: ActivityFilters; onClose:
           </Choice>
           <Choice selected={format === "jsonl"} onSelect={() => setFormat("jsonl")}>
             JSON Lines
+          </Choice>
+          <Choice selected={format === "otlp"} onSelect={() => setFormat("otlp")}>
+            OpenTelemetry logs
           </Choice>
         </div>
         <p className="text-sm text-muted">
@@ -321,6 +324,13 @@ function Stream({ settings }: { settings: ActivitySettings }) {
             }
             setEditing(false);
           }}
+        />
+      )}
+      {stream.licensed && (
+        <Switch
+          checked={stream.format === "otlp"}
+          onChange={(otlp) => save.mutate({ format: otlp ? "otlp" : "kubeiq" })}
+          label="Send events as OpenTelemetry logs (OTLP JSON), for a collector"
         />
       )}
       {stream.licensed ? (

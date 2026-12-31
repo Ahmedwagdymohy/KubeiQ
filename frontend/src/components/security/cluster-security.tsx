@@ -5,22 +5,25 @@ import { useEffect, useRef, useState } from "react";
 
 import { timeAgo } from "@/components/doctor/history-list";
 import { ShieldIcon } from "@/components/icons";
+import { AdmissionView } from "@/components/security/admission";
+import { AiWorkloadsView } from "@/components/security/ai-workloads";
 import { ComplianceView } from "@/components/security/compliance";
 import { FindingPanel } from "@/components/security/finding-panel";
 import { FindingsView } from "@/components/security/findings";
 import { ManifestsView } from "@/components/security/manifests";
 import { NetworkView } from "@/components/security/network";
 import { RuntimeView } from "@/components/security/runtime";
+import { SupplyView } from "@/components/security/supply";
 import { ScheduleLine } from "@/components/security/schedule";
 import { OverviewView } from "@/components/security/overview";
 import { VulnerabilitiesView } from "@/components/security/vulnerabilities";
 import { useScopedClusters } from "@/components/shell/status-bar";
-import { Spinner } from "@/components/ui";
+import { Preview, Spinner } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
 
-type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network" | "runtime" | "manifests";
+type Tab = "overview" | "findings" | "vulnerabilities" | "compliance" | "network" | "runtime" | "supply" | "policies" | "ai" | "manifests";
 const TABS: [Tab, string][] = [
   ["overview", "Overview"],
   ["findings", "Findings"],
@@ -28,13 +31,19 @@ const TABS: [Tab, string][] = [
   ["compliance", "Compliance"],
   ["network", "Network"],
   ["runtime", "Runtime"],
+  ["supply", "Supply chain"],
+  ["policies", "Policies"],
+  ["ai", "AI workloads"],
   ["manifests", "Manifests"],
 ];
+
+// New in this release and not yet tried on many clusters.
+const PREVIEW = ["supply", "policies", "ai"];
 
 // Links to what is new open a list that shows only that.
 const NEW: Record<string, Tab> = { new: "findings", "new-vulnerabilities": "vulnerabilities" };
 // These need no scan: files come from the user, runtime alerts from Falco.
-const ALWAYS: Tab[] = ["overview", "runtime", "manifests"];
+const ALWAYS: Tab[] = ["overview", "runtime", "supply", "policies", "ai", "manifests"];
 
 /**
  * Cluster Security: Trivy and Kubescape scan the cluster in scope through a read-only window
@@ -131,12 +140,16 @@ export function ClusterSecurity() {
             }`}
           >
             {label}
+            {PREVIEW.includes(key) && <Preview className="ml-1.5" />}
           </button>
         ))}
       </nav>
 
       {tab === "manifests" && <ManifestsView />}
       {tab === "runtime" && cluster && <RuntimeView key={cluster} cluster={cluster} />}
+      {tab === "supply" && cluster && <SupplyView key={cluster} cluster={cluster} />}
+      {tab === "policies" && cluster && <AdmissionView key={cluster} cluster={cluster} />}
+      {tab === "ai" && cluster && <AiWorkloadsView key={cluster} cluster={cluster} />}
 
       {tab === "overview" && status.data && !done && !running && (
         <section className="flex max-w-2xl flex-col gap-3 rounded-lg border border-border p-6">

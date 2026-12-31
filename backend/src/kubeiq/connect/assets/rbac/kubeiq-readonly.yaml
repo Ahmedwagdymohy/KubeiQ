@@ -91,6 +91,35 @@ rules:
   - apiGroups: [constraints.gatekeeper.sh]
     resources: ["*"]
     verbs: [get, list, watch]
+  # Kubescape's node agent, when the cluster runs it: which packages each workload loads, for the
+  # "loaded at runtime" mark in Cluster Security. SBOMs are read for the supply chain view.
+  - apiGroups: [spdx.softwarecomposition.kubescape.io]
+    resources: [applicationprofiles, vulnerabilitymanifests, sbomsyfts]
+    verbs: [get, list, watch]
+  # Cluster Security, Policies: the admission policies the cluster has, what breaks them and the
+  # exceptions (Kyverno, Kubernetes' own ValidatingAdmissionPolicy). Read only; KubeiQ applies none.
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    verbs: [get, list, watch]
+  - apiGroups: [kyverno.io]
+    resources: [clusterpolicies, policies, policyexceptions]
+    verbs: [get, list, watch]
+  - apiGroups: [policies.kyverno.io]
+    resources: ["*"]
+    verbs: [get, list, watch]
+  - apiGroups: [wgpolicyk8s.io]
+    resources: [policyreports, clusterpolicyreports]
+    verbs: [get, list, watch]
+  - apiGroups: [openreports.io]
+    resources: [reports, clusterreports]
+    verbs: [get, list, watch]
+  # AI workloads (ADR 0076): agents and model servers declared to kagent and KServe.
+  - apiGroups: [kagent.dev]
+    resources: [agents, toolservers, mcpservers, remotemcpservers]
+    verbs: [get, list, watch]
+  - apiGroups: [serving.kserve.io]
+    resources: [inferenceservices]
+    verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
