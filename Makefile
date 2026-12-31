@@ -32,7 +32,7 @@ check-cli: ## The kubeiq command line (skipped without Go; CI always runs it)
 		cd cli && test -z "$$(gofmt -l .)" && go vet ./... && go test ./...; \
 	else echo "Go is not installed: skipping the CLI checks (CI runs them)"; fi
 
-check-chart: ## Lint, render and validate the Helm chart (needs helm; HELM=/path/to/helm to choose one). On a throwaway cluster: deploy/helm/try.sh
+check-chart: ## Lint, render and validate the Helm chart (needs helm; HELM=/path/to/helm to choose one). On a throwaway local cluster: deploy/helm/try.sh --kubeconfig <file> --context <name>
 	deploy/helm/check.sh
 
 sync-connect: ## Copy what the backend serves from deploy/: connect.sh, rbac and kube-bench.yaml

@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.auth import repository as audit
 from kubeiq.auth.access import Permission
 from kubeiq.auth.deps import Principal, check
-from kubeiq.clusters import meta
+from kubeiq.clusters import home, meta
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.settings.service import changes_enabled
@@ -52,6 +52,9 @@ async def allow_change(
                 detail="Cluster changes are turned off. An admin can turn them on in Settings",
             )
         check(user, permission, cluster_id, namespace)
+        # KubeiQ's own namespace holds its keys: no role changes or opens it (clusters/home.py).
+        if home.names_home(target) or await home.is_home(registry, cluster_id, namespace):
+            raise HTTPException(status_code=403, detail=home.REFUSAL)
         name = await production_name(session, registry, cluster_id) if ask_name else None
         if name and (confirm or "").strip() != name:
             raise HTTPException(

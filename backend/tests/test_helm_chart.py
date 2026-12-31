@@ -279,3 +279,59 @@ def test_removing_access_never_deletes_kubeiq_itself(
     )
     assert done.returncode == code, done.stderr
     assert ("delete namespace" in log.read_text()) is deleted
+
+
+@needs_helm
+def test_the_chart_tells_kubeiq_where_it_runs() -> None:
+    env = env_of(variant("default"))
+    assert env["KUBEIQ_POD_NAMESPACE"] == {"fieldRef": {"fieldPath": "metadata.namespace"}}
+    assert env["KUBEIQ_POD_NAME"] == {"fieldRef": {"fieldPath": "metadata.name"}}
+    assert env["KUBEIQ_POD_UID"] == {"fieldRef": {"fieldPath": "metadata.uid"}}
+
+
+TRY = REPO / "deploy/helm/try.sh"
+KUBECONFIG_TWO = """\
+apiVersion: v1
+kind: Config
+current-context: remote
+clusters:
+- {name: far, cluster: {server: "https://34.1.2.3"}}
+- {name: near, cluster: {server: "https://127.0.0.1:1"}}
+contexts:
+- {name: remote, context: {cluster: far, user: u}}
+- {name: kind-x, context: {cluster: near, user: u}}
+users:
+- {name: u, user: {}}
+"""
+
+
+@pytest.mark.skipif(not shutil.which("kubectl"), reason="kubectl is not installed")
+def test_the_try_script_installs_only_on_a_named_local_cluster(tmp_path: Path) -> None:
+    kubeconfig = tmp_path / "kubeconfig"
+    kubeconfig.write_text(KUBECONFIG_TWO)
+    sh = shutil.which("sh") or "/bin/sh"
+
+    def tried(*args: str) -> subprocess.CompletedProcess[str]:
+        # A helm that records being called: nothing may reach it when the cluster is refused.
+        env = {**os.environ, "HELM": str(tmp_path / "helm"), "KUBECONFIG": str(kubeconfig)}
+        return subprocess.run(  # noqa: S603
+            [sh, str(TRY), *args], capture_output=True, text=True, check=False, env=env
+        )
+
+    (tmp_path / "helm").write_text(f"#!/bin/sh\necho called >> {tmp_path}/called\nexit 1\n")
+    (tmp_path / "helm").chmod(0o755)
+    # Never the current context, even when KUBECONFIG names a file.
+    nothing = tried()
+    assert nothing.returncode == 2 and "never uses the current kubectl context" in nothing.stderr
+    assert tried("--kubeconfig", str(kubeconfig)).returncode == 2
+    remote = tried("--kubeconfig", str(kubeconfig), "--context", "remote")
+    assert remote.returncode == 2 and "Refusing to install on 34.1.2.3" in remote.stderr
+    unknown = tried("--kubeconfig", str(kubeconfig), "--context", "nope")
+    assert unknown.returncode == 2 and "no context named nope" in unknown.stderr
+    assert not (tmp_path / "called").exists()
+    # A local one gets as far as helm, with the file and context spelled out.
+    local = tried("--kubeconfig", str(kubeconfig), "--context", "kind-x")
+    assert local.returncode != 2 and (tmp_path / "called").exists()
+    script = TRY.read_text()
+    assert '--kubeconfig "$kubeconfig" --kube-context "$context"' in script
+    assert "unset KUBECONFIG" in script

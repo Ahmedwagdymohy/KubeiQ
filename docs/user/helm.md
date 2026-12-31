@@ -132,9 +132,19 @@ the API container holds its token.
 [Cluster changes](cluster-changes.md) need two switches: `cluster.changes: true` in the values, which adds
 the [changes role](../../deploy/rbac/kubeiq-changes.yaml), and **Cluster Changes** in Settings.
 
-With changes on, **leave KubeiQ's own namespace out of your projects**, or give it to admins only. An
-editor who can open a terminal in KubeiQ's pod can read its keys. A project that covers the whole
-cluster includes it.
+With changes on, the role is cluster-wide: it can create pods and open a terminal in any namespace. Two
+things follow.
+
+- **KubeiQ's own namespace cannot be changed from KubeiQ**, by anyone. Its pod holds the master key and the
+  key that decrypts saved credentials, so KubeiQ refuses changes, terminals and file browsing there, and
+  records the attempt. Manage that namespace with kubectl. This also holds when the same cluster is
+  connected a second time, with a kubeconfig or the Agent.
+- **An editor acts with KubeiQ's rights, not their own.** A pod they create can run under any service
+  account of that namespace. Do not give editors `kube-system` or other namespaces with powerful service
+  accounts, and remember that a project covering the whole cluster includes them.
+
+In production, keep the two keys in a Secret of your own (`keys.encryption.existingSecret`,
+`keys.master.existingSecret`): it is backed up with your other Secrets and is not lost with the volume.
 
 `cluster.enabled: false` gives KubeiQ no access to the cluster it runs in.
 
