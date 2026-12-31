@@ -13,3 +13,10 @@ Kubernetes community icons (https://github.com/kubernetes/community/tree/master/
 
 React Flow (https://github.com/xyflow/xyflow), MIT License.
 elkjs (https://github.com/kieler/elkjs), Eclipse Public License 2.0, used unmodified.
+
+Cluster Cost's price table (backend/src/kubeiq/products/cost/assets/prices.json.gz) is built by
+backend/tools/update_cost_prices.py from public price lists: the AWS and Azure pricing pages, and
+for Google Cloud the machine type list of gcloud-compute.com
+(https://github.com/Cyclenerd/google-cloud-pricing-cost-calculator), Copyright Nils Knieling,
+Licensed under the Apache License, Version 2.0. Prices are facts about public offers; the table is
+a point-in-time copy and no substitute for a cloud bill.

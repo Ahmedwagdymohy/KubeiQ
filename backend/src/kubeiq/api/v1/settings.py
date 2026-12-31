@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq import __version__
 from kubeiq.agent import usage
 from kubeiq.api.v1.connect import base_url
+from kubeiq.api.v1.holdings import give_back
 from kubeiq.auth import google, membership, plan, two_factor
 from kubeiq.auth import repository as audit
 from kubeiq.auth import repository as auth_repository
@@ -80,6 +81,7 @@ from kubeiq.settings.models import (
     GkeSettingsOut,
     GoogleSettingsIn,
     GoogleSettingsOut,
+    HeldOut,
     KubeconfigIn,
     KubeconfigOut,
     LocalKubeconfig,
@@ -284,8 +286,15 @@ async def add_kubeconfig(
 
 
 @router.delete("/kubeconfigs/{kubeconfig_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_kubeconfig(kubeconfig_id: str, session: SessionDep, admin: AdminUser) -> None:
+async def delete_kubeconfig(
+    kubeconfig_id: str, session: SessionDep, admin: AdminUser, force: bool = False
+) -> None:
     before = {c.id for c in get_uploaded_source().list_clusters()}
+    for row in await repository.list_kubeconfigs(session):
+        if row.id == kubeconfig_id:
+            contexts = kubeconfigs.inspect(decrypt(row.content))[1]
+            mine = {get_uploaded_source().make_id(f"{row.name}/{c}") for c in contexts}
+            await give_back(session, mine, admin.username, force)
     if not await repository.delete_kubeconfig(session, kubeconfig_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Kubeconfig not found")
     await service.sync_uploaded_clusters(session)
@@ -417,11 +426,14 @@ async def update_token_cluster(
 
 
 @router.delete("/token-clusters/{name}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_token_cluster(name: str, session: SessionDep, admin: AdminUser) -> None:
+async def delete_token_cluster(
+    name: str, session: SessionDep, admin: AdminUser, force: bool = False
+) -> None:
     entries = await service.load_token_clusters(session)
     kept = [e for e in entries if e["name"] != name]
     if len(kept) == len(entries):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cluster not found")
+    await give_back(session, {get_token_source().make_id(name)}, admin.username, force)
     await service.save_token_clusters(session, kept)
     cluster_id = get_token_source().make_id(name)
     await membership.remove(session, cluster_id)
@@ -430,20 +442,36 @@ async def delete_token_cluster(name: str, session: SessionDep, admin: AdminUser)
     await audit.record(session, admin.username, "settings.cluster.remove", cluster_id=cluster_id)
 
 
+def _held_out(found: list[products.Holding]) -> list[HeldOut]:
+    return [
+        HeldOut(product=h.product, cluster_id=h.cluster_id, what=h.what, restore=h.restore)
+        for h in found
+    ]
+
+
 @router.get("/changes", response_model=ChangesSettings)
 async def get_changes(session: SessionDep) -> ChangesSettings:
-    return ChangesSettings(enabled=await service.changes_enabled(session))
+    return ChangesSettings(
+        enabled=await service.changes_enabled(session),
+        held=_held_out(await products.held(session)),
+    )
 
 
 @router.put("/changes", response_model=ChangesSettings)
 async def put_changes(
     body: ChangesSettings, session: SessionDep, admin: AdminUser
 ) -> ChangesSettings:
+    """Turning changes off first gives back what KubeiQ holds (ADRs 0063, 0065): once it is off,
+    KubeiQ writes nothing to any cluster, so nothing could be woken or put back."""
+    by_hand: list[str] = []
+    if not body.enabled and await service.changes_enabled(session):
+        by_hand = await give_back(session, None, admin.username, body.force)
     await repository.put_value(session, repository.CHANGES_KEY, {"enabled": body.enabled})
-    await audit.record(
-        session, admin.username, "settings.changes", detail="on" if body.enabled else "off"
-    )
-    return body
+    detail = "on" if body.enabled else "off"
+    if by_hand:
+        detail += ". Left as it was, to restore by hand: " + "; ".join(by_hand)
+    await audit.record(session, admin.username, "settings.changes", detail=detail[:2000])
+    return ChangesSettings(enabled=body.enabled, held=_held_out(await products.held(session)))
 
 
 @router.get("/registry-lookup", response_model=RegistrySettings)

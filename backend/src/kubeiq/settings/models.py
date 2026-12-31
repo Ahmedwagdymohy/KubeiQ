@@ -144,8 +144,21 @@ class LocalKubeconfig(BaseModel):
     error: str | None = None
 
 
+class HeldOut(BaseModel):
+    """Something KubeiQ changed in a cluster and means to change back."""
+
+    product: str
+    cluster_id: str
+    what: str
+    restore: list[str] = []  # the commands that do it by hand
+
+
 class ChangesSettings(BaseModel):
     enabled: bool
+    # Sent with "off": turn it off even though KubeiQ could not give everything back.
+    force: bool = False
+    # Answered: what KubeiQ holds now. Turning changes off gives it back first.
+    held: list[HeldOut] = []
 
 
 class RegistrySettings(BaseModel):

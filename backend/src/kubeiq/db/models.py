@@ -1109,3 +1109,140 @@ class VexStatement(Base):
     note: Mapped[str | None] = mapped_column(String(500))
     uploaded_by: Mapped[str] = mapped_column(String(254))
     created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class CostUsage(Base):
+    """An hour of one container of a workload, measured by Cluster Cost (ADR 0060). ``series``
+    stands for the namespace, kind, name and container, so the row has one short unique key."""
+
+    __tablename__ = "cost_usage"
+    __table_args__ = (
+        UniqueConstraint("org_id", "cluster_id", "series", "hour", name="uq_cost_usage_hour"),
+        Index("ix_cost_usage_cluster_hour", "cluster_id", "hour"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512))
+    series: Mapped[str] = mapped_column(String(40))
+    namespace: Mapped[str] = mapped_column(String(253))
+    kind: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(253))
+    container: Mapped[str] = mapped_column(String(253))
+    hour: Mapped[datetime]
+    samples: Mapped[int] = mapped_column(Integer, default=0)
+    # Cores and bytes. A sample is the busiest pod of the workload (max) and their mean (sum).
+    cpu_sum: Mapped[float] = mapped_column(Float, default=0)
+    cpu_max: Mapped[float] = mapped_column(Float, default=0)
+    memory_sum: Mapped[float] = mapped_column(Float, default=0)
+    memory_max: Mapped[float] = mapped_column(Float, default=0)
+
+
+class CostDaily(Base):
+    """What a day cost, as far as KubeiQ saw it. ``scope`` is a namespace, or ``*`` for the whole
+    cluster and ``*idle`` for what no workload was charged. ``hours`` says how much of the day was
+    seen: a day KubeiQ was off for is short, never filled in."""
+
+    __tablename__ = "cost_daily"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=DEFAULT_ORG)
+    cluster_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD, UTC
+    scope: Mapped[str] = mapped_column(String(253), primary_key=True)
+    cost: Mapped[float] = mapped_column(Float, default=0)
+    hours: Mapped[float] = mapped_column(Float, default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+
+
+class CostBudget(Base):
+    """A monthly amount for a cluster, or for one namespace of it (ADR 0064)."""
+
+    __tablename__ = "cost_budgets"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    cluster_id: Mapped[str] = mapped_column(String(512), index=True)
+    namespace: Mapped[str | None] = mapped_column(String(253))  # None: the whole cluster
+    name: Mapped[str] = mapped_column(String(80))
+    monthly: Mapped[float] = mapped_column(Float)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class CostChange(Base):
+    """A right-sizing change KubeiQ made, from its review to how it ended (ADR 0063). The rows
+    that were applied are the savings ledger."""
+
+    __tablename__ = "cost_changes"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    cluster_id: Mapped[str] = mapped_column(String(512), index=True)
+    namespace: Mapped[str] = mapped_column(String(253))
+    kind: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(253))
+    summary: Mapped[str] = mapped_column(String(500), default="")
+    edits: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    ops: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # until it is applied
+    status: Mapped[str] = mapped_column(String(16), default="review", index=True)
+    monthly: Mapped[float] = mapped_column(Float, default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    healthy_before: Mapped[bool] = mapped_column(default=True)
+    username: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    applied_at: Mapped[datetime | None]
+    watch_until: Mapped[datetime | None]
+    ended_at: Mapped[datetime | None]
+    ended_by: Mapped[str | None] = mapped_column(String(255))
+    reason: Mapped[str | None] = mapped_column(String(500))
+    # The pod template as KubeiQ left it: another rollout since then is not KubeiQ's to judge.
+    template_hash: Mapped[str | None] = mapped_column(String(64))
+    # Added up while the values hold and the workload runs, so it under-claims (ADR 0063).
+    saved: Mapped[float] = mapped_column(Float, default=0, server_default="0")
+    accrued_at: Mapped[datetime | None]
+
+
+class CostSleep(Base):
+    """A sleep schedule of one namespace (ADR 0065), and what KubeiQ holds at zero for it."""
+
+    __tablename__ = "cost_sleeps"
+    __table_args__ = (
+        UniqueConstraint("org_id", "cluster_id", "namespace", name="uq_cost_sleeps_namespace"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    cluster_id: Mapped[str] = mapped_column(String(512), index=True)
+    namespace: Mapped[str] = mapped_column(String(253))
+    days: Mapped[list[int]] = mapped_column(JSON, default=list)  # awake on these; 0 is Monday
+    wake_at: Mapped[str] = mapped_column(String(5))
+    sleep_at: Mapped[str] = mapped_column(String(5))
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC")
+    enabled: Mapped[bool] = mapped_column(default=True)
+    state: Mapped[str] = mapped_column(String(8), default="awake")
+    held: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    skipped: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    awake_until: Mapped[datetime | None]
+    asleep_since: Mapped[datetime | None]
+    hourly: Mapped[float] = mapped_column(Float, default=0)  # of the namespace as it fell asleep
+    saved: Mapped[float] = mapped_column(Float, default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    last_error: Mapped[str | None] = mapped_column(String(500))
+    runs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # times it slept
+    # Up to when its saving was counted: only time KubeiQ saw the workloads at zero counts.
+    counted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    username: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class CostLease(Base):
+    """Who does one piece of Cluster Cost's background work right now. Several copies of the API
+    may run; only the holder acts, and a holder that died is replaced when its time is up."""
+
+    __tablename__ = "cost_leases"
+
+    name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG)
+    holder: Mapped[str] = mapped_column(String(64))
+    until: Mapped[datetime]

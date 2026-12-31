@@ -18,6 +18,12 @@ RuleId = Literal[
     "security.new",
     "runtime.alert",
     "autofix.acted",
+    "cost.budget",
+    "cost.anomaly",
+    "cost.digest",
+    "cost.revert",
+    "cost.sleep",
+    "cost.stuck",
 ]
 # Said whatever rules are chosen: whoever turns automatic fixes on is told what they do (ADR 0070).
 ALWAYS: frozenset[str] = frozenset({"autofix.acted"})
@@ -32,6 +38,15 @@ RULES: list[tuple[str, str]] = [
     ("alert.diagnosed", "An alert from another tool was diagnosed (Alert Intake)"),
     ("security.new", "A security scan finds something new and critical, once per scan"),
     ("runtime.alert", "Falco reports something critical at runtime (Alert Intake)"),
+    ("cost.budget", "A cost budget is nearly used, on course to be exceeded, or exceeded"),
+    ("cost.anomaly", "A cluster or namespace costs clearly more a day than last week"),
+    ("cost.digest", "Once a week: what each cluster cost, what is idle and what could be saved"),
+    ("cost.revert", "KubeiQ took a right-sizing change back"),
+    ("cost.sleep", "A sleep schedule put its namespace to sleep for the first time"),
+    (
+        "cost.stuck",
+        "KubeiQ could not take a right-sizing change back, or could not wake a namespace",
+    ),
 ]
 # Fields that hold credentials, per channel type: stored encrypted, shown as "configured".
 SECRET_FIELDS: dict[str, set[str]] = {
@@ -79,6 +94,7 @@ DEFAULT_RULES: list[RuleId] = [
     "node.not_ready",
     "investigation.critical",
     "security.new",
+    "cost.stuck",  # KubeiQ changed a cluster and cannot change it back: never silent
 ]
 
 

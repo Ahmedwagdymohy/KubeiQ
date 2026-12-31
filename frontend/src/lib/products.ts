@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-import { DistributionIcon, ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon, TimelineIcon } from "@/components/icons";
+import { CostIcon, DistributionIcon, ManagerIcon, MapIcon, ShieldIcon, StethoscopeIcon, TimelineIcon } from "@/components/icons";
 import type { ProductId } from "@/lib/api";
 
 export const GITHUB_URL = "https://github.com/Ahmedwagdymohy/KubeiQ";
@@ -43,6 +43,13 @@ export const PRODUCTS: Product[] = [
     name: "Cluster Security",
     description: "Misconfigurations, vulnerable images and compliance, with fixes",
     icon: ShieldIcon,
+  },
+  {
+    id: "cost",
+    href: "/cost",
+    name: "Cluster Cost",
+    description: "What each cluster, namespace and workload costs, and where to spend less",
+    icon: CostIcon,
   },
 ];
 

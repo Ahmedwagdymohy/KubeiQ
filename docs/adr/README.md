@@ -52,3 +52,10 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0075](0075-compliance-evidence-packs.md) | Compliance evidence packs (Enterprise): a mapping to evidence for NIS2, DORA and the CRA, never a verdict | Accepted |
 | [0076](0076-ai-workload-posture.md) | AI workload posture: agents, MCP servers and model servers, and what each could reach | Accepted |
 | [0077](0077-agent-audit-and-identity.md) | Agent audit and identity (Enterprise): every tool call recorded with who made it, also as OpenTelemetry | Accepted |
+| [0060](0060-cluster-cost.md) | Cluster Cost: a module that prices a cluster from what Kubernetes already says | Accepted |
+| [0061](0061-opencost.md) | An OpenCost in the cluster is read for its prices, never required | Accepted |
+| [0062](0062-waste-and-right-sizing.md) | Waste detectors and right-sizing: fixed rules, with the evidence shown | Accepted |
+| [0063](0063-apply-right-sizing.md) | Applying right-sizing: a reviewed change, watched, taken back when it goes wrong | Accepted |
+| [0064](0064-cost-budgets-and-alerts.md) | Cost budgets, anomalies and a weekly digest, through the existing notifications | Accepted |
+| [0065](0065-sleep-schedules.md) | Sleep schedules: namespaces that are not production scale to zero outside their hours | Accepted |
+| [0066](0066-gpu-view-and-autoscaler-advisor.md) | GPUs and the autoscaler advisor: read, explain, change nothing | Accepted |
