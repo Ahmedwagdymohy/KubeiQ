@@ -104,13 +104,13 @@ function Row({ app, wide, active, onSelect }: { app: GitOpsApp; wide: string; ac
       <td className={`${cell} whitespace-nowrap`}>
         <StatusPill text={health.label} tone={health.tone} />
       </td>
-      <td className={`${cell} whitespace-nowrap`}>
+      <td className={`${cell} ${wide} whitespace-nowrap`}>
         <Revision app={app} />
       </td>
       <td className={`${cell} ${wide} max-w-72 truncate text-muted`} title={source || undefined}>
         {source || <span className="text-subtle">Unknown</span>}
       </td>
-      <td className={`${cell} whitespace-nowrap text-right text-muted`}>{app.synced_at ? <TimeAgo value={app.synced_at} /> : <span className="text-subtle">Unknown</span>}</td>
+      <td className={`${cell} ${wide} whitespace-nowrap text-right text-muted`}>{app.synced_at ? <TimeAgo value={app.synced_at} /> : <span className="text-subtle">Unknown</span>}</td>
     </tr>
   );
 }
@@ -192,11 +192,11 @@ export function GitOpsApps({
                   Sync
                 </th>
                 <th className={head}>Health</th>
-                <th className={head} title="The commit or chart version the cluster holds">
+                <th className={`${head} ${wide}`} title="The commit or chart version the cluster holds">
                   Revision
                 </th>
                 <th className={`${head} ${wide}`}>Source</th>
-                <th className={`${head} text-right`}>Last Sync</th>
+                <th className={`${head} ${wide} text-right`}>Last Sync</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/70">

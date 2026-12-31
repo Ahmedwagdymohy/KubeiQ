@@ -973,3 +973,26 @@ class SecurityItem(Base):
     namespace: Mapped[str | None] = mapped_column(String(253))
     severity: Mapped[str] = mapped_column(String(16))
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class GitConnection(Base):
+    """A GitHub or GitLab host and the token KubeiQ uses there (ADR 0051). The token is
+    encrypted and write-only. ``owners`` limits it to some organisations, groups or
+    repositories; ``pull_requests`` says whether KubeiQ may open pull requests with it."""
+
+    __tablename__ = "git_connections"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_git_connections_org_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    org_id: Mapped[str] = mapped_column(String(64), default=DEFAULT_ORG, index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    provider: Mapped[str] = mapped_column(String(16))  # github|gitlab
+    host: Mapped[str] = mapped_column(String(253))
+    token: Mapped[str] = mapped_column(Text)  # encrypted
+    token_hint: Mapped[str] = mapped_column(String(8), default="")
+    owners: Mapped[list[str]] = mapped_column(JSON, default=list)
+    pull_requests: Mapped[bool] = mapped_column(Boolean, default=False)
+    login: Mapped[str | None] = mapped_column(String(80))
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)

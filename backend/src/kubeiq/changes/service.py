@@ -26,6 +26,7 @@ from kubeiq.core.config import get_settings
 from kubeiq.db.models import DEFAULT_ORG, AuditEvent, ChangeState, WatchIncident
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.detectors.models import Incident
+from kubeiq.git import service as git
 from kubeiq.gitops import correlate
 from kubeiq.gitops import service as gitops
 from kubeiq.gitops.models import Owner
@@ -248,6 +249,10 @@ class ChangeFinder:
                 self.owners[incident.id] = owner
                 managed = {r.ref for r in app.resources} | {first.ref}
                 correlate.attach(app, [c for c in found.get(incident.id, []) if c.ref in managed])
+            delivered = [c for changes in found.values() for c in changes if c.source]
+            if delivered:
+                async with get_sessionmaker()() as session:
+                    await git.enrich(session, delivered)
         except Exception as exc:
             logger.warning("GitOps state failed for {}: {}", self.cluster_id, type(exc).__name__)
 

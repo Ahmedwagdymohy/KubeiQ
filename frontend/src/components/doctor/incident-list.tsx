@@ -169,7 +169,7 @@ function IncidentRow({
             </div>
           )}
 
-          <ManagedByNote cluster={clusterId} owner={diagnosis.managed_by} />
+          <ManagedByNote cluster={clusterId} owner={diagnosis.managed_by} workload={diagnosis.workload} />
 
           {diagnosis.change && (
             <ApplyFix investigationId={investigationId} incidentId={diagnosis.incident_id} clusterId={clusterId} target={diagnosis.change.target} />
