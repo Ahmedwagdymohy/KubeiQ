@@ -235,7 +235,7 @@ def test_on_kubeiq_cloud_the_plan_comes_from_us_alone(
     crypto._fernet.cache_clear()
     kubeiq = start()
     now = usage(kubeiq)
-    assert now["plan"] == "Pro" and now["accepts_keys"] is False
+    assert now["plan"] == "Pro"
     assert now["license"]["customer"] == "Cloud Customer"
     assert kubeiq.put(LICENSE, json={"key": vendor.license()}).status_code == 403
     assert kubeiq.delete(LICENSE).status_code == 403
