@@ -24,7 +24,7 @@ def tidy(text: str) -> str:
 def clean(value: object, limit: int, lines: bool = False) -> str:
     """Text from outside (an alert, a report in a pod's log), safe to store, show and compare: no
     control or direction-changing characters, no lone surrogates (Postgres refuses both), secrets
-    masked, cut to ``limit``. Cut before it is redacted: the patterns are slow on long input."""
+    masked, cut to ``limit``. Cut before it is redacted, so the work is bounded by ``limit``."""
     text = str(value)[: limit + _SLACK].encode("utf-8", "replace").decode()
     text = "".join(c if c.isprintable() or (lines and c == "\n") else " " for c in text)
     text = redact(text) if lines else redact(" ".join(text.split()))
