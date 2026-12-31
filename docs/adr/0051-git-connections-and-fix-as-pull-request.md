@@ -129,6 +129,39 @@ This is the first time KubeiQ holds a credential that can write somewhere outsid
   folder is listed, one level a request down to it.
 - Connections, the trusted namespaces and the kept GitOps state carry the organisation (`org_id`).
 
+## Amended 2026-12-31 (third review)
+- **No pattern runs on a whole repository file.** Whether a file is a template (`{{ ... }}`) was a
+  pattern that took minutes on one long line of `{{`, and a running pattern holds the whole
+  process: no time limit can stop it. It is two finds per line now, after the size check. File
+  names are checked without a pattern too. Text is cut to 8,192 characters before it is masked
+  (the masking patterns of `security/redaction.py` also slow down on very long input, about 1.5
+  seconds for 64 KB), and to its line limit before `git/text.py` works on it.
+- **Decision 15 covers the title, which is also the commit's message.** Nothing can be escaped
+  there, so only letters, digits, spaces and `. _ / : , + ( ) -` are kept, `@` is written "at",
+  and `GH-12`, an issue key in capitals (`OPS-42`) and an address are broken up. An image name can
+  be any text: `[skip ci]`, `Fixes #12` or a mention in one no longer reaches the host. The exact
+  values are in the diff and in the text. Not covered: a tracker that also links lower-case keys
+  (`eng-42`) can link a title that names a workload called that, because Kubernetes names are
+  lower case and are left whole.
+- **In the text**, issue keys of any tracker (`OPS-42`, `eng-7`) are broken like `GH-12`, and
+  Markdown that only changes how the quote looks is shown as typed: `*`, `_`, `~`, `|`, `#`, a
+  list or task marker at the start, and `:emoji:`.
+- **What became of a pull request is asked with the connection that covers it now**, chosen by
+  decisions 2 and 3 for the pull request's cluster, namespace and repository, not with the one
+  that opened it by its id. A connection that no longer lists them is not used, and the pull
+  request then stays "open" in KubeiQ until one does.
+- **A repository on GitHub is `owner/name`.** A longer path is refused for a GitHub connection
+  (when saving its list, when choosing a connection, and in the client): there it would be another
+  address of the API. GitLab keeps up to eight segments.
+- **KubeiQ does not read Argo CD's AppProject.** `sourceRepos` there limits which repositories an
+  Application may use, and Argo CD enforces it; KubeiQ only reads the Application. So whoever may
+  create an Application in a trusted namespace decides which repository KubeiQ reads, and proposes
+  to, within the owners, clusters and namespaces the connection lists, whatever their AppProject
+  allows. The connection's own list is the limit: keep it to the deploy repositories.
+- Still not covered: two replicas opening for the same workload in the same second.
+- The organisation of a request comes from `auth.deps.org_of` in the routes, and from the pull
+  request's own row when its state is asked.
+
 ## Consequences
 - Fine-grained GitHub tokens need Contents and Pull requests, read for decisions 6 and 7 and
   read-write for pull requests. GitLab needs `read_api`, or `api` with the Developer role.

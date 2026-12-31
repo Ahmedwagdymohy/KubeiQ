@@ -80,3 +80,17 @@ and the change journal records each rollout. Nothing joined them into an answer.
   comment.
 - The rollouts list applies the caller's namespaces before its limit, and `rollouts/` takes the
   organisation as a parameter.
+
+## Amended 2026-12-31 (third review)
+- **A rollout that waited for its turn was watched.** With more than 50 new rollouts in one scan
+  the rest are opened by later scans, which can be more than two scan intervals after they
+  happened. A scan saw them in time, so they are opened as "watching" and judged like any other:
+  a regression from the rollout's own time, "healthy" after ten minutes counted from when the
+  check was opened. Only a rollout that no scan saw in time is "KubeiQ was not watching".
+- Which rollouts wait is remembered in the process (at most 5,000, for two hours), not in the
+  database. After a restart, or in a second KubeiQ process that scans the same cluster, a rollout
+  that was left waiting and is older than two scan intervals is "KubeiQ was not watching".
+- **Still told at most once.** A column that says a verdict was told would let a later scan send
+  what a stopped process did not, and it would also need a claim between replicas and a way not to
+  send an alert twice to the channels that already got it. That is left for when someone needs it.
+- Text is cut to 8,192 characters before it is masked for a verdict's reason or a comment.

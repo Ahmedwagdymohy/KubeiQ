@@ -87,6 +87,17 @@ Dashboards that show sync state exist (Lens charges for it). None joins it to a 
   Git" as before only on workloads in that same namespace, and get commits and pull requests only
   after an admin adds the namespace to the cluster's trusted list.
 
+## Amended 2026-12-31 (third review)
+- **An app outside the trusted namespaces never wins over a cut list of a trusted one.** Argo CD
+  lists only so many objects of a large app. When an app that is not believed lists an object and
+  the tool's own mark on the object (decision 7) names a believed app whose list was cut and that
+  installs there, the believed app is the owner, with the note that another app also claims it.
+  `GET /gitops/owner` reads the object's marks in that case too. Where the marks are not read
+  (commits, pull requests and rollout verdicts go by the app's own list), such an object has no
+  believed owner, as before: nothing is read or written for it.
+- The organisation comes from one function, `auth.deps.org_of`, in the routes of GitOps, Git and
+  rollouts. It answers the one organisation of an install today.
+
 ## Consequences
 - Connected clusters need the read-only role applied again to show their apps.
 - Argo CD 3 no longer stores each object's health in the Application by default, so the list shows
