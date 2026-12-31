@@ -24,7 +24,7 @@ from kubeiq.db.session import get_sessionmaker
 from kubeiq.notifications.channels import SendError
 from kubeiq.settings import repository
 from kubeiq.settings.crypto import SecretError, decrypt
-from kubeiq_ee.audit import webhook
+from kubeiq_ee.audit import otlp, webhook
 from kubeiq_ee.audit.background import Loop
 from kubeiq_ee.audit.events import STREAM, Event, newest_id, prepare, settled_id
 
@@ -39,9 +39,13 @@ FIRST_RETRY, LAST_RETRY = 5.0, 300.0
 Send = Callable[[str, str, bytes], None]
 
 
+Format = Literal["kubeiq", "otlp"]
+
+
 class Config(BaseModel):
     webhook: bool = False
     log: bool = False
+    format: Format = "kubeiq"  # otlp: an OpenTelemetry log request per event
     url: str | None = None  # encrypted: some receivers put their key in the address
     secret: str | None = None  # encrypted
     host: str | None = None  # the only part of the address that is shown
@@ -118,8 +122,14 @@ async def behind(session: AsyncSession, at: Place) -> tuple[int, datetime | None
     return int(count), oldest
 
 
-def _payload(event: Event) -> dict[str, Any]:
+def _payload(event: Event, kind: Format = "kubeiq") -> dict[str, Any]:
+    if kind == "otlp":
+        return otlp.envelope([otlp.record(event)])
     return {"type": "kubeiq.audit", **event.model_dump(mode="json")}
+
+
+def _body(event: Event, kind: Format) -> bytes:
+    return encode(_payload(event, kind))
 
 
 def encode(payload: dict[str, Any]) -> bytes:
@@ -180,7 +190,7 @@ class Stream:
                     .limit(BATCH)
                 )
                 rows = list(await session.scalars(query))
-                bodies = await prepare(session, rows, lambda event: encode(_payload(event)))
+                bodies = await prepare(session, rows, partial(_body, kind=config.format))
             if not rows:
                 break
             for row, body in zip(rows, bodies, strict=True):

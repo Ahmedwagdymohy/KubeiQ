@@ -455,6 +455,7 @@ class Template(BaseModel):
     values: str | None = None  # what the list holds, when it needs one
     example: str | None = None
     variables: dict[str, str] = {}
+    pack: str = "baseline"  # "ai": for agents, MCP servers and model servers
 
 
 TEMPLATES: list[Template] = [
@@ -549,6 +550,45 @@ TEMPLATES: list[Template] = [
         values="labels",
         example="team",
     ),
+    # The AI pack: what an agent, MCP server or model server should not be given. Meant for
+    # the pods that carry a label (DraftIn.labels), not for every pod in the cluster.
+    Template(
+        id="ai-no-api-token",
+        title="No Kubernetes token unless asked for",
+        why="An agent that never calls the Kubernetes API should not carry a token for it.",
+        message="Set automountServiceAccountToken: false",
+        expression=(
+            "has(object.spec.automountServiceAccountToken) && "
+            "object.spec.automountServiceAccountToken == false"
+        ),
+        pack="ai",
+    ),
+    Template(
+        id="ai-no-secret-env",
+        title="No Secrets in the environment",
+        why="An agent that can be made to print its environment gives away what is in it.",
+        message="Mount Secrets as files instead of environment variables",
+        expression=(
+            "variables.containers.all(c, (!has(c.env) || c.env.all(e, !has(e.valueFrom) || "
+            "!has(e.valueFrom.secretKeyRef))) && (!has(c.envFrom) || "
+            "c.envFrom.all(f, !has(f.secretRef))))"
+        ),
+        variables={"containers": _CONTAINERS},
+        pack="ai",
+    ),
+    Template(
+        id="ai-read-only-root",
+        title="Read-only root filesystem",
+        why="Code a model is talked into writing should have nowhere to stay.",
+        message="Set readOnlyRootFilesystem: true on every container",
+        expression=(
+            "variables.containers.all(c, has(c.securityContext) && "
+            "has(c.securityContext.readOnlyRootFilesystem) && "
+            "c.securityContext.readOnlyRootFilesystem == true)"
+        ),
+        variables={"containers": _CONTAINERS},
+        pack="ai",
+    ),
 ]
 
 
@@ -557,6 +597,8 @@ class DraftIn(BaseModel):
     engine: Literal["kyverno", "kubernetes"]
     enforce: bool = False  # a new policy starts by reporting
     values: list[str] = Field(default_factory=list, max_length=30)
+    # Only pods with these labels. Empty: every pod outside the system namespaces.
+    labels: dict[str, str] = Field(default_factory=dict, max_length=5)
 
 
 class Draft(BaseModel):
@@ -603,7 +645,7 @@ def draft(body: DraftIn, engines: Engines) -> Draft:
             }
         ]
     }
-    not_system = {
+    not_system: dict[str, Any] = {
         "namespaceSelector": {
             "matchExpressions": [
                 {
@@ -614,6 +656,14 @@ def draft(body: DraftIn, engines: Engines) -> Draft:
             ]
         }
     }
+    for key, value in body.labels.items():
+        if not _LABEL.fullmatch(key) or not _LABEL.fullmatch(value):
+            raise PolicyError(f"{key[:60]}={value[:60]} is not a label")
+    if body.labels:
+        not_system = {**not_system, "objectSelector": {"matchLabels": dict(body.labels)}}
+        notes_scope = "Only pods with " + ", ".join(f"{k}={v}" for k, v in body.labels.items())
+    else:
+        notes_scope = ""
     body_spec: dict[str, Any] = {}
     if template.variables:
         body_spec["variables"] = [
@@ -626,6 +676,8 @@ def draft(body: DraftIn, engines: Engines) -> Draft:
         else "It refuses new pods that break it. Pods that already run are not touched",
         "System namespaces are left out, so the cluster's own parts keep starting",
     ]
+    if notes_scope:
+        notes.append(notes_scope)
     labels = {"app.kubernetes.io/managed-by": "kubeiq-draft"}
     notes_meta = {
         "policies.kyverno.io/title": template.title,

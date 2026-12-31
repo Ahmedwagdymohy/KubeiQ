@@ -122,6 +122,36 @@ An image's maker can state that a vulnerability does not affect the image, in an
 **Vulnerabilities**, what a document settles is marked *Not affected (VEX)* or *Fixed (VEX)* and
 moves to the end of the list. Nothing is removed, and every upload is in the activity log.
 
+## AI Workloads
+
+**AI workloads** lists the agents, MCP servers, model servers and GPU workloads in the cluster,
+and what each could reach. An agent acts on the text it reads, so what it can reach is what
+someone who controls that text can reach. It needs no scan.
+
+KubeiQ recognises a workload by its image, its name, the name of a model API key in its
+environment, or a GPU. Variable values are never read. To mark one it missed, or to correct a
+wrong guess, label the pod template:
+
+```yaml
+metadata:
+  labels:
+    kubeiq.io/ai-role: agent   # or mcp-server, model-server
+```
+
+Open a workload to see its checks, worst first:
+
+| Check | Why it matters |
+|-------|----------------|
+| Its service account can do anything, read Secrets, or run commands in pods | A prompt that makes it call the Kubernetes API gets that access |
+| It can reach any address | Nothing stops it from sending data out. KubeiQ writes a network policy to review |
+| It runs privileged, shares the node's namespaces or mounts a folder of the node | It can leave its container |
+| It may run as root | Code it is talked into running would be root |
+| Secrets are in its environment | An agent made to print its environment gives them away |
+| An MCP or model server can be reached from outside the cluster | These often have no sign-in of their own |
+
+To stop new agents from getting these, open **Policies**, choose a policy under **AI workloads**
+and limit it to pods with the label `kubeiq.io/ai-role=agent`.
+
 ## Gatekeeper
 
 With OPA Gatekeeper installed, **Compliance** lists its rules, what each does and how many objects

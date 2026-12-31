@@ -24,6 +24,7 @@ from kubeiq.auth.deps import CurrentUser, check, reads
 from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
+from kubeiq.core import toolcalls
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import Investigation, InvestigationStatus
 from kubeiq.db.session import get_session, get_sessionmaker
@@ -180,6 +181,15 @@ async def ask(
     llm = await get_llm(session, get_settings(), Task.CHAT)
     if llm is None:
         raise HTTPException(status_code=409, detail="Connect an AI model in Settings first")
+    toolcalls.enter(
+        toolcalls.Acting(
+            agent="chat",
+            actor=user.username,
+            session=investigation_id,
+            token=user.token.name if user.token else None,
+            cluster_id=investigation.cluster_id,
+        )
+    )
     try:
         # The asker's own access, not the scan's: a viewer of one namespace stays inside it.
         tools: ScopedTools | None = ScopedTools(

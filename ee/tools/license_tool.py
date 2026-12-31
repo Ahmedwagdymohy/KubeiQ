@@ -43,6 +43,7 @@ PLAN_FEATURES = {
         "team-ai-keys",
         "managed-hosting",
         "evidence-packs",
+        "agent-audit",
     ],
 }
 

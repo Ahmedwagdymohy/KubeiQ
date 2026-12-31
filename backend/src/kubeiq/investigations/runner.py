@@ -24,6 +24,7 @@ from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.collectors.models import ProgressEvent, Scope
+from kubeiq.core import toolcalls
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import Investigation
 from kubeiq.db.session import get_sessionmaker
@@ -96,17 +97,23 @@ class InvestigationRunner:
                 scope = Scope(
                     cluster_id=investigation.cluster_id, namespace=investigation.namespace
                 )
-                report = await diagnose(
-                    api,
-                    scope,
-                    settings,
-                    llm,
-                    progress,
-                    no_llm_note=note,
-                    changes=ChangeFinder(investigation.cluster_id),
-                    brief=brief,
-                    memory=True,
-                )
+                with toolcalls.acting(
+                    "doctor",
+                    actor="kubeiq",
+                    session=investigation.id,
+                    cluster_id=investigation.cluster_id,
+                ):
+                    report = await diagnose(
+                        api,
+                        scope,
+                        settings,
+                        llm,
+                        progress,
+                        no_llm_note=note,
+                        changes=ChangeFinder(investigation.cluster_id),
+                        brief=brief,
+                        memory=True,
+                    )
             except asyncio.CancelledError:
                 _count(investigation, llm)
                 await repository.mark_failed(session, investigation, "Cancelled during shutdown")

@@ -7,6 +7,7 @@ checks. Everything a cluster returns is untrusted text: it goes back marked as d
 
 import asyncio
 import json
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
@@ -24,7 +25,7 @@ from kubeiq.auth import tokens
 from kubeiq.auth.access import Permission
 from kubeiq.auth.deps import Principal, check
 from kubeiq.clusters.registry import get_registry
-from kubeiq.core import products
+from kubeiq.core import products, toolcalls
 from kubeiq.db.models import WatchIncident
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.investigations import reading
@@ -388,6 +389,7 @@ async def call(
         args = tool.args.model_validate(arguments)
     except ValidationError as exc:
         return f"Invalid arguments. {_problems(exc)}", False
+    started = time.monotonic()
     try:
         text, ok, refused = render(await tool.run(user, args)), True, False
     except ToolError as exc:
@@ -398,6 +400,23 @@ async def call(
         logger.exception("MCP tool {} failed", name)
         text, ok, refused = "Something went wrong in KubeiQ. Its log has the details", False, False
     await _record(user, name, args, text if refused else None)
+    if toolcalls.enabled():
+        given = args.model_dump()
+        target = given.get("pod") or given.get("workload") or given.get("name")
+        await toolcalls.emit(
+            toolcalls.ToolCall(
+                agent="mcp",
+                actor=user.username,
+                token=user.token.name if user.token else None,
+                tool=name,
+                cluster_id=given.get("cluster"),
+                namespace=given.get("namespace"),
+                target=str(target)[:200] if target else None,
+                ok=ok,
+                refused=refused,
+                ms=int((time.monotonic() - started) * 1000),
+            )
+        )
     return text, ok
 
 

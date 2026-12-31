@@ -75,9 +75,9 @@ export type Admission = {
   problem: string | null;
   can_propose: boolean;
 };
-export type PolicyTemplate = { id: string; title: string; why: string; values: string | null; example: string | null };
+export type PolicyTemplate = { id: string; title: string; why: string; values: string | null; example: string | null; pack: "baseline" | "ai" };
 export type PolicyDraft = { filename: string; yaml: string; notes: string[] };
-export type PolicyDraftIn = { template: string; engine: "kyverno" | "kubernetes"; enforce: boolean; values: string[] };
+export type PolicyDraftIn = { template: string; engine: "kyverno" | "kubernetes"; enforce: boolean; values: string[]; labels: Record<string, string> };
 export type PolicyExceptionIn = { policy: string; kind: string; namespace: string; names: string[]; days: number; reason: string };
 
 export const admissionApi = {
@@ -88,4 +88,31 @@ export const admissionApi = {
     request<PolicyDraft>(`/api/v1/security/admission/exception?${query({ cluster_id: clusterId })}`, json("POST", body)),
   propose: (clusterId: string, body: { title: string; filename: string; yaml: string }) =>
     request<{ url: string }>(`/api/v1/security/admission/propose?${query({ cluster_id: clusterId })}`, json("POST", body)),
+};
+
+/** AI workloads (ADR 0076): MCP servers, agents and model servers, and what each could reach. */
+export type AiRole = "mcp-server" | "agent" | "model-server" | "gpu";
+export type PostureCheck = { id: string; severity: "critical" | "high" | "medium" | "low"; title: string; detail: string; fix: string; fix_yaml: string | null };
+export type AiWorkload = {
+  kind: string;
+  name: string;
+  namespace: string;
+  role: AiRole;
+  why: string;
+  images: string[];
+  gpus: number;
+  service_account: string;
+  exposed: boolean;
+  secrets: number;
+  checks: PostureCheck[];
+};
+export type AiPosture = {
+  workloads: AiWorkload[];
+  declared: { kind: string; name: string; namespace: string | null; role: AiRole }[];
+  notes: string[];
+  problem: string | null;
+};
+
+export const aiPostureApi = {
+  get: (clusterId: string) => request<AiPosture>(`/api/v1/security/ai?${query({ cluster_id: clusterId })}`),
 };

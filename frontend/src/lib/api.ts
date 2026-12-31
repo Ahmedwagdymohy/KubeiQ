@@ -733,9 +733,11 @@ export type StreamState = {
 export type ActivitySettings = {
   can_export: boolean;
   retention: { licensed: boolean; days: number | null };
-  stream: { licensed: boolean; host: string | null; secret_set: boolean; webhook: StreamState; log: StreamState };
+  stream: { licensed: boolean; host: string | null; secret_set: boolean; format?: ActivityStreamFormat; webhook: StreamState; log: StreamState };
 };
-export type ActivityStreamInput = { webhook: boolean; log: boolean; url?: string; secret?: string };
+/** otlp: each event as an OpenTelemetry log request */
+export type ActivityStreamFormat = "kubeiq" | "otlp";
+export type ActivityStreamInput = { webhook: boolean; log: boolean; format?: ActivityStreamFormat; url?: string; secret?: string };
 export type ActivityFilters = { action?: string; username?: string; cluster_id?: string; q?: string };
 
 export type WorkloadPod = { name: string; status: string; ready: string; restarts: number };
@@ -1758,7 +1760,7 @@ export function fileDownloadUrl(clusterId: string, namespace: string, pod: strin
 }
 
 /** A link, not a request: the browser writes the file as it arrives, however long the log is. */
-export function activityExportUrl(format: "csv" | "jsonl", range: { since?: string; until?: string }, filters: ActivityFilters) {
+export function activityExportUrl(format: "csv" | "jsonl" | "otlp", range: { since?: string; until?: string }, filters: ActivityFilters) {
   return `${API_BASE_URL}/api/v1/audit/export?${query({ format, ...range, ...filters })}`;
 }
 
