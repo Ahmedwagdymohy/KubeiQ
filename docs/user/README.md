@@ -17,6 +17,7 @@ expect and what can go wrong. Names in **bold** are the labels you see in the ap
 | Page | What it covers |
 |------|----------------|
 | [Watch and Alerts](watch-and-alerts.md) | Scheduled scans, incidents, channels, alert rules, cooldown, quiet hours, alerts per cluster |
+| [Metrics](metrics.md) | Connecting Prometheus, Thanos, Mimir or VictoriaMetrics: what Cluster Doctor checks with it, history charts, the access it needs |
 | [Alert Intake](alert-intake.md) | Investigating alerts from Alertmanager, PagerDuty and Opsgenie: setup, matching labels, limits |
 | [Incident Reports](incident-reports.md) | Sharing an investigation or one issue: a Slack message, a Markdown post-mortem, a PDF, a public link |
 | [Users and Projects](users-and-projects.md) | The master key admin, users, viewer, editor and custom roles, two-factor sign-in, projects, the free plan, license keys |

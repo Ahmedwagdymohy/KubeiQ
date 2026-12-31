@@ -31,6 +31,7 @@ def run_detectors(bundle: EvidenceBundle) -> list[Finding]:
         evictions,
         ingress,
         jobs,
+        metrics,
         network,
         nodes,
         probes,
@@ -46,5 +47,6 @@ def run_detectors(bundle: EvidenceBundle) -> list[Finding]:
         except Exception:
             # A buggy detector must never break an investigation.
             logger.exception("Detector {} failed", name)
+    metrics.annotate(findings, bundle)
     # Safety net: every unhealthy pod must end up in at least one finding.
     return findings + unexplained_pods(bundle, findings)

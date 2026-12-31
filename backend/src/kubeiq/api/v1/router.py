@@ -23,6 +23,7 @@ from kubeiq.api.v1 import (
     mcp,
     me,
     memory,
+    metrics,
     projects,
     registries,
     settings,
@@ -72,6 +73,7 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(alerts.admin)
     protected.include_router(memory.router)
     protected.include_router(insights_api.router)
+    protected.include_router(metrics.router)
     for product in products:
         for product_router in product.routers:
             protected.include_router(product_router)

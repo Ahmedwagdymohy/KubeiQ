@@ -1397,6 +1397,26 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export type MetricMeasure = "cpu" | "memory" | "throttling" | "restarts" | "network_errors";
+export type MetricSeries = { labels: Record<string, string>; points: [number, number][] };
+export type MetricHistory = { what: MetricMeasure; unit: string; query: string; series: MetricSeries[]; truncated: boolean };
+/** Where a cluster's Prometheus-compatible metrics are: an address, or a Service in the cluster. */
+export type MetricsConfig = {
+  mode: "url" | "service";
+  url?: string | null;
+  namespace?: string | null;
+  service?: string | null;
+  port?: number | null;
+  scheme?: "http" | "https";
+  path_prefix?: string;
+  auth?: "none" | "bearer" | "basic";
+  username?: string | null;
+  headers?: Record<string, string>;
+};
+export type MetricsSource = { config: MetricsConfig; secret_set: boolean; updated_at: string | null; updated_by: string | null };
+export type MetricsCandidate = { namespace: string; service: string; port: number; product: string };
+export type MetricsTest = { ok: boolean; detail: string | null; targets: number; containers: boolean; throttling: boolean; kube_state: boolean };
+
 const encodeCluster = (id: string) => id.split("/").map(encodeURIComponent).join("/");
 
 const json = (method: string, body?: unknown): RequestInit => ({
@@ -1490,6 +1510,16 @@ export const api = {
   saveWatch: (body: WatchSettings) => request<WatchStatus>("/api/v1/watch", json("PUT", body)),
   clusterSummary: (clusterId: string) =>
     request<ClusterSummary>(`/api/v1/clusters/${encodeCluster(clusterId)}/summary`),
+  metricsStatus: (clusterId: string) => request<{ connected: boolean }>(`/api/v1/metrics/status?${query({ cluster_id: clusterId })}`),
+  metricHistory: (clusterId: string, opts: { namespace: string; pod: string; what: MetricMeasure; minutes: number }) =>
+    request<MetricHistory>(`/api/v1/metrics/history?${query({ cluster_id: clusterId, ...opts })}`),
+  metricsSource: (clusterId: string) => request<MetricsSource | null>(`/api/v1/metrics/source?${query({ cluster_id: clusterId })}`),
+  metricsCandidates: (clusterId: string) => request<MetricsCandidate[]>(`/api/v1/metrics/discover?${query({ cluster_id: clusterId })}`),
+  saveMetricsSource: (clusterId: string, body: { config: MetricsConfig; secret?: string | null }) =>
+    request<MetricsSource>(`/api/v1/metrics/source?${query({ cluster_id: clusterId })}`, json("PUT", body)),
+  testMetricsSource: (clusterId: string, body: { config: MetricsConfig; secret?: string | null }) =>
+    request<MetricsTest>(`/api/v1/metrics/source/test?${query({ cluster_id: clusterId })}`, json("POST", body)),
+  removeMetricsSource: (clusterId: string) => request<void>(`/api/v1/metrics/source?${query({ cluster_id: clusterId })}`, json("DELETE")),
   usage: (clusterId: string, hours = 24) =>
     request<UsagePoint[]>(`/api/v1/clusters/${encodeCluster(clusterId)}/usage?hours=${hours}`),
   feed: (clusterId: string, opts: { namespace?: string | null; warnings?: boolean; limit?: number } = {}) =>
