@@ -44,8 +44,13 @@ class AddressError(ValueError):
 def private_sources_allowed() -> bool:
     """Whether log stores and MCP servers may be inside the network around KubeiQ
     (``KUBEIQ_ALLOW_PRIVATE_SOURCES``). When they may not, what a target answered is not
-    repeated to the person testing it either: it would describe a network that is not theirs."""
-    return get_settings().allow_private_sources
+    repeated to the person testing it either: it would describe a network that is not theirs.
+
+    Never on KubeiQ Cloud, whatever the setting says: the network around it is not the
+    customer's (ADR 0085)."""
+    from kubeiq.core import hosted  # it imports this module
+
+    return get_settings().allow_private_sources and not hosted.is_hosted()
 
 
 def check_source_address(address: str, what: str) -> list[IPAddress]:
@@ -57,7 +62,8 @@ def check_source_address(address: str, what: str) -> list[IPAddress]:
     ``AddressError`` (a ``ValueError``) says why not. Blocks on DNS: call it from a thread.
 
     Cloud metadata, multicast and unspecified addresses are always refused. Private, loopback and
-    link-local ones are refused when ``KUBEIQ_ALLOW_PRIVATE_SOURCES`` is false.
+    link-local ones are refused when ``KUBEIQ_ALLOW_PRIVATE_SOURCES`` is false, and always in
+    hosted mode (``core/hosted.py``).
     """
     a_source = what[:1].lower() + what[1:]
     host = None
@@ -81,10 +87,14 @@ def check_source_address(address: str, what: str) -> list[IPAddress]:
         )
     if any(is_metadata(a) or a.is_multicast or a.is_unspecified for a in found):
         raise closed or AddressError(f"{host} is not an address {a_source} can be at")
-    # hosted mode: call kubeiq.core.hosted.check_public(address, what) here
     if closed:
-        from kubeiq.core.public_https import is_public  # it imports this module
+        from kubeiq.core import hosted  # both import this module
+        from kubeiq.core.public_https import is_public
 
+        try:
+            hosted.check_public(address, what)  # does nothing on a customer's own server
+        except hosted.NotPublicAddressError:
+            raise closed from None  # the one answer, as above
         if not all(is_public(a) for a in found):
             raise closed
     return found

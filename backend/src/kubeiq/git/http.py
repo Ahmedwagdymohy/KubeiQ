@@ -2,7 +2,8 @@
 
 github.com and gitlab.com must resolve to public addresses. A company's own GitHub Enterprise or
 GitLab is usually on its private network, so private addresses are allowed for those hosts, as for
-AI endpoints (ADR 0026). A cloud's metadata service, this machine itself and plain HTTP never are.
+AI endpoints (ADR 0026), except on KubeiQ Cloud (ADR 0085). A cloud's metadata service, this
+machine itself and plain HTTP never are.
 Redirects are returned as errors, never followed: a token is only ever sent to the host it was
 saved for. Blocks: call it from a thread.
 """
@@ -12,7 +13,7 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
-from kubeiq.core import addresses, public_https
+from kubeiq.core import addresses, hosted, public_https
 from kubeiq.git.models import GitError, NotFoundError, RefusedError
 
 TIMEOUT = 15.0
@@ -35,7 +36,9 @@ def checked_address(url: str) -> addresses.IPAddress:
         never = addresses.is_metadata(address) or address.is_loopback or address.is_unspecified
         if never or address.is_multicast or address.is_reserved:
             raise GitError(f"{host} is not an address KubeiQ calls")
-        if host in PUBLIC_HOSTS and not public_https.is_public(address):
+        # On KubeiQ Cloud every Git host is a public one: the network around it is not the
+        # customer's (ADR 0085).
+        if (host in PUBLIC_HOSTS or hosted.is_hosted()) and not public_https.is_public(address):
             raise GitError(f"{host} did not resolve to a public address")
     return found[0]
 

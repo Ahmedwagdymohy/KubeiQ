@@ -49,6 +49,9 @@ email alerts, webhooks. A private address is refused with a message that says so
   refused. The Agent needs none of this.
 - **Security scans** read images from public registries over HTTPS on port 443. Images in a
   registry on a private address or another port are listed as not scanned.
+- **Log sources, MCP sources and Git hosts:** a log store, an MCP server or your own GitHub
+  Enterprise or GitLab must have a public address. One inside your network is refused when you
+  save or test it.
 
 ## Your plan
 

@@ -1,7 +1,9 @@
 """Hosted mode (ADR 0085): nothing reaches into the network KubeiQ Cloud runs in."""
 
+import asyncio
 import ipaddress
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +17,15 @@ from kubeiq.clusters.uploaded import UploadedKubeconfigSource
 from kubeiq.core import addresses, config, hosted
 from kubeiq.core.config import Settings
 from kubeiq.db import session as db_session
+from kubeiq.db.models import LogSource, McpSource, McpSourceTool
+from kubeiq.git import http as git_http
+from kubeiq.git.models import GitError
+from kubeiq.logsources import http as logs_http
+from kubeiq.logsources import service as logs
+from kubeiq.logsources.models import DEFAULT_FIELDS, HistoryQuery
 from kubeiq.main import create_app
+from kubeiq.mcp_sources import agent as outside
+from kubeiq.mcp_sources import client as mcp_client
 from kubeiq.notifications import channels
 from kubeiq.notifications.models import Alert
 from kubeiq.settings import crypto
@@ -58,6 +68,7 @@ def hosted_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None
     monkeypatch.setenv("KUBEIQ_DATA_DIR", str(tmp_path))
     # What a careless deployment could leave behind; hosted mode must not act on any of it.
     monkeypatch.setenv("KUBEIQ_ALLOW_PRIVATE_WEBHOOKS", "true")
+    monkeypatch.setenv("KUBEIQ_ALLOW_PRIVATE_SOURCES", "true")
     monkeypatch.setenv("KUBEIQ_KUBECONFIG", str(tmp_path / "kubeconfig"))
     (tmp_path / "kubeconfig").write_text(KUBECONFIG)
     monkeypatch.setattr(addresses, "resolve", _resolve)
@@ -505,3 +516,103 @@ async def test_a_scanner_download_is_checked_at_every_hop(
             tools._download_public("trivy", bad)
     hops["https://public.example.com/b.tar.gz"] = answer(200)
     assert tools._download_public("trivy", "https://public.example.com/a.tar.gz") == b"archive"
+
+
+# ---------- Log stores, outside MCP servers and Git hosts (ADR 0055, ADR 0056, ADR 0051) ----------
+
+LOG_SOURCES = "/api/v1/settings/log-sources"
+MCP_SOURCES = "/api/v1/settings/mcp-sources"
+NOT_PUBLIC = "is not a public address"
+INSIDE = ("https://inside.example.com", f"http://{PRIVATE}:3100", "https://both.example.com")
+
+
+def test_private_sources_are_closed_whatever_the_environment_says(hosted_env: None) -> None:
+    assert config.get_settings().allow_private_sources  # the setting is on, and not asked
+    assert not addresses.private_sources_allowed()
+    for url in (*INSIDE, "http://loop.example.com:3100", "https://metadata.example.com"):
+        with pytest.raises(addresses.AddressError, match=NOT_PUBLIC):
+            addresses.check_source_address(url, "A log store")
+    found = addresses.check_source_address("https://public.example.com", "A log store")
+    assert [str(a) for a in found] == [PUBLIC]
+
+
+@pytest.mark.parametrize("url", INSIDE)
+def test_a_log_store_must_be_on_the_public_internet(cloud: TestClient, url: str) -> None:
+    source = {"name": "main", "kind": "loki", "url": url, "clusters": ["token:edge"]}
+    saved = cloud.post(LOG_SOURCES, json=source)
+    assert saved.status_code == 422, saved.text
+    assert NOT_PUBLIC in saved.json()["detail"]
+    tested = cloud.post(f"{LOG_SOURCES}/test", json={"source": source})
+    assert tested.json()["ok"] is False and NOT_PUBLIC in tested.json()["message"]
+    assert cloud.get(LOG_SOURCES).json() == []
+
+
+def test_a_log_store_saved_earlier_is_not_asked(hosted_env: None) -> None:
+    row = LogSource(
+        name="main",
+        kind="loki",
+        url="https://inside.example.com",
+        auth="none",
+        clusters=["token:edge"],
+        fields=DEFAULT_FIELDS["loki"].model_dump(),
+        created_by="admin",
+    )
+    now = datetime.now(UTC)
+    query = HistoryQuery(namespace="shop", pod="web-1", start=now - timedelta(hours=1), end=now)
+    with pytest.raises(logs_http.SourceError, match=NOT_PUBLIC):
+        logs.read(row, query, "token:edge")
+    tested = asyncio.run(logs.test(row))
+    assert tested.ok is False and NOT_PUBLIC in tested.message
+
+
+@pytest.mark.parametrize("url", [f"{address}/mcp" for address in INSIDE])
+def test_an_mcp_server_must_be_on_the_public_internet(cloud: TestClient, url: str) -> None:
+    saved = cloud.post(MCP_SOURCES, json={"name": "Monitoring", "url": url})
+    assert saved.status_code == 422, saved.text
+    assert NOT_PUBLIC in saved.json()["detail"]
+    assert cloud.get(MCP_SOURCES).json() == []
+    with pytest.raises(mcp_client.SourceError, match=NOT_PUBLIC):
+        asyncio.run(mcp_client.check_address(url))
+
+
+def test_an_mcp_server_saved_earlier_is_not_called(cloud: TestClient) -> None:
+    async def saved_earlier() -> str:
+        async with db_session.get_sessionmaker()() as session:
+            row = McpSource(name="Monitoring", url="https://inside.example.com/mcp")
+            session.add(row)
+            await session.flush()
+            session.add(
+                McpSourceTool(
+                    source_id=row.id,
+                    name="alerts",
+                    schema='{"type": "object"}',
+                    read_only=True,
+                    seen="1",
+                    pin="1",
+                    allowed=True,
+                )
+            )
+            await session.commit()
+            source_id = row.id
+        await db_session.get_engine().dispose()  # its connections belong to this loop
+        return source_id
+
+    async def ask() -> str:
+        async with db_session.get_sessionmaker()() as session:
+            tools = await outside.load(session, "investigation 1", None)
+        await db_session.get_engine().dispose()
+        assert tools is not None
+        return await tools.run("ext_monitoring_alerts", {})
+
+    source_id = asyncio.run(saved_earlier())
+    again = cloud.post(f"{MCP_SOURCES}/{source_id}/refresh")  # the test of a saved server
+    assert again.status_code == 502 and NOT_PUBLIC in again.json()["detail"]
+    answer = asyncio.run(ask())
+    assert answer.startswith("error: Monitoring could not be asked.") and NOT_PUBLIC in answer
+
+
+def test_a_git_host_must_be_on_the_public_internet(hosted_env: None) -> None:
+    for url in ("https://inside.example.com/api/v4", "https://both.example.com/api/v3"):
+        with pytest.raises(GitError, match="public address"):
+            git_http.checked_address(url)
+    assert str(git_http.checked_address("https://public.example.com/api/v4")) == PUBLIC
