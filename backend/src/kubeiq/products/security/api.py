@@ -583,8 +583,9 @@ async def summarize(body: ScanIn, session: Session, user: CurrentUser) -> ai.Pos
     ]
     # The summary is about what is open. What was accepted is not for the model to argue with.
     acceptances.mark(await acceptances.active(session, body.cluster_id), findings, vulns)
+    supply.apply_vex(vulns, await supply.statements(session))
     findings = [f for f in findings if f.accepted is None][:20]
-    vulns = [v for v in vulns if v.accepted is None][:15]
+    vulns = [v for v in vulns if v.to_do][:15]
     try:
         result = await ai.summarize(
             llm, ai.summary_input(scan.score, scan.summary or {}, findings, vulns)
@@ -649,6 +650,7 @@ async def get_fixes(
         await service.items(session, scan.id, "vulnerability", namespaces)
     )
     acceptances.mark(await acceptances.active(session, cluster_id), findings, vulns)
+    supply.apply_vex(vulns, await supply.statements(session))
     return await asyncio.to_thread(groups.build, findings, vulns)
 
 

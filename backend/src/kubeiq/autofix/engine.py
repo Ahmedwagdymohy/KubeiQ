@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
 from loguru import logger
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
@@ -68,6 +68,7 @@ APPLY_TRIES = 3
 # short, by a restart or a crash. A second copy of KubeiQ leaves the ones that still speak alone.
 BEAT = timedelta(seconds=30)
 STALE = timedelta(minutes=6)
+KEEP = timedelta(days=180)  # an ended run, in the list
 UNDO_WAIT = 60  # seconds, for someone else's undo of the same fix to finish
 _READS: dict[str, tuple[str, str, str]] = {
     **plan.PATHS,
@@ -236,6 +237,9 @@ async def _consider(
         )
         if await policy.tried(session, run, now):
             continue
+        if why := await policy.elsewhere(session, cluster_id, change.target):
+            logger.info("Automatic fixes: {} is left alone: {}", run.workload, why)
+            continue
         if why := await _strangers(registry, cluster_id, change, diagnosis.affected):
             # Nothing is stored and nobody is told: the next scan asks again.
             logger.info("Automatic fixes: {} is left alone: {}", run.workload, why)
@@ -272,7 +276,15 @@ def _add(session: AsyncSession, run: AutofixRun) -> AutofixRun:
 
 
 async def expire(session: AsyncSession, now: datetime) -> None:
-    """Requests nobody answered in time."""
+    """Requests nobody answered in time. Ended runs older than ``KEEP`` go: Activity has them."""
+    await session.execute(
+        delete(AutofixRun).where(
+            AutofixRun.org_id == DEFAULT_ORG,
+            AutofixRun.finished_at.is_not(None),
+            AutofixRun.created_at < now - KEEP,
+        )
+    )
+    await session.commit()
     wait = timedelta(minutes=(await policy.load(session)).approval_minutes)
     rows = await session.scalars(
         select(AutofixRun).where(
@@ -432,6 +444,8 @@ async def _apply(
             "The fix the rules propose now is not the one this request was for"
             f" ({describe(change)}). Nothing was changed",
         )
+    if why := await policy.elsewhere(session, run.cluster_id, change.target):
+        raise Stop("retry", f"{why}. Nothing was changed, and KubeiQ looks again later")
     investigation = await investigations.create(
         session, run.cluster_id, run.namespace, origin=f"{ACTION}:{run.id}"
     )

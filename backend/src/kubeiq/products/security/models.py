@@ -116,6 +116,10 @@ class Finding(BaseModel):
         return bool(self.checks) and all(c.tool in IN_CLUSTER for c in self.checks)
 
 
+# What an image's maker can say (VEX) that leaves nothing to do about a vulnerability in it.
+SETTLED: frozenset[str] = frozenset({"not_affected", "fixed"})
+
+
 class Vulnerability(BaseModel):
     """A CVE in one image, with the workloads that run that image."""
 
@@ -136,6 +140,11 @@ class Vulnerability(BaseModel):
     vex_note: str | None = None
     scanners: list[Scanner] = Field(default_factory=list)
     accepted: Accepted | None = None  # set when it is read, never stored with the scan
+
+    @property
+    def to_do(self) -> bool:
+        """Somebody still has to look: nobody accepted it, and its maker has not settled it."""
+        return self.accepted is None and self.vex not in SETTLED
 
 
 class Control(BaseModel):

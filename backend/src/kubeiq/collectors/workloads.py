@@ -4,6 +4,7 @@ from typing import Any
 
 from kubernetes.client import ApiClient, AppsV1Api
 
+from kubeiq.clusters.kube import SLEEP_NOTE
 from kubeiq.collectors.models import Condition, Scope, WorkloadSnapshot, make_ref
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 
@@ -64,6 +65,11 @@ def from_daemonset(ds: Any) -> WorkloadSnapshot:
     )
 
 
+def _pod_labels(obj: Any) -> dict[str, str]:
+    template = getattr(obj.spec, "template", None)
+    return dict((template and template.metadata and template.metadata.labels) or {})
+
+
 def _snapshot(
     kind: Any, obj: Any, desired: int, ready: int | None, available: int | None, updated: int | None
 ) -> WorkloadSnapshot:
@@ -80,6 +86,8 @@ def _snapshot(
         updated=updated or 0,
         labels=meta.labels or {},
         selector=dict((selector and selector.match_labels) or {}),
+        pod_labels=_pod_labels(obj),
+        asleep=not desired and SLEEP_NOTE in (meta.annotations or {}),
         claim_templates=[
             t.metadata.name for t in getattr(obj.spec, "volume_claim_templates", None) or []
         ],

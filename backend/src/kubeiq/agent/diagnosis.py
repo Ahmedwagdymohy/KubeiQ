@@ -102,6 +102,7 @@ _PREVENTION = {
     "FailedScheduling": "Right-size resource requests and monitor cluster capacity",
     "ReadinessProbeFailed": "Keep probe ports and paths in sync with the app, and test them in CI",
     "LivenessProbeFailed": "Keep probe ports and paths in sync with the app, and test them in CI",
+    "ScaledToZero": "Alert on workloads that stay at zero replicas when they should be running",
     "SelectorMismatch": "Define Service selectors and pod labels in one place (Helm, Kustomize)",
 }
 
