@@ -280,8 +280,11 @@ guard() {
   why="$(hosted_or_reason "$1")"
   [ -n "$why" ] || why="$(egress_or_reason "$1")"
   [ -z "$why" ] && return 0
-  set_var "$(tenant_env "$1")" TENANT_STATUS suspended
-  set_var "$(tenant_env "$1")" TENANT_SUSPENDED "$(now) stopped by deploy/cloud: $why"
+  # A customer still being set up stays "provisioning": the same command continues it later.
+  if [ "$(tenant "$1" TENANT_STATUS)" != provisioning ]; then
+    set_var "$(tenant_env "$1")" TENANT_STATUS suspended
+    set_var "$(tenant_env "$1")" TENANT_SUSPENDED "$(now) stopped by deploy/cloud: $why"
+  fi
   t_suspend "$1" >/dev/null 2>&1 || warn "Could not stop $1: stop it by hand"
   alert "KubeiQ Cloud: $1 was stopped: $why"
   fail "$1: $why. It was stopped. ${2:-Fix the cause, then: resume-tenant $1}"

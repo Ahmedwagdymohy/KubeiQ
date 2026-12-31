@@ -36,7 +36,7 @@ _WHAT = "The cluster's API server"
 _AGENT = "Connect this cluster with the Agent instead"
 
 
-def checked_address(host: str, port: int) -> addresses.IPAddress:
+def checked_addresses(host: str, port: int) -> list[addresses.IPAddress]:
     """Where ``host`` leads now. Raises unless every one of its addresses is public."""
     try:
         found = addresses.resolve(f"https://{host}:{port}")
@@ -46,7 +46,22 @@ def checked_address(host: str, port: int) -> addresses.IPAddress:
         raise NotPublicAddressError(
             f"{_WHAT} is not on the public internet, so KubeiQ Cloud cannot reach it"
         )
-    return found[0]
+    return list(dict.fromkeys(found))
+
+
+def connect_checked(host: str, port: int, timeout: float | None) -> socket.socket:
+    """A TCP connection to one of the addresses ``host`` has now, all checked. The connection
+    keeps ``timeout`` (None: it waits as long as the caller lets it)."""
+    last: OSError | None = None
+    for address in checked_addresses(host, port):
+        try:
+            sock = socket.create_connection((str(address), port), timeout or CONNECT_SECONDS)
+        except OSError as exc:
+            last = exc
+            continue
+        sock.settimeout(timeout)
+        return sock
+    raise last or OSError("no address")
 
 
 def check_configuration(configuration: Configuration) -> None:
@@ -65,7 +80,7 @@ def check_configuration(configuration: Configuration) -> None:
         raise NotPublicAddressError(
             "KubeiQ Cloud checks the certificate against the address itself: remove tls-server-name"
         )
-    checked_address(parts.hostname, parts.port or 443)
+    checked_addresses(parts.hostname, parts.port or 443)
 
 
 class _Connection(HTTPSConnection):
@@ -73,12 +88,14 @@ class _Connection(HTTPSConnection):
 
     def _new_conn(self) -> socket.socket:
         try:
-            address = checked_address(self._dns_host, self.port)
-            return socket.create_connection((str(address), self.port), self.timeout)
+            sock = connect_checked(self._dns_host, self.port, self.timeout)
         except NotPublicAddressError as exc:
             raise NewConnectionError(self, str(exc)) from exc
         except OSError as exc:
             raise NewConnectionError(self, f"Failed to establish a new connection: {exc}") from exc
+        for option in self.socket_options or ():
+            sock.setsockopt(*option)
+        return sock
 
 
 class _Pool(HTTPSConnectionPool):
@@ -134,7 +151,6 @@ def _websocket(configuration: Configuration, url: str, headers: Any = None) -> A
     if parts.scheme != "wss" or not parts.hostname:
         raise NotPublicAddressError(f"{_WHAT} must have an https:// address")
     port = parts.port or 443
-    address = checked_address(parts.hostname, port)
     header = []
     if headers and "authorization" in headers:
         header.append(f"authorization: {headers['authorization']}")
@@ -142,7 +158,7 @@ def _websocket(configuration: Configuration, url: str, headers: Any = None) -> A
         f"{ws_client.V5_CHANNEL_PROTOCOL},{ws_client.V4_CHANNEL_PROTOCOL}"
     )
     header.append(f"sec-websocket-protocol: {protocols}")
-    raw = socket.create_connection((str(address), port), CONNECT_SECONDS)
+    raw = connect_checked(parts.hostname, port, CONNECT_SECONDS)
     try:
         secure = _tls(configuration).wrap_socket(raw, server_hostname=parts.hostname)
         secure.settimeout(None)
