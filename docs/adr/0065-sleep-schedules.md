@@ -23,7 +23,8 @@ confirmed by a person, so the rule for an unattended one has to be written down.
    included: the switch means no changes.
 3. **Never on a cluster labelled production.** A schedule cannot be set there, and one set before
    the label was added stops putting anything to sleep. There is no override. Namespaces that run
-   the cluster (`kube-system`, anything ending in `-system`) cannot have a schedule.
+   the cluster (`kube-system`, anything ending in `-system`) cannot have a schedule, and neither
+   can the namespace KubeiQ runs in: asleep, it could not wake anything.
 4. **What sleeps:** Deployments and StatefulSets, by setting `replicas` to 0. Not DaemonSets, not
    CronJobs or Jobs, not bare pods.
 5. **What is left running, with the reason shown:**
