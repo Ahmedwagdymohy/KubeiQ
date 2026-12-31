@@ -235,10 +235,69 @@ def test_a_provider_that_signs_in_as_the_server_is_not_offered(cloud: TestClient
     assert response.status_code == 422 and "KubeiQ Cloud" in response.text
 
 
-def test_webhooks_stay_public_whatever_the_environment_says(hosted_env: None) -> None:
-    with pytest.raises(channels.SendError, match="internal address"):
-        channels.check_address("https://inside.example.com/hook")
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://inside.example.com/hook",
+        "https://shared.example.com/hook",  # 100.64.x is not "private", and is not public
+        "https://both.example.com/hook",
+        "https://198.18.0.1/hook",
+        "http://public.example.com/hook",  # no certificate says who answered
+        "http://public.example.com:8080/hook",
+    ],
+)
+def test_webhooks_stay_public_whatever_the_environment_says(hosted_env: None, url: str) -> None:
+    with pytest.raises(channels.SendError, match="public internet"):
+        channels.check_address(url)
     assert channels.check_address("https://public.example.com/hook")
+
+
+def test_a_webhook_is_sent_to_the_address_that_was_checked(
+    hosted_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not to wherever the name leads a moment later, and never after a redirect."""
+    from kubeiq.core import public_https
+
+    sent: list[tuple[str, str]] = []
+    answers = iter([200, 302])
+
+    def post(url: str, address: Any, headers: Any, body: bytes, *, deadline: float) -> int:
+        sent.append((url, str(address)))
+        return next(answers)
+
+    def never(*_: Any, **__: Any) -> None:
+        raise AssertionError("the name was looked up again to connect")
+
+    monkeypatch.setattr(public_https, "post", post)
+    monkeypatch.setattr(channels._opener, "open", never)
+    alert = Alert(
+        key="k", rule="workload.failing", cluster_id=None, cluster=None, title="t", text="b"
+    )
+    hook = {"url": "https://public.example.com/hook"}
+    channels.send("slack", hook, alert)
+    assert sent == [("https://public.example.com/hook", PUBLIC)]
+    with pytest.raises(channels.SendError, match="redirects"):
+        channels.send("slack", hook, alert)
+
+
+def test_a_connection_without_a_key_never_borrows_the_servers(
+    hosted_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LiteLLM falls back to OPENAI_API_KEY and its like when no key is passed."""
+    from pydantic import SecretStr
+
+    from kubeiq.agent import llm
+    from kubeiq.agent.connection import Connection
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-ours")
+    bare = Connection(id="c", name="c", model="openai/gpt-4.1")
+    assert llm._key(bare) == "none"
+    assert llm._key(Connection(id="c", name="c", model="openai/gpt-4.1", saved=False)) == "none"
+    own = Connection(id="c", name="c", model="openai/gpt-4.1", api_key=SecretStr("sk-theirs"))
+    assert llm._key(own) == "sk-theirs"
+    config.get_settings.cache_clear()
+    monkeypatch.setenv("KUBEIQ_HOSTED", "false")
+    assert llm._key(bare) is None  # self-hosted: the server's key is the admin's own
 
 
 def test_mail_goes_to_public_servers_only(

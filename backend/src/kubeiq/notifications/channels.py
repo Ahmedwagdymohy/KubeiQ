@@ -5,13 +5,14 @@ import hmac
 import json
 import smtplib
 import ssl
+import time
 import urllib.error
 import urllib.request
 from email.message import EmailMessage
 from typing import Any
 from urllib.parse import urlsplit
 
-from kubeiq.core import addresses, hosted
+from kubeiq.core import addresses, hosted, public_https
 from kubeiq.core.config import get_settings
 from kubeiq.notifications.models import Alert
 
@@ -46,6 +47,15 @@ def check_address(url: str) -> list[addresses.IPAddress]:
         found = addresses.resolve(url)
     except OSError as exc:
         raise SendError(f"Could not find {parts.hostname}") from exc
+    if get_settings().hosted:
+        # KubeiQ Cloud: "not private" is not enough. Shared address space and the like are
+        # somebody's inside too, and plain HTTP has no certificate to say who answered.
+        if parts.scheme != "https" or not all(public_https.is_public(a) for a in found):
+            raise SendError(
+                f"{parts.hostname} is not an HTTPS address on the public internet, so KubeiQ "
+                "Cloud cannot send there"
+            )
+        return found
     allow_private = get_settings().allow_private_webhooks
     for address in found:
         never = addresses.is_metadata(address) or address.is_loopback or address.is_unspecified
@@ -59,8 +69,11 @@ def check_address(url: str) -> list[addresses.IPAddress]:
 
 
 def _post(url: str, payload: dict[str, Any], headers: dict[str, str] | None = None) -> None:
-    check_address(url)
+    found = check_address(url)
     body = json.dumps(payload).encode()
+    if get_settings().hosted:
+        _post_pinned(url, found[0], body, headers)
+        return
     request = urllib.request.Request(  # noqa: S310 - the scheme is checked above
         url,
         data=body,
@@ -79,6 +92,27 @@ def _post(url: str, payload: dict[str, Any], headers: dict[str, str] | None = No
         raise SendError(f"The service answered {exc.code}") from exc
     except Exception as exc:
         raise SendError(f"Could not reach the service: {type(exc).__name__}") from exc
+
+
+def _post_pinned(
+    url: str, address: addresses.IPAddress, body: bytes, headers: dict[str, str] | None
+) -> None:
+    """To the very address that was checked: looking the name up again to connect would let its
+    owner answer differently the second time. Redirects are not followed."""
+    try:
+        status = public_https.post(
+            url,
+            address,
+            {"Content-Type": "application/json", **(headers or {})},
+            body,
+            deadline=time.monotonic() + TIMEOUT,
+        )
+    except public_https.FetchError as exc:
+        raise SendError(f"Could not reach the service: {exc}") from exc
+    if 300 <= status < 400:
+        raise SendError("The address redirects elsewhere. Use the final address")
+    if status >= 300:
+        raise SendError(f"The service answered {status}")
 
 
 def _plain(alert: Alert) -> str:
