@@ -160,7 +160,7 @@ export function SeenBefore({ memory, className = "" }: { memory: Recall | null |
         )}
         {memory.elsewhere.map(({ text, episode }) => (
           <div key={episode.id} className="flex flex-col gap-1.5">
-            <h5 className="text-xs font-semibold uppercase tracking-wide text-subtle">
+            <h5 className="text-sm font-medium text-muted">
               Elsewhere, {episode.namespace ? `${episode.namespace} on ` : ""}
               {nameOf(episode.cluster_id)}
             </h5>
