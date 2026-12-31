@@ -5,7 +5,7 @@ import Link from "next/link";
 
 import { control, QueryState, secondaryButton, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
-import { Dot, Preview, TimeAgo } from "@/components/ui";
+import { Dot, PreviewNote, TimeAgo } from "@/components/ui";
 import { autofixApi, type Autofix, type AutofixMode, type AutofixPolicy, type AutofixProject, type AutofixRun } from "@/lib/autofix-api";
 
 const KEY = ["autofix"];
@@ -57,14 +57,13 @@ export function AutofixCard() {
   return (
     <div className="flex flex-col gap-4 border-t border-border pt-5">
       <div className="flex flex-col gap-1.5">
-        <h2 className="text-sm font-medium">
-          Automatic Fixes <Preview className="ml-1" />
-        </h2>
+        <h2 className="text-sm font-medium">Automatic Fixes</h2>
         <p className="text-sm text-muted">
-          Let KubeiQ apply the fixes its rules know exactly, without a click. It checks what the change touches, applies
-          it, asks the same rules whether it worked, and puts the previous values back if they do not say yes. Nothing an
-          AI model suggests ever runs on its own
+          Let KubeiQ apply the few fixes it is certain about, without a click. It checks what the change touches, applies
+          it, looks again whether the problem is gone, and puts the previous values back if it is not. Nothing an AI model
+          suggests ever runs on its own
         </p>
+        <PreviewNote untried="on a cluster in real use, only on a test cluster" />
       </div>
       <QueryState query={state} rows={2} title="This setting did not load" />
       {data && limits && (

@@ -60,7 +60,7 @@ export function FixPullRequest({ investigationId, incidentId, where }: { investi
           <button type="button" className={primaryButton} onClick={() => setReviewing(true)}>
             Open {title(word)}
           </button>
-          <Preview />
+          <Preview untried="with GitHub or GitLab themselves, only with a stand-in" />
           <span className="text-sm text-muted">Proposes the fix in {data.repo}. You review the change first, and KubeiQ never merges it</span>
         </div>
       )}

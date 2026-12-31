@@ -9,6 +9,9 @@ import { Field, input, primaryButton, secondaryButton } from "@/components/setti
 import { Dot, Spinner, Terminal } from "@/components/ui";
 import { api, apiOrigin, type AgentCluster, type AgentCode } from "@/lib/api";
 
+/** What of the agent has not run on the real thing, for the `Preview` pill beside its name. */
+export const AGENT_UNTRIED = "on a private GKE, EKS or AKS cluster, or behind a company proxy";
+
 const cleanName = (value: string) =>
   value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 

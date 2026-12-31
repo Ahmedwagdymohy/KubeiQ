@@ -3,7 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
-import { INPUT, OUTLINED, PRIMARY } from "@/components/cost/shared";
+import { INPUT } from "@/components/cost/shared";
+import { primaryButton, secondaryButton } from "@/components/settings/fields";
 import { ErrorState, SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { useMe } from "@/hooks/use-me";
@@ -87,7 +88,7 @@ function Form({ data, admin }: { data: CostPrices; admin: boolean }) {
   return (
     <div className="flex max-w-3xl flex-col gap-8">
       <section className="flex flex-col gap-3">
-        <h2 className="font-semibold">How nodes are priced</h2>
+        <h2 className="font-semibold">How Nodes Are Priced</h2>
         <div role="radiogroup" aria-label="How nodes are priced" className="flex flex-col gap-2">
           {(
             [
@@ -132,7 +133,7 @@ function Form({ data, admin }: { data: CostPrices; admin: boolean }) {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="font-semibold">Currency and discounts</h2>
+        <h2 className="font-semibold">Currency and Discounts</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-sm">
             <span className="font-medium text-muted">Currency</span>
@@ -146,7 +147,7 @@ function Form({ data, admin }: { data: CostPrices; admin: boolean }) {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="font-semibold">Prices of your own</h2>
+        <h2 className="font-semibold">Prices of Your Own</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-sm">
             <span className="font-medium text-muted">Instance types, {sheet.currency} an hour</span>
@@ -176,7 +177,7 @@ function Form({ data, admin }: { data: CostPrices; admin: boolean }) {
 
       {admin ? (
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" onClick={submit} disabled={save.isPending} className={PRIMARY}>
+          <button type="button" onClick={submit} disabled={save.isPending} className={primaryButton}>
             Save Prices
           </button>
           {(problem || save.error) && <span className="text-sm text-danger">{problem ?? save.error?.message}</span>}
@@ -186,7 +187,7 @@ function Form({ data, admin }: { data: CostPrices; admin: boolean }) {
       )}
 
       <section className="flex flex-col gap-3 border-t border-border pt-6">
-        <h2 className="font-semibold">Public price table</h2>
+        <h2 className="font-semibold">Public Price Table</h2>
         <p className="text-sm text-muted">
           {t.prices.toLocaleString()} on-demand prices read on {t.updated}:{" "}
           {Object.entries(t.providers)
@@ -207,11 +208,11 @@ function Form({ data, admin }: { data: CostPrices; admin: boolean }) {
                 e.target.value = "";
               }}
             />
-            <button type="button" onClick={() => file.current?.click()} disabled={load.isPending} className={OUTLINED}>
+            <button type="button" onClick={() => file.current?.click()} disabled={load.isPending} className={secondaryButton}>
               Load a Newer Table
             </button>
             {t.loaded && (
-              <button type="button" onClick={() => forget.mutate()} disabled={forget.isPending} className={OUTLINED}>
+              <button type="button" onClick={() => forget.mutate()} disabled={forget.isPending} className={secondaryButton}>
                 Use the Shipped Table
               </button>
             )}

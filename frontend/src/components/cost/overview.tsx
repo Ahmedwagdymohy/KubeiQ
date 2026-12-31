@@ -3,7 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { BasisTag, Card, Figure, INPUT, money, OUTLINED, share, ShareBar, TD, TH } from "@/components/cost/shared";
+import { BasisTag, Card, Figure, INPUT, money, share, ShareBar, TD, TH } from "@/components/cost/shared";
+import { secondaryButton } from "@/components/settings/fields";
 import { ProductLink } from "@/components/shared/product-link";
 import { ErrorState, SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
@@ -96,7 +97,7 @@ function Suggested({ cluster, found }: { cluster: string; found: CostReport["ope
             <span className="font-mono text-[13px]">
               {s.namespace}/{s.name}:{s.port}
             </span>
-            <button type="button" disabled={use.isPending} onClick={() => use.mutate(s)} className={OUTLINED}>
+            <button type="button" disabled={use.isPending} onClick={() => use.mutate(s)} className={secondaryButton}>
               Use This OpenCost
             </button>
           </li>
@@ -246,7 +247,7 @@ function Fleet({ current }: { current: string }) {
   return (
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-semibold">All clusters</h2>
+        <h2 className="font-semibold">All Clusters</h2>
         <span className="text-sm text-muted">
           About <span className="font-semibold text-fg">{money(f.monthly, f.currency)}</span> a month, {money(f.idle_monthly, f.currency)} of it idle
         </span>
@@ -370,7 +371,7 @@ export function OverviewView({ cluster }: { cluster: string }) {
 
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h2 className="mr-auto font-semibold">Who is charged</h2>
+          <h2 className="mr-auto font-semibold">Who Is Charged</h2>
           {group === "label" && labels.data && labels.data.length > 0 && (
             <select aria-label="Label to group by" value={chosen ?? ""} onChange={(e) => setLabel(e.target.value)} className={`${INPUT} font-mono text-[13px]`}>
               {labels.data.map((key) => (

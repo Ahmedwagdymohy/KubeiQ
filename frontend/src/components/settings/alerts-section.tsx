@@ -9,7 +9,7 @@ import { Choice, dangerAction, Field, input, primaryButton, QueryState, secondar
 import { SecretOnce } from "@/components/settings/secret-once";
 import { ProductLink } from "@/components/shared/product-link";
 import { useToast } from "@/components/toast";
-import { CodeBlock, Dot, Preview, TimeAgo } from "@/components/ui";
+import { CodeBlock, Dot, TimeAgo } from "@/components/ui";
 import { useClusterName } from "@/hooks/use-cluster-name";
 import { useProducts } from "@/hooks/use-products";
 import { api, apiOrigin, type AlertMapping, type AlertRule, type AlertSender, type AlertSource, type AlertSourceInput, type SourceAlert } from "@/lib/api";
@@ -35,8 +35,6 @@ const SIGNING: Partial<Record<AlertSender, string>> = {
 };
 // These cannot be relied on to send KubeiQ's secret, so their signature stands in for it.
 const SIGNATURE_ONLY: AlertSender[] = ["incidentio", "rootly"];
-// Written from each tool's documentation, and not yet tried with a real account of it.
-const NEW_SENDERS: AlertSender[] = ["grafana", "incidentio", "rootly", "jsm", "betterstack"];
 const list = (text: string) => text.split(",").map((part) => part.trim()).filter(Boolean);
 
 /** Settings › Alert Intake: which tools may send alerts, and what became of those alerts. */
@@ -62,6 +60,7 @@ export function AlertsSection() {
     <Section
       id="alerts"
       title="Alert Intake"
+      preview="with alerts from the real tools, only with recorded ones"
       description={description}
     >
       <div className="flex flex-col gap-6">
@@ -155,7 +154,6 @@ function SourceCard({ source, secret, onSecret }: { source: AlertSource; secret?
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
         <span className="font-medium">{source.name}</span>
         <span className="text-xs text-subtle">{SENDERS[source.kind]}</span>
-        {NEW_SENDERS.includes(source.kind) && <Preview />}
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:ml-auto">
           {tab("alerts", "Alerts")}
           {tab("setup", "Setup")}
@@ -532,7 +530,6 @@ function SourceForm({ source, onDone }: { source?: AlertSource; onDone: (saved?:
           {(Object.keys(SENDERS) as AlertSender[]).map((id) => (
             <Choice key={id} selected={kind === id} onSelect={() => setKind(id)}>
               {SENDERS[id]}
-              {NEW_SENDERS.includes(id) && <Preview className="ml-1.5" />}
             </Choice>
           ))}
         </div>
@@ -576,7 +573,7 @@ function SourceForm({ source, onDone }: { source?: AlertSource; onDone: (saved?:
       )}
       {answers && (
         <div className="flex flex-col gap-1.5">
-          <Switch checked={useModel} onChange={setUseModel} label={kind === "falco" ? "Let the AI model say what each alert may mean" : "Let the AI model look at what the rules cannot explain"} />
+          <Switch checked={useModel} onChange={setUseModel} label={kind === "falco" ? "Let the AI model say what each alert may mean" : "Use AI on what KubeiQ cannot explain on its own"} />
           <p className="pl-12 text-[13px] text-subtle">
             {kind === "falco" && "The model gets the command lines Falco reports, with known secrets masked. "}Off by default: alerts arrive with nobody watching. When on, it stays within the daily token budget set under AI Model
           </p>

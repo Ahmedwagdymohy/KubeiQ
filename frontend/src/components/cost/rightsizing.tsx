@@ -5,8 +5,9 @@ import { useState } from "react";
 
 import { Ledger, ReviewDialog } from "@/components/cost/apply";
 import { objectHref } from "@/components/cost/overview";
-import { Card, Figure, measured, money, OUTLINED, Sure, TD, TH } from "@/components/cost/shared";
+import { Card, Figure, measured, money, Sure, TD, TH } from "@/components/cost/shared";
 import { ChevronIcon } from "@/components/icons";
+import { secondaryButton } from "@/components/settings/fields";
 import { ProductLink } from "@/components/shared/product-link";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { Terminal } from "@/components/ui";
@@ -139,7 +140,7 @@ function Row({ r, currency, cluster, onReview }: { r: Recommendation; currency: 
               {r.applicable && <Terminal commands={[command(r)]} />}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
                 {mayApply && (
-                  <button type="button" onClick={onReview} className={OUTLINED}>
+                  <button type="button" onClick={onReview} className={secondaryButton}>
                     Review and Apply
                   </button>
                 )}
@@ -167,12 +168,12 @@ export function RightSizingView({ cluster }: { cluster: string }) {
   if (sizing.isError) return <ErrorState title="KubeiQ could not work out the recommendations" error={sizing.error} onRetry={() => sizing.refetch()} />;
   const s = sizing.data;
   if (!s.metrics) {
-    return <EmptyState title="Nothing measures this cluster" text="Right-sizing needs to know what containers use. Install metrics-server in the cluster and KubeiQ starts measuring." />;
+    return <EmptyState title="Nothing Measures This Cluster" text="Right-sizing needs to know what containers use. Install metrics-server in the cluster and KubeiQ starts measuring." />;
   }
   if (s.recommendations.length === 0) {
     return (
       <div className="flex flex-col gap-6">
-        <EmptyState title="Requests fit what is used" text={`No container is far from what it uses, from ${measured(s.measured_hours)} of measurements.`} />
+        <EmptyState title="Requests Fit What Is Used" text={`No container is far from what it uses, from ${measured(s.measured_hours)} of measurements.`} />
         <Ledger cluster={cluster} />
       </div>
     );

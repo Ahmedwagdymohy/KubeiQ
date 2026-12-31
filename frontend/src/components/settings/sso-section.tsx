@@ -160,6 +160,7 @@ export function SsoSection() {
     <Section
       id="sso"
       title="Company Sign-In"
+      preview="with a real Entra ID, Okta, Keycloak or directory"
       description={
         licensed
           ? "People sign in with your identity provider, and their groups there decide what they can do here"
@@ -385,7 +386,7 @@ function ProviderForm({ kind, saved, save: send, test: tryOut, groups }: FormPro
         {spec.give.map(([label, path]) => (
           <div key={label} className="flex flex-col gap-2">
             <span className="text-sm font-medium">{label}</span>
-            <CodeBlock text={`${values.address.trim().replace(/\/+$/, "")}${path}`} />
+            <CodeBlock text={`${values.address.trim().replace(/\/+$/, "")}${path}`} className="whitespace-pre-wrap break-all" />
           </div>
         ))}
       </div>

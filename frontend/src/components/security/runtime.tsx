@@ -6,8 +6,10 @@ import { useState } from "react";
 
 import { ChevronDownIcon, ChevronIcon, SparkleIcon } from "@/components/icons";
 import { objectHref, SEVERITIES, SeverityPill, targetLabel } from "@/components/security/shared";
+import { control } from "@/components/settings/fields";
 import { AnsweredBy } from "@/components/shared/answered-by";
 import { ProductLink } from "@/components/shared/product-link";
+import { ErrorState, SkeletonRows } from "@/components/states";
 import { TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { api, type RuntimeAlert, type SecuritySeverity } from "@/lib/api";
@@ -20,15 +22,15 @@ export function RuntimeView({ cluster }: { cluster: string }) {
   const me = useMe();
   const [min, setMin] = useState<SecuritySeverity>("low");
   const [open, setOpen] = useState<string | null>(null);
-  if (data.isPending) return <p className="text-sm text-muted">Reading runtime alerts</p>;
-  if (data.error) return <p className="text-sm text-danger">{data.error.message}</p>;
+  if (data.isPending) return <SkeletonRows rows={5} />;
+  if (data.error) return <ErrorState title="The runtime alerts did not load" error={data.error} onRetry={() => data.refetch()} />;
   const { alerts, connected } = data.data;
   const shown = alerts.filter((a) => SEVERITIES.indexOf(a.level) <= SEVERITIES.indexOf(min));
 
   if (alerts.length === 0)
     return (
       <section className="flex max-w-2xl flex-col gap-3 rounded-lg border border-border p-6 text-sm text-muted">
-        <h2 className="text-lg font-semibold text-fg">{connected ? "No runtime alerts in the last 7 days" : "See what happens inside running containers"}</h2>
+        <h2 className="text-lg font-semibold text-fg">{connected ? "No Runtime Alerts in the Last 7 Days" : "See What Happens Inside Running Containers"}</h2>
         {connected ? (
           <p>Falco is connected and reported nothing about the namespaces you can see. That is no proof that nothing happened: Falco reports what its rules describe</p>
         ) : (
@@ -56,7 +58,7 @@ export function RuntimeView({ cluster }: { cluster: string }) {
           aria-label="Lowest severity"
           value={min}
           onChange={(e) => setMin(e.target.value as SecuritySeverity)}
-          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm transition-colors placeholder:text-subtle focus:border-accent"
+          className={control}
         >
           <option value="low">All severities</option>
           <option value="medium">Medium and above</option>

@@ -19,7 +19,7 @@ export function ChatBotSection() {
     <Section
       id="chat"
       title="Chat Bot"
-      preview
+      preview="in a real Slack workspace or Teams team"
       description="Ask KubeiQ from Slack or Microsoft Teams. A channel sees what a viewer of its project sees, and nothing else. Starting a scan needs a linked KubeiQ user. The bot only reads"
     >
       <QueryState query={bot} rows={4} title="The chat bot settings did not load" />
@@ -77,7 +77,7 @@ function BotForm({ bot }: { bot: ChatBot }) {
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-medium">Slack</h2>
-          <Switch checked={slackOn} onChange={setSlackOn} label="On" />
+          <Switch checked={slackOn} onChange={setSlackOn} label={slackOn ? "Slack is on" : "Slack is off"} />
         </div>
         <p className="text-sm text-muted">
           Create a Slack app from the manifest in <a href={`${GITHUB_URL}/blob/main/docs/user/chat-bot.md`} target="_blank" rel="noreferrer" className="text-accent hover:underline">the guide</a>, with this address in place of its placeholder, and install it to your workspace.
@@ -99,11 +99,11 @@ function BotForm({ bot }: { bot: ChatBot }) {
         </div>
         <div className="flex items-start justify-between gap-3">
           <span className="flex flex-col gap-0.5">
-            <span className="text-sm font-medium">Guests and other organisations</span>
+            <span className="text-sm font-medium">Guests and Other Organisations</span>
             <span className="text-[13px] text-subtle">Whether they may start scans and ask in threads. Off: guests of the workspace and people from other organisations (Slack Connect) only read results. Telling guests apart needs the bot token with the users:read scope</span>
           </span>
           <span className="shrink-0">
-            <Switch checked={guests} onChange={setGuests} label="Allow" />
+            <Switch checked={guests} onChange={setGuests} label={guests ? "Allowed" : "Not allowed"} />
           </span>
         </div>
         <div className="flex flex-col gap-2">
@@ -136,7 +136,7 @@ function BotForm({ bot }: { bot: ChatBot }) {
       <div className="flex flex-col gap-4 border-t border-border pt-6">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-medium">Microsoft Teams</h2>
-          <Switch checked={teamsOn} onChange={setTeamsOn} label="On" />
+          <Switch checked={teamsOn} onChange={setTeamsOn} label={teamsOn ? "Teams is on" : "Teams is off"} />
         </div>
         <p className="text-sm text-muted">In a team, open <b className="font-medium text-fg">Manage team</b>, <b className="font-medium text-fg">Apps</b> and create an outgoing webhook named KubeiQ with this address. Teams then shows a security token once.</p>
         <CodeBlock text={`${address}/teams/messages`} className="whitespace-pre-wrap break-all" />

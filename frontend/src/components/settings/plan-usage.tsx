@@ -30,7 +30,7 @@ export function PlanUsage({
       </span>
       <span className="block h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
         <span
-          className={`block h-full rounded-full ${used > max ? "bg-warning" : "bg-fg"}`}
+          className={`block h-full rounded-full ${used > max ? "bg-warning" : "bg-accent"}`}
           style={{ width: `${Math.min(100, (used / Math.max(1, max)) * 100)}%` }}
         />
       </span>

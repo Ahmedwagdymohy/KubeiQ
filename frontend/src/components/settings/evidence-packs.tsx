@@ -29,7 +29,7 @@ export function EvidencePacks() {
   return (
     <div className="flex flex-col gap-4 border-t border-border pt-5">
       <div>
-        <h3 className="text-sm font-semibold">Compliance evidence</h3>
+        <h3 className="text-sm font-semibold">Compliance Evidence</h3>
         <p className="max-w-3xl text-[13px] leading-relaxed text-muted">{data.data.disclaimer}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -47,7 +47,7 @@ export function EvidencePacks() {
             </button>
           ))}
         </div>
-        <select aria-label="Period" value={days} onChange={(e) => setDays(Number(e.target.value))} className="h-8 rounded-lg border border-control bg-bg px-2 text-sm outline-none focus:border-accent">
+        <select aria-label="Period" value={days} onChange={(e) => setDays(Number(e.target.value))} className="h-8 rounded-lg border border-control bg-bg px-2 text-sm">
           <option value={30}>The last 30 days</option>
           <option value={90}>The last 90 days</option>
           <option value={365}>The last year</option>

@@ -6,7 +6,7 @@ import { useState, type FormEvent } from "react";
 import { Modal } from "@/components/dialog";
 import { SeverityPill, targetLabel } from "@/components/security/shared";
 import { Choice, dangerAction, Field, input, primaryButton, secondaryButton } from "@/components/settings/fields";
-import { EmptyState } from "@/components/states";
+import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { useMayAccept } from "@/hooks/use-may-accept";
 import { useMe } from "@/hooks/use-me";
@@ -200,13 +200,13 @@ export function AcceptedView({ cluster }: { cluster: string }) {
   const refresh = useRefresh(cluster);
   const data = useQuery({ queryKey: ["security-acceptances", cluster], queryFn: () => decisions.acceptances(cluster) });
   const end = useMutation({ mutationFn: (id: string) => decisions.end(cluster, id), onSuccess: refresh });
-  if (data.isPending) return <p className="text-sm text-muted">Reading what was accepted</p>;
-  if (data.error) return <p className="text-sm text-danger">{data.error.message}</p>;
+  if (data.isPending) return <SkeletonRows rows={4} />;
+  if (data.error) return <ErrorState title="The accepted risks did not load" error={data.error} onRetry={() => data.refetch()} />;
   const rows = data.data;
   if (rows.length === 0)
     return (
       <EmptyState
-        title="Nothing was accepted"
+        title="Nothing Accepted"
         text="Open a finding or a vulnerability and select Accept to say why it stays, and until when. It leaves the open count and is listed here."
       />
     );

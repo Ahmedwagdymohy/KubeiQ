@@ -10,6 +10,7 @@ import { FleetSearch } from "@/components/fleet/fleet-search";
 import { primaryButton } from "@/components/settings/fields";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
+import { TabNav } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import type { FleetView } from "@/lib/fleet-api";
 
@@ -50,27 +51,12 @@ export function Fleet() {
   return (
     <div className="flex flex-col gap-5 p-4 sm:p-6">
       <h1 className="text-2xl font-semibold tracking-tight">Fleet</h1>
-      <nav className="flex gap-1 overflow-x-auto border-b border-border" aria-label="Fleet views">
-        {VIEWS.map(([id, label]) => (
-          <Link
-            key={id}
-            href={`/fleet?view=${id}`}
-            replace
-            scroll={false}
-            aria-current={view === id ? "page" : undefined}
-            className={`shrink-0 border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
-              view === id ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"
-            }`}
-          >
-            {label}
-          </Link>
-        ))}
-      </nav>
+      <TabNav label="Fleet views" active={view} items={VIEWS.map(([id, label]) => ({ id, label, href: `/fleet?view=${id}` }))} />
 
       {/* Inventory and Search ask the server themselves; only Compare needs the list of clusters. */}
       {clusters.data?.length === 0 ? (
         <EmptyState
-          title="No cluster to show"
+          title="No Cluster to Show"
           text={admin ? "Connect a cluster and add it to a project. Fleet lists, searches and compares the clusters of your projects" : "Ask an admin to add a cluster to one of your projects"}
           action={
             admin && (

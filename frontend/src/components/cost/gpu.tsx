@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 
 import { objectHref } from "@/components/cost/overview";
-import { BasisTag, Card, Figure, money, OUTLINED, ShareBar, TD, TH } from "@/components/cost/shared";
+import { BasisTag, Card, Figure, money, ShareBar, TD, TH } from "@/components/cost/shared";
+import { secondaryButton } from "@/components/settings/fields";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { Terminal, TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
@@ -47,7 +48,7 @@ function Exporter({ cluster, dcgm }: { cluster: string; dcgm: GpuReport["dcgm"] 
           {dcgm.suggested.map((namespace) => (
             <li key={namespace} className="flex flex-wrap items-center gap-3">
               <span className="font-mono text-[13px]">{namespace}</span>
-              <button type="button" disabled={confirm.isPending} onClick={() => confirm.mutate(namespace)} className={OUTLINED}>
+              <button type="button" disabled={confirm.isPending} onClick={() => confirm.mutate(namespace)} className={secondaryButton}>
                 Read GPU Use From Here
               </button>
             </li>
@@ -73,7 +74,7 @@ export function GpuView({ cluster }: { cluster: string }) {
   if (gpus.isError) return <ErrorState title="GPUs did not load" error={gpus.error} onRetry={() => gpus.refetch()} />;
   const g = gpus.data;
   if (g.gpus === 0 && g.workloads.length === 0 && g.waiting.length === 0) {
-    return <EmptyState title="No GPUs in this cluster" text="When a node offers GPUs, this page shows who holds them, what that costs and which sit idle." />;
+    return <EmptyState title="No GPUs in This Cluster" text="When a node offers GPUs, this page shows who holds them, what that costs and which sit idle." />;
   }
   const measured = g.dcgm.state === "read";
   return (
@@ -100,7 +101,7 @@ export function GpuView({ cluster }: { cluster: string }) {
 
       {g.workloads.length > 0 && (
         <section className="flex flex-col gap-3">
-          <h2 className="font-semibold">Workloads holding GPUs</h2>
+          <h2 className="font-semibold">Workloads Holding GPUs</h2>
           <div className="overflow-x-auto rounded-lg border border-border">
             <table className="w-full min-w-[760px] border-collapse">
               <thead>
@@ -183,7 +184,7 @@ export function GpuView({ cluster }: { cluster: string }) {
 
       {g.nodes.length > 0 && (
         <section className="flex flex-col gap-3">
-          <h2 className="font-semibold">GPU nodes</h2>
+          <h2 className="font-semibold">GPU Nodes</h2>
           <div className="overflow-x-auto rounded-lg border border-border">
             <table className="w-full min-w-[720px] border-collapse">
               <thead>

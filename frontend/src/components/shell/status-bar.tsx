@@ -149,23 +149,26 @@ export function StatusBar() {
         </span>
       )}
       {s && (
-        <div className="hidden min-w-0 items-center gap-4 text-muted md:flex">
+        // One line high and wrapping: a detail that does not fit drops out whole, before the cluster's
+        // name is cut. The empty first item lets even the first detail wrap away.
+        <div className="-ml-4 hidden h-5 min-w-0 flex-1 flex-wrap content-start gap-x-4 overflow-hidden leading-5 text-muted md:flex">
+          <span aria-hidden="true" className="h-5" />
           {s.version && <span className="shrink-0">Kubernetes {s.version}</span>}
           {s.nodes !== null && (
             <span className={`shrink-0 ${s.nodes_ready !== s.nodes ? "text-warning" : ""}`}>
               {s.nodes_ready !== s.nodes ? `${s.nodes_ready} of ${s.nodes} nodes ready` : plural(s.nodes, "node")}
             </span>
           )}
-          {s.namespaces !== null && <span className="hidden shrink-0 lg:inline">{plural(s.namespaces, "namespace")}</span>}
+          {s.namespaces !== null && <span className="shrink-0">{plural(s.namespaces, "namespace")}</span>}
           {s.pods !== null && s.pods_running !== null && (
-            <span className="hidden shrink-0 xl:inline">
+            <span className="shrink-0">
               {s.pods_running} of {plural(s.pods, "pod")} running
             </span>
           )}
         </div>
       )}
       {s?.cpu && s.memory && current.settings?.metrics !== false && workspace.show_usage && (
-        <div className="ml-auto hidden items-center gap-4 lg:flex">
+        <div className="ml-auto hidden shrink-0 items-center gap-4 lg:flex">
           <UsageBar
             label="CPU"
             gauge={s.cpu}
@@ -252,7 +255,7 @@ export function ClusterSwitcher({
   return (
     <div
       ref={ref}
-      className={`relative ${wide ? "w-full" : "min-w-0"}`}
+      className={`relative ${wide ? "w-full" : "min-w-20"}`}
       onKeyDown={(event) => {
         // Escape closes the list only, not the menu or dialog it may sit in.
         if (event.key !== "Escape" || !open) return;
@@ -267,7 +270,7 @@ export function ClusterSwitcher({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className={`flex h-7 min-w-0 items-center gap-2 rounded-md px-2 transition-colors hover:bg-surface-2 ${
-          wide ? "h-11 w-full border border-control" : "-ml-2 max-w-[420px]"
+          wide ? "h-11 w-full border border-control" : "-ml-2 max-w-[min(420px,calc(100%+8px))]"
         }`}
       >
         <span className="sr-only">Cluster:</span>

@@ -194,6 +194,25 @@ async def test_service_without_llm_falls_back_to_rules(patched_collect: Evidence
     assert not report.healthy
 
 
+@pytest.mark.parametrize(
+    ("unread", "healthy"), [("pods", False), ("workloads", False), ("nodes", True)]
+)
+async def test_service_calls_nothing_healthy_that_it_could_not_read(
+    monkeypatch: pytest.MonkeyPatch, unread: str, healthy: bool
+) -> None:
+    bundle = unclear_bundle([Gap(collector=unread, error="Cluster unreachable")])
+    bundle.pods, bundle.events, bundle.logs = [], [], []
+
+    async def fake_collect(*args: Any, **kwargs: Any) -> EvidenceBundle:
+        return bundle
+
+    monkeypatch.setattr(service, "collect_evidence", fake_collect)
+    monkeypatch.setattr(service, "AgentTools", lambda api: FakeTools())
+    report = await service.diagnose(None, bundle.scope, Settings(), llm=None)  # type: ignore[arg-type]
+    assert not report.diagnoses
+    assert report.healthy is healthy
+
+
 async def test_service_uses_agent_for_unclear_incident(patched_collect: EvidenceBundle) -> None:
     llm = FakeLLM([LLMReply(content=json.dumps(ANSWER))])
     report = await service.diagnose(None, patched_collect.scope, Settings(), llm=llm)  # type: ignore[arg-type]

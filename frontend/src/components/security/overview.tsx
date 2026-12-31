@@ -7,6 +7,7 @@ import { Changes } from "@/components/security/changes";
 import { FixTheseFirst } from "@/components/security/fixes";
 import { IN_CLUSTER, SeverityCounts, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
 import { AnsweredBy } from "@/components/shared/answered-by";
+import { ErrorState, SkeletonRows } from "@/components/states";
 import { RichText } from "@/components/ui";
 import { api, type SecurityFinding, type SecurityOverview } from "@/lib/api";
 
@@ -71,8 +72,8 @@ export function OverviewView({
     mutationFn: () => api.securitySummary(cluster),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["security-overview", cluster] }),
   });
-  if (data.isPending) return <p className="text-sm text-muted">Reading the last scan</p>;
-  if (data.error) return <p className="text-sm text-danger">{data.error.message}</p>;
+  if (data.isPending) return <SkeletonRows rows={8} />;
+  if (data.error) return <ErrorState title="The last scan did not load" error={data.error} onRetry={() => data.refetch()} />;
   const o = data.data;
   const score = o.scan.score;
   const v = score !== null ? verdict(score) : null;

@@ -221,6 +221,24 @@ function ChannelForm({ channel, onDone }: { channel: Channel | null; onDone: (ne
   );
 }
 
+/** Each group and the first part of the ids in it. A rule no group names is listed last, never lost. */
+const GROUPS: [name: string, prefixes: string[]][] = [
+  ["Clusters and Workloads", ["cluster", "node", "workload", "rollout", "event"]],
+  ["Investigations", ["investigation", "alert"]],
+  ["Security", ["security", "runtime"]],
+  ["Cost", ["cost"]],
+  ["Workspace", ["plan"]],
+];
+
+function groupRules(rules: { id: string; label: string }[]) {
+  const prefix = (id: string) => id.split(".")[0];
+  const known = GROUPS.flatMap(([, prefixes]) => prefixes);
+  return [
+    ...GROUPS.map(([name, prefixes]) => ({ name, rows: rules.filter((r) => prefixes.includes(prefix(r.id))) })),
+    { name: "Other", rows: rules.filter((r) => !known.includes(prefix(r.id))) },
+  ].filter((g) => g.rows.length > 0);
+}
+
 function RulesForm({ rules, available, onSaved }: { rules: AlertRules; available: { id: string; label: string }[]; onSaved: (n: Awaited<ReturnType<typeof api.notifications>>) => void }) {
   const [draft, setDraft] = useState(rules);
   const [reasons, setReasons] = useState(rules.event_reasons.join(", "));
@@ -246,46 +264,53 @@ function RulesForm({ rules, available, onSaved }: { rules: AlertRules; available
   return (
     <div className="flex flex-col gap-4 border-t border-border pt-6">
       <h2 className="text-sm font-medium">When to Alert</h2>
-      <ul className="flex flex-col gap-2.5">
-        {available.map((r) => (
-          <li key={r.id} className="flex flex-col gap-1.5">
-            <label className="flex items-start gap-2.5 text-sm">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
-                checked={draft.enabled.includes(r.id)}
-                onChange={(e) =>
-                  setDraft({ ...draft, enabled: e.target.checked ? [...draft.enabled, r.id] : draft.enabled.filter((x) => x !== r.id) })
-                }
-              />
-              {r.label}
-            </label>
-            {r.id === "workload.failing" && draft.enabled.includes(r.id) && (
-              <label className="flex items-center gap-2 pl-7 text-sm text-muted">
-                for longer than
-                <input
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={draft.failing_minutes}
-                  onChange={(e) => setDraft({ ...draft, failing_minutes: Number(e.target.value) || 1 })}
-                  className={`${control} w-16 text-right tabular-nums`}
-                />
-                minutes
-              </label>
-            )}
-            {r.id === "event.reason" && draft.enabled.includes(r.id) && (
-              <input
-                value={reasons}
-                onChange={(e) => setReasons(e.target.value)}
-                aria-label="Event reasons"
-                placeholder="OOMKilling, FailedMount, Evicted"
-                className={`${control} ml-7 max-w-96 font-mono text-[13px]`}
-              />
-            )}
-          </li>
+      <div className="flex flex-col gap-5">
+        {groupRules(available).map(({ name, rows }) => (
+          <fieldset key={name} className="min-w-0">
+            <legend className="mb-2.5 text-[13px] text-subtle">{name}</legend>
+            <ul className="flex flex-col gap-2.5">
+              {rows.map((r) => (
+                <li key={r.id} className="flex flex-col gap-1.5">
+                  <label className="flex items-start gap-2.5 text-sm">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                      checked={draft.enabled.includes(r.id)}
+                      onChange={(e) =>
+                        setDraft({ ...draft, enabled: e.target.checked ? [...draft.enabled, r.id] : draft.enabled.filter((x) => x !== r.id) })
+                      }
+                    />
+                    {r.label}
+                  </label>
+                  {r.id === "workload.failing" && draft.enabled.includes(r.id) && (
+                    <label className="flex items-center gap-2 pl-7 text-sm text-muted">
+                      for longer than
+                      <input
+                        type="number"
+                        min={1}
+                        max={1440}
+                        value={draft.failing_minutes}
+                        onChange={(e) => setDraft({ ...draft, failing_minutes: Number(e.target.value) || 1 })}
+                        className={`${control} w-16 text-right tabular-nums`}
+                      />
+                      minutes
+                    </label>
+                  )}
+                  {r.id === "event.reason" && draft.enabled.includes(r.id) && (
+                    <input
+                      value={reasons}
+                      onChange={(e) => setReasons(e.target.value)}
+                      aria-label="Event reasons"
+                      placeholder="OOMKilling, FailedMount, Evicted"
+                      className={`${control} ml-7 max-w-96 font-mono text-[13px]`}
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+          </fieldset>
         ))}
-      </ul>
+      </div>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
         <label className="flex items-center gap-2 text-muted">
           Remind every

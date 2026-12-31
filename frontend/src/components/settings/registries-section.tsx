@@ -8,14 +8,16 @@ import { dangerAction, Field, input, primaryButton, QueryState, secondaryButton,
 import { useToast } from "@/components/toast";
 import { TimeAgo } from "@/components/ui";
 import { api, type ImageRegistry } from "@/lib/api";
+import { upsert } from "@/lib/upsert";
 
 const KEY = ["settings", "registries"];
 
 /** Settings › Image Registries: how security scans sign in to the registries of private images. */
 export function RegistriesSection() {
   const registries = useQuery({ queryKey: KEY, queryFn: api.registries });
-  // The registry in the form: one being edited, or null for a new one.
-  const [editing, setEditing] = useState<ImageRegistry | null>(null);
+  // The registry in the form: one being edited, "new" for an empty form, or none.
+  const [editing, setEditing] = useState<ImageRegistry | "new" | null>(null);
+  const open = editing ?? (registries.data?.length === 0 ? "new" : null);
   return (
     <Section
       id="registries"
@@ -27,11 +29,25 @@ export function RegistriesSection() {
         {registries.data && registries.data.length > 0 && (
           <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-bg">
             {registries.data.map((r) => (
-              <Row key={r.host} registry={r} onEdit={() => setEditing(r)} onRemoved={() => setEditing((e) => (e?.host === r.host ? null : e))} />
+              <Row key={r.host} registry={r} onEdit={() => setEditing(r)} onRemoved={() => setEditing((e) => (e !== "new" && e?.host === r.host ? null : e))} />
             ))}
           </ul>
         )}
-        {registries.data && <RegistryForm key={editing?.host ?? ""} registry={editing} onDone={() => setEditing(null)} />}
+        {registries.data && open === null && (
+          <div>
+            <button type="button" className={secondaryButton} onClick={() => setEditing("new")}>
+              Add Registry
+            </button>
+          </div>
+        )}
+        {registries.data && open !== null && (
+          <RegistryForm
+            key={open === "new" ? "new" : open.host}
+            registry={open === "new" ? null : open}
+            canCancel={registries.data.length > 0}
+            onDone={() => setEditing(null)}
+          />
+        )}
       </div>
     </Section>
   );
@@ -79,7 +95,7 @@ function Row({ registry, onEdit, onRemoved }: { registry: ImageRegistry; onEdit:
   );
 }
 
-function RegistryForm({ registry, onDone }: { registry: ImageRegistry | null; onDone: () => void }) {
+function RegistryForm({ registry, canCancel, onDone }: { registry: ImageRegistry | null; canCancel: boolean; onDone: () => void }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [host, setHost] = useState(registry?.host ?? "");
@@ -90,13 +106,10 @@ function RegistryForm({ registry, onDone }: { registry: ImageRegistry | null; on
     mutationFn: () => api.saveRegistry({ host, username, password: password || undefined }),
     onSuccess: (saved) => {
       toast(`Saved ${saved.host}. The next scan uses it`);
-      setPassword("");
-      if (registry) onDone();
-      else {
-        setHost("");
-        setUsername("");
-      }
+      // The saved one is in the list before the form closes.
+      queryClient.setQueryData<ImageRegistry[]>(KEY, (now) => upsert(now, saved, (r) => r.host === saved.host));
       queryClient.invalidateQueries({ queryKey: KEY });
+      onDone();
     },
   });
   const submit = (event: FormEvent) => {
@@ -132,9 +145,9 @@ function RegistryForm({ registry, onDone }: { registry: ImageRegistry | null; on
       )}
       <div className="flex gap-2">
         <button type="submit" className={primaryButton} disabled={save.isPending}>
-          {save.isPending ? "Saving" : "Save Registry"}
+          {save.isPending ? "Saving" : registry ? "Save Registry" : "Add Registry"}
         </button>
-        {registry && (
+        {canCancel && (
           <button type="button" className={secondaryButton} onClick={onDone}>
             Cancel
           </button>

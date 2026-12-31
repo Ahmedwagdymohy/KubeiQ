@@ -5,6 +5,8 @@ import { useState } from "react";
 
 import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
 import { objectHref, SeverityPill } from "@/components/security/shared";
+import { control } from "@/components/settings/fields";
+import { ErrorState, SkeletonRows } from "@/components/states";
 import { CodeBlock } from "@/components/ui";
 import { aiPostureApi, type AiRole, type AiWorkload } from "@/lib/security-api";
 
@@ -81,8 +83,8 @@ function Row({ cluster, workload }: { cluster: string; workload: AiWorkload }) {
 export function AiWorkloadsView({ cluster }: { cluster: string }) {
   const data = useQuery({ queryKey: ["security-ai", cluster], queryFn: () => aiPostureApi.get(cluster) });
   const [role, setRole] = useState<AiRole | "all">("all");
-  if (data.isPending) return <p className="text-sm text-muted">Looking for AI workloads</p>;
-  if (data.error) return <p className="text-sm text-danger">{data.error.message}</p>;
+  if (data.isPending) return <SkeletonRows rows={6} />;
+  if (data.error) return <ErrorState title="The AI workloads did not load" error={data.error} onRetry={() => data.refetch()} />;
   const { workloads, declared, notes, problem } = data.data;
   const shown = workloads.filter((w) => role === "all" || w.role === role);
   const count = (r: AiRole) => workloads.filter((w) => w.role === r).length;
@@ -97,7 +99,7 @@ export function AiWorkloadsView({ cluster }: { cluster: string }) {
       ))}
       {workloads.length === 0 && !problem ? (
         <section className="flex max-w-2xl flex-col gap-3 rounded-lg border border-border p-6 text-sm text-muted">
-          <h2 className="text-lg font-semibold text-fg">No AI workloads found</h2>
+          <h2 className="text-lg font-semibold text-fg">No AI Workloads Found</h2>
           <p>
             KubeiQ looks for MCP servers, agent frameworks, model servers and pods that use a GPU, by their images, names and labels. To mark one it missed, put the
             label <span className="font-mono text-xs">kubeiq.io/ai-role</span> on its pod template with the value <span className="font-mono text-xs">agent</span>,{" "}
@@ -116,7 +118,7 @@ export function AiWorkloadsView({ cluster }: { cluster: string }) {
                 <span className="font-semibold tabular-nums">{count(r)}</span> <span className="text-muted">{ROLES[r]}{count(r) === 1 ? "" : "s"}</span>
               </span>
             ))}
-            <select aria-label="Show" value={role} onChange={(e) => setRole(e.target.value as AiRole | "all")} className="ml-auto h-8 rounded-lg border border-control bg-bg px-2 text-sm outline-none focus:border-accent">
+            <select aria-label="Show" value={role} onChange={(e) => setRole(e.target.value as AiRole | "all")} className={`${control} sm:ml-auto`}>
               <option value="all">All kinds</option>
               {ORDER.map((r) => (
                 <option key={r} value={r}>
@@ -135,7 +137,7 @@ export function AiWorkloadsView({ cluster }: { cluster: string }) {
       )}
       {declared.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h2 className="text-base font-semibold">Declared to an operator</h2>
+          <h2 className="text-base font-semibold">Declared to an Operator</h2>
           <p className="text-sm text-muted">Agents, tool servers and models that kagent or KServe were asked to run.</p>
           <ul className="flex flex-col overflow-hidden rounded-lg border border-border text-sm">
             {declared.map((d) => (
@@ -152,7 +154,7 @@ export function AiWorkloadsView({ cluster }: { cluster: string }) {
         </section>
       )}
       <p className="max-w-3xl text-xs text-subtle">
-        To keep new agents from getting these, draft the three policies for AI workloads under Policies and limit them to pods labelled kubeiq.io/ai-role.
+        To keep new agents from getting these, draft the three policies for AI workloads under <a href="#policies" className="text-accent hover:underline">Policies</a> and limit them to pods labelled kubeiq.io/ai-role.
       </p>
     </div>
   );

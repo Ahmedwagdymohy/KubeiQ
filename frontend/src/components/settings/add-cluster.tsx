@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 
-import { AgentPanel } from "@/components/settings/agent-panel";
+import { AGENT_UNTRIED, AgentPanel } from "@/components/settings/agent-panel";
 import { CLOUD_METHOD, CloudPanel, useClouds } from "@/components/settings/cloud-connect";
 import { ConnectPanel } from "@/components/settings/connect-panel";
+import { Preview } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 
 function Choice({
@@ -13,12 +14,15 @@ function Choice({
   title,
   text,
   badge,
+  untried,
 }: {
   selected: boolean;
   onSelect: () => void;
   title: string;
   text: string;
   badge?: string;
+  /** What of this way has not run on the real thing yet: see `Preview`. */
+  untried?: string;
 }) {
   return (
     <button
@@ -33,6 +37,7 @@ function Choice({
       <span className="flex items-center gap-2 text-sm font-medium">
         {title}
         {badge && <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted">{badge}</span>}
+        {untried && <Preview untried={untried} />}
       </span>
       <span className="text-[13px] text-muted">{text}</span>
     </button>
@@ -64,6 +69,7 @@ export function AddCluster({
               : "For private clusters KubeiQ cannot reach: an agent in the cluster connects out to KubeiQ"
           }
           badge={hosted ? "Recommended" : undefined}
+          untried={AGENT_UNTRIED}
         />
         <Choice
           selected={method === "kubeconfig"}

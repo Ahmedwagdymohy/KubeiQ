@@ -94,19 +94,19 @@ export function AppearanceSection() {
 const DANGERS: { action: "clear-activity" | "remove-clusters" | "reset"; title: string; text: string; phrase: string }[] = [
   {
     action: "clear-activity",
-    title: "Clear the activity log",
+    title: "Clear the Activity Log",
     text: "Deletes every entry in Activity. Clearing it is recorded as the first new entry.",
     phrase: "clear activity",
   },
   {
     action: "remove-clusters",
-    title: "Remove all clusters",
+    title: "Remove All Clusters",
     text: "Removes every cluster added in Settings (kubeconfig files, tokens, cloud projects, regions and subscriptions) and takes all clusters out of projects. Nothing changes in the clusters.",
     phrase: "remove clusters",
   },
   {
     action: "reset",
-    title: "Reset the workspace",
+    title: "Reset the Workspace",
     text: "Back to a fresh install: clusters, projects, users except the built-in admin, settings with the license key, investigations and conversations are deleted. The activity log stays.",
     phrase: "reset workspace",
   },

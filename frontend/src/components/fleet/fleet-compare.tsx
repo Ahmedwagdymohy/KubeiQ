@@ -70,12 +70,12 @@ export function FleetCompare({ clusters, params, setParams }: { clusters: Cluste
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
         <Choice label="Compare">
-          <select aria-label="First cluster" value={left} onChange={(e) => setParams({ left: e.target.value, right, namespace: null, right_namespace: null, kind: null, name: null })} className={`${control} h-9 max-w-56 font-mono text-[13px]`}>
+          <select aria-label="First cluster" value={left} onChange={(e) => setParams({ left: e.target.value, right, namespace: null, right_namespace: null, kind: null, name: null })} className={`${control} h-9 w-full max-w-full font-mono text-[13px] sm:w-auto`}>
             {clusters.map(option)}
           </select>
         </Choice>
         <Choice label="With">
-          <select aria-label="Second cluster" value={right} onChange={(e) => setParams({ left, right: e.target.value, right_namespace: null })} className={`${control} h-9 max-w-56 font-mono text-[13px]`}>
+          <select aria-label="Second cluster" value={right} onChange={(e) => setParams({ left, right: e.target.value, right_namespace: null })} className={`${control} h-9 w-full max-w-full font-mono text-[13px] sm:w-auto`}>
             {clusters.map(option)}
           </select>
         </Choice>
@@ -87,7 +87,7 @@ export function FleetCompare({ clusters, params, setParams }: { clusters: Cluste
             allLabel="Pick a namespace"
             loading={leftNamespaces.isPending}
             onChange={(ns) => setParams({ left, right, namespace: ns, kind: null, name: null })}
-            className="h-9 w-52"
+            className="h-9 w-full sm:w-52"
           />
         </Choice>
         <Choice label={`In ${nameOf(right)}`}>
@@ -99,7 +99,7 @@ export function FleetCompare({ clusters, params, setParams }: { clusters: Cluste
             label={`Namespace in ${nameOf(right)}`}
             loading={rightNamespaces.isPending}
             onChange={(ns) => setParams({ left, right, right_namespace: ns || null })}
-            className="h-9 w-52"
+            className="h-9 w-full sm:w-52"
           />
         </Choice>
       </div>
@@ -118,10 +118,10 @@ export function FleetCompare({ clusters, params, setParams }: { clusters: Cluste
       )}
 
       {sameSides && namespace ? (
-        <EmptyState title="Both sides are the same" text="Pick a second cluster, or another namespace on the right" />
+        <EmptyState title="Both Sides Are the Same" text="Pick a second cluster, or another namespace on the right" />
       ) : !namespace ? (
         <EmptyState
-          title="Pick a namespace to compare"
+          title="Pick a Namespace to Compare"
           text={`KubeiQ reads it in ${nameOf(left)} and ${nameOf(right)} and lists what differs: images, replicas, resources, environment, ConfigMap keys and what only one side has`}
         />
       ) : compared.isPending ? (
@@ -146,7 +146,7 @@ export function FleetCompare({ clusters, params, setParams }: { clusters: Cluste
 
 function Choice({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto sm:max-w-56">
       <span className="truncate text-[13px] text-subtle">{label}</span>
       {children}
     </div>
@@ -200,9 +200,9 @@ function Result({
       )}
 
       {total === 0 ? (
-        <EmptyState title="Neither side has it" text={`Nothing that KubeiQ compares was found in ${data.left.namespace} of ${data.left.cluster_name} or in ${data.right.namespace} of ${data.right.cluster_name}`} />
+        <EmptyState title="Neither Side Has It" text={`Nothing that KubeiQ compares was found in ${data.left.namespace} of ${data.left.cluster_name} or in ${data.right.namespace} of ${data.right.cluster_name}`} />
       ) : shown.length === 0 ? (
-        <EmptyState title="No differences" text={`${plural(data.same, "object is", "objects are")} set up the same way on both sides`} />
+        <EmptyState title="No Differences" text={`${plural(data.same, "object is", "objects are")} set up the same way on both sides`} />
       ) : (
         <ul className="flex flex-col gap-3">
           {shown.map((o) => (
@@ -233,12 +233,12 @@ function ObjectCard({ object: o, data, href }: { object: ObjectDiff; data: Compa
       </div>
       {o.differences.length > 0 && (
         <div className="overflow-x-auto border-t border-border">
-          <table className="w-full min-w-[640px] table-fixed text-sm">
+          <table className="w-full table-fixed sm:min-w-[640px] text-sm">
             <thead>
               <tr className="text-[13px] text-subtle">
                 <th className="w-[30%] px-4 py-1.5 text-left font-normal">Setting</th>
-                <th className="px-3 py-1.5 text-left font-mono font-normal">{data.left.cluster_name}</th>
-                <th className="px-3 py-1.5 pr-4 text-left font-mono font-normal">{data.right.cluster_name}</th>
+                <th className="break-words px-3 py-1.5 text-left font-mono font-normal">{data.left.cluster_name}</th>
+                <th className="break-words px-3 py-1.5 pr-4 text-left font-mono font-normal">{data.right.cluster_name}</th>
               </tr>
             </thead>
             <tbody>

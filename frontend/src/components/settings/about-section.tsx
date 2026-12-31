@@ -53,7 +53,7 @@ export function AboutSection() {
           ))}
           <dt className="text-subtle">Docs</dt>
           <dd>
-            <a href={`${GITHUB_URL}/tree/main/docs/user`} className="text-accent hover:underline">
+            <a href={`${GITHUB_URL}/tree/main/docs/user`} className="break-words text-accent hover:underline">
               github.com/Ahmedwagdymohy/KubeiQ
             </a>
           </dd>
@@ -64,7 +64,7 @@ export function AboutSection() {
             </a>
           </dd>
         </dl>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <button
             type="button"
             className={secondaryButton}

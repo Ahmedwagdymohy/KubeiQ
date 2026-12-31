@@ -78,12 +78,12 @@ export function WatchCard() {
                 <Switch
                   checked={data.use_model}
                   onChange={(use_model) => change({ use_model })}
-                  label="Let the AI model look at new incidents the rules cannot explain"
+                  label="Use AI on new incidents KubeiQ cannot explain on its own"
                 />
                 <p className="pl-12 text-[13px] text-subtle">
                   {data.model_available
                     ? "Off by default: scans run all day. When on, the model looks once at each new incident, within the daily budget set under AI Model"
-                    : "Needs an AI model (Settings, AI Model). Without one, incidents get the root cause the rules find"}
+                    : "Needs an AI model (Settings, AI Model). Known problems get their root cause without one"}
                 </p>
               </div>
             </>

@@ -140,11 +140,11 @@ export function SavingsView({ cluster }: { cluster: string }) {
     <div className="flex flex-col gap-6">
       <Summary s={s} />
       {s.findings.length === 0 ? (
-        <EmptyState title="No waste found" text="Every workload is busy, every volume is mounted and every load balancer has something behind it." />
+        <EmptyState title="No Waste Found" text="Every workload is busy, every volume is mounted and every load balancer has something behind it." />
       ) : (
         <section className="flex flex-col gap-3">
           <h2 className="font-semibold">
-            {s.findings.length} {s.findings.length === 1 ? "finding" : "findings"}
+            {s.findings.length} {s.findings.length === 1 ? "Finding" : "Findings"}
           </h2>
           <ul className="overflow-hidden rounded-lg border border-border">
             {s.findings.map((f) => (

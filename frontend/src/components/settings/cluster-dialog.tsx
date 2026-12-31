@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 
 import { Modal } from "@/components/dialog";
 import { Tabs } from "@/components/modal";
-import { AgentConnection, AgentPanel } from "@/components/settings/agent-panel";
+import { AGENT_UNTRIED, AgentConnection, AgentPanel } from "@/components/settings/agent-panel";
 import { CLOUD_METHOD, CloudAccess, CloudPanel, useClouds } from "@/components/settings/cloud-connect";
 import { LabelEditor } from "@/components/settings/cluster-labels";
 import { MetricsTab } from "@/components/settings/cluster-metrics";
@@ -13,7 +13,7 @@ import { connectUrl } from "@/components/settings/cluster-parts";
 import { ConnectPanel, FixPanel, PasteKubeconfig } from "@/components/settings/connect-panel";
 import { control, Field, input, primaryButton, QueryState, secondaryButton, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
-import { Terminal } from "@/components/ui";
+import { Preview, Terminal } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { useProducts } from "@/hooks/use-products";
 import {
@@ -213,7 +213,7 @@ export function ProjectSwitch({ cluster }: { cluster: Cluster }) {
       >
         <input
           type="checkbox"
-          className="h-4 w-4 accent-[var(--accent)]"
+          className="h-4 w-4 shrink-0 accent-[var(--accent)]"
           checked={on}
           disabled={save.isPending || (!on && full)}
           onChange={(e) => save.mutate({ project, on: e.target.checked })}
@@ -342,7 +342,7 @@ function AlertsTab({ cluster, onSaved }: { cluster: Cluster; onSaved: () => void
             <label key={c.id} className="flex items-center gap-2.5 text-sm">
               <input
                 type="checkbox"
-                className="h-4 w-4 accent-[var(--accent)]"
+                className="h-4 w-4 shrink-0 accent-[var(--accent)]"
                 checked={value.channels === null || value.channels.includes(c.id)}
                 onChange={(e) => setDraft({ ...value, channels: pick(value.channels, channels.map((x) => x.id), c.id, e.target.checked) })}
               />
@@ -358,7 +358,7 @@ function AlertsTab({ cluster, onSaved }: { cluster: Cluster; onSaved: () => void
           <label key={r.id} className="flex items-center gap-2.5 text-sm">
             <input
               type="checkbox"
-              className="h-4 w-4 accent-[var(--accent)]"
+              className="h-4 w-4 shrink-0 accent-[var(--accent)]"
               checked={value.events === null || value.events.includes(r.id)}
               onChange={(e) => setDraft({ ...value, events: pick(value.events, enabled.map((x) => x.id), r.id, e.target.checked) })}
             />
@@ -583,6 +583,7 @@ export function AddClusterDialog({ onClose }: { onClose: () => void }) {
                     {m.id === "cloud" ? "Available here" : m.badge}
                   </span>
                 )}
+                {m.id === "agent" && <Preview untried={AGENT_UNTRIED} />}
               </span>
               <span className="text-[13px] text-muted">{m.text}</span>
             </button>

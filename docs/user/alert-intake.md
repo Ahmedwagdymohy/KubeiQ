@@ -138,7 +138,7 @@ Alertmanager source are recognized too.
 
 These are security events, not broken workloads, so KubeiQ treats them differently:
 
-- They show in [Cluster Security](cluster-security.md#runtime-alerts), under **Runtime**. Cluster Doctor does
+- They show in [Cluster Security](cluster-security.md#runtime-alerts), under **Workloads › Runtime**. Cluster Doctor does
   not scan for them: "no problem found" would be the wrong answer to an intruder.
 - They are never marked as resolved. Falco does not say when something is over.
 - The same rule about the same workload is one alert with a count.

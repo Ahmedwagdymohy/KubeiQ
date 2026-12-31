@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState, type FormEvent, type ReactNode } from "react";
 
-import { INPUT, money, OUTLINED, PRIMARY } from "@/components/cost/shared";
+import { INPUT, money } from "@/components/cost/shared";
+import { primaryButton, secondaryButton } from "@/components/settings/fields";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { useAccess } from "@/hooks/use-access";
@@ -104,10 +105,10 @@ function ConfirmSleep({ namespace, preview, busy, onConfirm, onBack }: { namespa
         </p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" disabled={busy} onClick={onConfirm} className={PRIMARY}>
+        <button type="button" disabled={busy} onClick={onConfirm} className={primaryButton}>
           Confirm Schedule
         </button>
-        <button type="button" disabled={busy} onClick={onBack} className={OUTLINED}>
+        <button type="button" disabled={busy} onClick={onBack} className={secondaryButton}>
           Back
         </button>
         <span className="text-xs text-subtle">Recorded in the activity log</span>
@@ -183,10 +184,10 @@ function Add({ cluster, taken, onDone }: { cluster: string; taken: string[]; onD
         <ConfirmSleep namespace={namespace} preview={preview} busy={add.isPending} onConfirm={() => add.mutate()} onBack={() => setPreview(null)} />
       ) : (
         <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" disabled={!ready || look.isPending} className={PRIMARY}>
+          <button type="submit" disabled={!ready || look.isPending} className={primaryButton}>
             Review Schedule
           </button>
-          <button type="button" onClick={onDone} className={OUTLINED}>
+          <button type="button" onClick={onDone} className={secondaryButton}>
             Cancel
           </button>
           <span className="text-xs text-subtle">Nothing changes until you confirm</span>
@@ -292,7 +293,7 @@ function Row({ s, cluster }: { s: SleepSchedule; cluster: string }) {
         >
           <Hours value={editing} onChange={setEditing} />
           <div className="flex gap-3">
-            <button type="submit" disabled={!valid(editing) || busy} className={OUTLINED}>
+            <button type="submit" disabled={!valid(editing) || busy} className={secondaryButton}>
               Review Hours
             </button>
             <button type="button" onClick={() => setEditing(null)} className="text-sm font-medium text-muted hover:text-fg">
@@ -319,7 +320,7 @@ function Row({ s, cluster }: { s: SleepSchedule; cluster: string }) {
             )}
           </p>
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" disabled={busy} onClick={() => (ending === "remove" ? remove.mutate() : save.mutate({ ...current, enabled: false }))} className={OUTLINED}>
+            <button type="button" disabled={busy} onClick={() => (ending === "remove" ? remove.mutate() : save.mutate({ ...current, enabled: false }))} className={secondaryButton}>
               {ending === "remove" ? "Remove Schedule" : "Turn Schedule Off"}
             </button>
             <button type="button" disabled={busy} onClick={() => setEnding(null)} className="text-sm font-medium text-muted hover:text-fg">
@@ -333,7 +334,7 @@ function Row({ s, cluster }: { s: SleepSchedule; cluster: string }) {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-3 text-sm">
           {asleep && (
             <span className="flex items-center gap-2">
-              <button type="button" disabled={busy} onClick={() => wake.mutate()} className={OUTLINED}>
+              <button type="button" disabled={busy} onClick={() => wake.mutate()} className={secondaryButton}>
                 Wake Now
               </button>
               <span className="text-muted">for</span>
@@ -381,7 +382,7 @@ export function SleepView({ cluster }: { cluster: string }) {
   const { schedules, production, changes } = sleep.data;
   const canAdd = changes && !production && maySomewhere;
   const addButton = (
-    <button type="button" onClick={() => setAdding(true)} className={PRIMARY}>
+    <button type="button" onClick={() => setAdding(true)} className={primaryButton}>
       Add Schedule
     </button>
   );
@@ -413,7 +414,7 @@ export function SleepView({ cluster }: { cluster: string }) {
       {adding && <Add cluster={cluster} taken={schedules.map((s) => s.namespace)} onDone={() => setAdding(false)} />}
       {schedules.length === 0 && !adding ? (
         <EmptyState
-          title="No sleep schedules yet"
+          title="No Sleep Schedules Yet"
           text="A namespace that is awake on weekdays from 08:00 to 19:00 sleeps two thirds of the week."
           action={canAdd ? addButton : undefined}
         />

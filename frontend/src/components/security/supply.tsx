@@ -3,6 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
+import { useConfirm } from "@/components/dialog";
+import { control, dangerAction, Field, input, primaryButton, secondaryButton } from "@/components/settings/fields";
+import { ErrorState, SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { Spinner, TimeAgo } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
@@ -16,6 +19,7 @@ const STATES: Record<SignatureState, { label: string; tone: string }> = {
   no_signer: { label: "No signer saved", tone: "text-subtle" },
   unreadable: { label: "Could not be checked", tone: "text-warning" },
 };
+
 /** An SBOM is made on request: KubeiQ pulls the image, so the buttons say when one is on its way. */
 function SbomButtons({ cluster, image }: { cluster: string; image: string }) {
   const toast = useToast();
@@ -32,7 +36,7 @@ function SbomButtons({ cluster, image }: { cluster: string; image: string }) {
     },
     onError: (e) => toast.error((e as Error).message),
   });
-  if (make.isPending) return <span className="text-sm text-subtle">Reading the image</span>;
+  if (make.isPending) return <span className="text-sm text-subtle" role="status">Reading the image</span>;
   return (
     <span className="flex gap-3 text-sm">
       <button type="button" className="text-accent hover:underline" onClick={() => make.mutate("cyclonedx")}>
@@ -44,9 +48,6 @@ function SbomButtons({ cluster, image }: { cluster: string; image: string }) {
     </span>
   );
 }
-
-const FIELD = "h-9 rounded-lg border border-control bg-bg px-2.5 text-sm outline-none focus:border-accent";
-const BUTTON = "flex h-9 items-center gap-2 rounded-lg border border-control px-3 text-sm font-medium transition-colors hover:bg-surface disabled:opacity-60";
 
 function Signature({ image }: { image: RunningImage }) {
   if (!image.check) return <span className="text-subtle">Not checked</span>;
@@ -65,6 +66,7 @@ function Signature({ image }: { image: RunningImage }) {
 /** Who may sign which images. A public key or a keyless identity; neither is a secret. */
 function Signers() {
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const me = useMe();
   const admin = me.data?.role === "admin";
   const signers = useQuery({ queryKey: ["supply-signers"], queryFn: supplyApi.signers });
@@ -88,7 +90,7 @@ function Signers() {
   return (
     <section className="flex flex-col gap-3">
       <div>
-        <h2 className="text-base font-semibold">Trusted signers</h2>
+        <h2 className="text-base font-semibold">Trusted Signers</h2>
         <p className="text-sm text-muted">An image counts as signed only when one of these signed it. A signer covers one repository, or every repository under a path ending in a slash.</p>
       </div>
       {(signers.data ?? []).length > 0 && (
@@ -99,7 +101,15 @@ function Signers() {
               <span className="font-mono text-xs text-muted">{s.images}</span>
               <span className="mr-auto text-subtle">{s.public_key ? "Public key" : `${s.identity} (${s.issuer})`}</span>
               {admin && (
-                <button type="button" onClick={() => remove.mutate(s.id)} disabled={remove.isPending} className="text-sm text-muted hover:text-danger">
+                <button
+                  type="button"
+                  aria-label={`Remove ${s.name}`}
+                  disabled={remove.isPending}
+                  className={dangerAction}
+                  onClick={async () => {
+                    if (await confirm({ title: `Remove ${s.name}?`, text: "Images only this signer signed no longer count as signed", action: "Remove" })) remove.mutate(s.id);
+                  }}
+                >
                   Remove
                 </button>
               )}
@@ -116,14 +126,12 @@ function Signers() {
           }}
         >
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted">Name</span>
-              <input value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="Platform team" maxLength={80} className={FIELD} />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted">Images</span>
-              <input value={form.images} onChange={(e) => set("images", e.target.value)} placeholder="ghcr.io/your-org/" maxLength={300} className={`${FIELD} font-mono`} />
-            </label>
+            <Field label="Name">
+              <input value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="Platform team" maxLength={80} className={input} />
+            </Field>
+            <Field label="Images">
+              <input value={form.images} onChange={(e) => set("images", e.target.value)} placeholder="ghcr.io/your-org/" maxLength={300} spellCheck={false} className={`${input} font-mono`} />
+            </Field>
           </div>
           <div className="flex gap-4 text-sm">
             <label className="flex items-center gap-2">
@@ -135,28 +143,25 @@ function Signers() {
           </div>
           {keyless ? (
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="text-muted">Identity</span>
-                <input value={form.identity ?? ""} onChange={(e) => set("identity", e.target.value)} placeholder="https://github.com/your-org/app/.github/workflows/release.yml@refs/heads/main" className={`${FIELD} font-mono`} />
-              </label>
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="text-muted">Issuer</span>
-                <input value={form.issuer ?? ""} onChange={(e) => set("issuer", e.target.value)} placeholder="https://token.actions.githubusercontent.com" className={`${FIELD} font-mono`} />
-              </label>
+              <Field label="Identity">
+                <input value={form.identity ?? ""} onChange={(e) => set("identity", e.target.value)} placeholder="https://github.com/your-org/app/.github/workflows/release.yml@refs/heads/main" spellCheck={false} className={`${input} font-mono`} />
+              </Field>
+              <Field label="Issuer">
+                <input value={form.issuer ?? ""} onChange={(e) => set("issuer", e.target.value)} placeholder="https://token.actions.githubusercontent.com" spellCheck={false} className={`${input} font-mono`} />
+              </Field>
             </div>
           ) : (
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted">Public key (the contents of cosign.pub)</span>
-              <textarea value={form.public_key ?? ""} onChange={(e) => set("public_key", e.target.value)} rows={4} spellCheck={false} placeholder="-----BEGIN PUBLIC KEY-----" className="rounded-lg border border-control bg-bg px-2.5 py-2 font-mono text-xs outline-none focus:border-accent" />
-            </label>
+            <Field label="Public Key" hint="The contents of cosign.pub">
+              <textarea value={form.public_key ?? ""} onChange={(e) => set("public_key", e.target.value)} rows={4} spellCheck={false} placeholder="-----BEGIN PUBLIC KEY-----" className="rounded-lg border border-control bg-bg px-2.5 py-2 font-mono text-xs transition-colors placeholder:text-subtle focus:border-accent" />
+            </Field>
           )}
           <label className="flex items-center gap-2 text-sm text-muted">
             <input type="checkbox" checked={form.transparency_log} onChange={(e) => set("transparency_log", e.target.checked)} className="accent-accent" />
             Signatures must be in the public transparency log
           </label>
           {add.error && <p className="text-sm text-danger">{add.error.message}</p>}
-          <button type="submit" disabled={!ready || add.isPending} className="flex h-9 w-fit items-center rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink hover:bg-accent-strong disabled:opacity-60">
-            Add signer
+          <button type="submit" disabled={!ready || add.isPending} className={`${primaryButton} w-fit`}>
+            Add Signer
           </button>
         </form>
       ) : (
@@ -169,6 +174,7 @@ function Signers() {
 /** What image makers say does not affect their image (OpenVEX). Lowers those vulnerabilities, removes none. */
 function Vex() {
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const me = useMe();
   const admin = me.data?.role === "admin";
   const documents = useQuery({ queryKey: ["supply-vex"], queryFn: supplyApi.vex });
@@ -182,7 +188,7 @@ function Vex() {
   return (
     <section className="flex flex-col gap-3">
       <div>
-        <h2 className="text-base font-semibold">VEX documents</h2>
+        <h2 className="text-base font-semibold">VEX Documents</h2>
         <p className="max-w-3xl text-sm text-muted">
           An image&apos;s maker can state that a vulnerability does not affect it, in an OpenVEX file. Vulnerabilities a document settles move to the end of the list
           and say why. None is removed.
@@ -200,7 +206,15 @@ function Vex() {
                 Added by {d.uploaded_by} <TimeAgo value={d.created_at} />
               </span>
               {admin && (
-                <button type="button" onClick={() => remove.mutate(d.document)} disabled={remove.isPending} className="text-sm text-muted hover:text-danger">
+                <button
+                  type="button"
+                  aria-label={`Remove the document of ${d.author}`}
+                  disabled={remove.isPending}
+                  className={dangerAction}
+                  onClick={async () => {
+                    if (await confirm({ title: `Remove the document of ${d.author}?`, text: "The vulnerabilities it settled go back to their place in the list", action: "Remove" })) remove.mutate(d.document);
+                  }}
+                >
                   Remove
                 </button>
               )}
@@ -209,8 +223,8 @@ function Vex() {
         </ul>
       )}
       {admin && (
-        <label className={`${BUTTON} w-fit cursor-pointer`}>
-          {add.isPending ? "Reading" : "Add an OpenVEX file"}
+        <label className={`${secondaryButton} w-fit cursor-pointer has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2`}>
+          {add.isPending ? "Reading" : "Add an OpenVEX File"}
           <input
             type="file"
             accept="application/json,.json"
@@ -230,6 +244,7 @@ function Vex() {
 
 /** Supply chain: the images running now, who signed them, and what is inside them. */
 export function SupplyView({ cluster }: { cluster: string }) {
+  const admin = useMe().data?.role === "admin";
   const queryClient = useQueryClient();
   const data = useQuery({ queryKey: ["security-supply", cluster], queryFn: () => supplyApi.get(cluster) });
   const verify = useMutation({
@@ -250,8 +265,8 @@ export function SupplyView({ cluster }: { cluster: string }) {
     [data.data, q, only],
   );
 
-  if (data.isPending) return <p className="text-sm text-muted">Reading the running images</p>;
-  if (data.error) return <p className="text-sm text-danger">{data.error.message}</p>;
+  if (data.isPending) return <SkeletonRows rows={6} />;
+  if (data.error) return <ErrorState title="The running images did not load" error={data.error} onRetry={() => data.refetch()} />;
   const all = data.data.images;
   const checked = all.filter((i) => i.check);
   const count = (state: SignatureState) => all.filter((i) => i.check?.state === state).length;
@@ -280,22 +295,22 @@ export function SupplyView({ cluster }: { cluster: string }) {
             </>
           )}
           {data.data.can_verify && (
-            <button type="button" onClick={() => verify.mutate()} disabled={verify.isPending || data.data.signers === 0} className={`${BUTTON} ml-auto`} title={data.data.signers === 0 ? "Add a signer first" : undefined}>
+            <button type="button" onClick={() => verify.mutate()} disabled={verify.isPending || data.data.signers === 0} className={`${secondaryButton} sm:ml-auto`} title={data.data.signers === 0 ? "Add a signer first" : undefined}>
               {verify.isPending && <Spinner />}
-              {verify.isPending ? "Verifying" : checked.length ? "Verify again" : "Verify signatures"}
+              {verify.isPending ? "Verifying" : checked.length ? "Verify Again" : "Verify Signatures"}
             </button>
           )}
         </div>
         {verify.error && <p className="text-sm text-danger">{verify.error.message}</p>}
-        {data.data.signers === 0 && <p className="text-sm text-subtle">No signer is saved yet, so no signature can be trusted. Add one below.</p>}
+        {data.data.signers === 0 && <p className="text-sm text-subtle">No signer is saved yet, so no signature can be trusted. {admin ? "Add one below." : "An admin adds them."}</p>}
 
         <div className="flex flex-wrap items-center gap-2">
-          <select aria-label="Show" value={only} onChange={(e) => setOnly(e.target.value as typeof only)} className="h-8 rounded-lg border border-control bg-bg px-2 text-sm outline-none focus:border-accent">
+          <select aria-label="Show" value={only} onChange={(e) => setOnly(e.target.value as typeof only)} className={`${control} max-w-full`}>
             <option value="all">All images</option>
             <option value="problems">Not signed by a trusted signer</option>
             <option value="tags">Named by tag</option>
           </select>
-          <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Find an image or namespace" aria-label="Find an image or namespace" className="h-8 w-60 rounded-lg border border-control bg-bg px-2.5 text-sm outline-none focus:border-accent" />
+          <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Find an image or namespace" aria-label="Find an image or namespace" className={`${control} w-60 max-w-full`} />
         </div>
 
         <ul className="flex flex-col overflow-hidden rounded-lg border border-border">

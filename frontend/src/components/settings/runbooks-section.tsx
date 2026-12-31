@@ -54,8 +54,8 @@ export function RunbooksSection() {
           </p>
         )}
         {list.data && editing === null && (
-          <button type="button" className={`${primaryButton} self-start`} onClick={() => setEditing("new")}>
-            Add a Runbook
+          <button type="button" className={`${secondaryButton} self-start`} onClick={() => setEditing("new")}>
+            Add Runbook
           </button>
         )}
         {editing !== null && <RunbookForm key={editing === "new" ? "new" : editing.id} runbook={editing === "new" ? null : editing} onDone={() => setEditing(null)} />}
@@ -155,7 +155,7 @@ function RunbookForm({ runbook, onDone }: { runbook: Runbook | null; onDone: () 
           </select>
         </Field>
         {kind === "problem" ? (
-          <Field label="Problem" hint="As reports name it, in one word. Detector packs add their own names">
+          <Field label="Problem" hint="As reports name it, in one word">
             <input className={input} value={value} onChange={(e) => setValue(e.target.value)} placeholder="CrashLoopBackOff" list={problems} required maxLength={64} spellCheck={false} />
             <datalist id={problems}>
               {COMMON_PROBLEMS.map((p) => (
@@ -208,7 +208,7 @@ function RunbookForm({ runbook, onDone }: { runbook: Runbook | null; onDone: () 
       )}
       <div className="flex gap-2">
         <button type="submit" className={primaryButton} disabled={save.isPending}>
-          {save.isPending ? "Saving" : "Save"}
+          {save.isPending ? "Saving" : runbook ? "Save Runbook" : "Add Runbook"}
         </button>
         <button type="button" className={secondaryButton} onClick={onDone}>
           Cancel

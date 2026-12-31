@@ -102,7 +102,7 @@ export function AutoscalingView({ cluster }: { cluster: string }) {
       </div>
       {s.advice.length === 0 ? (
         <EmptyState
-          title="Nothing holds the nodes"
+          title="Nothing Holds the Nodes"
           text="No disruption budget at zero, no pod or node marked to stay, and no autoscaler that cannot work. KubeiQ checks budgets, annotations, Karpenter node pools and pod autoscalers."
         />
       ) : (

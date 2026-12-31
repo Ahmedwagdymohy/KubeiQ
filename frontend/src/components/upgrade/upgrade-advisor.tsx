@@ -4,9 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 
+import { control } from "@/components/settings/fields";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
-import { Dot, Preview, Terminal } from "@/components/ui";
+import { Dot, PreviewNote, Terminal } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { api, type UpgradeLevel, type UpgradeReport } from "@/lib/api";
 
@@ -59,17 +60,17 @@ export function UpgradeAdvisor() {
   return (
     <div className="flex flex-col gap-8 p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto flex items-center gap-2 text-2xl font-semibold tracking-tight">
-          Upgrade Advisor
-          <Preview />
-        </h1>
+        <div className="mr-auto flex flex-col gap-1">
+          <h1 className="text-2xl font-semibold tracking-tight">Upgrade Advisor</h1>
+          <PreviewNote untried="on GKE, EKS or AKS" />
+        </div>
         {r && (
           <label className="flex items-center gap-2 text-sm text-muted">
             Upgrade to
             <select
               value={r.target}
               onChange={(e) => setTarget(e.target.value)}
-              className="h-8 rounded-lg border border-control bg-bg px-2 text-sm tabular-nums text-fg transition-colors focus:border-accent"
+              className={`${control} tabular-nums`}
             >
               {r.targets.map((t) => (
                 <option key={t} value={t}>
@@ -88,7 +89,7 @@ export function UpgradeAdvisor() {
           <ErrorState title="The clusters did not load" error={clusters.error} onRetry={() => clusters.refetch()} />
         ) : (
           <EmptyState
-            title="No cluster to check"
+            title="No Cluster to Check"
             text={admin ? "Connect a cluster to see what its next upgrade needs" : "Ask an admin to add a cluster to one of your projects"}
             action={
               admin && (
@@ -142,7 +143,9 @@ function Report({ report: r, stale }: { report: UpgradeReport; stale: boolean })
       <Section title="Objects Written With Old API Versions" count={r.apis.length ? `${r.apis.length} of ${r.scanned_objects} checked` : undefined}>
         {r.apis.length === 0 ? (
           <p className={quiet}>
-            None of {r.scanned_objects} objects was written with an API version removed up to Kubernetes {r.apis_cover}
+            {r.scanned_objects === 0
+              ? "No objects were read, so this says nothing about them. See Not Checked"
+              : `None of ${r.scanned_objects} objects was written with an API version removed up to Kubernetes ${r.apis_cover}`}
           </p>
         ) : (
           <ul className={list}>

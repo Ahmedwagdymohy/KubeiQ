@@ -9,6 +9,7 @@ import { CheckResult } from "@/components/settings/cloud-parts";
 import { secondaryButton } from "@/components/settings/fields";
 import { checkProject, GkePanel, GkeProjectCard } from "@/components/settings/gke-connect";
 import { SkeletonRows } from "@/components/states";
+import { Preview } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { api, type CloudCheck, type Cluster, type EksScope } from "@/lib/api";
 
@@ -60,21 +61,24 @@ export function CloudPanel() {
   const cloud = chosen ?? here ?? (pending ? null : "gke");
   return (
     <div className="flex flex-col gap-6 rounded-lg border border-border bg-bg p-4">
-      <div role="tablist" aria-label="Cloud" className="flex flex-wrap gap-1.5">
-        {CLOUDS.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            role="tab"
-            aria-selected={c.id === cloud}
-            onClick={() => setChosen(c.id)}
-            className={`h-8 rounded-lg px-3 text-sm transition-colors ${
-              c.id === cloud ? "bg-surface-2 font-medium text-fg" : "text-muted hover:text-fg"
-            }`}
-          >
-            {c.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-3">
+        <div role="tablist" aria-label="Cloud" className="flex flex-wrap gap-1.5">
+          {CLOUDS.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              role="tab"
+              aria-selected={c.id === cloud}
+              onClick={() => setChosen(c.id)}
+              className={`h-8 rounded-lg px-3 text-sm transition-colors ${
+                c.id === cloud ? "bg-surface-2 font-medium text-fg" : "text-muted hover:text-fg"
+              }`}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+        {(cloud === "eks" || cloud === "aks") && <Preview untried={`with a real ${cloud === "eks" ? "AWS" : "Azure"} account`} />}
       </div>
       {cloud === null && <SkeletonRows rows={4} />}
       {cloud === "gke" && <GkePanel />}

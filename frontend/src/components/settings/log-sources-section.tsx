@@ -46,7 +46,7 @@ export function LogSourcesSection() {
     <Section
       id="logs"
       title="Log Sources"
-      preview
+      preview="with a production Loki, or any Elasticsearch or OpenSearch"
       description="Kubernetes keeps one earlier run of a container, and nothing of a pod that is gone. Connect Loki, Elasticsearch or OpenSearch and KubeiQ reads the earlier lines from there"
     >
       <div className="flex flex-col gap-6">
@@ -67,7 +67,7 @@ export function LogSourcesSection() {
         {sources.data && open === null && (
           <div>
             <button type="button" className={secondaryButton} onClick={() => setEditing("new")}>
-              Add Source
+              Add Log Source
             </button>
           </div>
         )}
@@ -308,7 +308,7 @@ function SourceForm({ source, clusters, canCancel, onDone }: { source: LogSource
                 <label className="flex items-center gap-2.5 text-sm">
                   <input
                     type="checkbox"
-                    className="h-4 w-4 accent-[var(--accent)]"
+                    className="h-4 w-4 shrink-0 accent-[var(--accent)]"
                     checked={chosen.includes(cluster.id)}
                     onChange={(e) => setChosen(e.target.checked ? [...chosen, cluster.id] : chosen.filter((id) => id !== cluster.id))}
                   />

@@ -3,9 +3,11 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from kubeiq.auth import repository
+from kubeiq.db.models import Investigation, InvestigationStatus
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.products.insights import distribution, timeline
 
@@ -67,3 +69,25 @@ def test_kubeiq_entries_come_from_changes(client: TestClient) -> None:
     assert [i.reason for i in items] == ["Scaled"]
     assert items[0].kind == "deployments" and items[0].name == "web"
     assert "to 3 replicas" in items[0].message
+
+
+@pytest.mark.parametrize(
+    ("status", "healthy", "text"),
+    [
+        (InvestigationStatus.COMPLETED, True, "Nothing wrong in namespace shop"),
+        (InvestigationStatus.COMPLETED, False, "Not everything could be read in namespace shop"),
+        (InvestigationStatus.FAILED, None, "Cluster Doctor could not check namespace shop"),
+    ],
+)
+def test_only_a_clean_investigation_says_nothing_is_wrong(
+    status: InvestigationStatus, healthy: bool | None, text: str
+) -> None:
+    run = Investigation(
+        cluster_id="kubeconfig:a",
+        namespace="shop",
+        status=status,
+        finished_at=datetime.now(UTC),
+        healthy=healthy,
+        incident_count=0,
+    )
+    assert timeline._outcome(run) == text

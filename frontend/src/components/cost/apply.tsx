@@ -3,10 +3,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { money, OUTLINED, PRIMARY, TD, TH } from "@/components/cost/shared";
+import { money, TD, TH } from "@/components/cost/shared";
 import { Modal } from "@/components/dialog";
 import { Diff } from "@/components/diff";
 import { ChangeImpact } from "@/components/manager/change-impact";
+import { primaryButton, secondaryButton } from "@/components/settings/fields";
 import { SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { TimeAgo } from "@/components/ui";
@@ -94,10 +95,10 @@ export function ReviewDialog({ cluster, rec, onClose }: { cluster: string; rec: 
               {review.error.message}
             </p>
             <div className="flex justify-end gap-2">
-              <button type="button" className={OUTLINED} onClick={onClose}>
+              <button type="button" className={secondaryButton} onClick={onClose}>
                 Cancel
               </button>
-              <button type="button" className={PRIMARY} onClick={again}>
+              <button type="button" className={primaryButton} onClick={again}>
                 Try Again
               </button>
             </div>
@@ -169,15 +170,15 @@ export function ReviewDialog({ cluster, rec, onClose }: { cluster: string; rec: 
             )}
             <div className="flex flex-wrap items-center justify-end gap-2">
               <span className="mr-auto text-xs text-subtle">Recorded in the activity log</span>
-              <button type="button" className={OUTLINED} onClick={onClose} disabled={apply.isPending}>
+              <button type="button" className={secondaryButton} onClick={onClose} disabled={apply.isPending}>
                 Cancel
               </button>
               {apply.error ? (
-                <button type="button" className={PRIMARY} onClick={again}>
+                <button type="button" className={primaryButton} onClick={again}>
                   Review Again
                 </button>
               ) : (
-                <button type="submit" className={PRIMARY} disabled={apply.isPending || (name !== null && typed.trim() !== name)}>
+                <button type="submit" className={primaryButton} disabled={apply.isPending || (name !== null && typed.trim() !== name)}>
                   {apply.isPending ? "Applying" : "Apply Change"}
                 </button>
               )}
@@ -245,10 +246,10 @@ function UndoDialog({ entry, name, onClose }: { entry: LedgerEntry; name: string
         )}
         <div className="flex flex-wrap items-center justify-end gap-2">
           <span className="mr-auto text-xs text-subtle">Recorded in the activity log</span>
-          <button type="button" className={OUTLINED} onClick={onClose} disabled={undo.isPending}>
+          <button type="button" className={secondaryButton} onClick={onClose} disabled={undo.isPending}>
             Cancel
           </button>
-          <button type="submit" className={PRIMARY} disabled={undo.isPending || (name !== null && typed.trim() !== name)}>
+          <button type="submit" className={primaryButton} disabled={undo.isPending || (name !== null && typed.trim() !== name)}>
             {undo.isPending ? "Taking Back" : "Take Back"}
           </button>
         </div>
@@ -267,7 +268,7 @@ export function Ledger({ cluster }: { cluster: string }) {
   return (
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-semibold">Changes KubeiQ made</h2>
+        <h2 className="font-semibold">Changes KubeiQ Made</h2>
         <span className="text-sm text-muted">
           In effect: about <span className="font-semibold text-fg">{money(l.in_effect_monthly, l.currency)}</span> less a month. Saved so far: about {money(l.saved, l.currency)}
         </span>

@@ -61,7 +61,7 @@ function GoogleForm({ data }: { data: GoogleSettings }) {
         <div className="flex items-center gap-3">
           <GoogleMark size={20} />
           <span className="flex-1 text-sm font-medium">Sign in with Google</span>
-          <Switch checked={enabled} onChange={setEnabled} label="On" />
+          <Switch checked={enabled} onChange={setEnabled} label={enabled ? "Google is on" : "Google is off"} />
         </div>
 
         <div className="flex flex-col gap-2">
@@ -71,7 +71,7 @@ function GoogleForm({ data }: { data: GoogleSettings }) {
             Web application and add this as an authorized redirect URI. Google needs a domain, or
             localhost; an IP address is refused
           </p>
-          <CodeBlock text={data.redirect_uri} />
+          <CodeBlock text={data.redirect_uri} className="whitespace-pre-wrap break-all" />
         </div>
 
         <Field label="Client ID">

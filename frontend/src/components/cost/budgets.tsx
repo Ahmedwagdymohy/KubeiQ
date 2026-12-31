@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
-import { INPUT, money, OUTLINED, PRIMARY } from "@/components/cost/shared";
+import { INPUT, money } from "@/components/cost/shared";
+import { primaryButton, secondaryButton } from "@/components/settings/fields";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
 import { useMe } from "@/hooks/use-me";
@@ -103,10 +104,10 @@ function Add({ cluster, onDone }: { cluster: string; onDone: () => void }) {
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" disabled={!ready || add.isPending} className={PRIMARY}>
+        <button type="submit" disabled={!ready || add.isPending} className={primaryButton}>
           Add Budget
         </button>
-        <button type="button" onClick={onDone} className={OUTLINED}>
+        <button type="button" onClick={onDone} className={secondaryButton}>
           Cancel
         </button>
         {add.error && <span className="text-sm text-danger">{add.error.message}</span>}
@@ -127,13 +128,14 @@ function Alerts({ data, admin }: { data: CostAlertSettings; admin: boolean }) {
     },
   });
   const changed = JSON.stringify(value) !== JSON.stringify(data);
-  const num = (key: "anomaly_percent" | "anomaly_min_daily", most: number) => (
+  const num = (key: "anomaly_percent" | "anomaly_min_daily", most: number, label: string) => (
     <input
+      aria-label={label}
       disabled={!admin}
       value={String(value[key])}
       inputMode="decimal"
       onChange={(e) => setValue({ ...value, [key]: Math.min(most, Number(e.target.value.replace(/[^0-9.]/g, "")) || 0) })}
-      className={`${INPUT} w-24 tabular-nums`}
+      className={`${INPUT} w-20 tabular-nums`}
     />
   );
   return (
@@ -141,24 +143,29 @@ function Alerts({ data, admin }: { data: CostAlertSettings; admin: boolean }) {
       <div className="flex flex-col gap-1">
         <h2 className="font-semibold">Alerts</h2>
         <p className="text-sm text-muted">
-          Budget, anomaly and digest messages go to your notification channels. Choose which of the three to send, and where, in{" "}
-          <Link href="/settings#notifications" className="font-medium text-accent hover:underline">
-            Settings, Notifications
-          </Link>
-          .
+          Budget, anomaly and digest messages go to your notification channels.{" "}
+          {admin ? (
+            <>
+              Choose which of the three to send, and where, in{" "}
+              <Link href="/settings#notifications" className="font-medium text-accent hover:underline">
+                Settings, Notifications
+              </Link>
+              .
+            </>
+          ) : (
+            "An admin chooses which are sent, and where."
+          )}
         </p>
       </div>
       <div className="flex flex-col gap-3 text-sm">
-        <label className="flex flex-wrap items-center gap-2">
-          <span>A cluster or namespace is an anomaly when a day costs</span>
-          {num("anomaly_percent", 1000)}
-          <span>% more than its average day of the last week, and at least</span>
-          {num("anomaly_min_daily", 1_000_000)}
-          <span>more a day.</span>
-        </label>
-        <label className="flex flex-wrap items-center gap-2">
+        <p className="leading-10">
+          An anomaly is a day that costs at least{" "}
+          <span className="whitespace-nowrap">{num("anomaly_percent", 1000, "Percent above the average day")} %</span> more than the average day of the last week, and at
+          least <span className="whitespace-nowrap">{num("anomaly_min_daily", 1_000_000, "Money above the average day")} more</span> in money
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
           <span>The weekly digest goes out on</span>
-          <select disabled={!admin} value={value.digest_weekday} onChange={(e) => setValue({ ...value, digest_weekday: Number(e.target.value) })} className={INPUT}>
+          <select aria-label="Day of the weekly digest" disabled={!admin} value={value.digest_weekday} onChange={(e) => setValue({ ...value, digest_weekday: Number(e.target.value) })} className={INPUT}>
             {DAYS.map((day, i) => (
               <option key={day} value={i}>
                 {day}
@@ -166,18 +173,18 @@ function Alerts({ data, admin }: { data: CostAlertSettings; admin: boolean }) {
             ))}
           </select>
           <span>at</span>
-          <select disabled={!admin} value={value.digest_hour} onChange={(e) => setValue({ ...value, digest_hour: Number(e.target.value) })} className={INPUT}>
+          <select aria-label="Hour of the weekly digest" disabled={!admin} value={value.digest_hour} onChange={(e) => setValue({ ...value, digest_hour: Number(e.target.value) })} className={INPUT}>
             {Array.from({ length: 24 }, (_, h) => (
               <option key={h} value={h}>
                 {String(h).padStart(2, "0")}:00 UTC
               </option>
             ))}
           </select>
-        </label>
+        </div>
       </div>
       {admin && (
         <div className="flex items-center gap-3">
-          <button type="button" disabled={!changed || save.isPending || value.anomaly_percent < 5} onClick={() => save.mutate()} className={OUTLINED}>
+          <button type="button" disabled={!changed || save.isPending || value.anomaly_percent < 5} onClick={() => save.mutate()} className={secondaryButton}>
             Save Alerts
           </button>
           {value.anomaly_percent < 5 && <span className="text-sm text-danger">At least 5%</span>}
@@ -212,7 +219,7 @@ export function BudgetsView({ cluster }: { cluster: string }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="max-w-2xl text-sm text-muted">A budget is a monthly amount for this cluster or one of its namespaces. KubeiQ adds up each day it sees and says when a budget is nearly used, heading over, or over.</p>
           {admin && !adding && list.length > 0 && (
-            <button type="button" onClick={() => setAdding(true)} className={PRIMARY}>
+            <button type="button" onClick={() => setAdding(true)} className={primaryButton}>
               Add Budget
             </button>
           )}
@@ -220,11 +227,11 @@ export function BudgetsView({ cluster }: { cluster: string }) {
         {adding && <Add cluster={cluster} onDone={() => setAdding(false)} />}
         {list.length === 0 && !adding ? (
           <EmptyState
-            title="No budgets yet"
+            title="No Budgets Yet"
             text={admin ? "Set a monthly amount for the cluster or a namespace, and hear about it before the month is over." : "An admin can set a monthly amount for the cluster or a namespace."}
             action={
               admin ? (
-                <button type="button" onClick={() => setAdding(true)} className={PRIMARY}>
+                <button type="button" onClick={() => setAdding(true)} className={primaryButton}>
                   Add Budget
                 </button>
               ) : undefined

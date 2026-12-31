@@ -63,7 +63,7 @@ export function AIUsagePanel() {
           )}
           {data.investigations.length > 0 && (
             <div className="flex flex-col gap-2">
-              <h3 className="text-[13px] text-subtle">Latest investigations</h3>
+              <h3 className="text-[13px] text-subtle">Latest Investigations</h3>
               <ul className="flex flex-col divide-y divide-border text-sm">
                 {data.investigations.map((i) => (
                   <li key={i.id} className="flex items-baseline justify-between gap-4 py-2">
