@@ -9,6 +9,10 @@ A changed value is written over the old one in the file's own text, so the pull 
 that line and no other. Only a field that has to be added is written by re-emitting the file,
 and then the review says how many other lines moved.
 
+A file comes from a repository other people write to, so it is measured before it is trusted: a
+size limit, a limit on what its aliases expand to, and a time limit for the whole edit
+(``MAX_SECONDS``) that the work checks itself, because a thread cannot be stopped from outside.
+
 What is understood: plain manifests, Kustomize folders (name prefix and suffix, the ``images``
 list) and the common shape of a Helm chart's values (``image.tag``, ``resources``). Anything else
 is refused with the reason, because a wrong edit in someone's repository is worse than none.
@@ -18,7 +22,8 @@ import difflib
 import io
 import json
 import re
-from copy import deepcopy
+import time
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,6 +38,10 @@ from kubeiq.fixes.plan import PlanError
 
 MAX_DOCS = 200  # per file
 MAX_FILE = 512 * 1024
+# What a file may hold once every alias is written out. A file of MAX_FILE without aliases stays
+# under it; a few lines of nested aliases ("a: &a [x, x]", "b: &b [*a, *a]", ...) do not.
+MAX_NODES = 200_000
+MAX_SECONDS = 10.0  # for one edit, all files together
 YAML_FILE = re.compile(r".+\.ya?ml$", re.IGNORECASE)
 KUSTOMIZATIONS = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 _TEMPLATE = re.compile(r"\{\{.*?\}\}")
@@ -42,6 +51,19 @@ _STYLES = ((2, 2, 0), (2, 4, 2), (4, 4, 0), (4, 6, 2))
 
 class ManifestError(Exception):
     """The fix cannot be written into this repository. The text is for the person asking."""
+
+
+# When the edit that is running has to be done (``time.monotonic``). Set by ``edit``.
+_until: ContextVar[float | None] = ContextVar("manifest_edit_until", default=None)
+
+
+def _in_time() -> None:
+    """Called between the steps of an edit: stops it when it has taken too long."""
+    until = _until.get()
+    if until is not None and time.monotonic() > until:
+        raise ManifestError(
+            "The files of this folder took too long to read. Make the change by hand"
+        )
 
 
 @dataclass
@@ -80,23 +102,25 @@ def _dump(yaml: YAML, docs: list[Any]) -> str:
     return out.getvalue()
 
 
+def _round_trip(yaml: YAML, text: str, path: str) -> list[Any]:
+    """The documents as ruamel reads them: with where each value is written. Only for a text
+    that ``_parsed`` accepted."""
+    _in_time()
+    try:
+        return list(yaml.load_all(text))
+    except (YAMLError, RecursionError, ValueError) as exc:
+        raise ManifestError(f"{path} is not valid YAML") from exc
+
+
 def _load(text: str, path: str) -> tuple[YAML, list[Any], int]:
     """The documents of a file, with the writer that changes the fewest lines when nothing is
     edited, and how many lines that is."""
-    if len(text.encode()) > MAX_FILE:
-        raise ManifestError(f"{path} is too large to change here")
-    if _TEMPLATE.search(text):
-        raise ManifestError(f"{path} is a template, not plain YAML")
     best: tuple[int, YAML, list[Any]] | None = None
     for style in _STYLES:
         for start in (text.lstrip().startswith("---"), not text.lstrip().startswith("---")):
             yaml = _yaml(style, start)
-            try:
-                docs = list(yaml.load_all(text))
-            except YAMLError as exc:
-                raise ManifestError(f"{path} is not valid YAML") from exc
-            if len(docs) > MAX_DOCS:
-                raise ManifestError(f"{path} holds too many documents")
+            docs = _round_trip(yaml, text, path)
+            _in_time()
             noise = _changed_lines(text, _dump(yaml, docs))
             if best is None or noise < best[0]:
                 best = (noise, yaml, docs)
@@ -138,10 +162,8 @@ def _kustomization(files: dict[str, str], folder: str) -> tuple[str, Any] | None
     for name in KUSTOMIZATIONS:
         path = f"{folder}/{name}" if folder else name
         if path in files:
-            try:
-                return path, YAML(typ="safe").load(files[path])
-            except YAMLError:
-                return None
+            docs = _parsed(files[path], path)
+            return (path, docs[0]) if docs else None
     return None
 
 
@@ -231,20 +253,160 @@ def _in_place(text: str, doc: Any, edits: list[plan.Edit]) -> str | None:
     return "\n".join(lines)
 
 
-def _parsed(text: str) -> list[Any] | None:
+def _nodes(text: str, path: str) -> list[pyyaml.Node] | None:
+    """The documents of a file as the nodes YAML is made of, where an alias is the very node its
+    anchor names. None when it is not valid YAML. Refused (``ManifestError``) before anything
+    is built from it: a file that is too large, or one whose aliases expand to more than
+    ``MAX_NODES``. Such a file is small to read and takes minutes to compare."""
+    _in_time()
+    if len(text.encode()) > MAX_FILE:
+        raise ManifestError(f"{path} is too large to change here")
+    loader = pyyaml.SafeLoader(text)
+    nodes: list[pyyaml.Node] = []
     try:
-        return list(pyyaml.safe_load_all(text))
-    except pyyaml.YAMLError:
+        while loader.check_node():
+            nodes.append(loader.get_node())
+            if len(nodes) > MAX_DOCS:
+                raise ManifestError(f"{path} holds too many documents")
+        sizes: dict[int, int] = {}
+        if sum(_size(node, sizes) for node in nodes) > MAX_NODES:
+            raise ManifestError(
+                f"{path} repeats its content through YAML aliases more than KubeiQ reads. "
+                "Make the change by hand"
+            )
+    except (pyyaml.YAMLError, RecursionError):
         return None
+    finally:
+        loader.dispose()
+    return nodes
+
+
+def _size(node: pyyaml.Node, sizes: dict[int, int]) -> int:
+    """How many nodes ``node`` is with every alias written out, up to just over ``MAX_NODES``.
+    ``sizes`` keeps the size of a node that was measured, so a shared one is measured once and
+    counted every time it is used."""
+    key = id(node)
+    known = sizes.get(key)
+    if known is not None:
+        return known
+    sizes[key] = MAX_NODES + 1  # while it is measured: an anchor that holds itself has no end
+    total = 1
+    if isinstance(node, pyyaml.MappingNode):
+        for name, value in node.value:
+            total += _size(name, sizes) + _size(value, sizes)
+    elif isinstance(node, pyyaml.SequenceNode):
+        for value in node.value:
+            total += _size(value, sizes)
+    sizes[key] = total = min(total, MAX_NODES + 1)
+    return total
+
+
+def _parsed(text: str, path: str) -> list[Any] | None:
+    """The documents of a file as plain data; None when it is not valid YAML. Raises
+    ``ManifestError`` for a file ``_nodes`` refuses."""
+    nodes = _nodes(text, path)
+    if nodes is None:
+        return None
+    loader = pyyaml.SafeLoader("")
+    try:
+        return [loader.construct_document(node) for node in nodes]
+    except (pyyaml.YAMLError, RecursionError, ValueError):  # ValueError: a date that is none
+        return None
+    finally:
+        loader.dispose()
+
+
+def _unshared(node: Any) -> Any:
+    """The same data where no two places hold the same dict or list. YAML aliases are read as
+    one shared object, so writing into a plain copy changes every place that uses the anchor."""
+    if isinstance(node, dict):
+        return {key: _unshared(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_unshared(value) for value in node]
+    return node
+
+
+_MERGE = "tag:yaml.org,2002:merge"
+
+
+def _key(node: pyyaml.MappingNode, name: str) -> tuple[pyyaml.Node | None, bool]:
+    """The value of key ``name``, and whether it is only there through a merge (``<<``)."""
+    merged: list[pyyaml.Node] = []
+    for key, value in node.value:
+        if isinstance(key, pyyaml.ScalarNode) and key.tag == _MERGE:
+            merged += value.value if isinstance(value, pyyaml.SequenceNode) else [value]
+        elif isinstance(key, pyyaml.ScalarNode) and key.value == name:
+            return value, False
+    for other in merged:
+        found = _key(other, name)[0] if isinstance(other, pyyaml.MappingNode) else None
+        if found is not None:
+            return found, True
+    return None, False
+
+
+def _step(node: pyyaml.Node, step: str) -> tuple[pyyaml.Node | None, bool]:
+    """``plan.find`` on YAML nodes: the node ``step`` leads to, and whether through a merge."""
+    if isinstance(node, pyyaml.MappingNode):
+        return _key(node, step)
+    if not isinstance(node, pyyaml.SequenceNode):
+        return None, False
+    if step.startswith("name="):
+        for item in node.value:
+            name = _key(item, "name")[0] if isinstance(item, pyyaml.MappingNode) else None
+            if isinstance(name, pyyaml.ScalarNode) and name.value == step.removeprefix("name="):
+                return item, False
+        return None, False
+    if step.isdigit() and int(step) < len(node.value):
+        return node.value[int(step)], False
+    return None, False
+
+
+def _shared_at(nodes: list[pyyaml.Node], index: int, at: list[str]) -> int | None:
+    """The line (from 1) of the anchored value that an edit at ``at`` would write into, when
+    other places of the file use it through an alias or a merge. None when the value is the
+    edit's alone."""
+    uses: dict[int, int] = {}
+    stack = list(nodes)
+    while stack:
+        node = stack.pop()
+        uses[id(node)] = uses.get(id(node), 0) + 1
+        if uses[id(node)] > 1:
+            continue
+        if isinstance(node, pyyaml.MappingNode):
+            stack += [part for pair in node.value for part in pair]
+        elif isinstance(node, pyyaml.SequenceNode):
+            stack += node.value
+    node = nodes[index]
+    for step in at:
+        found, merged = _step(node, step)
+        if found is None:
+            return None  # the field is added here, in a place of its own
+        node = found
+        if merged or uses.get(id(node), 0) > 1:
+            return int(node.start_mark.line) + 1
+    return None
 
 
 def _rewrite(path: str, text: str, index: int, edits: list[plan.Edit]) -> tuple[str, list[str]]:
     """``text`` with ``edits`` made in its document ``index``, and what to say about it. The
     result is read back and has to hold exactly the edits and nothing else."""
-    before = _parsed(text)
-    if before is None or index >= len(before):
+    if _TEMPLATE.search(text):
+        raise ManifestError(f"{path} is a template, not plain YAML")
+    before = _parsed(text, path)
+    nodes = _nodes(text, path)
+    if before is None or nodes is None or index >= len(before):
         raise ManifestError(f"{path} is not valid YAML")
-    wanted = deepcopy(before)
+    for step in edits:
+        line = _shared_at(nodes, index, step.at)
+        if line is not None:
+            raise ManifestError(
+                f"{path} sets this value through a YAML anchor (line {line}) that other places "
+                "of the file use too, so the change would reach them as well. "
+                "Make the change by hand"
+            )
+    # Built without the sharing that aliases give: the result has to equal this, so an edit
+    # that reaches a second place is never proposed.
+    wanted = _unshared(before)
     try:
         for step in edits:
             plan.write(wanted[index], step)
@@ -252,14 +414,17 @@ def _rewrite(path: str, text: str, index: int, edits: list[plan.Edit]) -> tuple[
         raise ManifestError(str(exc)) from exc
     if wanted == before:
         raise ManifestError(f"{path} already holds this change. The cluster may not be synced yet")
-    yaml, docs, noise = _load(text, path)
-    after = _in_place(text, docs[index], edits)
-    if after is not None and _parsed(after) == wanted:
+    # One read is enough to write over a value where it stands. The writer that keeps the
+    # file's layout is only looked for when a field has to be added.
+    after = _in_place(text, _round_trip(_yaml(_STYLES[0], False), text, path)[index], edits)
+    if after is not None and _parsed(after, path) == wanted:
         return after, []
+    yaml, docs, noise = _load(text, path)
     for step in edits:
         plan.write(docs[index], step)
+    _in_time()
     after = _dump(yaml, docs)
-    if _parsed(after) != wanted:
+    if _parsed(after, path) != wanted:
         raise ManifestError(f"{path} is written in a way KubeiQ cannot change safely")
     if not noise:
         return after, []
@@ -274,10 +439,26 @@ def _folder(folder: str) -> str:
     return "" if folder == "." else folder
 
 
-def edit(files: dict[str, str], folder: str, change: Change, value: str | None) -> Edited:
+def edit(
+    files: dict[str, str],
+    folder: str,
+    change: Change,
+    value: str | None,
+    until: float | None = None,
+) -> Edited:
     """Write ``change`` into the one file that defines its target. ``files``: path to text, the
     YAML files under ``folder`` that were read. Raises ``ManifestError`` when there is not
-    exactly one place to write it."""
+    exactly one place to write it, and when it takes longer than ``MAX_SECONDS`` or past
+    ``until`` (``time.monotonic``), whichever is first. Run it in a thread."""
+    limit = time.monotonic() + MAX_SECONDS
+    token = _until.set(limit if until is None else min(limit, until))
+    try:
+        return _edit(files, folder, change, value)
+    finally:
+        _until.reset(token)
+
+
+def _edit(files: dict[str, str], folder: str, change: Change, value: str | None) -> Edited:
     target = change.target
     folder = _folder(folder)
     if isinstance(change, SetImage) and (found := _kustomize_image(files, folder, change, value)):
@@ -288,7 +469,9 @@ def edit(files: dict[str, str], folder: str, change: Change, value: str | None) 
     for path, text in files.items():
         if path.rsplit("/", 1)[-1] in KUSTOMIZATIONS or f"kind: {target.kind}" not in text:
             continue
-        docs = None if _TEMPLATE.search(text) or len(text.encode()) > MAX_FILE else _parsed(text)
+        docs = (
+            None if _TEMPLATE.search(text) or len(text.encode()) > MAX_FILE else _parsed(text, path)
+        )
         if docs is None or len(docs) > MAX_DOCS:
             unreadable.append(path)
             continue
@@ -388,7 +571,7 @@ def _values_edit(
     path = f"{prefix}values.yaml"
     if f"{prefix}Chart.yaml" not in files or path not in files:
         return None
-    docs = _parsed(files[path])
+    docs = _parsed(files[path], path)
     values = docs[0] if docs else None
     if not isinstance(values, dict):
         return None

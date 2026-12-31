@@ -76,6 +76,34 @@ This is the first time KubeiQ holds a credential that can write somewhere outsid
     decides who may ask (decision 9) and passes `automatic=True` when no person clicked, which the
     pull request then says. `fixes.pulls.prepare` returns the same change without writing.
 
+## Amended 2026-12-31 (security review of Phase 2)
+- **A repository file is measured before it is trusted** (decisions 11 and 12). A file over 512 KB
+  is not parsed. A file whose YAML aliases expand to more than 200,000 values is refused before
+  anything is built from it: a few hundred bytes of nested aliases took a minute to compare and
+  held up every request. Reading the repository and writing the change runs in a thread with a
+  limit of 30 seconds (10 for the YAML), which the work checks itself between steps, because a
+  thread cannot be stopped from outside. One step on a file near the size limit can overrun it.
+- **A value shared through an anchor is never edited** (`&name`, `*name`, `<<`): the edit would
+  reach every place that uses it. The expected result is built from a copy without that sharing,
+  so the read-back check of decision 12 refuses such an edit even where the anchor is not seen.
+- **Decision 11 holds for files KubeiQ did not read too.** When the folder has more than 40 YAML
+  files, or one that is too large or unreadable, the fix is refused: the object could be defined
+  a second time there. Only a Kustomize `images` tag is still proposed, with a note.
+- **Decision 13: the review also shows the title and the text**, and the digest covers them.
+- **Decision 14: the app's revision is checked as a branch name** before it is sent to the host
+  (letters, digits and `._+=-` in segments separated by `/`; no `..`, no leading dot, no `.lock`).
+- **Decision 15: nothing in the text is acted on by the host.** Diagnosis text goes in as a
+  blockquote with mentions, issue and merge request references, addresses, HTML, links and a
+  leading `/` made plain; log lines go in as code spans without backticks. One module
+  (`git/text.py`) does this for the pull request and for the rollout comment of ADR 0052. Commit
+  and pull request titles and the app's message are named as untrusted data in the prompts.
+- **Decision 17: one open pull request per workload** (cluster, namespace, object). A second is
+  refused with 409 after asking the host whether the first is still open. **Ten an hour per
+  asker** (429); automatic requests (decision 18) are counted under their own actor. Previews and
+  openings are also limited to 30 in five minutes per person.
+- Not covered: two replicas opening for the same workload in the same second (the check is in the
+  database, the lock in the process), and pull request titles, which hold only validated values.
+
 ## Consequences
 - Fine-grained GitHub tokens need Contents and Pull requests, read for decisions 6 and 7 and
   read-write for pull requests. GitLab needs `read_api`, or `api` with the Developer role.

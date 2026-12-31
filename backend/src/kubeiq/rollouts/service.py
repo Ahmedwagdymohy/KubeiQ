@@ -35,6 +35,7 @@ from kubeiq.detectors.changes import WORKLOADS, Target
 from kubeiq.fixes import live, plan, verify
 from kubeiq.git import connections, repos
 from kubeiq.git import service as git
+from kubeiq.git import text as hosted
 from kubeiq.git.models import GitError
 from kubeiq.gitops import correlate
 from kubeiq.gitops import service as gitops
@@ -410,11 +411,18 @@ def alert_of(row: RolloutCheck, cluster: str) -> Alert | None:
 def comment_text(row: RolloutCheck, cluster: str) -> str:
     words = {"healthy": "Healthy", "regressed": "Regressed", "inconclusive": "Could not tell"}
     change = Change.model_validate(row.change)
+    # The host acts on what a comment says (mentions, issue links, bot commands), and the
+    # detail repeats a diagnosis, which repeats logs: all of it is made inert and quoted.
+    said = [
+        f"> {hosted.quoted(_where(row))}, cluster {hosted.code(cluster)}. "
+        f"{hosted.quoted(redact(change.title))}."
+    ]
+    if row.detail and row.detail.strip():
+        said += [">", f"> {hosted.quoted(redact(row.detail), 600)}"]
     return (
-        f"**KubeiQ checked the rollout: {words.get(row.verdict, row.verdict)}**\n\n"
-        f"{_where(row)}, cluster `{cluster}`. {redact(change.title)}.\n\n"
-        f"{row.detail or ''}\n\n"
-        "Decided by KubeiQ's rules from the workload's state after the rollout."
+        f"**KubeiQ checked the rollout: {words.get(row.verdict, 'Could not tell')}**\n\n"
+        + "\n".join(said)
+        + "\n\nDecided by KubeiQ's rules from the workload's state after the rollout."
     )
 
 

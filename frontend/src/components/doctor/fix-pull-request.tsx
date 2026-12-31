@@ -180,6 +180,13 @@ function ProposalDialog({
                 {warning}
               </p>
             ))}
+            <section className="flex flex-col gap-2">
+              <h3 className="text-sm font-medium">What the {word} will say</h3>
+              <div className="flex flex-col gap-2 rounded-lg border border-border p-3 text-sm">
+                <p className="break-words font-medium">{data.title}</p>
+                <pre className="max-h-[30vh] overflow-auto whitespace-pre-wrap break-words font-sans text-muted">{data.body}</pre>
+              </div>
+            </section>
             {open.error && (
               <p role="alert" className="break-words text-sm text-danger">
                 {open.error.message}

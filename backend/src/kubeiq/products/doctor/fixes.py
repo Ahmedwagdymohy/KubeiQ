@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.agent.diagnosis import Diagnosis
 from kubeiq.auth import repository as audit
 from kubeiq.auth.changes import production_name
-from kubeiq.auth.deps import CurrentUser, Principal, SignedInUser, check
+from kubeiq.auth.deps import CurrentUser, LoginThrottle, Principal, SignedInUser, check
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.db.models import Fix, Investigation
 from kubeiq.db.session import get_session
@@ -35,6 +35,8 @@ router = APIRouter(tags=["fixes"])
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 Registry = Annotated[ClusterRegistry, Depends(get_registry)]
+# Previews and openings of pull requests one person may ask for: each reads a repository.
+_pull_asks = LoginThrottle(limit=30, window=300)
 
 
 async def _fix(
@@ -172,6 +174,8 @@ async def _pull_request(
             ok=False,
         )
         raise
+    if not _pull_asks.allow(user.user_id or user.username):
+        raise HTTPException(status_code=429, detail="That was many in a row. Wait a few minutes")
     return (
         investigation,
         diagnosis,
