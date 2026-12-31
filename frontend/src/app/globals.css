@@ -220,7 +220,14 @@ table {
 /* One focus ring for every control, shown for keyboard use only. It follows the control's own
    corners. Components must not remove it (no `outline-none` on anything a user can reach). Two
    exceptions: the dialog panel, because focus lands on it only to be moved on, and the command
-   palette's search field, which shows focus as an accent line under its row. */
+   palette's search field, which shows focus as an accent line under its row. The colour is set
+   at rest too, so a control with `transition-colors` does not fade the ring in from its text
+   colour. */
+*,
+::before,
+::after {
+  outline-color: var(--accent);
+}
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

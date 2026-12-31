@@ -28,6 +28,7 @@ layer, so the fixes are few and reach every page.
 |---|----------|-------|---------|-------------|
 | 1 | High | Light theme, everywhere | Status colours used as text fall under 4.5:1. Measured: "Running" pill 3.38, healthy words ("Ready", "Yes") 3.81, links on a settings panel 4.39, activity pills 4.09, links in the amber notice 4.25, "Pending" pill 4.46 | `manager-pods-light-1440`, `settings-activity-light-1440`, `settings-license-light-1440` |
 | 2 | High | Every control | The focus rule set its own `border-radius`, so a focused control changed shape: buttons went from 8px to 4px corners and inputs turned square | `login-light-500`, `focus-settings-input-light-1440`, `focus-doctor-button-light-1440` |
+| 2b | Medium | Every control with `transition-colors` | The ring faded in from the text colour over 150ms, so a focused control flashed a near-black ring first | `focus-settings-input-light-1440`, `focus-doctor-select-light-1440` |
 | 3 | High | Cluster Manager with an object open, 1280 to 1440px | "Filter by name" ran under the details panel | `manager-logs-light-1440`, `manager-logs-dark-1280` |
 | 4 | Medium | Doctor, Map, Pod Distribution, Logs, Settings (40 selects) | Native selects showed the system arrow tight against the edge, next to the app's own chevron on the namespace picker | `doctor-result-light-1440`, `settings-ai-light-1440` |
 | 5 | Medium | Cluster Security filters | Six filter fields removed the focus ring (`outline-none`) | code: `security/findings.tsx`, `vulnerabilities.tsx`, `runtime.tsx` |
@@ -47,7 +48,7 @@ layer, so the fixes are few and reach every page.
 | # | File | Change | Check in |
 |---|------|--------|----------|
 | 1 | `frontend/src/app/globals.css` | Text-only tokens `--accent-text`, `--healthy-text`, `--warning-text`, mapped to `text-accent`, `text-healthy`, `text-warning`. Fills, borders and dots keep the brand hues. No call site changed. Lowest measured ratio in light is now 4.61 | `manager-pods-light-1440`, `settings-activity-light-1440` |
-| 2 | `globals.css` | The focus ring no longer sets a radius; on fields it sits on the border | `login-light-500`, `focus-*` |
+| 2 | `globals.css` | The focus ring no longer sets a radius; on fields it sits on the border. Its colour is set at rest, so it appears in the accent at once | `login-light-500`, `focus-*` |
 | 3 | `manager/resource-table.tsx` | The toolbar and the filter shrink inside a narrow list | `manager-logs-light-1440`, `manager-logs-dark-1280` |
 | 4 | `globals.css` | Every plain `<select>` gets the app's chevron and room beside it | `doctor-result-*`, `settings-ai-*`, `distribution-*` |
 | 5 | `security/*.tsx` | `outline-none` removed from the six fields | keyboard |
