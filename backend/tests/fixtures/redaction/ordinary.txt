@@ -1,0 +1,228 @@
+# Ordinary output with no secret in it: pod logs, kubectl output, events and manifests.
+# tests/test_redaction_gaps.py counts the lines of this file that redaction masks.
+$ kubectl get pods -n shop -o wide
+NAME                        READY   STATUS             RESTARTS        AGE     IP            NODE                                       NOMINATED NODE   READINESS GATES
+web-7d9f8c6b5-x2k4q         1/1     Running            0               3d4h    10.244.1.17   gke-prod-default-pool-5b3c1f2a-9xkq        <none>           <none>
+api-6c9f7d8b5c-lm8zt        0/1     CrashLoopBackOff   17 (2m31s ago)  66m     10.244.2.41   gke-prod-default-pool-5b3c1f2a-h7tw        <none>           <none>
+worker-5f6d8c9b7-qq9wz      0/1     ImagePullBackOff   0               12m     10.244.3.9    ip-10-0-41-17.eu-west-1.compute.internal   <none>           <none>
+db-0                        1/1     Running            2 (5d ago)      41d     10.244.1.3    aks-nodepool1-31718369-vmss000002          <none>           <none>
+$ kubectl get deploy,rs,svc -n shop
+NAME                     READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/web      3/3     3            3           41d
+replicaset.apps/web-7d9f8c6b5   3   3   3   3d4h
+service/web   ClusterIP   10.96.142.7   <none>   80/TCP,443/TCP   41d
+$ kubectl describe pod api-6c9f7d8b5c-lm8zt -n shop
+Name:             api-6c9f7d8b5c-lm8zt
+Namespace:        shop
+Priority:         0
+Service Account:  api
+Node:             gke-prod-default-pool-5b3c1f2a-h7tw/10.128.0.14
+Start Time:       Mon, 04 Jan 2027 10:12:13 +0000
+Labels:           app.kubernetes.io/name=api
+                  app.kubernetes.io/instance=shop
+                  pod-template-hash=6c9f7d8b5c
+                  controller-revision-hash=api-6c9f7d8b5c
+Annotations:      checksum/config=9c1b8e5a3f6d7e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a
+                  kubectl.kubernetes.io/restartedAt=2027-01-04T10:11:58Z
+                  cluster-autoscaler.kubernetes.io/safe-to-evict=true
+                  prometheus.io/scrape=true
+Status:           Running
+IP:               10.244.2.41
+Controlled By:  ReplicaSet/api-6c9f7d8b5c
+Containers:
+  api:
+    Container ID:   containerd://3f2a9c1b8e5a4f6d7e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e
+    Image:          registry.example.com:5000/team/api:1.42.0
+    Image ID:       registry.example.com:5000/team/api@sha256:9c1b8e5a3f6d7e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a
+    Port:           8080/TCP
+    Command:        /usr/local/bin/api --config=/etc/api/config.yaml --listen=0.0.0.0:8080 --log-format=json
+    State:          Waiting
+      Reason:       CrashLoopBackOff
+    Last State:     Terminated
+      Reason:       Error
+      Exit Code:    137
+      Started:      Mon, 04 Jan 2027 11:16:02 +0000
+    Limits:
+      cpu:     500m
+      memory:  256Mi
+    Liveness:   http-get http://:8080/healthz delay=10s timeout=1s period=10s #success=1 #failure=3
+    Environment:
+      DATABASE_HOST:  db.shop.svc.cluster.local
+      LOG_LEVEL:      debug
+      JAVA_OPTS:      -Xms256m -Xmx512m -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom
+      POD_NAME:       api-6c9f7d8b5c-lm8zt (v1:metadata.name)
+      PATH:           /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    Mounts:
+      /etc/api from config (ro)
+      /var/run/secrets/kubernetes.io/serviceaccount from kube-api-access-x7k2p (ro)
+Volumes:
+  kube-api-access-x7k2p:
+    Type:                    Projected (a volume that contains injected data from multiple sources)
+    ConfigMapName:           kube-root-ca.crt
+QoS Class:                   Burstable
+Events:
+  Type     Reason     Age                   From               Message
+  Normal   Scheduled  66m                   default-scheduler  Successfully assigned shop/api-6c9f7d8b5c-lm8zt to gke-prod-default-pool-5b3c1f2a-h7tw
+  Normal   Pulled     65m                   kubelet            Successfully pulled image "registry.example.com:5000/team/api:1.42.0" in 1.482s (1.482s including waiting)
+  Warning  BackOff    2m31s (x291 over 66m) kubelet            Back-off restarting failed container api in pod api-6c9f7d8b5c-lm8zt_shop(3f2a9c1b-8e5a-4f6d-7e8a-9b0c1d2e3f4a)
+  Warning  Unhealthy  4m (x12 over 60m)     kubelet            Liveness probe failed: Get "http://10.244.2.41:8080/healthz": dial tcp 10.244.2.41:8080: connect: connection refused
+  Warning  FailedMount  12m  kubelet  MountVolume.SetUp failed for volume "creds" : secret "db-creds" not found
+  Warning  Failed     12m  kubelet  Failed to pull image "registry.example.com/team/worker:2.0.1": rpc error: code = NotFound desc = failed to pull and unpack image "registry.example.com/team/worker:2.0.1": failed to resolve reference "registry.example.com/team/worker:2.0.1": registry.example.com/team/worker:2.0.1: not found
+  Warning  FailedScheduling  3m  default-scheduler  0/6 nodes are available: 3 Insufficient cpu, 3 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }. preemption: 0/6 nodes are available
+  Warning  FailedCreate  9m  replicaset-controller  Error creating: pods "web-7d9f8c6b5-" is forbidden: exceeded quota: compute, requested: limits.memory=1Gi, used: limits.memory=7680Mi, limited: limits.memory=8Gi
+$ kubectl logs api-6c9f7d8b5c-lm8zt -n shop --previous
+2027-01-04T11:16:02.118Z INFO  main starting api version=1.42.0 commit=3f2a9c1b8e5a4f6d7e8a9b0c1d2e3f4a5b6c7d8e go=go1.23.4
+2027-01-04T11:16:02.120Z INFO  config loaded file=/etc/api/config.yaml listen=0.0.0.0:8080 workers=8
+2027-01-04T11:16:02.431Z ERROR db connect failed host=db.shop.svc.cluster.local port=5432 err="dial tcp 10.96.31.5:5432: connect: connection refused" attempt=3 backoff=4s
+2027-01-04T11:16:06.440Z FATAL db giving up after=3 attempts
+level=info ts=2027-01-04T10:00:00.000Z caller=main.go:214 msg="Starting Prometheus" version="(version=2.53.0, branch=HEAD, revision=4c35b9250afefede41c5f5acd76191f90f625898)"
+level=warn ts=2027-01-04T10:00:03.512Z caller=scrape.go:1351 component="scrape manager" scrape_pool=serviceMonitor/monitoring/web/0 target=http://10.244.1.17:9090/metrics msg="Append failed" err="out of bounds"
+level=error ts=2027-01-04T10:00:09Z caller=klog.go:116 component=k8s_client_runtime func=ErrorDepth msg="pkg/mod/k8s.io/client-go@v0.29.3/tools/cache/reflector.go:229: Failed to watch *v1.Pod: unknown (get pods)"
+time="2027-01-04T10:01:11Z" level=info msg="Reconciling" controller=helmrelease name=shop namespace=flux-system revision=6.4.1+3f2a9c1b8e5a
+ts=2027-01-04T10:02:00.01Z level=info component=kubelet msg="SyncLoop (PLEG): event for pod" pod="shop/web-7d9f8c6b5-x2k4q" event={"ID":"3f2a9c1b-8e5a-4f6d-7e8a-9b0c1d2e3f4a","Type":"ContainerStarted","Data":"9c1b8e5a3f6d7e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a"}
+{"level":"info","ts":1798970400.123,"logger":"controller-runtime.metrics","msg":"Metrics server is starting to listen","addr":":8080"}
+{"level":"error","ts":"2027-01-04T10:03:00Z","msg":"request failed","method":"GET","path":"/api/v1/orders/1842","status":502,"duration_ms":30001,"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","upstream":"http://payments.shop.svc:8080"}
+{"@timestamp":"2027-01-04T10:03:01.004Z","log.level":"WARN","message":"Slow query","query":"SELECT * FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 50","rows":50,"took":"2.4s"}
+10.244.0.1 - - [04/Jan/2027:10:03:02 +0000] "GET /static/js/main.8f3a2c1b.chunk.js HTTP/1.1" 200 184223 "https://shop.example.com/cart?item=1842&qty=2" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" 0.004
+10.244.0.1 - - [04/Jan/2027:10:03:03 +0000] "POST /api/v1/checkout?session=1842&step=3 HTTP/1.1" 500 162 "-" "curl/8.5.0" 30.001
+2027/01/04 10:03:04 [error] 31#31: *1842 upstream timed out (110: Operation timed out) while reading response header from upstream, client: 10.244.0.1, server: _, request: "POST /api/v1/checkout HTTP/1.1", upstream: "http://10.96.142.7:8080/api/v1/checkout", host: "shop.example.com"
+Exception in thread "main" java.lang.IllegalStateException: Failed to load ApplicationContext
+	at org.springframework.boot.SpringApplication.run(SpringApplication.java:343)
+	at com.example.shop.payments.PaymentServiceRequestHandlerFactoryBean2.invoke(PaymentServiceRequestHandlerFactoryBean2.java:42)
+Caused by: org.postgresql.util.PSQLException: Connection to db.shop.svc.cluster.local:5432 refused. Check that the hostname and port are correct and that the postmaster is accepting TCP/IP connections.
+Caused by: java.lang.OutOfMemoryError: Java heap space
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.12/site-packages/uvicorn/protocols/http/httptools_impl.py", line 411, in run_asgi
+    result = await app(self.scope, self.receive, self.send)
+KeyError: 'DATABASE_URL'
+panic: runtime error: invalid memory address or nil pointer dereference
+[signal SIGSEGV: segmentation violation code=0x1 addr=0x18 pc=0x1048c3f40]
+goroutine 1 [running]:
+main.(*Server).Start(0x0)
+	/go/src/github.com/example/shop/cmd/api/server.go:88 +0x20
+Error: couldn't find key API_URL in ConfigMap shop/app-config
+Error: connect ECONNREFUSED 10.0.0.5:5432 while reading DATABASE_URL
+npm ERR! code ELIFECYCLE
+npm ERR! errno 1
+npm ERR! shop-web@4.2.0 start: `node dist/server.js`
+standard_init_linux.go:228: exec user process caused: exec format error
+exec /usr/local/bin/docker-entrypoint.sh: no such file or directory
+OCI runtime create failed: runc create failed: unable to start container process: exec: "/app/Server": stat /app/Server: no such file or directory: unknown
+Readiness probe failed: HTTP probe failed with statuscode: 503
+0/3 nodes are available: 1 node(s) didn't match Pod's node affinity/selector, 2 Insufficient memory.
+pod has unbound immediate PersistentVolumeClaims. preemption: 0/3 nodes are available: 3 Preemption is not helpful for scheduling.
+E0104 10:04:00.123456       1 reflector.go:147] k8s.io/client-go/informers/factory.go:159: Failed to watch *v1.ConfigMap: failed to list *v1.ConfigMap: configmaps is forbidden: User "system:serviceaccount:shop:api" cannot list resource "configmaps" in API group "" in the namespace "shop"
+I0104 10:04:01.000001       1 leaderelection.go:258] successfully acquired lease kube-system/cluster-autoscaler
+W0104 10:04:02.000002       1 warnings.go:70] policy/v1beta1 PodDisruptionBudget is deprecated in v1.21+, unavailable in v1.25+
+Error from server (BadRequest): container "api" in pod "api-6c9f7d8b5c-lm8zt" is waiting to start: trying and failing to pull image
+Error from server (Forbidden): pods is forbidden: User "dev@example.com" cannot list resource "pods" in API group "" at the cluster scope
+error: unable to recognize "deploy.yaml": no matches for kind "Ingress" in version "extensions/v1beta1"
+$ helm list -A
+NAME    NAMESPACE   REVISION   UPDATED                                   STATUS     CHART                          APP VERSION
+shop    shop        14         2027-01-04 10:05:00.123456789 +0000 UTC   deployed   shop-6.4.1                     1.42.0
+kps     monitoring  3          2026-12-01 09:00:00.000000000 +0000 UTC   deployed   kube-prometheus-stack-65.1.0   v0.77.1
+$ kubectl get events -A --sort-by=.lastTimestamp
+shop   2m   Warning   OOMKilling   node/gke-prod-default-pool-5b3c1f2a-9xkq   Memory cgroup out of memory: Killed process 31842 (java) total-vm:4183424kB, anon-rss:262144kB, file-rss:0kB, shmem-rss:0kB, UID:1000 pgtables:1024kB oom_score_adj:984
+shop   5m   Normal    SuccessfulRescale   horizontalpodautoscaler/web   New size: 6; reason: cpu resource utilization (percentage of request) above target
+$ kubectl get nodes -o wide
+NAME                                       STATUS   ROLES    AGE   VERSION               INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                             KERNEL-VERSION   CONTAINER-RUNTIME
+gke-prod-default-pool-5b3c1f2a-9xkq        Ready    <none>   41d   v1.31.4-gke.1183000   10.128.0.13   <none>        Container-Optimized OS from Google   6.6.56+          containerd://1.7.24
+$ kubectl get pod web-7d9f8c6b5-x2k4q -n shop -o yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  creationTimestamp: "2027-01-01T06:11:00Z"
+  generateName: web-7d9f8c6b5-
+  labels:
+    app.kubernetes.io/name: web
+    pod-template-hash: 7d9f8c6b5
+  name: web-7d9f8c6b5-x2k4q
+  namespace: shop
+  ownerReferences:
+  - apiVersion: apps/v1
+    blockOwnerDeletion: true
+    controller: true
+    kind: ReplicaSet
+    name: web-7d9f8c6b5
+    uid: 0d1e2f3a-4b5c-4d6e-8f7a-8b9c0d1e2f3a
+  resourceVersion: "184223771"
+  uid: 3f2a9c1b-8e5a-4f6d-7e8a-9b0c1d2e3f4a
+spec:
+  containers:
+  - args:
+    - --config=/etc/web/config.yaml
+    - --upstream=http://api.shop.svc.cluster.local:8080
+    - --static-dir=/usr/share/nginx/html/Assets/Build2027/Release
+    env:
+    - name: NODE_OPTIONS
+      value: --max-old-space-size=384
+    - name: API_BASE_URL
+      value: https://api.shop.example.com/v1?region=eu-west-1&tenant=Shop42
+    - name: DB_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          key: password
+          name: db-creds
+    image: registry.example.com:5000/team/web@sha256:9c1b8e5a3f6d7e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a
+    imagePullPolicy: IfNotPresent
+    volumeMounts:
+    - mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      name: kube-api-access-9x7k2
+      readOnly: true
+  imagePullSecrets:
+  - name: regcred
+  nodeName: gke-prod-default-pool-5b3c1f2a-9xkq
+  serviceAccountName: web
+  topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+  volumes:
+  - name: tls
+    secret:
+      secretName: web-tls
+status:
+  containerStatuses:
+  - containerID: containerd://9c1b8e5a3f6d7e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a
+    imageID: registry.example.com:5000/team/web@sha256:9c1b8e5a3f6d7e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a
+    lastState: {}
+  hostIP: 10.128.0.13
+  podIP: 10.244.1.17
+  qosClass: Burstable
+apiVersion: v1
+kind: ConfigMap
+data:
+  nginx.conf: |
+    upstream api { server api.shop.svc.cluster.local:8080 max_fails=3 fail_timeout=10s; }
+    location /healthz { return 200 "ok"; }
+  application.properties: |
+    spring.datasource.url=jdbc:postgresql://db.shop.svc.cluster.local:5432/orders?sslmode=require
+    spring.jpa.hibernate.ddl-auto=validate
+    logging.level.org.springframework.web=DEBUG
+    management.endpoints.web.exposure.include=health,info,prometheus
+binaryData:
+  logo.png: iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==
+$ env
+KUBERNETES_SERVICE_HOST=10.96.0.1
+KUBERNETES_PORT_443_TCP=tcp://10.96.0.1:443
+HOSTNAME=api-6c9f7d8b5c-lm8zt
+HOME=/home/AppUser1
+GOPATH=/go/src/github.com/Example/Shop2/cmd/Api
+LD_LIBRARY_PATH=/usr/local/lib/Qt5/Plugins/Platforms/X11
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+CLASSPATH=/app/libs/Spring6/Boot3/Starter/Web/Jar1
+LANG=C.UTF-8
+TZ=Europe/Berlin
+GIT_COMMIT=3f2a9c1b8e5a4f6d7e8a9b0c1d2e3f4a5b6c7d8e
+BUILD_TAG=jenkins-Shop-Api-Release-1842
+OTEL_RESOURCE_ATTRIBUTES=service.name=api,service.version=1.42.0,deployment.environment=prod
+TRACEPARENT=00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+$ docker images --digests
+registry.example.com:5000/team/api   1.42.0   sha256:9c1b8e5a3f6d7e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a   3f2a9c1b8e5a   2 days ago   184MB
+integrity=sha512-Oo1kq3G7tYp0aQWcN8h1ZbXyVfR2uJ5LdK9mEwT4sHgC6iPnA0xB7vUzM3lDrFjSa+e/tq2kYhN1cWbGo5pXIw==
+etag="W/\"5f3a2c1b-2cfa7\"" last-modified="Mon, 04 Jan 2027 09:00:00 GMT" cache-control="max-age=31536000"
+uid=1000(app) gid=1000(app) groups=1000(app),27(sudo)
+Filesystem      Size  Used Avail Use% Mounted on
+overlay          95G   61G   34G  65% /
+/dev/sda1        95G   61G   34G  65% /etc/hosts
+tmpfs           256M   12K  256M   1% /run/secrets/kubernetes.io/serviceaccount

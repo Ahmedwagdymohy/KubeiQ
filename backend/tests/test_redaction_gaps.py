@@ -5,6 +5,11 @@ patterns mask (``_MORE`` in the module), so nothing they hide can come back:
 ``tests/test_redaction_equivalence.py`` checks that on every text it has.
 """
 
+import base64
+import random
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
 import pytest
 
 from kubeiq.security.redaction import MASK, redact, redact_command, redact_object
@@ -296,3 +301,91 @@ def test_commands_without_those_passwords_stay(command: str) -> None:
 def test_only_command_lines_are_read_for_options() -> None:
     line = "redis-cli -h r sshpass -p hunter2 -a s3cret"
     assert redact(line) == old.redact(line) == line
+
+
+# --- What is not a secret stays -----------------------------------------------------------------
+
+BACKEND = Path(__file__).parent.parent
+ORDINARY = BACKEND / "tests/fixtures/redaction/ordinary.txt"
+# Masked in ``ordinary.txt`` though no secret: a commit and a build tag glued to a name in
+# capitals, and half of an integrity hash. The frozen patterns mask the same three. A count
+# that grows means something ordinary is newly taken for a secret: look before raising it.
+ORDINARY_LINES_MASKED = 3
+
+
+def test_ordinary_output_is_masked_no_more_than_before() -> None:
+    """Pod logs, kubectl output, events, a manifest and an environment, with no secret."""
+    lines = ORDINARY.read_text().splitlines()
+    assert len(lines) > 200
+    masked = [line for line in lines if MASK in redact_command(line)]
+    assert len(masked) == ORDINARY_LINES_MASKED, masked
+    for text in (*lines, ORDINARY.read_text()):
+        assert redact_command(text) == old.redact_command(text), text
+
+
+def test_the_files_of_the_repository_are_masked_as_before() -> None:
+    """The example workloads, the deploy files and the fixtures of other tests, line by line
+    and whole: what was added to the frozen patterns finds nothing in them."""
+    kinds = {".yaml", ".yml", ".json", ".txt", ".md", ".sh", ".tf", ""}
+    folders = [BACKEND.parent / "examples", BACKEND.parent / "deploy", BACKEND / "tests/fixtures"]
+    files = [
+        path
+        for folder in folders
+        for path in sorted(folder.rglob("*"))
+        if path.is_file() and path.suffix in kinds
+    ]
+    if not (BACKEND.parent / "examples").is_dir():
+        pytest.skip("only the backend is here")
+    assert len(files) > 50
+    differ = []
+    for path in files:
+        text = path.read_text(errors="replace")
+        differ += [
+            (path.name, piece[:120])
+            for piece in (text, *text.splitlines())
+            if redact_command(piece) != old.redact_command(piece)
+        ]
+    assert differ == []
+
+
+PARTS = (
+    "usr var lib home opt etc app src main java com example shop Service Handler Factory".split()
+)
+PARTS += (
+    "Release Build Assets Plugins Projects Users Library Docker Volumes Kubernetes kubelet".split()
+)
+PARTS += "pods overlay data cache tmp logs static v1 v2 amd64 py312 Team7 App2 Shop42 Qt5".split()
+PATHS_MASKED = 2  # of 2,000 paths of 40 characters; the same paths are masked after a space
+
+
+def test_names_paths_and_digests_after_equals() -> None:
+    """Forty characters that are not a secret are masked after "=" exactly when they are
+    after a space, and random ones nearly always."""
+    rng = random.Random(7)  # noqa: S311
+
+    def some(make: Callable[[], str]) -> Iterator[str]:
+        found = 0
+        while found < 2000:
+            value = make()
+            if len(value) == 40:
+                found += 1
+                yield value
+
+    def masked(text: str) -> bool:
+        return MASK in redact(text)
+
+    families: dict[str, Callable[[], str]] = {
+        "path": lambda: "".join("/" + rng.choice(PARTS) for _ in range(rng.randint(5, 12))),
+        "name": lambda: "-".join(rng.choice(PARTS).lower() for _ in range(rng.randint(4, 9))),
+        "hex": lambda: f"{rng.getrandbits(160):040x}",
+    }
+    count = dict.fromkeys(families, 0)
+    for family, make in families.items():
+        for value in some(make):
+            assert masked(f"detail={value} pod=web") == masked(f"detail {value} pod=web"), value
+            assert not masked(f"detail={value} pod=web") or family == "path"
+            count[family] += masked(f"detail={value} pod=web")
+    assert count == {"path": PATHS_MASKED, "name": 0, "hex": 0}
+    secrets = [base64.b64encode(rng.randbytes(30)).decode() for _ in range(2000)]
+    assert sum(masked(f"detail={secret} pod=web") for secret in secrets) > 1980
+    assert sum(MASK in old.redact(f"detail={secret} pod=web") for secret in secrets) < 1600
