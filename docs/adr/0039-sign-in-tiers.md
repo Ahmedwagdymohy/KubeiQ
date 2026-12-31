@@ -72,6 +72,15 @@ stays paid: it is what an organisation needs once people are managed in one plac
    the Users page and needs nothing from the invitee. The label shown is the provider's and can
    be chosen by the person, so the page tells the admin to ask them. Editors and viewers do not
    wait: for them the verified email is the whole check.
+7c. **What the admin is shown, and what is remembered.** Next to the provider's words: the
+   subject id (compare it in the provider's console; nobody chooses it), how the address came to
+   count (`matched_by`: verified, or which of the two settings let it in) and the time. The same
+   is shown before an account of the provider is made an admin by hand, and written to the
+   activity log with it. There is no second waiting state for that: the admin acts with the
+   facts in front of them. A refused person (`refused_identities`: user, issuer, subject) is
+   answered "not invited" for that invitation from then on, so they cannot take it back before
+   the right person signs in; the rows go when the invitation is confirmed, removed, or replaced
+   by a password.
 8. **This narrows ADR 0031, point 5, and does not break it.** "An existing user is never linked by
    email" protected accounts that have another way in. That holds: an account with a password, a
    Google account, or one that already belongs to a person at a provider is never opened by a
@@ -99,10 +108,15 @@ stays paid: it is what an organisation needs once people are managed in one plac
     group in the meantime. What was set by hand stays.
 
 ### Routes anyone can open
-14. `/auth/sso/oidc/start` and `/callback` take 60 calls a minute from one client address (30
-    sign-ins); beyond that they answer at once, without a lookup, an activity record or a call to
-    the provider. A discovery that failed is remembered for 30 seconds. The counter is per
-    process and per address as the proxy reports it.
+14. `/auth/sso/oidc/callback` takes 60 answers a minute from one client address that fail or
+    reach the provider (`KUBEIQ_SSO_ANSWERS_PER_MINUTE`, 0 for none); beyond that it answers at
+    once, without a lookup, an activity record or a call to the provider. `/start` is not
+    counted: it writes nothing and asks the provider nothing that is not remembered (endpoints
+    for ten minutes, a failure for 30 seconds), and counting it would let one visitor lock
+    everyone out where a proxy hides addresses. The counter is per process and per address as
+    the proxy reports it, so a second proxy in front must be named in `trusted_proxies`
+    (`deploy/Caddyfile`, user docs). The image keeps `--forwarded-allow-ips "*"`: the API port is
+    reachable only from KubeiQ's proxy, whose address is not fixed.
 
 ## Consequences
 - **The provider is trusted to say whose email is whose**, for the first sign-in only: by default
@@ -111,7 +125,8 @@ stays paid: it is what an organisation needs once people are managed in one plac
   viewer; an admin's waits for confirmation. An account taken as a viewer and made admin later is
   not checked again.
 - Entra ID does not work until an admin turns on "Use the sign-in name as the email".
-- New column `external_identities.pending` (migration `plans_0001`, additive).
+- New columns `external_identities.pending` and `matched_by`, new table `refused_identities`
+  (migrations `plans_0001`, `plans_0002`, additive).
 - A team on Free that used Google sign-in can add OIDC next to it; nothing migrates by itself.
 - A Pro license key signed before this decision turns `sso` on with the next update (ADR 0080).
 - Enterprise keeps no sign-in feature of its own today. SCIM and required company sign-in are the

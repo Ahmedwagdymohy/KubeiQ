@@ -39,13 +39,21 @@ COOKIE_PATH = "/api/v1/auth/sso"
 START_PATH = "/auth/sso/oidc/start"
 # Anyone can send answers to these routes, so refusals nobody started are not all recorded.
 stray = LoginThrottle(limit=20)
-# And anyone can make them call the provider, so one address gets this many tries at a time.
+# And anyone can make the callback call the provider or write to the activity log, so one
+# address gets ``sso_answers_per_minute`` of those. Opening the sign-in is not counted: it costs
+# nothing (the provider's endpoints are remembered, and so is a failure to get them), and behind a
+# proxy that hides addresses one visitor must not be able to close the door for everyone.
 callers = LoginThrottle(limit=60, window=60)
 
 
-def hurried(request: Request) -> bool:
-    """Whether this address has used up its sign-in tries for now."""
-    return not callers.allow(request.client.host if request.client else "")
+def _caller(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def hurried(request: Request, base: Settings) -> bool:
+    """Whether this address has used up its answers for now."""
+    callers.limit = base.sso_answers_per_minute
+    return callers.limit > 0 and callers.blocked(_caller(request))
 
 
 # ---------- What every sign-in at another site shares ----------
@@ -125,8 +133,6 @@ async def option(session: AsyncSession) -> list[SignInOption]:
 async def start(
     request: Request, session: SessionDep, base: SettingsDep, next: str | None = None
 ) -> RedirectResponse:
-    if hurried(request):
-        return see(base, "/login?error=slow_down")
     provider = await config.active(session, Oidc)
     if provider is None:
         return see(base, "/login?error=sso_off")
@@ -152,11 +158,12 @@ async def callback(
     error: str | None = None,
     iss: str | None = None,
 ) -> RedirectResponse:
-    if hurried(request):  # before anything is looked up, recorded or sent to the provider
+    if hurried(request, base):  # before anything is looked up, recorded or sent to the provider
         response = see(base, "/login?error=slow_down")
         response.delete_cookie(FLOW_COOKIE, path=COOKIE_PATH)
         return response
     flow: dict[str, str] = {}
+    counted = False
     try:
         flow = flow_of(oauth.unseal(request.cookies.get(FLOW_COOKIE), state), "oidc")
         provider = await config.active(session, Oidc)
@@ -166,9 +173,13 @@ async def callback(
             raise SignInError("cancelled", "The provider did not sign this person in")
         if iss is not None and iss.rstrip("/") != provider.issuer.rstrip("/"):  # RFC 9207
             raise SignInError("failed", "The answer comes from another provider")
+        counted = True
+        callers.failed(_caller(request))  # it reaches the provider
         person = await outbound.in_thread(protocol.finish, provider, code, flow)
         return await enter(session, request, base, provider, person, flow)
     except SignInError as exc:
+        if not counted:
+            callers.failed(_caller(request))
         return await refused(session, base, "oidc", exc, flow.get("link", ""))
 
 

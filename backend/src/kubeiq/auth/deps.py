@@ -201,9 +201,13 @@ class LoginThrottle:
         self._failures: dict[str, deque[float]] = defaultdict(deque)
 
     def blocked(self, username: str) -> bool:
-        attempts = self._failures[username]
+        attempts = self._failures.get(username)
+        if attempts is None:
+            return False
         while attempts and time.monotonic() - attempts[0] > self.window:
             attempts.popleft()
+        if not attempts:  # anyone can make up a name or an address: keep none that is idle
+            del self._failures[username]
         return len(attempts) >= self.limit
 
     def failed(self, username: str) -> None:
