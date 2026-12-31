@@ -15,6 +15,7 @@ from kubeiq.auth.deps import AdminUser
 from kubeiq.auth.models import (
     EMAIL,
     AuditOut,
+    IdentityOut,
     InviteIn,
     PlanOut,
     ProjectAccess,
@@ -34,6 +35,7 @@ from kubeiq.db.models import (
     ExternalIdentity,
     GroupMembership,
     ProjectMember,
+    RefusedIdentity,
     User,
 )
 from kubeiq.db.session import get_session
@@ -72,7 +74,8 @@ async def _sign_ins(session: AsyncSession) -> dict[str, datetime]:
 async def _out(
     session: AsyncSession, user: User, base: Settings, sign_ins: dict[str, datetime] | None = None
 ) -> UserOut:
-    waits = await oidc_accounts.pending(session, user.id)
+    bound = await oidc_accounts.identity(session, user.id)
+    waits = bound if bound is not None and bound.pending is not None else None
     known = await roles.names(session)
     projects = [
         ProjectAccess(
@@ -95,9 +98,29 @@ async def _out(
         if _builtin(user, base) or user.username in (sign_ins or {})
         else "invited",
         waiting_as=waits.pending if waits is not None else None,
-        waiting_since=waits.created_at if waits is not None else None,
+        identity=_identity(bound) if bound is not None else None,
         last_sign_in=(sign_ins or {}).get(user.username),
         two_factor=await two_factor.enabled_at(session, user.id) is not None,
+    )
+
+
+MATCHED = {
+    "verified": "address verified by the provider",
+    "unstated": "address not called verified by the provider, let in by a setting",
+    "username": "address taken from the sign-in name, let in by a setting",
+}
+
+
+def _identity(bound: ExternalIdentity) -> IdentityOut:
+    known = bound.matched_by if bound.matched_by in MATCHED else None
+    return IdentityOut(subject=bound.subject, matched_by=known, since=bound.created_at)
+
+
+def _who(bound: ExternalIdentity) -> str:
+    """For the activity log: which person at the provider this is about."""
+    how = MATCHED.get(bound.matched_by or "", "not by invitation")
+    return (
+        f"provider id {bound.subject}, first sign-in {bound.created_at:%Y-%m-%d %H:%M} UTC, {how}"
     )
 
 
@@ -273,6 +296,7 @@ async def _to_company_sign_in(session: AsyncSession, user: User, body: UserUpdat
         raise HTTPException(status.HTTP_409_CONFLICT, PLAIN_ADDRESS)
     user.password_hash = None
     user.auth_provider = "oidc"
+    await oidc_accounts.forget_refused(session, user.id)  # a new invitation
     await two_factor.remove(session, user.id)  # it asked for a password that is gone
 
 
@@ -308,6 +332,7 @@ async def update_user(
         password = generate_password()
         user.password_hash = hash_password(password)
         if was_external:  # the way back in when the identity provider or the license is gone
+            await oidc_accounts.forget_refused(session, user.id)
             await repository.make_local(session, user)
     await session.commit()
     if body.reset_password or body.company_sign_in:
@@ -315,12 +340,13 @@ async def update_user(
         await repository.delete_user_sessions(session, user.id)
         await tokens.delete_user_tokens(session, user.id)
         await sharing.forget_user(session, user.id)
+    detail = _what_changed(user, body, was_external)
+    bound = await oidc_accounts.identity(session, user.id)
+    if body.role == "admin" and bound is not None:
+        # Whoever holds this identity is an admin from now on: say which one it was.
+        detail = f"{detail}; {_who(bound)}"
     await repository.record(
-        session,
-        admin.username,
-        "user.update",
-        target=user.username,
-        detail=_what_changed(user, body, was_external),
+        session, admin.username, "user.update", target=user.username, detail=detail
     )
     out = await _out(session, user, base)
     return UserCreated(**out.model_dump(), password=password)
@@ -340,20 +366,27 @@ async def confirm_first_sign_in(user_id: str, admin: AdminUser, session: Session
     can they sign in (ADR 0039)."""
     user, identity = await _waiting(session, user_id)
     identity.pending = None
+    await oidc_accounts.forget_refused(session, user.id)
     await session.commit()
     await repository.record(
-        session, admin.username, "user.first_sign_in.confirm", target=user.username
+        session,
+        admin.username,
+        "user.first_sign_in.confirm",
+        target=user.username,
+        detail=_who(identity),
     )
 
 
 @router.delete("/users/{user_id}/first-sign-in", status_code=status.HTTP_204_NO_CONTENT)
 async def refuse_first_sign_in(user_id: str, admin: AdminUser, session: SessionDep) -> None:
-    """It was someone else. The invitation is open again for the person it was meant for."""
+    """It was someone else. The invitation is open again for the person it was meant for, and
+    whoever took it does not get it a second time."""
     user, identity = await _waiting(session, user_id)
-    await session.delete(identity)
+    who = _who(identity)
+    await oidc_accounts.refuse(session, identity)
     await session.commit()
     await repository.record(
-        session, admin.username, "user.first_sign_in.refuse", target=user.username
+        session, admin.username, "user.first_sign_in.refuse", target=user.username, detail=who
     )
 
 
@@ -384,7 +417,7 @@ async def delete_user(
     await tokens.delete_user_tokens(session, user.id)
     await sharing.forget_user(session, user.id)
     await two_factor.remove(session, user.id)
-    for model in (ProjectMember, GroupMembership, ExternalIdentity):
+    for model in (ProjectMember, GroupMembership, ExternalIdentity, RefusedIdentity):
         await session.execute(delete(model).where(model.user_id == user.id))
     await session.delete(user)
     await session.commit()

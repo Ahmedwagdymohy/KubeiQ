@@ -13,7 +13,7 @@ Groups that decide who signs in and with which role are an extension's (``auth/p
 import asyncio
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,7 +21,13 @@ from kubeiq.auth import providers, repository
 from kubeiq.auth.oauth import SignInError
 from kubeiq.auth.oidc.config import NAMES, Oidc, Provider, active
 from kubeiq.auth.oidc.person import Person, address
-from kubeiq.db.models import DEFAULT_ORG, ExternalIdentity, GroupMembership, User
+from kubeiq.db.models import (
+    DEFAULT_ORG,
+    ExternalIdentity,
+    GroupMembership,
+    RefusedIdentity,
+    User,
+)
 
 # One at a time in this process, so two first sign-ins cannot both take one invitation.
 _lock = asyncio.Lock()
@@ -73,12 +79,16 @@ async def _by_invitation(session: AsyncSession, provider: Oidc, person: Person) 
     user = await known(session, person)
     first = user is None
     if user is None:
-        user = await _invited(session, person)
+        user, way = await _invited(session, person)
         # Who becomes an admin is not left to an address alone: an admin looks at who took it.
         pending = _called(person) if user.role == "admin" else None
         session.add(
             ExternalIdentity(
-                user_id=user.id, issuer=person.issuer, subject=person.subject, pending=pending
+                user_id=user.id,
+                issuer=person.issuer,
+                subject=person.subject,
+                pending=pending,
+                matched_by=way,
             )
         )
         if pending is not None:
@@ -126,12 +136,16 @@ def _called(person: Person) -> str:
     return ", ".join(names)[:512] or "No name sent"
 
 
-async def _invited(session: AsyncSession, person: Person) -> User:
-    """The account an admin made for this person and nobody has signed in to yet."""
-    for email in person.emails:
+async def _invited(session: AsyncSession, person: Person) -> tuple[User, str]:
+    """The account an admin made for this person and nobody has signed in to yet, and how the
+    provider vouched for its address."""
+    for email, way in zip(person.emails, person.email_ways, strict=True):
         user = await repository.get_user_by_name(session, email)
-        if user is not None and await waiting(session, user):
-            return user
+        if user is None or not await waiting(session, user):
+            continue
+        if await session.get(RefusedIdentity, (user.id, person.issuer, person.subject)):
+            raise SignInError("not_invited", "An admin said this is not the person invited")
+        return user, way
     raise SignInError(
         "not_invited",
         "Not allowed under Users"
@@ -161,6 +175,25 @@ async def pending(session: AsyncSession, user_id: str) -> ExternalIdentity | Non
         )
     )
     return found
+
+
+async def identity(session: AsyncSession, user_id: str) -> ExternalIdentity | None:
+    """Who at the provider this account belongs to, waiting or not."""
+    found: ExternalIdentity | None = await session.scalar(
+        select(ExternalIdentity).where(ExternalIdentity.user_id == user_id)
+    )
+    return found
+
+
+async def refuse(session: AsyncSession, waits: ExternalIdentity) -> None:
+    """It was someone else: the invitation is open again, but not for them. Not committed."""
+    session.add(RefusedIdentity(user_id=waits.user_id, issuer=waits.issuer, subject=waits.subject))
+    await session.delete(waits)
+
+
+async def forget_refused(session: AsyncSession, user_id: str) -> None:
+    """The invitation is taken for good, gone, or made anew. Not committed."""
+    await session.execute(delete(RefusedIdentity).where(RefusedIdentity.user_id == user_id))
 
 
 async def by_invitation(session: AsyncSession) -> Oidc | None:

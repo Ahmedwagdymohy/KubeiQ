@@ -88,6 +88,28 @@ export function UsersSection() {
 }
 
 /** `companyName`: the OpenID Connect provider's name where admins allow people by email, so an account can be moved to it. */
+const MATCHED: Record<string, string> = {
+  verified: "Your provider verified the email",
+  unstated: "Your provider did not say the email is verified. Accepted because of a switch under Sign-In",
+  username: "Taken from their sign-in name. Accepted because of a switch under Sign-In",
+};
+
+/** What cannot be chosen by the person: the provider's own ID for them, and how their email came to count. */
+function IdentityFacts({ identity }: { identity: NonNullable<User["identity"]> }) {
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[13px]">
+      <dt className="text-muted">ID at the provider</dt>
+      <dd className="min-w-0 break-all font-mono text-xs leading-5">{identity.subject}</dd>
+      <dt className="text-muted">Email</dt>
+      <dd>{identity.matched_by ? MATCHED[identity.matched_by] : "Not used: this account did not come from an invitation"}</dd>
+      <dt className="text-muted">First sign-in</dt>
+      <dd>
+        <TimeAgo value={identity.since} />
+      </dd>
+    </dl>
+  );
+}
+
 function UserRow({ user, onChanged, companyName }: { user: User; onChanged: (user: User) => void; companyName: string | null }) {
   const me = useMe();
   const queryClient = useQueryClient();
@@ -170,15 +192,16 @@ function UserRow({ user, onChanged, companyName }: { user: User; onChanged: (use
         <div role="status" className="order-last flex w-full flex-col gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-sm">
           <p>
             Someone signed in at your provider and took this admin invitation
-            {user.waiting_since && (
+            {user.identity && (
               <>
                 {" "}
-                <TimeAgo value={user.waiting_since} />
+                <TimeAgo value={user.identity.since} />
               </>
             )}
             . The provider calls them <span className="font-medium break-words">{user.waiting_as}</span>. Ask {user.username} whether
             that was them before you confirm: a name can be chosen, and whoever you confirm becomes an admin.
           </p>
+          {user.identity && <IdentityFacts identity={user.identity} />}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <button type="button" className={textAction} disabled={firstSignIn.isPending} onClick={() => firstSignIn.mutate(true)}>
               It Was Them
@@ -197,7 +220,26 @@ function UserRow({ user, onChanged, companyName }: { user: User; onChanged: (use
               type="button"
               className={textAction}
               disabled={update.isPending}
-              onClick={() => update.mutate({ role: user.role === "admin" ? "user" : "admin" })}
+              onClick={async () => {
+                if (user.role === "admin") return update.mutate({ role: "user" });
+                // Whoever signs in to this account at the provider becomes the admin: show who that is.
+                const sure =
+                  !user.identity ||
+                  (await confirm({
+                    title: `Make ${user.username} an admin?`,
+                    text: (
+                      <span className="flex flex-col gap-3">
+                        <span>
+                          The person who signs in to this account at your provider gets full access. Nobody confirmed who took
+                          this invitation, so check that it is them.
+                        </span>
+                        <IdentityFacts identity={user.identity} />
+                      </span>
+                    ),
+                    action: "Make Admin",
+                  }));
+                if (sure) update.mutate({ role: "admin" });
+              }}
             >
               {user.role === "admin" ? "Make User" : "Make Admin"}
             </button>

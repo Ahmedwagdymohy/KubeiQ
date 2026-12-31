@@ -36,6 +36,9 @@ class Person:
     # to find the invitation an admin made for them (auth/oidc/accounts.py). After that only
     # ``subject`` counts.
     emails: tuple[str, ...] = ()
+    # For each of ``emails``: "verified" by the provider, or let in by a switch an admin turned
+    # on, "unstated" (no word on whether it was verified) or "username" (the sign-in name).
+    email_ways: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         usable = self.subject and self.subject.isprintable() and len(self.subject) <= MAX_SUBJECT
