@@ -5,6 +5,8 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "reac
 
 import { SparkleIcon } from "@/components/icons";
 import { LogAnalysisPanel } from "@/components/manager/log-analysis";
+import { levelClass, toolButton } from "@/components/manager/log-lines";
+import { TailLogs } from "@/components/manager/tail-logs";
 import { control, Switch } from "@/components/settings/fields";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
@@ -24,16 +26,6 @@ const OVERSCAN = 30;
 /** With wrapping on, lines differ in height: the newest this many are drawn, more on request. */
 const WINDOW = 500;
 
-const LEVEL: [RegExp, string][] = [
-  [/\b(ERROR|ERR|FATAL|CRIT(ICAL)?|PANIC|panic|Exception|Traceback)\b/, "text-terminal-error"],
-  [/\b(WARN(ING)?)\b/, "text-terminal-warn"],
-  [/\b(DEBUG|TRACE)\b/, "text-terminal-fg/50"],
-];
-
-function levelClass(line: string) {
-  return LEVEL.find(([re]) => re.test(line))?.[1] ?? "";
-}
-
 function splitStamp(line: string): [Date | null, string] {
   const space = line.indexOf(" ");
   const stamp = new Date(line.slice(0, space));
@@ -48,9 +40,6 @@ function stampOf(line: string | undefined): string | null {
   const stamp = line.slice(0, line.indexOf(" "));
   return STAMP.test(stamp) ? stamp : null;
 }
-
-const toolButton = (on: boolean) =>
-  `h-8 rounded-lg border px-2.5 text-sm transition-colors ${on ? "border-accent text-fg" : "border-control text-muted hover:text-fg"}`;
 
 const LogRow = memo(function LogRow({ line, index, wrap, stamps, mark }: { line: string; index: number; wrap: boolean; stamps: boolean; mark: "current" | "match" | "" }) {
   const [stamp, rest] = splitStamp(line);
@@ -351,7 +340,7 @@ export function PodLogsView({
 
 const EMPTY: string[] = [];
 
-/** Logs of a workload or Service: pick one of its pods, the ones with problems first. */
+/** Logs of a workload or Service: all of its pods as one stream, or one pod (the ones with problems first). */
 export function WorkloadLogs({
   cluster,
   kind,
@@ -369,12 +358,26 @@ export function WorkloadLogs({
     queryFn: () => api.workloadPods(cluster, ref),
     refetchInterval: 15_000,
   });
+  // "" is every pod as one stream; a workload with a single pod opens on that pod.
   const [chosen, setChosen] = useState<string | undefined>();
   const list = pods.data ?? [];
+  const all = chosen === ALL_PODS || (chosen === undefined && list.length > 1);
   const pod = list.find((p) => p.name === chosen)?.name ?? list[0]?.name;
 
   if (pods.error && !pods.data) return <ErrorState title="The pods did not load" error={pods.error} onRetry={() => pods.refetch()} />;
   if (pods.isPending) return <SkeletonRows rows={6} className="p-6" />;
+  const picker = (
+    <select aria-label="Pod" value={all ? ALL_PODS : (pod ?? ALL_PODS)} onChange={(e) => setChosen(e.target.value)} className={`${control} max-w-full`}>
+      <option value={ALL_PODS}>All pods</option>
+      {list.map((p) => (
+        <option key={p.name} value={p.name}>
+          {p.name} · {p.status}
+          {p.restarts ? `, ${p.restarts} restarts` : ""}
+        </option>
+      ))}
+    </select>
+  );
+  if (all) return <TailLogs cluster={cluster} namespace={namespace} source={ref} workload={name} picker={picker} />;
   if (!pod)
     return (
       <EmptyState
@@ -382,22 +385,7 @@ export function WorkloadLogs({
         text={kind.kind === "Service" ? "No pods match this Service's selector. Check its selector on the YAML tab" : `This ${kind.kind} has no pods right now. The Events tab says why`}
       />
     );
-  return (
-    <PodLogsView
-      key={pod}
-      cluster={cluster}
-      namespace={namespace}
-      pod={pod}
-      picker={
-        <select aria-label="Pod" value={pod} onChange={(e) => setChosen(e.target.value)} className={`${control} max-w-full`}>
-          {list.map((p) => (
-            <option key={p.name} value={p.name}>
-              {p.name} · {p.status}
-              {p.restarts ? `, ${p.restarts} restarts` : ""}
-            </option>
-          ))}
-        </select>
-      }
-    />
-  );
+  return <PodLogsView key={pod} cluster={cluster} namespace={namespace} pod={pod} picker={picker} />;
 }
+
+const ALL_PODS = "";
