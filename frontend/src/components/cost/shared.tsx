@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-import type { CostBasis } from "@/lib/api";
+import type { CostBasis, CostConfidence } from "@/lib/api";
 
 /** Money as the reader's locale writes it. Small amounts keep their cents. */
 export function money(value: number, currency: string): string {
@@ -34,6 +34,25 @@ export function BasisTag({ basis }: { basis: CostBasis }) {
       {label}
     </span>
   );
+}
+
+const SURE: Record<CostConfidence, [string, string]> = {
+  high: ["Measured for a week", "text-healthy"],
+  medium: ["Measured for a day or more", "text-fg"],
+  low: ["Under a day measured", "text-warning"],
+};
+
+/** How far to trust a finding, in words. Never a score. */
+export function Sure({ confidence, label }: { confidence: CostConfidence; label?: string }) {
+  const [text, tone] = SURE[confidence];
+  return <span className={`whitespace-nowrap text-xs font-medium ${tone}`}>{label ?? text}</span>;
+}
+
+/** "3 days", "5 hours": how long something was measured. */
+export function measured(hours: number): string {
+  if (hours <= 0) return "one measurement";
+  if (hours < 48) return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  return `${Math.round(hours / 24)} days`;
 }
 
 export function Card({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {

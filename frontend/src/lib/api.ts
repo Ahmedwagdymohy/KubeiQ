@@ -1448,6 +1448,88 @@ export type CostFleet = {
   }[];
 };
 
+export type CostConfidence = "high" | "medium" | "low";
+export type WasteType =
+  | "idle_workload"
+  | "abandoned_namespace"
+  | "over_requested"
+  | "never_ready"
+  | "empty_node"
+  | "unattached_volume"
+  | "unused_claim"
+  | "idle_load_balancer"
+  | "zero_replicas";
+export type WasteFinding = {
+  id: string;
+  type: WasteType;
+  title: string;
+  cause: string;
+  namespace: string | null;
+  kind: string;
+  name: string;
+  monthly: number;
+  confidence: CostConfidence;
+  evidence: string[];
+  action: string;
+  command: string | null;
+  basis: CostBasis;
+};
+export type CostSavings = {
+  cluster_id: string;
+  currency: string;
+  monthly: number;
+  idle_monthly: number | null;
+  possible_monthly: number;
+  by_type: Partial<Record<WasteType, number>>;
+  findings: WasteFinding[];
+  whole: boolean;
+  measured_hours: number;
+  notes: string[];
+};
+/** One resource of one container: CPU in cores, memory in bytes. */
+export type SizingAmount = {
+  request: number | null;
+  limit: number | null;
+  recommended: number | null;
+  recommended_limit: number | null;
+  p95: number | null;
+  peak: number | null;
+  mean: number | null;
+  now: number | null;
+};
+export type SizingNote = { kind: "oom" | "at_limit" | "jvm" | "python" | "autoscaler" | "short_history" | "first_look" | "no_request"; text: string };
+export type Recommendation = {
+  id: string;
+  namespace: string;
+  kind: string;
+  name: string;
+  container: string;
+  pods: number;
+  cpu: SizingAmount;
+  memory: SizingAmount;
+  hours: number;
+  samples: number;
+  since: string | null;
+  source: string;
+  confidence: CostConfidence;
+  direction: "lower" | "raise" | "mixed";
+  monthly: number;
+  notes: SizingNote[];
+  needs_restart: boolean;
+  applicable: boolean;
+};
+export type RightSizing = {
+  cluster_id: string;
+  currency: string;
+  source: string;
+  measured_hours: number;
+  metrics: boolean;
+  lower_monthly: number;
+  raise_monthly: number;
+  recommendations: Recommendation[];
+  whole: boolean;
+};
+
 export type CostTrend = { currency: string; points: { day: string; cost: number; hours: number; idle: number | null }[] };
 
 export type PriceSheet = {
@@ -1644,6 +1726,8 @@ export const api = {
   costLabels: (clusterId: string) => request<string[]>(`/api/v1/cost/labels?${query({ cluster_id: clusterId })}`),
   costFleet: () => request<CostFleet>("/api/v1/cost/fleet"),
   costTrend: (clusterId: string, days = 30) => request<CostTrend>(`/api/v1/cost/trend?${query({ cluster_id: clusterId, days })}`),
+  costSavings: (clusterId: string) => request<CostSavings>(`/api/v1/cost/savings?${query({ cluster_id: clusterId })}`),
+  costRightSizing: (clusterId: string) => request<RightSizing>(`/api/v1/cost/rightsizing?${query({ cluster_id: clusterId })}`),
   costPrices: () => request<CostPrices>("/api/v1/cost/prices"),
   saveCostPrices: (sheet: PriceSheet) => request<CostPrices>("/api/v1/cost/prices", json("PUT", sheet)),
   loadPriceTable: (file: File) =>

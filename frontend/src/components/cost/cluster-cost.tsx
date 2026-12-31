@@ -5,14 +5,18 @@ import { useEffect, useRef } from "react";
 
 import { OverviewView } from "@/components/cost/overview";
 import { PricesView } from "@/components/cost/prices";
+import { RightSizingView } from "@/components/cost/rightsizing";
+import { SavingsView } from "@/components/cost/savings";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState } from "@/components/states";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type CostBasis } from "@/lib/api";
 
-type Tab = "overview" | "prices";
+type Tab = "overview" | "savings" | "rightsizing" | "prices";
 const TABS: [Tab, string][] = [
   ["overview", "Overview"],
+  ["savings", "Savings"],
+  ["rightsizing", "Right-Sizing"],
   ["prices", "Prices"],
 ];
 
@@ -84,6 +88,8 @@ export function ClusterCost() {
       {tab === "prices" && <PricesView />}
       {tab !== "prices" && !cluster && <EmptyState title="Choose a cluster" text="Cluster Cost prices the cluster in scope. Pick one in the bar above." />}
       {tab === "overview" && cluster && <OverviewView key={cluster} cluster={cluster} />}
+      {tab === "savings" && cluster && <SavingsView key={cluster} cluster={cluster} />}
+      {tab === "rightsizing" && cluster && <RightSizingView key={cluster} cluster={cluster} />}
     </div>
   );
 }
