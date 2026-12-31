@@ -30,7 +30,7 @@ export function FieldHero({
 }) {
   const arch = shape === "arch";
   return (
-    <section data-reveal className="relative overflow-hidden">
+    <section data-reveal="now" className="relative overflow-hidden">
       <div className="relative min-h-[calc(64svh_-_64px)] bg-field text-field-ink md:min-h-[calc(74svh_-_64px)]">
         <div
           aria-hidden

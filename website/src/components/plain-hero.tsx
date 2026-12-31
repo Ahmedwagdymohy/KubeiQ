@@ -20,7 +20,7 @@ export function PlainHero({
   children?: ReactNode;
 }) {
   return (
-    <section data-reveal className="relative overflow-hidden bg-field text-field-ink">
+    <section data-reveal="now" className="relative overflow-hidden bg-field text-field-ink">
       <div
         aria-hidden
         className="pointer-events-none absolute -right-[40vw] top-[10svh] aspect-square w-[110vw] md:-right-[10vw] md:-top-[30svh] md:w-[min(58vw,960px)]"
