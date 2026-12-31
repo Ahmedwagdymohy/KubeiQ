@@ -15,8 +15,8 @@ Nothing here changes a cluster, and nothing here raises into Watch.
 """
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
@@ -27,10 +27,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.auth import repository as audit
+from kubeiq.auth.access import Permission
 from kubeiq.changes import journal
 from kubeiq.changes.cluster import tool as tool_of
 from kubeiq.changes.models import Change
-from kubeiq.db.models import DEFAULT_ORG, AutofixRun, RolloutCheck, WatchIncident
+from kubeiq.core import products
+from kubeiq.db.models import DEFAULT_ORG, AutofixRun, CostChange, RolloutCheck, WatchIncident
 from kubeiq.detectors.changes import WORKLOADS, Target
 from kubeiq.fixes import live, plan, verify
 from kubeiq.git import connections, repos
@@ -39,7 +41,7 @@ from kubeiq.git import text as hosted
 from kubeiq.git.models import GitError
 from kubeiq.gitops import correlate
 from kubeiq.gitops import service as gitops
-from kubeiq.notifications import service as notifications
+from kubeiq.notifications import outbox
 from kubeiq.notifications.engine import link
 from kubeiq.notifications.models import Alert
 from kubeiq.rollouts.models import RolloutOut
@@ -352,8 +354,9 @@ async def judge(
     latest: dict[str, datetime] = {}
     for row in rows:
         latest[row.workload] = max(latest.get(row.workload, _aware(row.at)), _aware(row.at))
-    # An automatic fix (ADR 0070) checks its own rollout, puts it back if it did not help and
-    # says so. Until it has ended there is nothing to add; what breaks afterwards is judged.
+    # An automatic fix (ADR 0070) and right-sizing (ADR 0063) check their own rollout, put it back
+    # if it went wrong and say so. Until that has ended there is nothing to add; what breaks
+    # afterwards is judged.
     fixing = set(
         (
             await session.scalars(
@@ -365,6 +368,15 @@ async def judge(
             )
         ).all()
     )
+    if products.is_on("cost"):
+        sized = await session.execute(
+            select(CostChange.kind, CostChange.namespace, CostChange.name).where(
+                CostChange.org_id == org_id,
+                CostChange.cluster_id == report.cluster_id,
+                CostChange.status.in_(("applying", "applied")),
+            )
+        )
+        fixing |= {"/".join(found) for found in sized.all()}
     decided: list[RolloutCheck] = []
     for row in rows:
         target = _target(row.workload)
@@ -508,7 +520,7 @@ async def _tell(check_id: str, cluster: str, now: datetime) -> None:
             try:
                 alert = alert_of(row, cluster)
                 if alert:
-                    await notifications.dispatch(session, alert, now)
+                    await outbox.put(session, alert, now)  # sent now, or when quiet hours end
                     await session.commit()
             except Exception as exc:
                 logger.warning("Rollout check {}: alert failed: {}", check_id, type(exc).__name__)
@@ -580,5 +592,14 @@ async def recent(
     return list(rows.all())
 
 
-def kept(rows: list[RolloutCheck], can: Any) -> list[RolloutOut]:
-    return [to_out(r) for r in rows if can(r.namespace)]
+def kept(rows: list[RolloutCheck], can: Callable[[Permission, str], bool]) -> list[RolloutOut]:
+    """The rows a person may read. The reason of a verdict repeats a diagnosis, which quotes logs:
+    like the incidents, it is for people who may investigate."""
+    return [
+        to_out(r) if can("investigate", r.namespace) else to_out(r).model_copy(update=_NO_DETAIL)
+        for r in rows
+        if can("read", r.namespace)
+    ]
+
+
+_NO_DETAIL = {"detail": None}

@@ -15,6 +15,8 @@ from kubeiq.core.k8s import REQUEST_TIMEOUT
 # Who managedFields says wrote KubeiQ's changes: the Python client's own name, and Apply Fix.
 CLIENT_MANAGER = "OpenAPI-Generator"
 FIX_MANAGER = "kubeiq-apply-fix"
+# On a workload KubeiQ scaled to zero for a sleep schedule (ADR 0065): how many replicas it had.
+SLEEP_NOTE = "kubeiq.io/sleep-replicas"
 OUR_MANAGERS = {CLIENT_MANAGER, FIX_MANAGER}
 
 TABLE = "application/json;as=Table;v=v1;g=meta.k8s.io,application/json"

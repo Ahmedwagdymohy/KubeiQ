@@ -37,4 +37,4 @@ async def list_rollouts(
     rows = await service.recent(
         session, cluster_id, namespace, workload, limit, readable, org_of(user)
     )
-    return service.kept(rows, lambda ns: user.access.can("read", cluster_id, ns))
+    return service.kept(rows, lambda verb, ns: user.access.can(verb, cluster_id, ns))

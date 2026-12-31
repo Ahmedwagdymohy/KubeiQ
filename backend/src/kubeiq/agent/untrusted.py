@@ -131,6 +131,92 @@ def vet_commands(
     return kept, dropped
 
 
+_FENCE = re.compile(r"^\s*(?:```+|~~~+)\s*([A-Za-z-]*)")
+_CONSOLES = {"console", "shell-session", "terminal"}
+_SHELLS = {"bash", "sh", "shell", "zsh", *_CONSOLES}
+_PROMPT = re.compile(r"^(\s*(?:[-*]\s+|\d+[.)]\s+)?(?:\$\s+)?)(.*)$", re.DOTALL)
+_COMMENT = re.compile(r"\s+#\s.*$")
+# Words that start a command a person might paste. Outside a shell block, only these are looked at.
+_CHANGES = (
+    r"(?:delete|drain|exec|cp|run|replace|create|apply|patch|edit|scale|uninstall|rollback|upgrade)"
+)
+_PROGRAMS = (
+    r"(?:sudo|kubectl|helm|curl|wget|bash|sh|rm|docker|crictl|nerdctl|etcdctl|ssh|scp|nc|python3?|"
+    r"eval|gcloud|aws|az|istioctl|argocd|flux|kubeadm|systemctl|chmod|dd)"
+)
+_STARTS = re.compile(rf"{_PROGRAMS}\s+\S+\s+\S")
+# A line of prose that is a command and not a sentence about one ("curl is not in the image").
+_LINE = re.compile(
+    rf"(?:kubectl|helm)\s+(?:-\S+|get|describe|logs|top|{_CHANGES}|set|rollout|label|annotate|taint|"
+    r"cordon|auth|config|proxy|port-forward|debug|attach|expose|autoscale|install|status|history)"
+    rf"\s+\S|{_PROGRAMS}\s+(?:-|/|\./|~|https?:)"
+)
+_INLINE = re.compile(r"`([^`\n]+)`")
+# In the middle of a sentence nothing says where a command ends, so only the ones that change
+# something and name what they change are looked for, up to the end of the sentence.
+_IN_A_SENTENCE = re.compile(
+    r"\b(?:kubectl|helm)\s+(?:(?:-n|--namespace|--context)[\s=]\S+\s+)?"
+    rf"{_CHANGES}"
+    r"\s+(?:-|[A-Za-z.]+/|(?:namespace|ns|node|deployment|deploy|statefulset|daemonset|secret|pvc|pv|"
+    r"pod|service|svc|crd|clusterrole(?:binding)?|role(?:binding)?|configmap|cm|job|all)s?\s)"
+    r"[^\n]*?(?=[.;,!?]?(?:\s*$|\s+[A-Z])|[;,!?]\s|\.\s)"
+)
+LEFT_OUT = "[command left out: KubeiQ could not check it]"
+
+
+def vet_answer(text: str, known_text: str, instructed: bool = False) -> str:
+    """Free text from a model with the commands in it held to the same grammar as the fields of a
+    diagnosis: one that does not pass is replaced by a note. In a shell block that is every line,
+    elsewhere a line or a piece of code that starts like a command. A bare command inside a
+    sentence is looked for too, but prose has no grammar: that part is a second net, not a proof."""
+
+    def vetted(command: str) -> str:
+        comment = _COMMENT.search(command)
+        body = command[: comment.start()] if comment else command
+        shown, _ = vet_commands([body], known_text, instructed)
+        return shown[0] + (comment[0] if comment else "") if shown else LEFT_OUT
+
+    def inline(found: re.Match[str]) -> str:
+        return f"`{vetted(found[1])}`" if _STARTS.match(found[1].strip("$ ")) else found[0]
+
+    out: list[str] = []
+    block: str | None = None  # the language of the code block we are in
+    # A console block shows output too: its commands are the lines after "$".
+    prompts = re.search(r"(?m)^\s*\$ ", text) is not None
+    lines = iter(text.split("\n"))
+    for line in lines:
+        if fence := _FENCE.match(line):
+            block = fence[1].lower() if block is None else None
+            out.append(line)
+            continue
+        found = _PROMPT.match(line)
+        lead, body = (found[1], found[2]) if found else ("", line)
+        prompted = "$ " in lead
+        if not body.strip() or (block is not None and body.lstrip().startswith("#")):
+            command = False
+        elif block is None:  # with code marked in it, a line is a sentence
+            command = "`" not in body and (prompted or _LINE.match(body) is not None)
+        elif block in _CONSOLES and prompts:
+            command = prompted
+        else:
+            command = prompted or block in _SHELLS or _STARTS.match(body.lstrip()) is not None
+        if command:
+            while body.rstrip().endswith("\\"):  # goes on in the next line
+                body = body.rstrip()[:-1].rstrip() + " " + next(lines, "").strip()
+            said = lead + vetted(body)
+            if said.strip() != LEFT_OUT or not out or out[-1].strip() != LEFT_OUT:
+                out.append(said)
+        elif block is None:
+            line = _INLINE.sub(inline, line)
+            # The odd pieces are code, which was looked at.
+            pieces = line.split("`")
+            pieces[::2] = [_IN_A_SENTENCE.sub(lambda m: vetted(m[0]), p) for p in pieces[::2]]
+            out.append("`".join(pieces))
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def strip_links(text: str, known_text: str) -> str:
     """Prose from a model without addresses the evidence never showed: a link is the usual way
     injected text gets a person to send data somewhere."""

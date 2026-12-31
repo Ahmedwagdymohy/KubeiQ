@@ -25,7 +25,7 @@ from kubeiq.notifications import service as notifications
 from kubeiq.notifications.engine import link
 from kubeiq.notifications.models import Alert, RuleId, Rules
 from kubeiq.notifications.plain import plain_name
-from kubeiq.products.security import acceptances, groups, schedule, service
+from kubeiq.products.security import acceptances, groups, schedule, service, supply
 from kubeiq.products.security.models import Finding
 from kubeiq.settings import repository as settings_repository
 
@@ -122,6 +122,7 @@ async def top(session: AsyncSession, cluster_id: str, now: datetime) -> list[gro
         await service.items(session, scan.id, "vulnerability", None)
     )
     acceptances.mark(await acceptances.active(session, cluster_id, now), findings, vulnerabilities)
+    supply.apply_vex(vulnerabilities, await supply.statements(session))
     return groups.build(findings, vulnerabilities)
 
 

@@ -14,10 +14,18 @@ from sqlalchemy import select
 
 from kubeiq.changes.models import Change
 from kubeiq.collectors.models import Gap
-from kubeiq.db.models import AuditEvent, AutofixRun, ChangeEntry, RolloutCheck
+from kubeiq.db.models import (
+    AlertOutbox,
+    AuditEvent,
+    AutofixRun,
+    ChangeEntry,
+    CostChange,
+    RolloutCheck,
+)
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes.verify import Rollout
 from kubeiq.gitops.models import App, Delivery, Resource, Source, State
+from kubeiq.notifications import outbox
 from kubeiq.notifications.models import Alert
 from kubeiq.rollouts import service
 from kubeiq.watch import service as watch
@@ -25,6 +33,7 @@ from tests.fake_git import TOKEN, FakeGit
 from tests.test_api_tokens import member, sign_in
 from tests.test_watch import CLUSTER, NOW, diagnosis, project, report
 
+PUT = outbox.put
 WEB = "Deployment/shop/web"
 DONE = Rollout(done=True)
 SHA = "b54893d44d88a01f3a9612b2bea0a1748a715369"
@@ -78,14 +87,14 @@ def world(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def state_of(cluster_id: str, api: Any, fresh: bool = False, **_: Any) -> State:
         return State(tools=["argocd"], apps=seen["apps"])
 
-    async def dispatch(session: Any, alert: Alert, now: datetime | None = None) -> int:
+    async def put(session: Any, alert: Alert, now: datetime | None = None) -> bool:
         seen["alerts"].append(alert)
-        return 1
+        return True
 
     service._waiting.clear()
     monkeypatch.setattr(service, "_status", status)
     monkeypatch.setattr(service.gitops, "state_of", state_of)
-    monkeypatch.setattr(service.notifications, "dispatch", dispatch)
+    monkeypatch.setattr(service.outbox, "put", put)
     return seen
 
 
@@ -193,6 +202,56 @@ def test_an_automatic_fix_that_never_ends_does_not_hold_the_verdict_for_good(
     assert verdicts() == [("watching", None)]
     scan(30, diagnosis(WEB))
     assert verdicts()[0][0] == "regressed"
+
+
+@pytest.mark.parametrize("status", ["applying", "applied"])
+def test_a_rollout_right_sizing_is_still_watching_is_left_to_it(
+    client: TestClient, world: dict[str, Any], status: str
+) -> None:
+    async def put(status: str) -> None:
+        async with get_sessionmaker()() as session:
+            row = await session.get(CostChange, "c1") or CostChange(
+                id="c1", cluster_id=CLUSTER, namespace="shop", kind="Deployment", name="web"
+            )
+            row.status = status
+            session.add(row)
+            await session.commit()
+
+    asyncio.run(put(status))
+    rolled_out(minutes=-1)
+    scan(5, diagnosis(WEB))
+    assert verdicts() == [("watching", None)] and world["alerts"] == []
+    asyncio.run(put("kept"))
+    scan(6, diagnosis(WEB))
+    assert verdicts()[0][0] == "regressed"
+
+
+def test_a_verdict_waits_in_the_outbox_and_not_in_the_scan(
+    client: TestClient, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Quiet hours or a slow channel neither lose it nor hold up Watch."""
+    monkeypatch.setattr(service.outbox, "put", PUT)
+    rolled_out(minutes=-1)
+    scan(5, diagnosis(WEB))
+
+    async def waiting() -> list[AlertOutbox]:
+        async with get_sessionmaker()() as session:
+            return list((await session.scalars(select(AlertOutbox))).all())
+
+    (row,) = asyncio.run(waiting())
+    assert row.sent_at is None and row.alert["rule"] == "rollout.regressed"
+
+
+def test_the_reason_of_a_verdict_needs_the_investigate_permission(
+    client: TestClient, world: dict[str, Any]
+) -> None:
+    rolled_out(minutes=-1)
+    scan(5, diagnosis(WEB))
+    (shown,) = service.kept(checks(), lambda verb, ns: True)
+    assert shown.detail and "DATABASE_URL" in shown.detail
+    (shown,) = service.kept(checks(), lambda verb, ns: verb == "read")
+    assert shown.verdict == "regressed" and shown.detail is None
+    assert service.kept(checks(), lambda verb, ns: verb == "investigate") == []
 
 
 def test_what_was_broken_before_is_not_blamed_on_the_rollout(
@@ -462,14 +521,14 @@ def test_one_failed_alert_does_not_lose_the_others(
 ) -> None:
     sent: list[str] = []
 
-    async def dispatch(session: Any, alert: Alert, now: datetime | None = None) -> int:
+    async def put(session: Any, alert: Alert, now: datetime | None = None) -> bool:
         if not sent:
             sent.append("failed")
-            raise RuntimeError("channel is down")
+            raise RuntimeError("the database is busy")
         sent.append(alert.title)
-        return 1
+        return True
 
-    monkeypatch.setattr(service.notifications, "dispatch", dispatch)
+    monkeypatch.setattr(service.outbox, "put", put)
     rolled_out(minutes=-2)
     rolled_out("Deployment/shop/api", minutes=-2)
     scan(0, diagnosis(WEB), diagnosis("Deployment/shop/api"))

@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.agent.diagnosis import Diagnosis
@@ -32,6 +32,7 @@ PROPOSE = "fix.propose"
 APPROVE = "fix.proposal.approve"
 REJECT = "fix.proposal.reject"
 OPEN_FOR = timedelta(days=7)
+KEEP = timedelta(days=180)
 MAX_OPEN = 10  # per person: a reviewer's list must stay readable
 MAX_REASON = 600
 MAX_LISTED = 100
@@ -254,6 +255,13 @@ async def propose(
         expires_at=datetime.now(UTC) + OPEN_FOR,
     )
     session.add(row)
+    # The table grows only here. What was decided is in Activity.
+    await session.execute(
+        delete(ChangeProposal).where(
+            ChangeProposal.org_id == DEFAULT_ORG,
+            ChangeProposal.created_at < datetime.now(UTC) - KEEP,
+        )
+    )
     await session.commit()
     await audit.record(
         session,

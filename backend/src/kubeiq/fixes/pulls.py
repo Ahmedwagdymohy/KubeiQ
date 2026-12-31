@@ -27,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
 from pydantic import BaseModel
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import repository as audit
@@ -56,6 +56,7 @@ MAX_LINE = 300
 MAX_MASKED = 8192
 RECHECK = timedelta(minutes=2)
 MAX_SECONDS = 30.0  # to read the repository and write the change, before anything is opened
+KEEP = timedelta(days=365)  # one that was merged or closed
 MAX_AN_HOUR = 10  # pull requests one person, or KubeiQ itself, may open
 _SHA = re.compile(r"[0-9a-f]{40}")
 # A branch name that is safe in the path of a request to the host. Git allows more.
@@ -580,6 +581,14 @@ async def _open_one(
         state="open",
     )
     session.add(row)
+    # The table grows only here. The host keeps the request itself, and Activity that it was made.
+    await session.execute(
+        delete(FixPullRequest).where(
+            FixPullRequest.org_id == row.org_id,
+            FixPullRequest.state != "open",
+            FixPullRequest.created_at < datetime.now(UTC) - KEEP,
+        )
+    )
     await _note(
         session,
         request,
