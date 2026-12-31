@@ -1,6 +1,6 @@
 """OpenID Connect: the authorization code flow with PKCE, for any provider with discovery.
 
-The shape is core's Google sign-in (``auth/google.py``) and so are the state, nonce and PKCE parts
+The shape is Google sign-in (``auth/google.py``) and so are the state, nonce and PKCE parts
 (``auth/oauth.py``). Here the endpoints and keys come from the provider's discovery document, and
 the ID token is checked with PyJWT.
 """
@@ -17,9 +17,9 @@ from pydantic import BaseModel
 
 from kubeiq.auth import oauth
 from kubeiq.auth.oauth import SignInError
-from kubeiq_ee.sso import outbound
-from kubeiq_ee.sso.config import Oidc
-from kubeiq_ee.sso.person import Person
+from kubeiq.auth.oidc import outbound
+from kubeiq.auth.oidc.config import Oidc
+from kubeiq.auth.oidc.person import Person
 
 # Public keys only. "none" and the HS family are not here, so a token cannot choose to be
 # unsigned or to be "signed" with a value that is public.
@@ -162,14 +162,24 @@ def _person(config: Oidc, claims: dict[str, Any]) -> Person:
                 "only the groups assigned to KubeiQ",
             )
     names = [claims.get("preferred_username"), claims.get("name")]
-    if claims.get("email_verified") is not False:  # some providers do not say; it is a label
-        names.insert(0, claims.get("email"))
+    # An address the provider does not vouch for is no label and no way to an invitation. Some
+    # providers do not say either way (Entra ID); their sign-in name is an address too.
+    # Some send the answer as text (Amazon Cognito).
+    disowned = str(claims.get("email_verified")).lower() == "false"
+    mail = [] if disowned else [claims.get("email")]
+    names = [*mail, *names]
+    emails = [
+        n.strip().lower()
+        for n in (*mail, claims.get("preferred_username"))
+        if isinstance(n, str) and "@" in n
+    ]
     return Person(
         kind="oidc",
         issuer=f"oidc:{config.issuer.rstrip('/')}",
         subject=str(claims["sub"]),
         names=tuple(n for n in names if isinstance(n, str)),
         groups=as_groups(groups),
+        emails=tuple(dict.fromkeys(emails)),
     )
 
 
@@ -194,5 +204,5 @@ def test(config: Oidc) -> str:
         raise SignInError("failed", "The provider publishes no key KubeiQ can check tokens with")
     return (
         "The provider answers and its keys can be read. Only a real sign-in checks the client "
-        "ID, the secret and the groups"
+        "ID and the secret"
     )

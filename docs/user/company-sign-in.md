@@ -1,30 +1,68 @@
 # Company Sign-In
 
-People sign in to KubeiQ with the account they already have at work, and their groups there decide
-what they can do. Three ways are supported: **OpenID Connect**, **SAML** and **LDAP** (Active
-Directory included).
+People sign in to KubeiQ with the account they already have at work.
 
-This needs a license with SSO. See [License Key](users-and-projects.md#license-key). Without one,
-use [Sign In with Google](google-sign-in.md) or passwords.
+| Plan | What you get |
+|------|--------------|
+| Every plan, Free included | One **OpenID Connect** provider (Entra ID, Okta, Keycloak, Auth0 and others). You allow people by email under **Users** |
+| Pro and Enterprise | Also **SAML** and **LDAP** (Active Directory included), and **groups** at your provider that decide who signs in and with which role |
+
+See [Plans](../plans.md). [Sign In with Google](google-sign-in.md) and passwords are in every plan
+too.
 
 ## Before You Start
 
 - Open KubeiQ at the address your team will use, with HTTPS. The values shown for your provider are
   built from it.
-- Create groups at your provider, for example `kubeiq-admins` and `kubeiq-viewers`. **Only people in
-  a group you list can sign in.**
 - Keep the master key. The `admin` user always signs in with it, whatever happens to the provider.
 
 Set everything up as an admin under **Settings › Sign-In**, **Company Sign-In**. Fill in the form,
 select **Test Connection**, turn the switch on and select **Save**. Then try a real sign-in in a
-private window before you tell your team: only that checks the secret and the groups.
+private window before you tell your team: only that checks the secret.
 
 ## OpenID Connect
 
 1. At your provider, create a **web application** and add the **Redirect URI** KubeiQ shows.
 2. Enter the **Issuer**, **Client ID** and **Client Secret**.
-3. Make the provider put the person's groups into the **ID token**. KubeiQ reads the claim `groups`;
-   change it under **More Options** when yours has another name.
+3. Allow people, in one of two ways.
+
+### Allow People by Email (Every Plan)
+
+1. Open **Settings › Users** and, under **Allow Someone**, enter the person's email and a role.
+   They get no password and show as **Invited**.
+2. They open KubeiQ and choose **Continue with** your provider's name.
+
+How KubeiQ knows who is who:
+
+- **The first sign-in is matched by email.** The account goes to the person your provider names
+  with that address: its `email` claim, unless the provider says the address is not verified, or
+  a `preferred_username` that is an address (Entra ID).
+- **After that the email means nothing.** KubeiQ remembers your provider's own lasting ID for the
+  person, so a changed or reused address opens no account.
+- **Only an invitation can be taken this way.** An account with a password, a Google account, or
+  one somebody already signed in to is never opened because an email matches.
+- Nobody else gets in, and no account is made at sign-in.
+
+Your provider is trusted to say whose address is whose. If people can set their own email there
+without it being checked, allow admins only after you know the address is theirs.
+
+To move someone who already has a KubeiQ password, select **Use Company Sign-In** on their row
+under **Users**. Their user name must be their email. The password stops working, they are signed
+out, and they keep their roles. **Give a Password** is the way back.
+
+People sign in again after 24 hours (**Sign in Again After** under **More Options**). KubeiQ is
+not told when someone leaves your company, so remove them under **Users**, or wait for that time
+to pass: without a sign-in at your provider they do not get back in.
+
+### Let Groups Decide (Pro and Enterprise)
+
+Create groups at your provider, for example `kubeiq-admins` and `kubeiq-viewers`, and list them
+under **Groups** in the form. **Only people in a group you list can sign in**, they get an account
+at their first sign-in, and nobody has to allow them. Make the provider put the person's groups
+into the **ID token**. KubeiQ reads the claim `groups`; change it under **More Options** when yours
+has another name.
+
+With no group listed, people are allowed by email as above.
 
 | Provider | Issuer | Groups |
 |----------|--------|--------|
@@ -33,6 +71,8 @@ private window before you tell your team: only that checks the secret and the gr
 | Keycloak | `https://<host>/realms/<realm>` | Add a Group Membership mapper named `groups` to the client. With "Full group path" on, names start with `/` |
 
 ## SAML
+
+SAML needs Pro or Enterprise.
 
 1. At your provider, create a SAML application with the **Entity ID** and **Reply URL** KubeiQ shows.
 2. Let it sign the **assertion** (not only the response) with SHA-256, and do not encrypt it.
@@ -53,6 +93,8 @@ the KubeiQ sign-in page; opening KubeiQ from a tile at your provider is not supp
 
 ## LDAP and Active Directory
 
+LDAP needs Pro or Enterprise.
+
 1. Create a service account that can read people and groups, and nothing more.
 2. Enter the server, the service account's full name (DN), its password and the search base.
 3. Leave **Username Attribute** at `sAMAccountName` for Active Directory. Elsewhere it is often `uid`.
@@ -70,6 +112,8 @@ password.
 
 ## Groups
 
+Groups need Pro or Enterprise.
+
 | Role | What the group gets |
 |------|---------------------|
 | **Viewer**, **Editor** or a [custom role](users-and-projects.md#custom-roles) | That role in the project you choose |
@@ -85,6 +129,9 @@ password.
 - A new person gets an account at their first sign-in, if your plan has room.
 
 ## People Who Already Have a KubeiQ Account
+
+This is for groups. Where you allow people by email, use **Use Company Sign-In** under **Users**
+instead.
 
 KubeiQ never opens an existing account because the email matches. That person sees "A KubeiQ user with
 your name exists already". They:
@@ -106,8 +153,12 @@ LDAP, KubeiQ's own [two-factor sign-in](users-and-projects.md#two-factor-sign-in
 
 ## When the License Ends
 
-People who have signed in before still can, with the access they have or less. New people cannot, and the
-settings can only be turned off.
+OpenID Connect with people allowed by email is in every plan and goes on as before.
+
+With SAML, LDAP or groups, people who have signed in before still can, with the access they have or
+less. New people cannot, and those settings can only be turned off. For OpenID Connect you can also
+select **Allow People by Email Instead**: the groups are removed, everyone keeps the account and
+access they have, and new people need their email allowed.
 
 If the provider is gone too, open **Settings › Users** and select **Give a Password** on someone's row.
 Their account becomes a normal KubeiQ account with the access it has now.
@@ -119,6 +170,7 @@ sign-in.
 
 | Symptom | Cause and fix |
 |---------|---------------|
+| "This account is not allowed yet" | Their email is not under **Users**, it belongs to an account with a password (use **Use Company Sign-In**), the provider sends another address, or it says the address is not verified. Activity says which |
 | "You are in none of the groups" | The group is not listed, is written differently, or the provider sends no groups. Activity says which |
 | "The sign-in took too long" | It was started in another browser or more than 10 minutes ago, or the address in the form is not the one people use |
 | "This account could not be confirmed" | See Activity. Often the secret, the certificate, or a server clock that is off by more than a minute |

@@ -24,9 +24,10 @@ Nobody can sign in unless an admin allowed them, or listed one of their groups f
 1. Open **Settings › Users**.
 2. Under **Allow Someone**, enter the **Email**, pick a **Role** and, for editors and viewers,
    the **Project**. Select **Allow**.
-3. With Sign in with Google off, KubeiQ creates a password and shows it once. Share it; the
-   person can change it under **Settings › Account** (at least 8 characters). With Google on,
-   there is no password, see [Sign In with Google](google-sign-in.md).
+3. KubeiQ creates a password and shows it once. Share it; the person can change it under
+   **Settings › Account** (at least 8 characters). With [Sign In with Google](google-sign-in.md)
+   or your company's [OpenID Connect provider](company-sign-in.md) turned on there is no
+   password: they sign in there with this email. With both on, choose one under **Signs In With**.
 
 A user shows as **Invited** until the first sign-in, then with the time of the last one.
 

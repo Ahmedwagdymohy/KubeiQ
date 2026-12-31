@@ -8,9 +8,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.fake_oidc import CLIENT_ID, CLIENT_SECRET, FakeOidc
 
 from conftest import Clock, Start, Vendor
-from fake_oidc import CLIENT_ID, CLIENT_SECRET, FakeOidc
 from kubeiq.db.session import get_sessionmaker
 
 ADDRESS = "http://testserver"

@@ -1,17 +1,22 @@
 """Ways to sign in that an extension adds (``core/extensions.py``, ADR 0031).
 
-Core knows only what its own pages need: which options the login page offers, and how to confirm
-the password of an account whose password lives in a directory. Everything else, the routes
-included, is the extension's.
+Core has passwords, Google and one OpenID Connect provider by invitation (ADR 0039). An extension
+can add kinds of provider, and can decide who a person from any provider is: by their groups, or
+because they connected an account they already had. Core asks; the routes of the added kinds and
+all of that logic are the extension's.
 """
 
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth.passwords import verify_password
 from kubeiq.db.models import User
+
+if TYPE_CHECKING:
+    from kubeiq.auth.oidc.config import Provider
+    from kubeiq.auth.oidc.person import Person
 
 
 class SignInOption(BaseModel):
@@ -25,11 +30,18 @@ class SignInOption(BaseModel):
 
 class SignInSource(Protocol):
     async def options(self, session: AsyncSession) -> list[SignInOption]:
-        """What the login page offers. Public, so nothing secret."""
+        """What the login page offers besides core's own. Public, so nothing secret."""
         ...
 
     async def check_password(self, session: AsyncSession, user: User, password: str) -> bool:
         """Whether this is the user's password at their identity provider."""
+        ...
+
+    async def company_user(
+        self, session: AsyncSession, provider: "Provider", person: "Person", link_to: str | None
+    ) -> User | None:
+        """The user a person from an identity provider is, or ``SignInError``. None: not this
+        extension's to decide, and core's rule applies (``auth/oidc/accounts.py``)."""
         ...
 
 
@@ -52,3 +64,9 @@ async def check_password(session: AsyncSession, user: User, password: str) -> bo
     if user.types_password and _source:
         return await _source.check_password(session, user, password)
     return False
+
+
+async def company_user(
+    session: AsyncSession, provider: "Provider", person: "Person", link_to: str | None
+) -> User | None:
+    return await _source.company_user(session, provider, person, link_to) if _source else None

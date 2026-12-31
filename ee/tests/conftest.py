@@ -19,17 +19,19 @@ from tests.conftest import (  # noqa: F401
     client,
 )
 
+from kubeiq.api.v1 import oidc as oidc_api
 from kubeiq.auth import deps, plan, providers
+from kubeiq.auth.oidc import protocol
 from kubeiq.core.extensions import Extensions
 from kubeiq.main import create_app
 from kubeiq_ee import roles, sso
 from kubeiq_ee.licensing.api import build_router
 from kubeiq_ee.licensing.manager import LicenseManager
 from kubeiq_ee.licensing.token import License, encode
-from kubeiq_ee.sso import oidc, public_api
 
 if TYPE_CHECKING:
-    from fake_oidc import FakeOidc
+    from tests.fake_oidc import FakeOidc
+
     from office import Office
 
 KEY_ID = "test-1"
@@ -70,9 +72,9 @@ class Clock:
 
 @pytest.fixture(autouse=True)
 def _no_attempts_yet() -> None:
-    for counter in (deps.throttle, deps.password_checks, public_api.stray):
+    for counter in (deps.throttle, deps.password_checks, oidc_api.stray):
         counter._failures.clear()
-    oidc._cache.clear()
+    protocol._cache.clear()
 
 
 @pytest.fixture
@@ -124,7 +126,7 @@ def office(start: Start, vendor: Vendor, clock: Clock) -> "Office":
 
 @pytest.fixture
 def idp() -> Iterator["FakeOidc"]:
-    from fake_oidc import FakeOidc
+    from tests.fake_oidc import FakeOidc
 
     fake = FakeOidc()
     yield fake

@@ -1,6 +1,6 @@
 # 0031 — Company sign-in with OpenID Connect, SAML and LDAP
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by ADR 0039: OpenID Connect moved to core (by invitation), the feature is Pro, not Enterprise
 - **Date:** 2026-12-25
 - **Extends:** ADR 0008 (users), 0013 (Google sign-in), 0020 (licenses), 0022 (two-factor)
 

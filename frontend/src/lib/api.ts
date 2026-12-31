@@ -810,6 +810,8 @@ export type SsoProvider = {
 };
 export type SsoSettings = { licensed: boolean; providers: Record<SsoKind, SsoProvider> };
 export type SsoTest = { ok: boolean; message: string; member_of: string[] };
+/** The OpenID Connect provider every plan has. `by_groups`: groups decide who signs in (a paid feature), not invitations. */
+export type OidcSettings = { provider: SsoProvider; by_groups: boolean };
 /** Proof that it is the account's owner; for LDAP also who they are in the directory. */
 export type SsoConnect = { password?: string; code?: string; directory_username?: string; directory_password?: string };
 
@@ -854,7 +856,9 @@ export type ApiToken = {
   token?: string;
 };
 
-export type Users = { users: User[]; max_users: number | null; plan: string };
+/** `invite_with`: how an allowed email signs in without a password, the default first. Empty: they get a password. */
+export type InviteWay = "google" | "oidc";
+export type Users = { users: User[]; max_users: number | null; plan: string; invite_with: InviteWay[] };
 
 export type ProjectScope = { cluster_id: string; namespaces: string[] };
 export type ProjectMember = { user_id: string; role: ProjectRole; username?: string };
@@ -1428,6 +1432,10 @@ export const api = {
     request<Me | { two_factor_required: true }>("/api/v1/auth/sso/ldap/login", json("POST", { username, password })),
   connectSso: (kind: SsoKind, proof: SsoConnect) =>
     request<{ url: string | null }>(`/api/v1/me/sso/${kind}/connect`, json("POST", proof)),
+  oidcSettings: () => request<OidcSettings>("/api/v1/settings/oidc"),
+  saveOidc: (body: Record<string, unknown>) => request<OidcSettings>("/api/v1/settings/oidc", json("PUT", body)),
+  testOidc: (settings: Record<string, unknown>) =>
+    request<{ ok: boolean; message: string }>("/api/v1/settings/oidc/test", json("POST", { settings })),
   ssoSettings: () => request<SsoSettings>("/api/v1/settings/sso"),
   saveSso: (kind: SsoKind, body: Record<string, unknown>) =>
     request<SsoSettings>(`/api/v1/settings/sso/${kind}`, json("PUT", body)),
@@ -1456,11 +1464,11 @@ export const api = {
     request<ApiToken>("/api/v1/me/tokens", json("POST", { name, expires_days })),
   revokeApiToken: (id: string) => request<void>(`/api/v1/me/tokens/${id}`, json("DELETE")),
   users: () => request<Users>("/api/v1/users"),
-  inviteUser: (body: { email: string; role: InviteRole; project_id?: string }) =>
+  inviteUser: (body: { email: string; role: InviteRole; project_id?: string; sign_in?: InviteWay }) =>
     request<User>("/api/v1/users/invite", json("POST", body)),
   createUser: (body: { username: string; role: Role; password?: string }) =>
     request<User>("/api/v1/users", json("POST", body)),
-  updateUser: (id: string, body: { role?: Role; reset_password?: boolean }) =>
+  updateUser: (id: string, body: { role?: Role; reset_password?: boolean; company_sign_in?: boolean }) =>
     request<User>(`/api/v1/users/${id}`, json("PATCH", body)),
   deleteUser: (id: string) => request<void>(`/api/v1/users/${id}`, json("DELETE")),
   roles: () => request<Roles>("/api/v1/roles"),
