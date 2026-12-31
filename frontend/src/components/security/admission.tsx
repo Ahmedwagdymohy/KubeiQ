@@ -5,6 +5,8 @@ import { useState } from "react";
 
 import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
 import { objectHref, targetLabel } from "@/components/security/shared";
+import { Field, input, primaryButton, textAction } from "@/components/settings/fields";
+import { ErrorState, SkeletonRows } from "@/components/states";
 import { CodeBlock, TimeAgo } from "@/components/ui";
 import {
   admissionApi,
@@ -29,8 +31,6 @@ const ENDS: Record<PolicyExceptionRow["state"], { label: string; tone: string }>
   soon: { label: "Ends soon", tone: "text-warning" },
   ok: { label: "Ends", tone: "text-muted" },
 };
-const FIELD = "h-9 rounded-lg border border-control bg-bg px-2.5 text-sm outline-none focus:border-accent";
-const PRIMARY = "flex h-9 w-fit items-center rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink hover:bg-accent-strong disabled:opacity-60";
 
 /** A draft: the file, what to know about it, and a pull request when a repository is connected. */
 function DraftResult({ cluster, draft, title, canPropose }: { cluster: string; draft: PolicyDraft; title: string; canPropose: boolean }) {
@@ -50,8 +50,8 @@ function DraftResult({ cluster, draft, title, canPropose }: { cluster: string; d
             Pull request opened
           </a>
         ) : (
-          <button type="button" onClick={() => propose.mutate()} disabled={propose.isPending} className={PRIMARY}>
-            {propose.isPending ? "Opening" : "Open a pull request"}
+          <button type="button" onClick={() => propose.mutate()} disabled={propose.isPending} className={`${primaryButton} w-fit`}>
+            {propose.isPending ? "Opening" : "Open Pull Request"}
           </button>
         ))}
       {propose.error && <p className="text-sm text-danger">{propose.error.message}</p>}
@@ -78,7 +78,7 @@ function DraftPolicy({ cluster, data }: { cluster: string; data: Admission }) {
   return (
     <section className="flex flex-col gap-3">
       <div>
-        <h2 className="text-base font-semibold">Draft a policy</h2>
+        <h2 className="text-base font-semibold">Draft a Policy</h2>
         <p className="max-w-3xl text-sm text-muted">KubeiQ writes the file. You review it and apply it through Git, so the policy has an owner and a history.</p>
       </div>
       <form
@@ -89,9 +89,8 @@ function DraftPolicy({ cluster, data }: { cluster: string; data: Admission }) {
         }}
       >
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted">Policy</span>
-            <select value={template} onChange={(e) => { setTemplate(e.target.value); draft.reset(); }} className={FIELD}>
+          <Field label="Policy">
+            <select value={template} onChange={(e) => { setTemplate(e.target.value); draft.reset(); }} className={input}>
               <optgroup label="Every pod">
                 {(templates.data ?? []).filter((t) => t.pack !== "ai").map((t) => (
                   <option key={t.id} value={t.id}>
@@ -107,33 +106,30 @@ function DraftPolicy({ cluster, data }: { cluster: string; data: Admission }) {
                 ))}
               </optgroup>
             </select>
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted">Written for</span>
-            <select value={engine} onChange={(e) => { setEngine(e.target.value as typeof engine); draft.reset(); }} className={FIELD}>
+          </Field>
+          <Field label="Written For">
+            <select value={engine} onChange={(e) => { setEngine(e.target.value as typeof engine); draft.reset(); }} className={input}>
               <option value="kyverno">Kyverno (ValidatingPolicy)</option>
               <option value="kubernetes">Kubernetes itself (ValidatingAdmissionPolicy)</option>
             </select>
-          </label>
+          </Field>
         </div>
         {chosen && <p className="text-sm text-muted">{chosen.why}</p>}
         {chosen?.values && (
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted">Your {chosen.values}, separated by spaces</span>
-            <input value={values} onChange={(e) => setValues(e.target.value)} placeholder={chosen.example ?? ""} className={`${FIELD} font-mono`} />
-          </label>
+          <Field label={`Your ${chosen.values.replace(/^./, (c) => c.toUpperCase())}`} hint="Separated by spaces">
+            <input value={values} onChange={(e) => setValues(e.target.value)} placeholder={chosen.example ?? ""} className={`${input} font-mono`} />
+          </Field>
         )}
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="text-muted">Only pods with this label (empty for every pod)</span>
-          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={chosen?.pack === "ai" ? "kubeiq.io/ai-role=agent" : "key=value"} className={`${FIELD} font-mono`} />
-        </label>
+        <Field label="Only Pods With This Label" hint="Empty: every pod">
+          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={chosen?.pack === "ai" ? "kubeiq.io/ai-role=agent" : "key=value"} className={`${input} font-mono`} />
+        </Field>
         <label className="flex items-center gap-2 text-sm text-muted">
           <input type="checkbox" checked={enforce} onChange={(e) => setEnforce(e.target.checked)} className="accent-accent" />
           Refuse pods that break it. Leave off to only report at first
         </label>
         {draft.error && <p className="text-sm text-danger">{draft.error.message}</p>}
-        <button type="submit" disabled={draft.isPending || !templates.data} className={PRIMARY}>
-          Write the policy
+        <button type="submit" disabled={draft.isPending || !templates.data} className={`${primaryButton} w-fit`}>
+          Write the Policy
         </button>
         {draft.data && <DraftResult cluster={cluster} draft={draft.data} title={`Add policy: ${chosen?.title ?? template}`} canPropose={data.can_propose} />}
       </form>
@@ -159,29 +155,25 @@ function DraftException({ cluster, policy, data, onClose }: { cluster: string; p
       }}
     >
       <div className="grid gap-3 sm:grid-cols-[1fr_1fr_120px]">
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="text-muted">Namespace</span>
-          <input value={namespace} onChange={(e) => setNamespace(e.target.value)} className={`${FIELD} font-mono`} required />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="text-muted">Pods (empty for all; web-* for a workload)</span>
-          <input value={names} onChange={(e) => setNames(e.target.value)} className={`${FIELD} font-mono`} />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="text-muted">Ends in (days)</span>
-          <input type="number" min={1} max={90} value={days} onChange={(e) => setDays(Number(e.target.value))} className={FIELD} />
-        </label>
+        <Field label="Namespace">
+          <input value={namespace} onChange={(e) => setNamespace(e.target.value)} className={`${input} font-mono`} required />
+        </Field>
+        <Field label="Pods" hint="Empty: all. Use web-* for a workload">
+          <input value={names} onChange={(e) => setNames(e.target.value)} className={`${input} font-mono`} />
+        </Field>
+        <Field label="Ends in Days">
+          <input type="number" min={1} max={90} value={days} onChange={(e) => setDays(Number(e.target.value))} className={input} />
+        </Field>
       </div>
-      <label className="flex flex-col gap-1 text-sm">
-        <span className="text-muted">Why it is needed</span>
-        <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} className={FIELD} required minLength={3} />
-      </label>
+      <Field label="Why It Is Needed">
+        <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} className={input} required minLength={3} />
+      </Field>
       {draft.error && <p className="text-sm text-danger">{draft.error.message}</p>}
       <div className="flex gap-3">
-        <button type="submit" disabled={draft.isPending} className={PRIMARY}>
-          Write the exception
+        <button type="submit" disabled={draft.isPending} className={`${primaryButton} w-fit`}>
+          Write the Exception
         </button>
-        <button type="button" onClick={onClose} className="text-sm text-muted hover:text-fg">
+        <button type="button" onClick={onClose} className={textAction}>
           Close
         </button>
       </div>
@@ -195,8 +187,8 @@ export function AdmissionView({ cluster }: { cluster: string }) {
   const data = useQuery({ queryKey: ["security-admission", cluster], queryFn: () => admissionApi.get(cluster) });
   const [open, setOpen] = useState<string | null>(null);
   const [excepting, setExcepting] = useState<string | null>(null);
-  if (data.isPending) return <p className="text-sm text-muted">Reading the cluster&apos;s policies</p>;
-  if (data.error) return <p className="text-sm text-danger">{data.error.message}</p>;
+  if (data.isPending) return <SkeletonRows rows={6} />;
+  if (data.error) return <ErrorState title="The policies did not load" error={data.error} onRetry={() => data.refetch()} />;
   const state = data.data;
   const engines = (Object.keys(ENGINES) as PolicyEngine[]).filter((e) => state.engines[e] && state.policies.some((p) => p.engine === e));
   const key = (p: AdmissionPolicy) => `${p.engine}/${p.namespace ?? ""}/${p.name}`;

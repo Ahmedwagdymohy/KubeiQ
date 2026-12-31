@@ -1260,7 +1260,6 @@ export type NetworkSummary = {
 };
 export type NetworkCoverage = NetworkSummary & { workloads: WorkloadCoverage[] };
 export type SecurityNetwork = { summary: NetworkSummary | null; workloads: WorkloadCoverage[] };
-export type PolicyRule = { kind: string; name: string; action: string; violations: number; listed: number; audited_at: string | null };
 export type SecuritySeverity = "critical" | "high" | "medium" | "low";
 export type SecurityTarget = { kind: string; name: string; namespace: string | null };
 /** ``access``: the registry asked for credentials, or refused those it got. */
@@ -2068,7 +2067,6 @@ export const api = {
   checkEdit: (body: { cluster_id: string; namespace: string | null; yaml: string; before?: string }) =>
     request<ManifestCheck>("/api/v1/manager/check", json("POST", body)),
   securityNetwork: (clusterId: string) => request<SecurityNetwork>(`/api/v1/security/network?${query({ cluster_id: clusterId })}`),
-  securityPolicies: (clusterId: string) => request<PolicyRule[]>(`/api/v1/security/policies?${query({ cluster_id: clusterId })}`),
   securitySummary: (clusterId: string) => request<PostureSummary>("/api/v1/security/summary", json("POST", { cluster_id: clusterId })),
   securityFix: (clusterId: string, key: string) => request<FindingFix>("/api/v1/security/fix", json("POST", { cluster_id: clusterId, key })),
   costReport: (clusterId: string, group: CostGroup, label?: string | null) =>

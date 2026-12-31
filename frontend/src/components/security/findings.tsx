@@ -6,6 +6,8 @@ import { useMemo, useState } from "react";
 import { KindIcon } from "@/components/manager/kind-icons";
 import { AcceptedTag } from "@/components/security/accept";
 import { kindResource, NewTag, reporterLabel, SEVERITIES, SeverityPill, SYSTEM_REASON, targetLabel } from "@/components/security/shared";
+import { control } from "@/components/settings/fields";
+import { ErrorState, SkeletonRows } from "@/components/states";
 import { api, type SecurityFinding, type SecuritySeverity } from "@/lib/api";
 
 const CATEGORIES: [SecurityFinding["category"] | "all", string][] = [
@@ -46,8 +48,8 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
   );
   const filtered = severity !== "all" || category !== "all" || namespace !== "" || q !== "" || fresh;
 
-  if (data.isPending) return <p className="text-sm text-muted">Reading findings</p>;
-  if (data.error) return <p className="text-sm text-danger">{data.error.message}</p>;
+  if (data.isPending) return <SkeletonRows rows={8} />;
+  if (data.error) return <ErrorState title="The findings did not load" error={data.error} onRetry={() => data.refetch()} />;
 
   return (
     <div className="flex flex-col gap-4">
@@ -84,7 +86,7 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
           aria-label="Area"
           value={category}
           onChange={(e) => setCategory(e.target.value as typeof category)}
-          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm transition-colors placeholder:text-subtle focus:border-accent"
+          className={control}
         >
           {CATEGORIES.map(([key, label]) => (
             <option key={key} value={key}>
@@ -96,7 +98,7 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
           aria-label="Namespace"
           value={namespace}
           onChange={(e) => setNamespace(e.target.value)}
-          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm transition-colors placeholder:text-subtle focus:border-accent"
+          className={control}
         >
           <option value="">All namespaces</option>
           {namespaces.map((n) => (
@@ -111,7 +113,7 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
           onChange={(e) => setText(e.target.value)}
           placeholder="Find a finding or object"
           aria-label="Find a finding or object"
-          className="h-8 w-56 rounded-lg border border-control bg-bg px-2.5 text-sm transition-colors placeholder:text-subtle focus:border-accent"
+          className={`${control} w-56`}
         />
         <label className="flex items-center gap-2 text-sm text-muted">
           <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} className="accent-accent" />
@@ -156,7 +158,7 @@ export function FindingsView({ cluster, onlyNew = false, onOpen }: { cluster: st
               <button
                 type="button"
                 onClick={() => onOpen(f)}
-                className="grid w-full grid-cols-[88px_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left hover:bg-surface md:grid-cols-[88px_minmax(0,1fr)_minmax(0,0.9fr)_140px]"
+                className="grid w-full grid-cols-[64px_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left hover:bg-surface md:grid-cols-[88px_minmax(0,1fr)_minmax(0,0.9fr)_140px]"
               >
                 <SeverityPill severity={f.severity} />
                 <span className="flex min-w-0 flex-col">

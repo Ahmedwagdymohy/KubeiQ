@@ -8,7 +8,8 @@ import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
 import { AcceptedNote, AcceptedTag, AcceptForm } from "@/components/security/accept";
 import { InUseLine, LoadedTag, VexTag } from "@/components/security/in-use";
 import { NewTag, SEVERITIES, SeverityCounts, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
-import { textAction } from "@/components/settings/fields";
+import { control, textAction } from "@/components/settings/fields";
+import { ErrorState, SkeletonRows } from "@/components/states";
 import { Preview } from "@/components/ui";
 import { useMayAccept } from "@/hooks/use-may-accept";
 import { useMe } from "@/hooks/use-me";
@@ -104,8 +105,8 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
     setOpen(next);
   };
 
-  if (data.isPending) return <p className="text-sm text-muted">Reading vulnerabilities</p>;
-  if (data.error) return <p className="text-sm text-danger">{data.error.message}</p>;
+  if (data.isPending) return <SkeletonRows rows={8} />;
+  if (data.error) return <ErrorState title="The vulnerabilities did not load" error={data.error} onRetry={() => data.refetch()} />;
   if ((data.data ?? []).length === 0)
     return (
       <div className="flex flex-col gap-4">
@@ -138,7 +139,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
           aria-label="Lowest severity"
           value={min}
           onChange={(e) => setMin(e.target.value as SecuritySeverity)}
-          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm transition-colors placeholder:text-subtle focus:border-accent"
+          className={control}
         >
           <option value="critical">Critical only</option>
           <option value="high">High and above</option>
@@ -156,7 +157,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
         {(data.data ?? []).some((v) => v.loaded != null) && (
           <label className="flex items-center gap-2 text-sm text-muted">
             <input type="checkbox" checked={loaded} onChange={(e) => setLoaded(e.target.checked)} className="accent-accent" />
-            Only loaded at runtime <Preview />
+            Only loaded at runtime <Preview untried="with a real Kubescape node agent" />
           </label>
         )}
         <input
@@ -165,7 +166,7 @@ export function VulnerabilitiesView({ cluster, onlyNew = false }: { cluster: str
           onChange={(e) => setText(e.target.value)}
           placeholder="Find an image, CVE or package"
           aria-label="Find an image, CVE or package"
-          className="h-8 w-60 rounded-lg border border-control bg-bg px-2.5 text-sm transition-colors placeholder:text-subtle focus:border-accent"
+          className={`${control} w-60`}
         />
       </div>
 
