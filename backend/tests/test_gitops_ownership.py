@@ -6,6 +6,7 @@ import asyncio
 import copy
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 from kubeiq.api.v1 import git as git_api
 from kubeiq.api.v1 import gitops as gitops_api
 from kubeiq.auth.deps import LoginThrottle
+from kubeiq.changes import service as changes
 from kubeiq.changes.models import Change, ChangeSource
 from kubeiq.core import k8s
 from kubeiq.db.models import RolloutCheck
@@ -22,6 +24,7 @@ from kubeiq.git import service as git_service
 from kubeiq.git.client import client_for
 from kubeiq.git.models import GitError
 from kubeiq.gitops import reading, service
+from kubeiq.gitops.models import App, Delivery, Resource, Source, State
 from kubeiq.rollouts import service as rollouts
 from tests.conftest import AUTH
 from tests.database import database_url
@@ -199,6 +202,70 @@ def test_a_label_naming_an_app_does_not_reveal_that_app(
     admin = TestClient(viewer.app, headers=AUTH)
     seen = admin.get(url, params=where | {"name": "web2"}).json()
     assert seen["name"] == "bank-ledger" and seen["verified"] is False
+
+
+def test_a_scan_names_an_owner_and_its_commit_only_when_the_app_is_believed(
+    client: TestClient, git: FakeGit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What a scan stores is read by everyone who may read the workload's namespace."""
+    when = datetime(2027, 4, 2, 10, 0, tzinfo=UTC)
+    sha = git.repo().commit("main", "Bump web to 1.5.0", {"apps/shop/web.yaml": "x"})
+    body = {"name": "Deploy", "provider": "github", "token": TOKEN, "owners": ["acme"]}
+    assert client.post("/api/v1/settings/git", json=body | {"clusters": [CLUSTER]}).status_code
+    apps: list[App] = []
+
+    async def state_of(cluster_id: str, api: Any, fresh: bool = False) -> State:
+        return State(tools=["argocd"], apps=apps)
+
+    monkeypatch.setattr(changes.gitops, "state_of", state_of)
+
+    def scan(namespace: str, listed: bool = True, marks: dict[str, Any] | None = None) -> Any:
+        apps[:] = [
+            App(
+                tool="argocd",
+                kind="Application",
+                namespace=namespace,
+                name="shop-web",
+                target_namespace="bank",
+                source=Source(kind="git", repo="https://github.com/acme/deploy", path="apps/shop"),
+                revision=sha,
+                resources=[Resource(kind="Deployment", namespace="shop", name="web")]
+                if listed
+                else [Resource(kind="Service", namespace="bank", name="ledger")],
+                history=[Delivery(revision=sha, at=when)],
+            )
+        ]
+        workload = SimpleNamespace(
+            kind="Deployment", namespace="shop", name="web", ref="Deployment/shop/web"
+        )
+        workload.raw = {"metadata": marks or {}}
+        change = Change(
+            kind="rollout",
+            ref=workload.ref,
+            namespace="shop",
+            at=when,
+            title="The image went from 1.4.2 to 1.5.0",
+            via="Argo CD",
+        )
+        finder = changes.ChangeFinder(CLUSTER)
+        target = changes.Target(workloads=[workload], configs={})  # type: ignore[list-item]
+        incident = SimpleNamespace(id="one")
+        asyncio.run(finder._delivered(None, [incident], {"one": target}, {"one": [change]}))  # type: ignore[arg-type, list-item]
+        return finder.owners.get("one"), change.source
+
+    owner, source = scan("argocd")
+    assert owner and owner.trusted and source and source.commit_title == "Bump web to 1.5.0"
+    asked = len(git.asked)
+    git_service.forget()
+    # An app someone made elsewhere that claims the workload: not named, and nothing is read.
+    assert scan("team-a") == (None, None)
+    # The same in the workload's own namespace: named, with its own details, and no commit.
+    owner, source = scan("shop")
+    assert owner and not owner.trusted and source and source.commit_title is None
+    # L5: a mark on the workload naming the tool's app, which does not list it.
+    tracked = {"annotations": {service.ARGO_TRACKING: "shop-web:apps/Deployment:shop/web"}}
+    assert scan("argocd", listed=False, marks=tracked) == (None, None)
+    assert len(git.asked) == asked
 
 
 # --- H1 and L6 through the API: the commits of a workload ---------------------------------------
