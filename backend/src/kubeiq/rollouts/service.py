@@ -30,7 +30,7 @@ from kubeiq.auth import repository as audit
 from kubeiq.changes import journal
 from kubeiq.changes.cluster import tool as tool_of
 from kubeiq.changes.models import Change
-from kubeiq.db.models import DEFAULT_ORG, RolloutCheck, WatchIncident
+from kubeiq.db.models import DEFAULT_ORG, AutofixRun, RolloutCheck, WatchIncident
 from kubeiq.detectors.changes import WORKLOADS, Target
 from kubeiq.fixes import live, plan, verify
 from kubeiq.git import connections, repos
@@ -352,12 +352,27 @@ async def judge(
     latest: dict[str, datetime] = {}
     for row in rows:
         latest[row.workload] = max(latest.get(row.workload, _aware(row.at)), _aware(row.at))
+    # An automatic fix (ADR 0070) checks its own rollout, puts it back if it did not help and
+    # says so. Until it has ended there is nothing to add; what breaks afterwards is judged.
+    fixing = set(
+        (
+            await session.scalars(
+                select(AutofixRun.workload).where(
+                    AutofixRun.org_id == org_id,
+                    AutofixRun.cluster_id == report.cluster_id,
+                    AutofixRun.status.in_(("running", "applied")),
+                )
+            )
+        ).all()
+    )
     decided: list[RolloutCheck] = []
     for row in rows:
         target = _target(row.workload)
         if target is None:
             continue
         newer = latest[row.workload] > _aware(row.at)
+        if row.workload in fixing and not newer and now - _aware(row.at) < GIVE_UP:
+            continue
         state: verify.Rollout | None = verify.Rollout(done=False)
         unreadable = blind
         if not newer and not blind:

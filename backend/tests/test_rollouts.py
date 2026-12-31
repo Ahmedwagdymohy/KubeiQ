@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from kubeiq.changes.models import Change
 from kubeiq.collectors.models import Gap
-from kubeiq.db.models import AuditEvent, ChangeEntry, RolloutCheck
+from kubeiq.db.models import AuditEvent, AutofixRun, ChangeEntry, RolloutCheck
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes.verify import Rollout
 from kubeiq.gitops.models import App, Delivery, Resource, Source, State
@@ -145,6 +145,54 @@ def test_a_new_problem_after_the_rollout_is_a_regression(
     assert detail == "CrashLoopBackOff: Environment variable DATABASE_URL is missing"
     alert = world["alerts"][0]
     assert alert.rule == "rollout.regressed" and alert.title.startswith("Rollout made it worse")
+
+
+def fixing(status: str) -> None:
+    """The one automatic fix of ``WEB`` is now at ``status``."""
+
+    async def put() -> None:
+        async with get_sessionmaker()() as session:
+            run = await session.scalar(select(AutofixRun)) or AutofixRun(
+                project_id="p",
+                cluster_id=CLUSTER,
+                namespace="shop",
+                workload=WEB,
+                kind="memory",
+                problem="OOMKilled",
+                mode="auto",
+            )
+            run.status = status
+            session.add(run)
+            await session.commit()
+
+    asyncio.run(put())
+
+
+@pytest.mark.parametrize("status", ["running", "applied"])
+def test_a_rollout_an_automatic_fix_is_still_checking_is_left_to_it(
+    client: TestClient, world: dict[str, Any], status: str
+) -> None:
+    fixing(status)
+    rolled_out(minutes=-1, manager="kubeiq-apply-fix")
+    crash = diagnosis(WEB)
+    scan(0, crash)
+    scan(3, crash)
+    assert verdicts() == [("watching", None)] and world["alerts"] == []
+    fixing("fixed")  # it ended well, and the workload broke after that: a real regression
+    scan(5, crash)
+    assert verdicts()[0][0] == "regressed" and len(world["alerts"]) == 1
+
+
+def test_an_automatic_fix_that_never_ends_does_not_hold_the_verdict_for_good(
+    client: TestClient, world: dict[str, Any]
+) -> None:
+    fixing("applied")
+    rolled_out(minutes=-1)
+    scan(0)
+    scan(5, diagnosis(WEB))
+    assert verdicts() == [("watching", None)]
+    scan(30, diagnosis(WEB))
+    assert verdicts()[0][0] == "regressed"
 
 
 def test_what_was_broken_before_is_not_blamed_on_the_rollout(
