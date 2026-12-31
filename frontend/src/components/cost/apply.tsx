@@ -190,6 +190,8 @@ export function ReviewDialog({ cluster, rec, onClose }: { cluster: string; rec: 
 }
 
 const STATUS: Record<LedgerEntry["status"], [string, string]> = {
+  applying: ["Waiting for the cluster", "text-fg"],
+  dropped: ["Never reached the cluster", "text-muted"],
   applied: ["Being watched", "text-fg"],
   kept: ["In effect", "text-healthy"],
   reverted: ["Taken back by KubeiQ", "text-warning"],
@@ -270,6 +272,10 @@ export function Ledger({ cluster }: { cluster: string }) {
           In effect: about <span className="font-semibold text-fg">{money(l.in_effect_monthly, l.currency)}</span> less a month. Saved so far: about {money(l.saved, l.currency)}
         </span>
       </div>
+      <p className="max-w-3xl text-sm text-subtle">
+        A saving counts only for hours KubeiQ saw the new values in place and the workload running with them. It looks once an hour, so this is the least that was saved.
+        {l.other_currencies.length > 0 && ` Changes made while the price sheet was in ${l.other_currencies.join(", ")} are listed and not in these totals.`}
+      </p>
       <div className="overflow-x-auto rounded-lg border border-border">
         <table className="w-full min-w-[720px] border-collapse">
           <thead>

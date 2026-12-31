@@ -1,18 +1,19 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 
 import { objectHref } from "@/components/cost/overview";
-import { BasisTag, Card, Figure, money, ShareBar, TD, TH } from "@/components/cost/shared";
+import { BasisTag, Card, Figure, money, OUTLINED, ShareBar, TD, TH } from "@/components/cost/shared";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { Terminal, TimeAgo } from "@/components/ui";
+import { useMe } from "@/hooks/use-me";
 import { api, type GpuReport, type GpuWorkload } from "@/lib/api";
 
 const ROLE: Record<GpuWorkload["role"], string> = { notebook: "Notebook", model_server: "Model server", training: "Training", other: "" };
 const SHARING = { whole: "Whole GPUs", time_sliced: "Time-sliced", mig: "MIG" } as const;
 const FLAG: Record<GpuWorkload["flags"][number], [string, string]> = {
-  idle: ["Idle now", "text-warning"],
+  idle: ["Idle for half an hour", "text-warning"],
   notebook: ["Notebook left running", "text-warning"],
   pending: ["Waiting for a GPU", "text-fg"],
   oom: ["Ran out of memory", "text-danger"],
@@ -20,17 +21,47 @@ const FLAG: Record<GpuWorkload["flags"][number], [string, string]> = {
 const count = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
 /** Why there are no use figures, and what would bring them. Never a guess in their place. */
-function Exporter({ dcgm }: { dcgm: GpuReport["dcgm"] }) {
+function Exporter({ cluster, dcgm }: { cluster: string; dcgm: GpuReport["dcgm"] }) {
+  const admin = useMe().data?.role === "admin";
+  const queryClient = useQueryClient();
+  const confirm = useMutation({
+    mutationFn: async (namespace: string | null) => api.saveCostSources(cluster, { ...(await api.costSources(cluster)), dcgm_namespace: namespace }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["cost-gpu", cluster] }),
+  });
   if (dcgm.state === "read") return null;
+  const where = dcgm.namespace ?? "its namespace";
   const text = {
     none: "Kubernetes knows who was given a GPU, not whether it is busy. Install NVIDIA's DCGM exporter and KubeiQ shows the use and memory of each GPU, and which are idle.",
-    forbidden: "The DCGM exporter runs here, and KubeiQ's account may not read it. Run this once to let it. It allows reading pages of the pods in the exporter's namespace, nothing more.",
-    error: "The DCGM exporter runs here and did not answer, so use figures are missing for now.",
+    found: admin
+      ? "Pods here look like NVIDIA's DCGM exporter. KubeiQ reads them only after an admin confirms the namespace is theirs: a pod anyone starts could otherwise report any GPU as idle."
+      : "Pods here look like NVIDIA's DCGM exporter. An admin has to confirm their namespace before KubeiQ reads GPU use from them.",
+    forbidden: `The DCGM exporter runs in ${where}, and KubeiQ's account may not read it. Run this once to let it. It allows reading pages of the pods in that one namespace, nothing more.`,
+    error: `KubeiQ got no answer from a DCGM exporter in ${where}, so use figures are missing for now.`,
   }[dcgm.state];
   return (
     <div className="flex flex-col gap-3 rounded-lg bg-surface-2 px-4 py-3">
       <p className="max-w-3xl text-sm">{text}</p>
       {dcgm.grant && <Terminal commands={[dcgm.grant]} />}
+      {admin && dcgm.namespace === null && dcgm.suggested.length > 0 && (
+        <ul className="flex flex-col gap-2 text-sm">
+          {dcgm.suggested.map((namespace) => (
+            <li key={namespace} className="flex flex-wrap items-center gap-3">
+              <span className="font-mono text-[13px]">{namespace}</span>
+              <button type="button" disabled={confirm.isPending} onClick={() => confirm.mutate(namespace)} className={OUTLINED}>
+                Read GPU Use From Here
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {admin && dcgm.namespace !== null && (
+        <p className="text-sm">
+          <button type="button" disabled={confirm.isPending} onClick={() => confirm.mutate(null)} className="font-medium text-accent hover:underline">
+            Stop Reading {dcgm.namespace}
+          </button>
+        </p>
+      )}
+      {confirm.error && <p className="text-sm text-danger">{confirm.error.message}</p>}
     </div>
   );
 }
@@ -61,11 +92,11 @@ export function GpuView({ cluster }: { cluster: string }) {
         </Card>
         <Card title="Held and idle, a month">
           <Figure>{measured ? money(g.idle_monthly, g.currency) : "Not measured"}</Figure>
-          <p className="text-sm text-muted">{measured ? "Held for over an hour and under 5% busy at this moment." : "This needs the DCGM exporter."}</p>
+          <p className="text-sm text-muted">{measured ? "Held for over an hour and under 5% busy at every reading of the last half hour." : "This needs the DCGM exporter."}</p>
         </Card>
       </div>
 
-      <Exporter dcgm={g.dcgm} />
+      <Exporter cluster={cluster} dcgm={g.dcgm} />
 
       {g.workloads.length > 0 && (
         <section className="flex flex-col gap-3">

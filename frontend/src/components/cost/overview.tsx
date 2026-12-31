@@ -1,13 +1,15 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { BasisTag, Card, Figure, INPUT, money, share, ShareBar, TD, TH } from "@/components/cost/shared";
+import { BasisTag, Card, Figure, INPUT, money, OUTLINED, share, ShareBar, TD, TH } from "@/components/cost/shared";
 import { ProductLink } from "@/components/shared/product-link";
 import { ErrorState, SkeletonRows } from "@/components/states";
+import { useToast } from "@/components/toast";
 import { Terminal } from "@/components/ui";
-import { api, type CostGroup, type CostReport, type CostRow, type CostTrend } from "@/lib/api";
+import { useMe } from "@/hooks/use-me";
+import { api, type CostGroup, type CostReport, type CostRow, type CostService, type CostTrend } from "@/lib/api";
 import { bytes, cores } from "@/lib/usage";
 
 const GROUPS: [CostGroup, string][] = [
@@ -68,27 +70,86 @@ function Days({ trend }: { trend: CostTrend }) {
   );
 }
 
-/** The OpenCost in this cluster: whether its prices are used, and what to do when they cannot be read. */
-function OpenCost({ state }: { state: CostReport["opencost"] }) {
-  if (state.used) {
-    return (
-      <p className="rounded-lg bg-surface px-4 py-3 text-sm text-muted">
-        This cluster runs OpenCost. KubeiQ uses its price for {state.nodes} {state.nodes === 1 ? "node" : "nodes"}.
-      </p>
-    );
-  }
-  if (!state.error) return null; // found and turned off under Prices: nothing to say
+/** A Service that looks like OpenCost. KubeiQ reads none until an admin says which one is theirs. */
+function Suggested({ cluster, found }: { cluster: string; found: CostReport["opencost"]["suggested"] }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const use = useMutation({
+    mutationFn: async (service: CostService) => {
+      const now = await api.costSources(cluster);
+      return api.saveCostSources(cluster, { ...now, opencost: service });
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["cost-report"] });
+      toast("KubeiQ reads prices from that OpenCost now");
+    },
+  });
   return (
     <div className="flex flex-col gap-2 rounded-lg bg-surface px-4 py-3 text-sm">
       <p>
-        This cluster runs OpenCost, and KubeiQ could not take its prices: {state.error.charAt(0).toLowerCase() + state.error.slice(1)}. The numbers below use KubeiQ&apos;s own
-        prices.
+        {found.length === 1 ? "A Service in this cluster looks" : "Services in this cluster look"} like OpenCost. KubeiQ reads prices from one only after an admin confirms it is theirs: anyone
+        who may create a Service could otherwise set the prices on this page.
+      </p>
+      <ul className="flex flex-col gap-2">
+        {found.map((s) => (
+          <li key={`${s.namespace}/${s.name}`} className="flex flex-wrap items-center gap-3">
+            <span className="font-mono text-[13px]">
+              {s.namespace}/{s.name}:{s.port}
+            </span>
+            <button type="button" disabled={use.isPending} onClick={() => use.mutate(s)} className={OUTLINED}>
+              Use This OpenCost
+            </button>
+          </li>
+        ))}
+      </ul>
+      {use.error && <p className="text-danger">{use.error.message}</p>}
+    </div>
+  );
+}
+
+/** The OpenCost in this cluster: whether its prices are used, and what to do when they cannot be read. */
+function OpenCost({ cluster, state, admin }: { cluster: string; state: CostReport["opencost"]; admin: boolean }) {
+  const queryClient = useQueryClient();
+  const stop = useMutation({
+    mutationFn: async () => api.saveCostSources(cluster, { ...(await api.costSources(cluster)), opencost: null }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["cost-report"] }),
+  });
+  if (state.name === null) return admin && state.suggested.length > 0 ? <Suggested cluster={cluster} found={state.suggested} /> : null;
+  const from = (
+    <span className="font-mono text-[13px]">
+      {state.namespace}/{state.name}
+    </span>
+  );
+  if (state.used) {
+    return (
+      <p className="rounded-lg bg-surface px-4 py-3 text-sm text-muted">
+        KubeiQ uses the price OpenCost ({from}) gives for {state.nodes} {state.nodes === 1 ? "node" : "nodes"}. An admin confirmed that Service.{" "}
+        {admin && (
+          <button type="button" disabled={stop.isPending} onClick={() => stop.mutate()} className="font-medium text-accent hover:underline">
+            Stop Using It
+          </button>
+        )}
+      </p>
+    );
+  }
+  if (!state.error) return null; // confirmed and turned off under Prices: nothing to say
+  return (
+    <div className="flex flex-col gap-2 rounded-lg bg-surface px-4 py-3 text-sm">
+      <p>
+        KubeiQ could not take the prices of OpenCost ({from}): {state.error.charAt(0).toLowerCase() + state.error.slice(1)}. The numbers below use KubeiQ&apos;s own prices.
       </p>
       {state.grant && (
         <>
           <p className="text-muted">To let KubeiQ read that one service, run this against the cluster:</p>
           <Terminal commands={[state.grant]} />
         </>
+      )}
+      {admin && (
+        <p>
+          <button type="button" disabled={stop.isPending} onClick={() => stop.mutate()} className="font-medium text-accent hover:underline">
+            Stop Using It
+          </button>
+        </p>
       )}
     </div>
   );
@@ -232,6 +293,7 @@ function Fleet({ current }: { current: string }) {
 }
 
 export function OverviewView({ cluster }: { cluster: string }) {
+  const admin = useMe().data?.role === "admin";
   const [group, setGroup] = useState<CostGroup>("namespace");
   const [label, setLabel] = useState<string | null>(null);
   const labels = useQuery({ queryKey: ["cost-labels", cluster], queryFn: () => api.costLabels(cluster), enabled: group === "label", staleTime: 60_000 });
@@ -291,7 +353,7 @@ export function OverviewView({ cluster }: { cluster: string }) {
         </Card>
       </div>
 
-      {r.opencost.found && r.whole && <OpenCost state={r.opencost} />}
+      {r.whole && <OpenCost cluster={cluster} state={r.opencost} admin={admin} />}
 
       {(r.notes.length > 0 || gaps.length > 0) && (
         <ul className="flex flex-col gap-1 rounded-lg bg-surface px-4 py-3 text-sm text-muted">

@@ -71,7 +71,8 @@ function Measured({ label, amount, format, percentile }: { label: string; amount
 
 function Row({ r, currency, cluster, onReview }: { r: Recommendation; currency: string; cluster: string; onReview: () => void }) {
   const [open, setOpen] = useState(false);
-  const mayApply = useAccess().can("fix", cluster, r.namespace) && r.applicable;
+  const mayFix = useAccess().can("fix", cluster, r.namespace) && r.applicable;
+  const mayApply = mayFix && !r.blocked;
   const href = objectHref(cluster, r.kind, r.namespace, r.name);
   return (
     <>
@@ -142,6 +143,7 @@ function Row({ r, currency, cluster, onReview }: { r: Recommendation; currency: 
                     Review and Apply
                   </button>
                 )}
+                {mayFix && r.blocked && <span className="basis-full text-muted">{r.blocked}. You can still apply the command above yourself.</span>}
                 <span className="text-subtle">{r.needs_restart || !r.applicable ? "The pods start again with the new values." : "Changing requests starts the pods again, one at a time."}</span>
                 {href && (
                   <ProductLink href={href} plain="" className="font-medium text-accent hover:underline">

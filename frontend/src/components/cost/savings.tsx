@@ -61,7 +61,22 @@ function Finding({ finding: f, currency, cluster }: { finding: WasteFinding; cur
           <div className="flex flex-col gap-1.5">
             <h4 className="text-xs font-medium text-subtle">What to do</h4>
             <p className="text-sm">{f.action}.</p>
-            {f.command && <Terminal commands={[f.command]} />}
+            {f.check && (
+              <>
+                <p className="text-xs text-subtle">Look first. This changes nothing:</p>
+                <Terminal commands={[f.check]} />
+              </>
+            )}
+            {f.command && !f.destructive && <Terminal commands={[f.command]} />}
+            {f.command && f.destructive && (
+              <details className="text-sm">
+                <summary className="cursor-pointer font-medium text-muted hover:text-fg">Then, if nothing needs it</summary>
+                <div className="mt-2 flex flex-col gap-1.5">
+                  <p className="text-xs text-subtle">This stops or deletes it. KubeiQ does not run it for you.</p>
+                  <Terminal commands={[f.command]} />
+                </div>
+              </details>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             {f.type === "over_requested" && (

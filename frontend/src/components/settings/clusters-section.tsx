@@ -13,7 +13,7 @@ import { ConnectPanel } from "@/components/settings/connect-panel";
 import { dangerAction, primaryButton, QueryState, secondaryButton, Section, textAction } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
 import { Dot, TimeAgo } from "@/components/ui";
-import { api, type Cluster, type StoredKubeconfig } from "@/lib/api";
+import { api, type Cluster, type StoredKubeconfig, ApiError } from "@/lib/api";
 
 /** Connected with the cloud identity of this server: Fix shows the access commands. */
 const CLOUD_METHODS = new Set<Cluster["method"]>(["gke", "eks", "aks"]);
@@ -66,21 +66,37 @@ export function ClustersSection() {
     refresh();
     toast("Removed");
   };
-  const removeFile = useMutation({ mutationFn: api.deleteKubeconfig, onSuccess: removed });
-  const removeToken = useMutation({ mutationFn: api.deleteTokenCluster, onSuccess: removed });
-  const removeAgent = useMutation({ mutationFn: api.deleteAgentCluster, onSuccess: removed });
+  // KubeiQ gives back what it holds in a cluster (a sleeping namespace, a watched change) before
+  // it removes it. When it cannot, the removal is refused, and going on anyway is asked for.
+  const anyway = (run: (key: string, force?: boolean) => Promise<void>) => async (key: string) => {
+    try {
+      await run(key);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 409) throw e;
+      if (!(await confirm({ title: "Remove it anyway?", text: e.message, action: "Remove Anyway" }))) throw e;
+      await run(key, true);
+    }
+  };
+  const removeFile = useMutation({ mutationFn: anyway(api.deleteKubeconfig), onSuccess: removed });
+  const removeToken = useMutation({ mutationFn: anyway(api.deleteTokenCluster), onSuccess: removed });
+  const removeAgent = useMutation({ mutationFn: anyway(api.deleteAgentCluster), onSuccess: removed });
+  /** What the confirmation says about the cluster itself: nothing changes there, unless KubeiQ holds something in it. */
+  const inCluster = async (prefix: string, plain: string) => {
+    const held = (await api.changesSetting().catch(() => null))?.held.filter((h) => h.cluster_id.startsWith(prefix)) ?? [];
+    return held.length > 0 ? `KubeiQ first gives back what it holds there: ${held.map((h) => h.what).join("; ")}.` : plain;
+  };
 
   const fileOf = (c: Cluster): StoredKubeconfig | undefined =>
     files.data?.find((f) => c.id.startsWith(`upload:${f.name}/`));
 
   const remove = async (c: Cluster) => {
     if (c.method === "token") {
-      if (await confirm({ title: `Remove ${c.name}?`, text: "KubeiQ forgets its address and token. Nothing changes in the cluster.", action: "Remove" }))
+      if (await confirm({ title: `Remove ${c.name}?`, text: `KubeiQ forgets its address and token. ${await inCluster(c.id, "Nothing changes in the cluster.")}`, action: "Remove" }))
         removeToken.mutate(c.context ?? c.name);
       return;
     }
     if (c.method === "agent") {
-      if (await confirm({ title: `Remove ${c.name}?`, text: "Its agent can no longer connect. Uninstall the agent from the cluster too.", action: "Remove" }))
+      if (await confirm({ title: `Remove ${c.name}?`, text: `Its agent can no longer connect. Uninstall the agent from the cluster too. ${await inCluster(c.id, "")}`.trim(), action: "Remove" }))
         removeAgent.mutate(c.context ?? c.name);
       return;
     }
@@ -88,12 +104,13 @@ export function ClustersSection() {
     if (!file) return;
     const others = file.contexts.length - 1;
     const what = others > 0 ? `the kubeconfig ${file.name} and all ${others + 1} of its clusters` : `the kubeconfig ${file.name}`;
-    if (await confirm({ title: `Remove ${c.name}?`, text: `This removes ${what} from KubeiQ. Nothing changes in the cluster.`, action: "Remove" }))
+    if (await confirm({ title: `Remove ${c.name}?`, text: `This removes ${what} from KubeiQ. ${await inCluster(`upload:${file.name}/`, "Nothing changes in the cluster.")}`, action: "Remove" }))
       removeFile.mutate(file.id);
   };
   const removeSource = async (f: StoredKubeconfig) => {
     const count = f.contexts.length;
-    if (await confirm({ title: `Remove ${f.name}?`, text: `KubeiQ stops connecting to its ${count === 1 ? "cluster" : `${count} clusters`}. Nothing changes in the clusters.`, action: "Remove" }))
+    const rest = await inCluster(`upload:${f.name}/`, "Nothing changes in the clusters.");
+    if (await confirm({ title: `Remove ${f.name}?`, text: `KubeiQ stops connecting to its ${count === 1 ? "cluster" : `${count} clusters`}. ${rest}`, action: "Remove" }))
       removeFile.mutate(f.id);
   };
   const error = hide.error ?? removeFile.error ?? removeToken.error ?? removeAgent.error;
