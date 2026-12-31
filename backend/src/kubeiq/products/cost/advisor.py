@@ -186,7 +186,7 @@ def _budgets(c: _Cluster) -> list[Advice]:
                 )
             )
         else:
-            healthy, wanted = status.get("currentHealthy"), status.get("desiredHealthy")
+            healthy, wanted = status.get("currentHealthy") or 0, status.get("desiredHealthy") or 0
             never.append(
                 Advice(
                     kind="pdb_unhealthy",
