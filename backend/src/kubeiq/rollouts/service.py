@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.auth import repository as audit
 from kubeiq.changes import journal
+from kubeiq.changes.cluster import tool as tool_of
 from kubeiq.changes.models import Change
 from kubeiq.db.models import DEFAULT_ORG, RolloutCheck, WatchIncident
 from kubeiq.detectors.changes import WORKLOADS, Target
@@ -104,7 +105,12 @@ async def begin(
 ) -> list[RolloutCheck]:
     """Open a check for every rollout the journal holds that has none yet."""
     found = await journal.entries(session, cluster_id, now - LOOK_BACK)
-    rollouts = [f.change for f in found if f.change.kind == "rollout" and _target(f.change.ref)]
+    rollouts = []
+    for entry in found:
+        if entry.change.kind == "rollout" and _target(entry.change.ref):
+            # The journal keeps who wrote a change beside it, not in it.
+            entry.change.via = entry.change.via or tool_of(entry.manager)
+            rollouts.append(entry.change)
     if not rollouts:
         return []
     rows = await session.scalars(

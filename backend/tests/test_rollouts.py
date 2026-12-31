@@ -31,14 +31,15 @@ def at(minutes: float) -> datetime:
     return NOW + timedelta(minutes=minutes)
 
 
-def rolled_out(ref: str = WEB, minutes: float = 0, via: str | None = "kubectl") -> None:
+def rolled_out(
+    ref: str = WEB, minutes: float = 0, manager: str = "kubectl-client-side-apply"
+) -> None:
     change = Change(
         kind="rollout",
         ref=ref,
         namespace=ref.split("/")[1],
         at=at(minutes),
         title="The image went from 1.4.2 to 1.5.0",
-        via=via,
     )
 
     async def add() -> None:
@@ -49,7 +50,11 @@ def rolled_out(ref: str = WEB, minutes: float = 0, via: str | None = "kubectl") 
                     namespace=change.namespace,
                     ref=ref,
                     at=change.at,
-                    data={"change": change.model_dump(mode="json"), "manager": via, "before": None},
+                    data={
+                        "change": change.model_dump(mode="json"),
+                        "manager": manager,
+                        "before": None,
+                    },
                 )
             )
             await session.commit()
@@ -250,7 +255,7 @@ def test_the_verdict_names_the_commit_and_is_posted_on_its_pull_request(
     body = {"name": "Deploy", "provider": "github", "token": TOKEN}
     connection = client.post("/api/v1/settings/git", json=body).json()
 
-    rolled_out(minutes=-1, via="Argo CD")
+    rolled_out(minutes=-1, manager="argocd-controller")
     crash = diagnosis(WEB, root_cause="Cannot reach postgres://shop:hunter22@db/shop")
     scan(5, crash)
     check = checks()[0]
@@ -261,7 +266,7 @@ def test_the_verdict_names_the_commit_and_is_posted_on_its_pull_request(
     assert not repo.comments  # the connection may only read
 
     client.put(f"/api/v1/settings/git/{connection['id']}", json=body | {"pull_requests": True})
-    rolled_out("Deployment/shop/web", minutes=6, via="Argo CD")
+    rolled_out("Deployment/shop/web", minutes=6, manager="argocd-controller")
     world["apps"][0].history.insert(0, Delivery(revision=SHA, at=at(6), started=at(5.9)))
     service.gitops.forget()
     scan(7)

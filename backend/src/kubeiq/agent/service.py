@@ -197,7 +197,7 @@ async def _investigate_one(
             changes,
             alerts,
             earlier,
-            managed_by,
+            managed_by=managed_by,
         )
     except (LLMError, AgentFailedError) as exc:
         logger.warning("AI investigation failed for {}: {}", incident.id, exc)
