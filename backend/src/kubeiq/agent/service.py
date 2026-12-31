@@ -37,12 +37,14 @@ from kubeiq.registries.lookup import look_up
 
 # Incident id -> the kind of problem; gives what a model may know of the team's runbooks.
 Runbooks = Callable[[dict[str, str | None]], Awaitable[dict[str, list[dict[str, Any]]]]]
+_ESSENTIAL = {"pods", "workloads"}  # without these a scan cannot say that all is well
+
 _Emit = Callable[[str, Literal["started", "completed", "failed"], str | None], Awaitable[None]]
 
-NO_LLM_NOTE = "Rules could not pin down the cause. Configure an LLM for a deeper AI investigation"
+NO_LLM_NOTE = "KubeiQ could not pin down the cause. An AI model, added in Settings, can look deeper"
 
 NOT_IN_ALERT = (
-    "Rules could not pin down the cause. This scan was for an alert about another workload; "
+    "KubeiQ could not pin down the cause. This scan was for an alert about another workload; "
     "investigate again for a deeper look"
 )
 
@@ -185,7 +187,8 @@ async def diagnose(
     return DiagnosisReport(
         cluster_id=scope.cluster_id,
         namespace=scope.namespace,
-        healthy=not incidents,
+        # Finding nothing says all is well only when there was something to look at.
+        healthy=not incidents and not _ESSENTIAL & {g.collector for g in bundle.gaps},
         diagnoses=[d for d in diagnoses if d is not None],
         gaps=bundle.gaps,
         checked={

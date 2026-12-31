@@ -38,7 +38,7 @@ from kubeiq.runbooks.service import for_incidents
 from kubeiq.settings.ai import effective_settings
 
 NOT_FOR_ALERTS = (
-    "Rules could not pin down the cause, and this alert source does not use the AI model. "
+    "KubeiQ could not pin down the cause, and this alert source does not use the AI model. "
     "Investigate again for a deeper look"
 )
 
@@ -154,11 +154,12 @@ class InvestigationRunner:
                 await self._fail(session, investigation, describe_error(exc))
             else:
                 count = len(report.diagnoses)
-                detail = (
-                    "No problems found. The cluster looks healthy"
-                    if report.healthy
-                    else f"{count} issue{'' if count == 1 else 's'} diagnosed"
-                )
+                if report.healthy:
+                    detail = "No problems found. The cluster looks healthy"
+                elif not count:
+                    detail = "No problems found, but not everything could be read"
+                else:
+                    detail = f"{count} issue{'' if count == 1 else 's'} diagnosed"
                 # Final event first, then status: anyone who sees a finished status
                 # is guaranteed to find the complete timeline.
                 await progress(ProgressEvent(step="done", status="completed", detail=detail))
@@ -167,7 +168,7 @@ class InvestigationRunner:
                 await repository.mark_completed(session, investigation, report)
                 await _keep_conclusions(session, investigation, report)
                 # Alert Intake says what it found itself, once, tied to the alert.
-                if not report.healthy and not investigation.origin:
+                if report.diagnoses and not investigation.origin:
                     from kubeiq.notifications.engine import investigation_finished
 
                     task = asyncio.create_task(

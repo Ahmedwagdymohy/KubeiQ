@@ -472,8 +472,9 @@ const CHECKED_LABELS: [key: string, singular: string, plural: string][] = [
   ["events", "warning event", "warning events"],
 ];
 
-function checkedSummary(checked: Record<string, number>): string[] {
-  return CHECKED_LABELS.filter(([key]) => key in checked).map(
+/** What was looked at. A kind that could not be read is left out: "0 pods" would say there are none. */
+function checkedSummary({ checked, gaps }: Report): string[] {
+  return CHECKED_LABELS.filter(([key]) => key in (checked ?? {}) && !gaps.some((g) => g.collector === key)).map(
     ([key, one, many]) => `${checked[key]} ${checked[key] === 1 ? one : many}`,
   );
 }
@@ -490,19 +491,27 @@ function Results({ investigation, focus }: { investigation: Investigation; focus
   if (!report) return null;
 
   const scope = report.namespace ? `namespace ${report.namespace}` : "all namespaces";
-  const checked = checkedSummary(report.checked ?? {});
+  const checked = checkedSummary(report);
+  const unread = report.gaps.filter((g) => g.collector === "logs" || CHECKED_LABELS.some(([key]) => key === g.collector));
+  const missing = unread.length > 0 && (
+    <p role="status" className="rounded-lg bg-warning-soft px-4 py-3 text-left text-sm text-fg">
+      Could not read {unread.map((g) => g.collector).join(", ")}, so problems may be missing here. {unread[0].error}
+    </p>
+  );
 
-  if (report.healthy) {
+  if (report.diagnoses.length === 0) {
+    const well = report.healthy;
     return (
       <div className="flex flex-col items-center bg-bg px-6 py-16 text-center">
         <span className="flex items-center gap-2 text-sm text-muted">
-          <Dot tone="healthy" /> Healthy
+          <Dot tone={well ? "healthy" : "warning"} /> {well ? "Healthy" : "Not Fully Checked"}
         </span>
         <h2 className="mt-4 text-2xl font-semibold">No Issues Found</h2>
         <p className="mt-2 max-w-lg text-muted">
-          Checked {checked.join(", ") || "the cluster"} in {scope}. Everything is running as
-          expected
+          {checked.length > 0 && `Checked ${checked.join(", ")} in ${scope}. `}
+          {well ? "Everything is running as expected" : "This does not mean that all is well"}
         </p>
+        {missing && <div className="mt-6 max-w-lg">{missing}</div>}
       </div>
     );
   }
@@ -514,10 +523,13 @@ function Results({ investigation, focus }: { investigation: Investigation; focus
         <h2 className="text-lg font-semibold">
           {count} issue{count === 1 ? "" : "s"} found
         </h2>
-        <span className="text-sm text-subtle">
-          Checked {checked.slice(0, 3).join(", ")} in {scope}
-        </span>
+        {checked.length > 0 && (
+          <span className="text-sm text-subtle">
+            Checked {checked.slice(0, 3).join(", ")} in {scope}
+          </span>
+        )}
       </div>
+      {missing && <div className="bg-bg px-6 pb-5 sm:px-8">{missing}</div>}
       <Issues
         key={investigation.id}
         investigationId={investigation.id}

@@ -147,6 +147,13 @@ def test_an_earlier_incident_is_not_this_one(client: TestClient) -> None:
     assert issue["recurrence"] == "Second time in 7 days"
 
 
+def test_what_could_not_be_read_is_not_counted_as_checked(client: TestClient) -> None:
+    unread = investigated(gaps=[Gap(collector="pods", error="Cluster unreachable")])
+    markdown = get_report(client, unread)["markdown"]
+    assert "8 pods" not in markdown
+    assert "1 workload" in markdown
+
+
 def test_healthy_long_and_unfinished_investigations(client: TestClient) -> None:
     project(client)
     healthy = get_report(client, investigated())

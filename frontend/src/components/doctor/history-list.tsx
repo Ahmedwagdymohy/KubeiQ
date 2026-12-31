@@ -26,6 +26,7 @@ export function headline(item: InvestigationSummary): string {
   if (item.status === "failed") return "Investigation failed";
   if (item.status !== "completed") return "Investigating";
   if (item.healthy) return "No issues found";
+  if (item.incident_count === 0) return "Not fully checked";
   return `${item.incident_count} issue${item.incident_count === 1 ? "" : "s"} found`;
 }
 
@@ -34,6 +35,7 @@ function toneLabel(item: InvestigationSummary): string {
   if (item.status === "failed") return "Failed";
   if (item.status !== "completed") return "Running";
   if (item.healthy) return "Healthy";
+  if (item.incident_count === 0) return "Not fully checked";
   return item.severity === "critical" ? "Critical" : item.severity === "info" ? "Info" : "Warning";
 }
 
