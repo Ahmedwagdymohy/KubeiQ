@@ -15,6 +15,7 @@ from typing import Any
 
 from kubernetes.client import ApiClient
 from kubernetes.client.exceptions import ApiException
+from loguru import logger
 from pydantic import BaseModel, Field
 from urllib3.exceptions import HTTPError
 
@@ -229,6 +230,12 @@ def read(
         return status, None
     except READ_ERRORS:
         status.error = "It did not answer"
+        return status, None
+    except Exception:
+        # A mistake of KubeiQ's own, or an answer nobody foresaw. It is logged as the error it
+        # is, and the cluster is priced from KubeiQ's table: OpenCost never breaks the page.
+        logger.exception("Reading OpenCost failed")
+        status.error = "KubeiQ could not read its answer"
         return status, None
     if not known.nodes:
         status.error = "It has no node prices yet"

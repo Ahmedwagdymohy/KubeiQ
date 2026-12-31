@@ -6,6 +6,7 @@ process an asyncio lock keeps a request and a loop apart, because they share the
 """
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -54,6 +55,35 @@ async def give_back(name: str, holder: str | None = None) -> None:
         await session.commit()
 
 
+async def since(name: str) -> float | None:
+    """The seconds since anyone, in any copy of KubeiQ, last called this for ``name``; None the
+    first time. Kept next to the leases as a row that is never taken."""
+    now = datetime.now(UTC)
+    async with get_sessionmaker()() as session:
+        row = await session.get(CostLease, name)
+        if row is None:
+            session.add(CostLease(name=name, holder="-", until=now))
+            try:
+                await session.commit()
+            except IntegrityError:  # another copy wrote it this moment: it counts the time
+                await session.rollback()
+                return 0.0
+            return None
+        last = row.until if row.until.tzinfo else row.until.replace(tzinfo=UTC)
+        row.until = now
+        await session.commit()
+        return max((now - last).total_seconds(), 0.0)
+
+
+async def _renew(name: str, seconds: float) -> None:
+    """Keep a lease while its work goes on: a namespace of many workloads on a slow cluster
+    takes longer than any fixed time, and a lease that ran out would let a second copy in."""
+    while True:
+        await asyncio.sleep(seconds / 3)
+        with contextlib.suppress(Exception):  # the database is busy: the next round tries again
+            await take(name, seconds)
+
+
 class BusyError(Exception):
     """Something else is working on this right now."""
 
@@ -68,9 +98,13 @@ async def only(name: str, seconds: float = 120) -> AsyncIterator[None]:
     try:
         if not await take(name, seconds):
             raise BusyError(name)
+        renewing = asyncio.create_task(_renew(name, seconds))
         try:
             yield
         finally:
+            renewing.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await renewing
             await give_back(name)
     finally:
         local.release()

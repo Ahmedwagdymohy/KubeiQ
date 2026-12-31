@@ -29,6 +29,7 @@ SYSTEM = {
 }
 IDLE_CPU = 0.005  # cores a pod: below this for a day, nothing is using it
 IDLE_HOURS = 24
+MAKERS = ("deployments", "statefulsets", "daemonsets", "replicasets", "jobs", "cronjobs")
 SETTLED = timedelta(days=1)  # younger than this may still be starting, or be someone's test
 MIN_MONTHLY = 1.0  # an over-requested workload that would save less is not worth a line
 FAR_MORE = 2.0  # "far more than it uses": the request is at least this many times the need
@@ -137,6 +138,8 @@ def detect(
     for pod in priced.pods:
         workloads[pod.workload.key].append(pod)
     gaps = priced.snapshot.gaps
+    # Kinds that make pods and could not be read: what they mount or serve is unknown.
+    unread = ", ".join(kind for kind in MAKERS if kind in gaps)
 
     idle: dict[str, Finding] = {}
     for key, pods in workloads.items():
@@ -389,6 +392,13 @@ def detect(
             said = " and ".join(f"{kind} {name}" for kind, name in users[:3])
             if users:
                 evidence.append(f"{said} uses it and runs no pod with it now")
+            if claim.owned:
+                evidence.append("Another object owns it, such as an operator's database")
+            if unread:
+                evidence.append(f"KubeiQ could not read {unread}, so it cannot say who uses it")
+            # A delete command only when KubeiQ read every kind that could mount it and found
+            # nothing, and nothing owns it.
+            offer = not users and not claim.owned and not unread
             found.append(
                 Finding(
                     id=f"unused_claim:{claim.namespace}/PersistentVolumeClaim/{claim.name}",
@@ -406,15 +416,17 @@ def detect(
                         "the moment it runs again. Do not delete the claim on its own"
                     )
                     if users
+                    else "Find out what owns or uses it first. Do not delete the claim on its own"
+                    if not offer
                     else "Check who used it and that the data is not needed. Nothing in the "
                     "cluster refers to it now, but a person or a pipeline may still start a "
                     "pod with it",
                     check=f"kubectl -n {claim.namespace} describe pvc {claim.name}",
-                    # Never a delete command while something would mount it again.
-                    command=None
-                    if users
-                    else f"kubectl -n {claim.namespace} delete pvc {claim.name}",
-                    destructive=not users,
+                    # Never a delete command while something would, or might, mount it again.
+                    command=f"kubectl -n {claim.namespace} delete pvc {claim.name}"
+                    if offer
+                    else None,
+                    destructive=offer,
                 )
             )
 
@@ -438,6 +450,26 @@ def detect(
             if any(sleeping(lb.namespace, kind, name) for kind, name in behind):
                 continue  # asleep on a schedule: it answers again when it wakes
             said = " and ".join(f"{kind} {name}" for kind, name in behind[:3])
+            # Pods its selector picks, ready or not: something is meant to answer here.
+            picked = sum(
+                1
+                for pod in priced.snapshot.of("pods")
+                if lb.selector
+                and (pod.get("metadata") or {}).get("namespace") == lb.namespace
+                and all(
+                    ((pod.get("metadata") or {}).get("labels") or {}).get(k) == v
+                    for k, v in lb.selector.items()
+                )
+            )
+            blind = unread or ("pods" if "pods" in gaps else "")
+            offer = not behind and not lb.owned and not picked and not blind
+            more = []
+            if picked and not behind:
+                more.append(f"Its selector picks {picked} pods, and none of them is ready")
+            if lb.owned:
+                more.append("Another object owns it, such as an operator or a gateway")
+            if blind:
+                more.append(f"KubeiQ could not read {blind}, so it cannot say what is behind it")
             found.append(
                 Finding(
                     id=f"idle_load_balancer:{lb.namespace}/Service/{lb.name}",
@@ -448,26 +480,32 @@ def detect(
                     kind="Service",
                     name=lb.name,
                     monthly=lb.cost * MONTH,
-                    confidence="low" if behind else "medium",
+                    confidence="medium" if offer else "low",
                     evidence=[
                         f"It sends traffic to {said}, which has no ready pod now"
                         if behind
+                        else "It has no ready endpoints"
+                        if not offer
                         else "It has no ready endpoints, and no workload matches its selector",
                         "Selector: "
                         + (", ".join(f"{k}={v}" for k, v in lb.selector.items()) or "none"),
                         f"Created {_days(age)} ago",
+                        *more,
                     ],
                     action=(
                         f"It belongs to {said}. Decide about that first: deleting the Service "
                         "gives up its address"
                     )
                     if behind
+                    else "Find out what is meant to answer behind it first: deleting the "
+                    "Service gives up its address"
+                    if not offer
                     else "Check that nothing needs its address (DNS, a firewall rule), then "
                     "delete the Service or change its type to ClusterIP",
                     check=f"kubectl -n {lb.namespace} describe service {lb.name}",
-                    command=None
-                    if behind
-                    else f"kubectl -n {lb.namespace} delete service {lb.name}",
+                    command=f"kubectl -n {lb.namespace} delete service {lb.name}"
+                    if offer
+                    else None,
                     destructive=not behind,
                 )
             )

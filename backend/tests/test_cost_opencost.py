@@ -8,6 +8,7 @@ import urllib3
 from fastapi.testclient import TestClient
 from kubernetes.client import rest
 from kubernetes.client.exceptions import ApiException
+from loguru import logger
 
 from kubeiq.products.cost import opencost, service
 from kubeiq.products.cost.allocate import price
@@ -178,13 +179,23 @@ def test_reading_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     status, known = opencost.read(None, [SERVICE], WHERE)  # type: ignore[arg-type]
     assert known is None and status.error == "It did not answer" and status.grant is None
 
-    # A mistake in KubeiQ's own code is not "it did not answer": it is not swallowed.
-    def bug(*_: Any) -> str:
-        raise TypeError("read() takes 1 positional argument")
+    # A mistake in KubeiQ's own code, or an answer nobody foresaw, is not "it did not answer".
+    # It is logged as the error it is, and the page is still priced from KubeiQ's own table.
+    said: list[str] = []
+    sink = logger.add(lambda message: said.append(str(message)), level="ERROR")
+    try:
+        for unforeseen in (TypeError("read() takes 1 positional argument"), KeyError("data")):
 
-    monkeypatch.setattr(opencost, "fetch", bug)
-    with pytest.raises(TypeError):
-        opencost.read(None, [SERVICE], WHERE)  # type: ignore[arg-type]
+            def bug(*_: Any, error: Exception = unforeseen) -> str:
+                raise error
+
+            monkeypatch.setattr(opencost, "fetch", bug)
+            status, known = opencost.read(None, [SERVICE], WHERE)  # type: ignore[arg-type]
+            assert known is None and not status.used
+            assert status.error == "KubeiQ could not read its answer"
+    finally:
+        logger.remove(sink)
+    assert len(said) == 2 and "Reading OpenCost failed" in said[0] and "TypeError" in said[0]
     monkeypatch.undo()
 
     api = Api(b"go_goroutines 3\n")

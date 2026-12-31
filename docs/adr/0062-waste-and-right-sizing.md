@@ -70,6 +70,11 @@ its average memory is killed the next day.
       first, and has no delete command.
     - A load balancer whose selector matches a workload at zero is the same: named, no delete
       command.
+    - **A delete command needs a complete picture.** There is none when any kind that makes
+      pods (Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs) could not be
+      read, when the claim or the Service is itself owned by another object (an operator's
+      database, hibernated or not; a gateway), or when a load balancer's selector picks any
+      pod at all, ready or not. The finding stays, with low confidence, and says which.
     - What a workload asleep on a schedule needs when it wakes is not a finding at all, and
       neither is anything at rest in a namespace that has a sleep schedule (ADR 0065).
     - A workload at zero that a HorizontalPodAutoscaler targets is held there by an autoscaler

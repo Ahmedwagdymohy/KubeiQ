@@ -60,7 +60,8 @@ gate, not a second way to write to a cluster.
    fights another writer.
 9. **A person can take a change back** while it is in effect, through the same gate.
 10. **The savings ledger is the list of these changes**: who, when, what, how it ended, the
-    estimated saving a month at the prices of that day, and what it has saved. **It under-claims.**
+    estimated saving a month at the prices of that day (of the containers the change wrote,
+    not of a sidecar it left out), and what it has saved. **It under-claims.**
     KubeiQ looks at every change in effect once an hour, long after the watch, and counts an hour
     only when the values were still in place and the workload ran with them: nothing while it is
     at zero (asleep on a schedule, which counts that time itself), paused, or half rolled out
@@ -79,8 +80,14 @@ gate, not a second way to write to a cluster.
     says so with the same command.
 12. **Every move is on record and the important ones are told.** Applying, landing, kept,
     changed, gone, dropped, a revert that has to wait for a rollout: each is in the activity log.
-    A revert, and a revert that failed or was not allowed, go to the notification channels
-    (rule `cost.revert`).
+    A revert goes to the notification channels when the rule `cost.revert` is turned on. A
+    revert that failed or was not allowed needs a person, so its rule (`cost.stuck`) is **on
+    by default**.
+13. **Nothing is turned off or deleted over something held.** After the release KubeiQ asks
+    once more what it holds, as the database has it at that moment, and refuses (409) if there
+    is anything, whoever acted in between. A cluster removed anyway leaves, for each watched
+    change, the command that puts the old values back in the activity log and the server log
+    before the record is deleted.
 
 ## Consequences
 - The watch is a background loop in the API process (every minute). **Several API replicas are

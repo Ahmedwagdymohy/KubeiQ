@@ -29,8 +29,9 @@ Karpenter, the Cluster Autoscaler, an HPA or a VPA. It names the object and says
    0061), nothing is read until an admin confirms the exporter's namespace** for that cluster:
    KubeiQ shows the namespaces where pods look like the exporter (`gpu-operator` first) and
    reads only pods in the confirmed one. A pod with the exporter's label in any other namespace
-   could otherwise report any GPU as idle. One exporter that refuses or is silent does not stop
-   the others from being read.
+   could otherwise report any GPU as idle. The confirmation names a namespace, so whoever may
+   run pods in it decides what KubeiQ reads. One exporter that refuses or is silent does not
+   stop the others from being read.
 4. **Reading the exporter needs one more permission** (`pods/proxy` in the confirmed namespace
    only), because the exporter is one pod per node with changing names. KubeiQ's read-only role
    does not have it; the page gives the command, which an admin runs or does not. This is wider
@@ -38,7 +39,10 @@ Karpenter, the Cluster Autoscaler, an HPA or a VPA. It names the object and says
 5. **"Idle" is half an hour of low readings, never one**: held for over an hour, and under 5%
    busy at every reading of the last 30 minutes. A model between two requests reads 0% too. The
    sampler reads the exporter every few minutes and remembers since when each pod has been low;
-   one busy reading starts the count again. That memory is in the process, not in the database,
+   one busy reading starts the count again, and so does a silence of more than 15 minutes (or
+   two sampling intervals) between readings: with sampling off, readings come only when
+   somebody opens the page, and two looks an hour apart are not an hour of low use. That
+   memory is in the process, not in the database,
    so a restart starts it again and KubeiQ still does not claim "idle for a week".
 6. **A notebook that has held a GPU for over a day is flagged** whether or not the exporter is
    there. What a workload is (notebook, model server, training) is read from its kind and image.

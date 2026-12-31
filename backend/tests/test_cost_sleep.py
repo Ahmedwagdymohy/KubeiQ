@@ -11,6 +11,7 @@ from loguru import logger
 from sqlalchemy import select
 
 from kubeiq.clusters.registry import get_registry
+from kubeiq.core import products
 from kubeiq.db.models import AlertOutbox, CostSleep
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.fixes import live
@@ -274,22 +275,79 @@ def test_a_workload_that_will_not_wake_is_tried_again(
     assert replicas(shop)["web"] == 2
 
 
-def test_savings_count_the_hours_asleep(editor: TestClient, shop: FakeCluster) -> None:
-    made = scheduled(editor)
-    run(NIGHT)
+def priced_at(schedule_id: str, hourly: float) -> None:
+    """Say what each workload KubeiQ holds cost an hour as it fell asleep."""
 
-    async def priced() -> None:
+    async def write() -> None:
         async with get_sessionmaker()() as session:
-            found = await session.get(CostSleep, made["id"])
+            found = await session.get(CostSleep, schedule_id)
             assert found is not None
-            found.hourly = 0.5  # what shop cost an hour as it fell asleep
+            found.held = [{**h, "hourly": hourly} for h in found.held]
+            found.hourly = hourly * len(found.held)
             await session.commit()
 
-    asyncio.run(priced())
-    run(MORNING)  # 13 hours later
+    asyncio.run(write())
+
+
+def test_savings_count_the_hours_kubeiq_saw_it_asleep(
+    editor: TestClient, shop: FakeCluster
+) -> None:
+    made = scheduled(editor)
+    run(NIGHT)
+    priced_at(made["id"], 0.25)  # web, api and db: 0.75 an hour together
+    assert listed(editor)["schedules"][0]["saved"] == 0  # nothing is claimed ahead of a look
+    for hour in range(1, 12):
+        run(NIGHT + timedelta(hours=hour))  # KubeiQ looks once an hour
+    assert listed(editor)["schedules"][0]["saved"] == pytest.approx(11 * 0.75)
+    run(MORNING)  # woken at 09:00, two hours after the last look: found at zero, so counted
     now = listed(editor)["schedules"][0]
-    assert now["saved"] == pytest.approx(6.5)
+    assert now["saved"] == pytest.approx(13 * 0.75)
     assert now["asleep_share"] == pytest.approx(1 - 50 / 168)
+
+
+def test_time_kubeiq_did_not_look_is_not_claimed(editor: TestClient, shop: FakeCluster) -> None:
+    """KubeiQ was down all night: it cannot know the namespace stayed at zero, so one look
+    counts two hours at most."""
+    made = scheduled(editor)
+    run(NIGHT)
+    priced_at(made["id"], 0.25)
+    run(MORNING)
+    assert listed(editor)["schedules"][0]["saved"] == pytest.approx(2 * 0.75)
+
+
+def test_a_workload_found_running_saved_nothing(editor: TestClient, shop: FakeCluster) -> None:
+    made = scheduled(editor)
+    run(NIGHT)
+    priced_at(made["id"], 0.25)
+    web = f"{DEPLOYMENTS}/web"
+    shop.objects[web]["spec"]["replicas"] = 2  # somebody started it by hand during the night
+    shop.touch(web)
+    run(NIGHT + timedelta(hours=1))
+    assert listed(editor)["schedules"][0]["saved"] == pytest.approx(2 * 0.25)  # api and db
+    run(NIGHT + timedelta(hours=2))
+    run(NIGHT + timedelta(hours=2, minutes=30))  # half an hour later: not counted again
+    assert listed(editor)["schedules"][0]["saved"] == pytest.approx(2 * 2 * 0.25)
+
+
+def test_nothing_is_saved_on_paper_after_changes_were_forced_off(
+    client: TestClient, editor: TestClient, shop: FakeCluster
+) -> None:
+    made = scheduled(editor)
+    run(NIGHT)
+    priced_at(made["id"], 0.25)
+    run(NIGHT + timedelta(hours=1))
+
+    def down(dry: bool) -> None:
+        raise ApiException(status=503, reason="apiserver busy")
+
+    shop.before = down
+    forced = client.put("/api/v1/settings/changes", json={"enabled": False, "force": True})
+    assert forced.status_code == 200 and forced.json()["held"]
+    shop.before = None
+    before = listed(editor)["schedules"][0]["saved"]
+    for hour in range(2, 6):
+        run(NIGHT + timedelta(hours=hour))
+    assert listed(editor)["schedules"][0]["saved"] == before  # KubeiQ no longer looks or claims
 
 
 def test_turning_changes_off_pauses_every_schedule(
@@ -538,13 +596,16 @@ def test_people_are_told_about_the_first_night_and_a_namespace_that_will_not_wak
 ) -> None:
     made = scheduled(editor)
     offered = {r["id"] for r in client.get("/api/v1/settings/notifications").json()["available"]}
-    assert "cost.sleep" in offered and "cost.revert" in offered
+    assert {"cost.sleep", "cost.revert", "cost.stuck"} <= offered
+    # What needs a person is told without anyone setting it up; the routine news is not.
+    on = client.get("/api/v1/settings/notifications").json()["rules"]["enabled"]
+    assert "cost.stuck" in on and "cost.sleep" not in on and "cost.revert" not in on
 
     def keys() -> list[str]:
         async def read() -> list[str]:
             async with get_sessionmaker()() as session:
                 found = await session.scalars(select(AlertOutbox.key))
-                return sorted(k for k in found.all() if k.startswith("cost.sleep"))
+                return sorted(k for k in found.all() if k.startswith("cost."))
 
         return asyncio.run(read())
 
@@ -559,7 +620,7 @@ def test_people_are_told_about_the_first_night_and_a_namespace_that_will_not_wak
 
     shop.before = webhook
     run(MORNING + timedelta(days=4))
-    assert keys() == [f"cost.sleep:{made['id']}:first", f"cost.sleep:{made['id']}:stuck:2027-01-05"]
+    assert keys() == [f"cost.sleep:{made['id']}:first", f"cost.stuck:{made['id']}:stuck:2027-01-05"]
 
 
 # --- Before KubeiQ stops making changes, it gives back what it holds ---------------------------
@@ -610,6 +671,78 @@ def test_the_switch_does_not_go_off_while_something_cannot_be_given_back(
     said = next(e for e in log if e["action"] == "settings.changes" and "off" in e["detail"])
     assert "kubectl -n shop scale deployment/web --replicas=2" in said["detail"]
     assert "kubectl -n shop scale statefulset/db --replicas=1" in said["detail"]
+
+
+def test_the_loop_cannot_put_it_back_to_sleep_before_the_switch_is_off(
+    client: TestClient, editor: TestClient, shop: FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The minute loop comes round after KubeiQ woke the namespace and before the switch is
+    saved. The schedule is still on and due: without a hold it would sleep again, for good."""
+    far = (datetime.now(UTC).weekday() + 3) % 7
+    scheduled(editor, days=[far], wake_at="00:00", sleep_at="00:01")
+    run(datetime.now(UTC))
+    assert replicas(shop)["web"] == 0
+    real = products.release
+
+    async def release_then_tick(session: Any, cluster_ids: Any, by: str) -> Any:
+        left = await real(session, cluster_ids, by)
+        await sleep.run_once(get_registry(), datetime.now(UTC))  # the loop lands here
+        return left
+
+    monkeypatch.setattr(products, "release", release_then_tick)
+    off = client.put("/api/v1/settings/changes", json={"enabled": False})
+    assert off.status_code == 200 and off.json()["held"] == []
+    assert replicas(shop)["web"] == 2 and replicas(shop)["db"] == 1
+    run(datetime.now(UTC) + timedelta(hours=2))  # the hold has run out; the switch is off
+    assert replicas(shop)["web"] == 2
+
+
+def test_a_schedule_that_is_awake_and_due_is_held_too(
+    client: TestClient, editor: TestClient, shop: FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing is asleep yet when the switch is turned off, and the hours end that very minute."""
+    far = (datetime.now(UTC).weekday() + 3) % 7
+    scheduled(editor, days=[far], wake_at="00:00", sleep_at="00:01")
+    real = products.release
+
+    async def release_then_tick(session: Any, cluster_ids: Any, by: str) -> Any:
+        left = await real(session, cluster_ids, by)
+        await sleep.run_once(get_registry(), datetime.now(UTC))
+        return left
+
+    monkeypatch.setattr(products, "release", release_then_tick)
+    assert client.put("/api/v1/settings/changes", json={"enabled": False}).status_code == 200
+    assert shop.writes == 0 and replicas(shop)["web"] == 2
+
+
+def test_held_again_after_the_release_still_refuses(
+    client: TestClient, editor: TestClient, shop: FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever acted in between: the switch is saved only when nothing is held at that moment."""
+
+    async def release(session: Any, cluster_ids: Any, by: str) -> list[Any]:
+        return []  # all given back, it says
+
+    async def held(session: Any, cluster_ids: Any = None) -> list[Any]:
+        return [products.Holding("cost", CLUSTER, "shop is asleep again", ["kubectl scale ..."])]
+
+    monkeypatch.setattr(products, "release", release)
+    monkeypatch.setattr(products, "held", held)
+    refused_off = client.put("/api/v1/settings/changes", json={"enabled": False})
+    assert refused_off.status_code == 409 and "asleep again" in refused_off.json()["detail"]
+    monkeypatch.undo()
+    assert client.get("/api/v1/settings/changes").json()["enabled"] is True
+
+
+def test_a_long_piece_of_work_keeps_its_lease(client: TestClient) -> None:
+    async def work() -> tuple[bool, bool]:
+        async with lease.only("sleep:slow", seconds=0.3):
+            await asyncio.sleep(0.5)  # longer than the lease: it was renewed meanwhile
+            during = await lease.take("sleep:slow", 60, "another-copy")
+        after = await lease.take("sleep:slow", 60, "another-copy")
+        return during, after
+
+    assert asyncio.run(work()) == (False, True)
 
 
 def test_a_removed_cluster_leaves_the_way_to_wake_it_on_record(
