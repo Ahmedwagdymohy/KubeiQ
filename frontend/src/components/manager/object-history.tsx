@@ -35,12 +35,12 @@ const nameOf = (s: MetricSeries) => [s.labels.pod, s.labels.container].filter(Bo
 const peak = (s: MetricSeries) => s.points.reduce((m, [, v]) => Math.max(m, v), 0);
 
 /** History of one measure for a pod or a workload's pods, from the cluster's metrics source. */
-export function ObjectHistory({ cluster, namespace, pod }: { cluster: string; namespace: string; pod: string }) {
+export function ObjectHistory({ cluster, namespace, name, isPod }: { cluster: string; namespace: string; name: string; isPod: boolean }) {
   const [what, setWhat] = useState<MetricMeasure>("cpu");
   const [minutes, setMinutes] = useState(60);
   const history = useQuery({
-    queryKey: ["metrics", "history", cluster, namespace, pod, what, minutes],
-    queryFn: () => api.metricHistory(cluster, { namespace, pod, what, minutes }),
+    queryKey: ["metrics", "history", cluster, namespace, name, isPod, what, minutes],
+    queryFn: () => api.metricHistory(cluster, { namespace, pod: name, owner: isPod ? "pod" : "workload", what, minutes }),
     refetchInterval: 60_000,
   });
   return (

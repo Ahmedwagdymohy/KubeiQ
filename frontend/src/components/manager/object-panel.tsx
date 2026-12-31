@@ -155,7 +155,7 @@ export function ObjectPanel({
         )}
         {active === "terminal" && shell && namespace && <PodTerminal cluster={cluster} namespace={namespace} pod={name} />}
         {active === "files" && files && namespace && <PodFiles cluster={cluster} namespace={namespace} pod={name} />}
-        {active === "history" && hasHistory && namespace && <ObjectHistory cluster={cluster} namespace={namespace} pod={name} />}
+        {active === "history" && hasHistory && namespace && <ObjectHistory cluster={cluster} namespace={namespace} name={name} isPod={isPod} />}
         {active === "events" && <ObjectEvents cluster={cluster} kind={kind.kind} namespace={namespace} name={name} />}
         {active === "logs" &&
           namespace &&

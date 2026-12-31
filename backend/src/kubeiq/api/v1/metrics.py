@@ -137,7 +137,8 @@ async def history(
     registry: Registry,
     user: CurrentUser,
     namespace: Annotated[str, Query(min_length=1, max_length=253)],
-    pod: Annotated[str, Query(min_length=1, max_length=253, description="A pod, or its prefix")],
+    pod: Annotated[str, Query(min_length=1, max_length=253, description="A pod or a workload")],
+    owner: Literal["pod", "workload"] = "workload",
     what: Measure = "cpu",
     minutes: Annotated[int, Query(ge=5, le=30 * 24 * 60)] = 60,
 ) -> History:
@@ -149,7 +150,7 @@ async def history(
     if source is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This cluster has no metrics source")
     start, end = service.window(minutes)
-    query = build_query(what, namespace, pod)
+    query = build_query(what, namespace, pod, owner)
     try:
         result = await source.range(query, start, end)
     except MetricsError as exc:
