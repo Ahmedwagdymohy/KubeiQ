@@ -136,11 +136,15 @@ class InviteIn(BaseModel):
     email: str = Field(max_length=254, pattern=EMAIL)
     role: Literal["admin"] | RoleId = "viewer"
     project_id: str | None = None  # editors and viewers; defaults to the only project
+    # How they will sign in, when the install offers more than one way without a password.
+    sign_in: Literal["google", "oidc"] | None = None
 
 
 class UserUpdate(BaseModel):
     role: Literal["admin", "user"] | None = None
     reset_password: bool = False
+    # From now on they sign in with the company's OpenID Connect provider (ADR 0039).
+    company_sign_in: bool = False
 
 
 class UserOut(BaseModel):
@@ -182,6 +186,8 @@ class UsersOut(BaseModel):
     users: list[UserOut]
     max_users: int | None  # None = unlimited
     plan: str
+    # How an allowed email can sign in without a password: "google", "oidc". Empty: they get one.
+    invite_with: list[Literal["google", "oidc"]] = Field(default_factory=list)
 
 
 class Scope(BaseModel):

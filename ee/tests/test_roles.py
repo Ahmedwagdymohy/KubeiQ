@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from tests.fake_oidc import FakeOidc
 
 from conftest import Start, Vendor
-from fake_oidc import FakeOidc
 from kubeiq.auth.access import INCLUDES, PERMISSIONS
 from kubeiq.db.models import CustomRole
 from kubeiq.db.session import get_sessionmaker

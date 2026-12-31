@@ -6,13 +6,13 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from tests.fake_oidc import CLIENT_SECRET, FakeOidc
 
 from fake_certs import Certificate
 from fake_ldap import BASE, SERVICE_DN, SERVICE_PASSWORD, FakeLdap
-from fake_oidc import CLIENT_SECRET, FakeOidc
 from kubeiq.auth.oauth import SignInError
+from kubeiq.auth.oidc import outbound
 from kubeiq.core import addresses
-from kubeiq_ee.sso import outbound
 from office import ADDRESS, Office, db, oidc_settings, sign_in
 
 SSO = "/api/v1/settings/sso"
@@ -86,6 +86,18 @@ def test_it_needs_the_license(start: Any) -> None:
     assert free.get("/api/v1/auth/providers").json()["sso"] == []
 
 
+def test_only_openid_connect_works_without_groups() -> None:
+    """Without groups people are allowed by email, which only core's OpenID Connect does."""
+    from kubeiq_ee.sso.config import Ldap, Oidc, Saml
+
+    filled = {"address": "a", "entity_id": "b", "sso_url": "c", "certificate": "d"}
+    assert "at least one group" in (Saml.model_construct(**filled, rules=[]).missing() or "")
+    directory = {"host": "a", "bind_dn": "b", "bind_password": "c", "base_dn": "d"}
+    assert "at least one group" in (Ldap.model_construct(**directory, rules=[]).missing() or "")
+    client = {"address": "a", "issuer": "b", "client_id": "c", "client_secret": "d"}
+    assert Oidc.model_construct(**client, rules=[]).missing() is None
+
+
 @pytest.mark.parametrize(
     ("change", "why"),
     [
@@ -94,7 +106,6 @@ def test_it_needs_the_license(start: Any) -> None:
         ({"address": "https://kubeiq.example/path"}, "without a path"),
         ({"address": "javascript:alert(1)"}, "without a path"),
         ({"issuer": ""}, "Add the issuer"),
-        ({"rules": []}, "at least one group"),
         ({"rules": [{"group": "a", "role": "viewer"}]}, "Choose the project"),
         ({"rules": [{"group": "a", "role": "viewer", "project_id": "gone"}]}, "does not exist"),
         ({"rules": [{"group": " ", "role": "admin"}]}, "at least 1 character"),

@@ -5,7 +5,7 @@ Nothing the provider or the browser sends is written to a log: refusals carry fi
 
 import json
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -16,20 +16,31 @@ from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kubeiq.api.signin import after_password, after_redirect, app_url, safe_next, start_session
+from kubeiq.api.signin import after_password, safe_next, start_session
+from kubeiq.api.v1.oidc import (
+    COOKIE_PATH,
+    FLOW_COOKIE,
+    enter,
+    flow_of,
+    refused,
+    remember,
+    see,
+    stray,
+)
 from kubeiq.api.v1.two_factor import confirm_password, use_code
 from kubeiq.auth import oauth, plan, repository, two_factor
-from kubeiq.auth.deps import COOKIE, LoginThrottle, SignedInUser, throttle
+from kubeiq.auth.deps import COOKIE, SignedInUser, throttle
 from kubeiq.auth.models import NO_CONTROL_CHARACTERS, CodeNeeded, LoginIn, Me
 from kubeiq.auth.oauth import SignInError
+from kubeiq.auth.oidc import outbound, protocol
+from kubeiq.auth.oidc.person import Person
 from kubeiq.auth.tokens import aware
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import SignInTicket, User
 from kubeiq.db.session import get_session
 from kubeiq.settings.crypto import decrypt, encrypt
-from kubeiq_ee.sso import accounts, directory, oidc, outbound, saml
-from kubeiq_ee.sso.config import FEATURE, NAMES, Kind, Ldap, Oidc, Provider, Saml, active
-from kubeiq_ee.sso.person import Person
+from kubeiq_ee.sso import accounts, directory, saml
+from kubeiq_ee.sso.config import FEATURE, Kind, Ldap, Oidc, Saml, active
 
 router = APIRouter(prefix="/auth/sso", tags=["auth"])
 connect_router = APIRouter(prefix="/me/sso", tags=["me"])
@@ -37,16 +48,11 @@ connect_router = APIRouter(prefix="/me/sso", tags=["me"])
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
-FLOW_COOKIE = "kubeiq_sso"
-COOKIE_PATH = "/api/v1/auth/sso"
 # How long a used answer is remembered. Longer than any sign-in it could belong to.
 REMEMBER = timedelta(hours=1)
 # To connect an account that has no password here, such as a Google one.
 RECENT = timedelta(minutes=10)
 MAX_FORM = saml.MAX_BYTES * 2
-
-# Anyone can send answers to these routes, so refusals nobody started are not all recorded.
-stray = LoginThrottle(limit=20)
 
 SENTENCES = {
     "no_access": "You are in none of the groups that may use KubeiQ. Ask your admin",
@@ -61,122 +67,33 @@ SENTENCES = {
 }
 
 
-def _see(base: Settings, path: str) -> RedirectResponse:
-    response = RedirectResponse(app_url(base, path), status.HTTP_303_SEE_OTHER)
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
-def _remember(response: Response, request: Request, flow: dict[str, str]) -> None:
-    response.set_cookie(
-        FLOW_COOKIE,
-        oauth.seal(flow),
-        max_age=oauth.MAX_AGE,
-        httponly=True,
-        samesite="lax",  # sent on the top-level return from the provider
-        secure=request.url.scheme == "https",
-        path=COOKIE_PATH,
-    )
-
-
 async def _leave(
     provider: Oidc | Saml, next_path: str, link: str = ""
 ) -> tuple[str, dict[str, str]]:
     """The provider's address to send the browser to, and what to remember meanwhile."""
     flow = oauth.begin(next_path, kind=provider.KIND, link=link)
     if isinstance(provider, Oidc):
-        return await outbound.in_thread(oidc.start, provider, flow), flow
+        return await outbound.in_thread(protocol.start, provider, flow), flow
     flow["request"] = saml.new_request_id()
     return saml.start(provider, flow["request"]), flow
 
 
-@router.get("/{kind}/start")
+@router.get("/saml/start")
 async def start(
-    kind: Literal["oidc", "saml"],
-    request: Request,
-    session: SessionDep,
-    base: SettingsDep,
-    next: str | None = None,
+    request: Request, session: SessionDep, base: SettingsDep, next: str | None = None
 ) -> RedirectResponse:
-    provider: Oidc | Saml | None = (
-        await active(session, Oidc) if kind == "oidc" else await active(session, Saml)
-    )
+    provider = await active(session, Saml)
     if provider is None:
-        return _see(base, "/login?error=sso_off")
+        return see(base, "/login?error=sso_off")
     try:
         url, flow = await _leave(provider, safe_next(next))
     except SignInError as exc:
-        logger.warning("{} sign-in cannot start: {}", NAMES[kind], exc.reason)
-        return _see(base, f"/login?error={exc.code}")
+        logger.warning("SAML sign-in cannot start: {}", exc.reason)
+        return see(base, f"/login?error={exc.code}")
     response = RedirectResponse(url, status.HTTP_303_SEE_OTHER)
     response.headers["Cache-Control"] = "no-store"
-    _remember(response, request, flow)
+    remember(response, request, flow)
     return response
-
-
-async def _refused(
-    session: AsyncSession, base: Settings, kind: Kind, exc: SignInError, link: str = ""
-) -> RedirectResponse:
-    if exc.code != "expired" or stray.allow(kind):
-        await repository.record(session, kind, "auth.login", ok=False, detail=exc.reason)
-    where = f"/settings?sso={exc.code}#account" if link else f"/login?error={exc.code}"
-    response = _see(base, where)
-    response.delete_cookie(FLOW_COOKIE, path=COOKIE_PATH)
-    return response
-
-
-async def _enter(
-    session: AsyncSession,
-    request: Request,
-    base: Settings,
-    provider: Provider,
-    person: Person,
-    flow: dict[str, str],
-) -> RedirectResponse:
-    link = flow.get("link") or None
-    if link:  # still the browser of the person who asked to connect
-        found = await repository.user_for_token(session, request.cookies.get(COOKIE, ""))
-        if found is None or found.id != link:
-            raise SignInError("expired")
-    user = await accounts.sign_in(session, provider, person, link)
-    response = await after_redirect(
-        session, user, request, base, flow["next"], NAMES[provider.KIND]
-    )
-    response.headers["Cache-Control"] = "no-store"
-    response.delete_cookie(FLOW_COOKIE, path=COOKIE_PATH)
-    return response
-
-
-@router.get("/oidc/callback")
-async def oidc_callback(
-    request: Request,
-    session: SessionDep,
-    base: SettingsDep,
-    code: str | None = None,
-    state: str | None = None,
-    error: str | None = None,
-    iss: str | None = None,
-) -> RedirectResponse:
-    flow: dict[str, str] = {}
-    try:
-        flow = _flow(oauth.unseal(request.cookies.get(FLOW_COOKIE), state), "oidc")
-        provider = await active(session, Oidc)
-        if provider is None:
-            raise SignInError("sso_off")
-        if error or not code:
-            raise SignInError("cancelled", "The provider did not sign this person in")
-        if iss is not None and iss.rstrip("/") != provider.issuer.rstrip("/"):  # RFC 9207
-            raise SignInError("failed", "The answer comes from another provider")
-        person = await outbound.in_thread(oidc.finish, provider, code, flow)
-        return await _enter(session, request, base, provider, person, flow)
-    except SignInError as exc:
-        return await _refused(session, base, "oidc", exc, flow.get("link", ""))
-
-
-def _flow(flow: dict[str, str], kind: Kind) -> dict[str, str]:
-    if flow.get("kind") != kind:
-        raise SignInError("expired")
-    return flow
 
 
 @router.post("/saml/acs")
@@ -193,7 +110,7 @@ async def saml_answer(request: Request, session: SessionDep, base: SettingsDep) 
         logger.warning("SAML answer refused: {}", exc.reason)
         if stray.allow("acs"):
             await repository.record(session, "saml", "auth.login", ok=False, detail=exc.reason)
-        return _see(base, f"/login?error={exc.code}")
+        return see(base, f"/login?error={exc.code}")
     response = RedirectResponse(f"{COOKIE_PATH}/saml/finish", status.HTTP_303_SEE_OTHER)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -269,14 +186,14 @@ async def saml_finish(request: Request, session: SessionDep, base: SettingsDep) 
     """Sign in the browser that started the request the answer belongs to."""
     flow: dict[str, str] = {}
     try:
-        flow = _flow(oauth.open_flow(request.cookies.get(FLOW_COOKIE)), "saml")
+        flow = flow_of(oauth.open_flow(request.cookies.get(FLOW_COOKIE)), "saml")
         provider = await active(session, Saml)
         if provider is None:
             raise SignInError("sso_off")
         person = await _take(session, flow["request"])
-        return await _enter(session, request, base, provider, person, flow)
+        return await enter(session, request, base, provider, person, flow)
     except SignInError as exc:
-        return await _refused(session, base, "saml", exc, flow.get("link", ""))
+        return await refused(session, base, "saml", exc, flow.get("link", ""))
 
 
 # ---------- LDAP: a form instead of another site ----------
@@ -399,6 +316,12 @@ async def connect(
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "The admin account keeps signing in with the master key"
         )
+    if isinstance(provider, Oidc) and not provider.rules:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "People are allowed by email here, not by group. Ask an admin to choose Use Company "
+            "Sign-In for your account under Users",
+        )
     if user.types_password:
         await confirm_password(session, user, body.password)
         if await two_factor.enabled_at(session, user.id) is not None:
@@ -419,5 +342,5 @@ async def connect(
         url, flow = await _leave(provider, "/settings?sso=connected#account", link=user.id)
     except SignInError as exc:
         raise _http(exc) from None
-    _remember(response, request, flow)
+    remember(response, request, flow)
     return ConnectOut(url=url)

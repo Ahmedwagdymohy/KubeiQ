@@ -1,7 +1,8 @@
 """User management (admins only). The plan limits how many users can be added."""
 
+import re
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -12,6 +13,7 @@ from kubeiq.auth import google, plan, plans, repository, roles, tokens, two_fact
 from kubeiq.auth.access import BUILT_IN
 from kubeiq.auth.deps import AdminUser
 from kubeiq.auth.models import (
+    EMAIL,
     AuditOut,
     InviteIn,
     PlanOut,
@@ -23,6 +25,7 @@ from kubeiq.auth.models import (
     UsersOut,
     UserUpdate,
 )
+from kubeiq.auth.oidc import accounts as oidc_accounts
 from kubeiq.auth.passwords import generate_password, hash_password
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import (
@@ -125,7 +128,22 @@ async def list_users(admin: AdminUser, session: SessionDep, base: SettingsDep) -
     await repository.ensure_admin(session, base.admin_username)
     sign_ins = await _sign_ins(session)
     users = [await _out(session, u, base, sign_ins) for u in await repository.list_users(session)]
-    return UsersOut(users=users, max_users=plan.max_users(), plan=plan.plan_name())
+    return UsersOut(
+        users=users,
+        max_users=plan.max_users(),
+        plan=plan.plan_name(),
+        invite_with=await _invite_with(session),
+    )
+
+
+async def _invite_with(session: AsyncSession) -> list[Literal["google", "oidc"]]:
+    """The ways an allowed email signs in without a password, the default first."""
+    ways: list[Literal["google", "oidc"]] = []
+    if await google.load_config(session) is not None:
+        ways.append("google")
+    if await oidc_accounts.by_invitation(session) is not None:
+        ways.append("oidc")
+    return ways
 
 
 async def _check_room(session: AsyncSession) -> None:
@@ -141,8 +159,9 @@ async def _check_room(session: AsyncSession) -> None:
 async def invite_user(
     body: InviteIn, admin: AdminUser, session: SessionDep, base: SettingsDep
 ) -> UserCreated:
-    """Allow an email to sign in. With Google sign-in on they use Google; otherwise they get a
-    password, shown once. Editors and viewers join the project at once."""
+    """Allow an email to sign in. With Google sign-in or the company's OpenID Connect provider
+    on they use that; otherwise they get a password, shown once. Editors and viewers join the
+    project at once."""
     await repository.ensure_admin(session, base.admin_username)
     await _check_room(session)
     email = body.email.strip().lower()
@@ -161,13 +180,18 @@ async def invite_user(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "Choose the project they will work in" if projects else "Create a project first",
             )
-    with_google = await google.load_config(session) is not None
-    password = None if with_google else generate_password()
+    ways = await _invite_with(session)
+    if body.sign_in and body.sign_in not in ways:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "That way to sign in is not turned on"
+        )
+    way = body.sign_in or (ways[0] if ways else None)
+    password = None if way else generate_password()
     user = User(
         username=email,
         role="admin" if body.role == "admin" else "user",
         password_hash=hash_password(password) if password else None,
-        auth_provider="google" if with_google else "password",
+        auth_provider=way or "password",
     )
     session.add(user)
     await session.commit()
@@ -205,7 +229,36 @@ async def create_user(
     return UserCreated(**out.model_dump(), password=None if body.password else password)
 
 
+async def _to_company_sign_in(session: AsyncSession, user: User, body: UserUpdate) -> None:
+    """Turn an account with a password (or Google) into an invitation for the OpenID Connect
+    provider: it keeps its roles, and belongs to whoever the provider names with this email at
+    their first sign-in. An admin does this, who could as well remove and allow them again."""
+    if body.reset_password:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Choose one of the two")
+    if await oidc_accounts.by_invitation(session) is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Turn on OpenID Connect under Sign-In first. With groups there, people connect their "
+            "own account under Account",
+        )
+    if user.external:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"{user.username} signs in with the company account already"
+        )
+    if not re.fullmatch(EMAIL, user.username):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"The provider finds people by email, and {user.username} is not one. Allow their "
+            "email under Users instead",
+        )
+    user.password_hash = None
+    user.auth_provider = "oidc"
+    await two_factor.remove(session, user.id)  # it asked for a password that is gone
+
+
 def _what_changed(user: User, body: UserUpdate, was_external: bool) -> str:
+    if body.company_sign_in:
+        return "company sign-in instead of a password"
     if not body.reset_password:
         return f"role {user.role}"
     return "password instead of the company sign-in" if was_external else "password reset"
@@ -225,6 +278,8 @@ async def update_user(
             "or change the group's role under Sign-In",
         )
     password, was_external = None, user.external
+    if body.company_sign_in:
+        await _to_company_sign_in(session, user, body)
     if body.role:
         user.role = body.role
     if body.reset_password:
@@ -233,7 +288,8 @@ async def update_user(
         if was_external:  # the way back in when the identity provider or the license is gone
             await repository.make_local(session, user)
     await session.commit()
-    if body.reset_password:  # often a lost or leaked account: nothing of theirs keeps working
+    if body.reset_password or body.company_sign_in:
+        # Often a lost or leaked account, or one that changes hands: nothing of theirs keeps working
         await repository.delete_user_sessions(session, user.id)
         await tokens.delete_user_tokens(session, user.id)
         await sharing.forget_user(session, user.id)

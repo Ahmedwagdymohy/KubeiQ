@@ -21,6 +21,7 @@ from kubeiq.api.signin import (
     setup_view,
     start_session,
 )
+from kubeiq.api.v1 import oidc
 from kubeiq.api.v1.two_factor import confirm_password, use_code
 from kubeiq.auth import google, oauth, repository, two_factor
 from kubeiq.auth import providers as sign_in_providers
@@ -40,7 +41,8 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 class SignInMethods(BaseModel):
     google: bool
-    sso: list[sign_in_providers.SignInOption]  # added by an extension (ADR 0031)
+    # The company's identity providers: OpenID Connect (ADR 0039), and an extension's kinds.
+    sso: list[sign_in_providers.SignInOption]
 
 
 @router.post("/login", response_model=Me | CodeNeeded)
@@ -96,7 +98,7 @@ async def providers(session: SessionDep) -> SignInMethods:
     """Sign-in options the login page offers (public)."""
     return SignInMethods(
         google=await google.load_config(session) is not None,
-        sso=await sign_in_providers.options(session),
+        sso=[*await oidc.option(session), *await sign_in_providers.options(session)],
     )
 
 

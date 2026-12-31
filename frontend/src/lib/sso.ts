@@ -7,7 +7,7 @@ export const isCompanyAccount = (provider: string): provider is SsoKind => provi
 
 /** Why a sign-in with another site came back without one (?error= on the login page, ?sso= in Settings). */
 export const SIGN_IN_ERRORS: Record<string, string> = {
-  not_invited: "This Google account is not allowed yet. Ask an admin to allow your email under Users.",
+  not_invited: "This account is not allowed yet. Ask an admin to allow your email under Users.",
   google_off: "Sign in with Google is turned off.",
   sso_off: "Company sign-in is turned off.",
   expired: "The sign-in took too long or was opened in another tab. Try again.",

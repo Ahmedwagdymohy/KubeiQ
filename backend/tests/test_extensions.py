@@ -79,6 +79,10 @@ with TestClient(app, headers={"Authorization": "Bearer key"}) as client:
     assert [usage[k]["max"] for k in ("users", "projects", "clusters")] == [None, 1, 5]
     assert usage["pricing_url"] and usage["features"] == []
     assert client.put("/api/v1/settings/license", json={"key": "x"}).status_code == 404
+    # One OpenID Connect provider is core (ADR 0039); the paid kinds are not there.
+    assert client.get("/api/v1/settings/oidc").json()["by_groups"] is False
+    assert client.get("/api/v1/settings/sso").status_code == 404
+    assert [p["name"] for p in client.get("/api/v1/plans").json()["plans"]][0] == "Free"
     reset = {"confirm": "reset workspace"}
     assert client.post("/api/v1/settings/danger/reset", json=reset).status_code == 204
 assert not plan.has_feature("sso")
