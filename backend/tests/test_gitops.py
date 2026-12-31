@@ -17,7 +17,7 @@ from tests.test_impact import CLUSTER, viewer  # noqa: F401 - a viewer of shop o
 
 T0 = datetime(2027, 4, 2, 10, 0, tzinfo=UTC)
 GOOD, BAD = "a" * 40, "b" * 40
-SECRET = "s3cr3t-helm-value"
+VALUE = "s3cr3t-helm-value"
 
 
 def stamp(at: datetime) -> str:
@@ -32,7 +32,7 @@ def application(name: str = "shop-web", **status: Any) -> dict[str, Any]:
                 "repoURL": "https://deploy:hunter2@github.com/acme/deploy.git",
                 "path": "apps/shop",
                 "targetRevision": "main",
-                "helm": {"valueFiles": ["values-prod.yaml"], "values": f"password: {SECRET}"},
+                "helm": {"valueFiles": ["values-prod.yaml"], "values": f"password: {VALUE}"},
             },
             "destination": {"namespace": "shop"},
         },
@@ -97,7 +97,7 @@ RELEASE = {
                 "sourceRef": {"kind": "HelmRepository", "name": "bitnami"},
             }
         },
-        "values": {"auth": {"password": SECRET}},
+        "values": {"auth": {"password": VALUE}},
     },
     "status": {
         "conditions": [
@@ -140,7 +140,7 @@ def test_an_application_is_read_without_its_values_or_credentials(cluster: FakeA
     assert app.revision == BAD and app.synced_at == T0
     assert [r.ref for r in app.drifted] == ["Deployment/shop/web"]
     assert [d.revision for d in app.history] == [BAD, GOOD]
-    assert SECRET not in state.model_dump_json() and "hunter2" not in state.model_dump_json()
+    assert VALUE not in state.model_dump_json() and "hunter2" not in state.model_dump_json()
 
 
 def test_a_failed_sync_says_what_was_tried(cluster: FakeApi) -> None:
@@ -189,7 +189,7 @@ def test_flux_apps_with_their_sources_and_what_they_made(cluster: FakeApi) -> No
     assert (release.sync, release.health) == ("failed", "degraded")
     assert release.revision == "19.5.0" and release.wanted == "19.6.0"
     assert [r.ref for r in release.resources] == ["StatefulSet/shop/cache-redis"]
-    assert SECRET not in state.model_dump_json()
+    assert VALUE not in state.model_dump_json()
 
 
 def test_a_cluster_without_the_tools_and_one_that_may_not_read_them(cluster: FakeApi) -> None:

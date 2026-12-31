@@ -20,6 +20,7 @@ from kubeiq.api.v1 import (
     clusters,
     connect,
     fleet,
+    git,
     gitops,
     mcp,
     me,
@@ -74,6 +75,8 @@ def create_router(products: Sequence[Product]) -> APIRouter:
     protected.include_router(memory.router)
     protected.include_router(insights_api.router)
     protected.include_router(gitops.router)
+    protected.include_router(git.admin)
+    protected.include_router(git.router)
     for product in products:
         for product_router in product.routers:
             protected.include_router(product_router)

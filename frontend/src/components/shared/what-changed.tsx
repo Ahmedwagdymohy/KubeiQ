@@ -77,7 +77,7 @@ function Source({ source }: { source: ChangeSource }) {
       {source.pull_url && source.pull_number !== null && (
         <p className="break-words">
           <a href={source.pull_url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
-            Pull request #{source.pull_number}
+            {source.pull_url.includes("/-/merge_requests/") ? `Merge request !${source.pull_number}` : `Pull request #${source.pull_number}`}
           </a>
           {source.pull_title && <span className="text-fg/90"> {source.pull_title}</span>}
         </p>
