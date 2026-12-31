@@ -7,7 +7,7 @@ import { StatusPill } from "@/components/manager/columns";
 import { ProductLink } from "@/components/shared/product-link";
 import { TimeAgo } from "@/components/ui";
 import { gitApi, pullMark, pullWord } from "@/lib/git";
-import { appHref, gitopsApi, healthStatus, OWNED_KINDS, repoName, shortRevision, syncStatus, TOOL_NAME, type GitOpsOwner } from "@/lib/gitops";
+import { appHref, gitopsApi, healthStatus, OWNED_KINDS, ownerBelieved, repoName, shortRevision, syncStatus, TOOL_NAME, type GitOpsOwner } from "@/lib/gitops";
 
 /** The GitOps app that delivers an object, asked for once per object and kept for a while. */
 export function useGitOpsOwner(cluster: string, kind: string, namespace: string | null, name: string, enabled = true) {
@@ -21,7 +21,7 @@ export function useGitOpsOwner(cluster: string, kind: string, namespace: string 
 }
 
 /** "Argo CD · shop-web", linked to the app, with its sync state when that is not fine. */
-export function ManagedByLine({ cluster, owner }: { cluster: string; owner: GitOpsOwner }) {
+export function ManagedByLine({ cluster, owner, compact = true }: { cluster: string; owner: GitOpsOwner; /** On its own, without the note that explains the rest. */ compact?: boolean }) {
   const sync = syncStatus(owner.sync);
   const health = healthStatus(owner.health);
   const href = appHref(cluster, owner);
@@ -36,6 +36,8 @@ export function ManagedByLine({ cluster, owner }: { cluster: string; owner: GitO
       </span>
       {owner.drifted ? <StatusPill text="Differs from Git" tone="warning" /> : owner.sync !== "synced" && <StatusPill text={sync.label} tone={sync.tone} />}
       {owner.health !== "healthy" && owner.health !== "unknown" && <StatusPill text={health.label} tone={health.tone} />}
+      {compact && owner.verified === false && <span className="basis-full text-[13px] text-subtle">Named by a label on this object only</span>}
+      {compact && owner.note && <span className="basis-full text-[13px] text-subtle">{owner.note}</span>}
     </span>
   );
 }
@@ -59,18 +61,26 @@ export function ManagedByNote({
   if (!owner) return null;
   const revision = shortRevision(owner.revision);
   const where = [repoName(owner.repo), owner.path].filter(Boolean).join(" · ");
+  const believed = ownerBelieved(owner);
   return (
     <div className={`flex flex-col gap-1.5 rounded-lg border border-border bg-bg px-4 py-3 text-sm ${className}`}>
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <span className="font-semibold">Delivered from Git</span>
-        <ManagedByLine cluster={cluster} owner={owner} />
+        <ManagedByLine cluster={cluster} owner={owner} compact={false} />
       </div>
       <p className="text-[13px] text-subtle">
         {TOOL_NAME[owner.tool]} applies what the repository says{where ? ` (${where})` : ""}
         {revision ? `, now at ${revision}` : ""}. A fix made with kubectl is undone at its next sync: make the change in the repository
       </p>
       {owner.message && (owner.sync === "failed" || owner.health === "degraded") && <p className="break-words text-[13px] text-muted">{owner.message}</p>}
-      {workload && owner.repo && <RecentCommits cluster={cluster} workload={workload} />}
+      {owner.note && <p className="text-[13px] text-muted">{owner.note}</p>}
+      {!believed && (
+        <p className="text-[13px] text-muted">
+          {owner.verified === false ? "Only a label on this object names this app" : `This app is not in one of the cluster's trusted GitOps namespaces`}. KubeiQ reads no commits and opens no
+          pull requests for it
+        </p>
+      )}
+      {workload && owner.repo && believed && <RecentCommits cluster={cluster} workload={workload} />}
     </div>
   );
 }
