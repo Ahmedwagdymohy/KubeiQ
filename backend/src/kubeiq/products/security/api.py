@@ -28,6 +28,7 @@ from kubeiq.intake import service as intake
 from kubeiq.investigations.models import UtcDatetime
 from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
 from kubeiq.products.security import (
+    admission_api,
     ai,
     inuse,
     manifests,
@@ -650,3 +651,4 @@ async def upload_manifest(
 
 
 router.include_router(supply_api.router)
+router.include_router(admission_api.router)

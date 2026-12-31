@@ -108,7 +108,7 @@ An image counts as signed only when someone you trust signed it. An admin adds t
 | Could not be checked | The registry could not be read. Private registries need the logins under **Scan Private Images** |
 
 KubeiQ reports this. It does not stop unsigned images from running: that takes an admission
-policy, which [Policy Management](policy-management.md) can draft.
+policy (see [Policy Management](policy-management.md)).
 
 ### SBOM
 

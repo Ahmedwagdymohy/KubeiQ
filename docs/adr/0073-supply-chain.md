@@ -23,7 +23,7 @@ take a maker's statement that a CVE does not affect their image.
    The last answer per image is kept. Verifying is for people who may investigate the whole
    cluster, like a scan, and is recorded.
 4. **KubeiQ reports; it does not block.** Refusing unsigned images is an admission policy's job
-   (Policy Management, ADR 0074, drafts one). KubeiQ signs nothing and pushes nothing.
+   (Policy Management, ADR 0074). KubeiQ signs nothing and pushes nothing.
 5. **SBOMs are made on request** by the pinned Trivy from the image's registry, as CycloneDX or
    SPDX, and downloaded. Only for an image that a pod the reader may see is running: the API can
    not be used to make KubeiQ fetch an arbitrary image. Nothing is stored.
