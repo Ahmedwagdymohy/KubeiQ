@@ -1,0 +1,75 @@
+# A NetworkPolicy lets nothing into the API pods, so the client that calls them times out and crashes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+  namespace: kubeiq-eval-policy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: orders-api
+  template:
+    metadata:
+      labels:
+        app: orders-api
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        ports:
+        - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-api
+  namespace: kubeiq-eval-policy
+spec:
+  selector:
+    app: orders-api
+  ports:
+  - port: 80
+    targetPort: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: orders-api-lockdown
+  namespace: kubeiq-eval-policy
+spec:
+  podSelector:
+    matchLabels:
+      app: orders-api
+  policyTypes:
+  - Ingress
+  ingress: []
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-web
+  namespace: kubeiq-eval-policy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: orders-web
+  template:
+    metadata:
+      labels:
+        app: orders-web
+    spec:
+      containers:
+      - name: app
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - |
+          echo "orders-web 3.4"
+          if ! wget -q -T 5 -O /dev/null http://orders-api/; then
+            echo "error: GET http://orders-api/ failed: i/o timeout"
+            exit 1
+          fi
+          exec sleep 3600

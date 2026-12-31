@@ -1,0 +1,21 @@
+# The container's command is a file that is not executable.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: exporter
+  namespace: kubeiq-eval-command-not-executable
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: exporter
+  template:
+    metadata:
+      labels:
+        app: exporter
+    spec:
+      containers:
+      - name: app
+        image: busybox:1.36
+        command:
+        - /etc/hostname

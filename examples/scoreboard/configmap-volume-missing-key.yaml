@@ -1,0 +1,38 @@
+# The volume asks for the key router.yaml; the ConfigMap only has routes.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: router-config
+  namespace: kubeiq-eval-configmap-volume-missing-key
+data:
+  routes.yaml: |
+    routes: []
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: router
+  namespace: kubeiq-eval-configmap-volume-missing-key
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: router
+  template:
+    metadata:
+      labels:
+        app: router
+    spec:
+      volumes:
+      - name: config
+        configMap:
+          name: router-config
+          items:
+          - key: router.yaml
+            path: router.yaml
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        volumeMounts:
+        - name: config
+          mountPath: /etc/router

@@ -1,0 +1,19 @@
+# The image reference has capital letters in the repository, which is not a valid name.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailer
+  namespace: kubeiq-eval-invalid-image-name
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mailer
+  template:
+    metadata:
+      labels:
+        app: mailer
+    spec:
+      containers:
+      - name: app
+        image: registry.example.com/Mailer:1.4

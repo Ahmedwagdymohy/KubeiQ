@@ -1,0 +1,23 @@
+# The process dies with a segmentation fault (exit code 139).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thumbs
+  namespace: kubeiq-eval-segfault
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: thumbs
+  template:
+    metadata:
+      labels:
+        app: thumbs
+    spec:
+      containers:
+      - name: app
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - echo 'image worker 3.1 starting'; sh -c 'kill -SEGV $$$$'; exit $?

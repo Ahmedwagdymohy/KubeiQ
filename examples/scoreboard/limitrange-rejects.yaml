@@ -1,0 +1,33 @@
+# The namespace's LimitRange allows at most 128Mi per container; the workload sets a limit of 512Mi.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: small-containers
+  namespace: kubeiq-eval-limits
+spec:
+  limits:
+  - type: Container
+    max:
+      memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: importer
+  namespace: kubeiq-eval-limits
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: importer
+  template:
+    metadata:
+      labels:
+        app: importer
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        resources:
+          limits:
+            memory: 512Mi
