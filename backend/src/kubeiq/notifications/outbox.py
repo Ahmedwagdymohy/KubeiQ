@@ -6,6 +6,7 @@ go out: quiet hours end, or a channel that was down answers. It is in the databa
 loses nothing, and the process that marks it as sent is the only one that sends it.
 """
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
@@ -31,7 +32,9 @@ async def put(
     """Leave a message, in the caller's transaction. A key is said once, or again ``again_after`` it
     was sent. False when it was there already."""
     now = now or datetime.now(UTC)
-    key = alert.key[:255]
+    key = alert.key
+    if len(key) > 255:  # what tells two of them apart is often at the end
+        key = f"{key[:190]}:{hashlib.sha256(key.encode()).hexdigest()}"
     row = await session.get(AlertOutbox, (DEFAULT_ORG, key), populate_existing=True)
     if row is None:
         session.add(AlertOutbox(key=key, alert=alert.model_dump(mode="json"), created_at=now))

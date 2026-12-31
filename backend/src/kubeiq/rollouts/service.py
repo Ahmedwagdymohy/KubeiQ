@@ -368,22 +368,27 @@ async def judge(
             )
         ).all()
     )
+    sizing: set[str] = set()
     if products.is_on("cost"):
         sized = await session.execute(
             select(CostChange.kind, CostChange.namespace, CostChange.name).where(
                 CostChange.org_id == org_id,
                 CostChange.cluster_id == report.cluster_id,
                 CostChange.status.in_(("applying", "applied")),
+                # It watches as long as the person chose. Past that, nobody is watching.
+                CostChange.watch_until > now - GIVE_UP,
             )
         )
-        fixing |= {"/".join(found) for found in sized.all()}
+        sizing = {"/".join(found) for found in sized.all()}
     decided: list[RolloutCheck] = []
     for row in rows:
         target = _target(row.workload)
         if target is None:
             continue
         newer = latest[row.workload] > _aware(row.at)
-        if row.workload in fixing and not newer and now - _aware(row.at) < GIVE_UP:
+        if not newer and (
+            row.workload in sizing or (row.workload in fixing and now - _aware(row.at) < GIVE_UP)
+        ):
             continue
         state: verify.Rollout | None = verify.Rollout(done=False)
         unreadable = blind
