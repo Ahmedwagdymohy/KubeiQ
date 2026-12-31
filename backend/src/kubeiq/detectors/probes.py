@@ -54,7 +54,7 @@ def detect_probe_failures(bundle: EvidenceBundle) -> list[Finding]:
             )
             if container and probe:
                 _explain(finding, container, probe, failing[0].message, kind)
-                fix = _port_patch(pod, container, probe, kind)
+                fix = _port_patch(pod, container, probe, kind, failing[0].message)
                 if fix:
                     command, finding.change = fix
                     finding.commands.insert(0, command)
@@ -103,7 +103,7 @@ def _explain(
 
 
 def _port_patch(
-    pod: PodSnapshot, container: ContainerSnapshot, probe: Probe, kind: str
+    pod: PodSnapshot, container: ContainerSnapshot, probe: Probe, kind: str, message: str = ""
 ) -> tuple[str, changes.SetProbePort | None] | None:
     """Ready-to-run patch pointing the probe at the container's real port."""
     if not (
@@ -139,5 +139,6 @@ def _port_patch(
         handler="httpGet" if probe.kind == "http-get" else "tcpSocket",
         was=probe.port,
         port=container.ports[0],
+        refused="connection refused" in message.lower(),
     )
     return command, change

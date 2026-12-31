@@ -45,6 +45,11 @@ def structure(tool: Tool) -> list[str]:
             wrong.append(f"{platform}: not this version's release on github.com")
         if len(asset.sha256) != 64 or set(asset.sha256) - set("0123456789abcdef"):
             wrong.append(f"{platform}: not a SHA-256")
+        inside = asset.binary_sha256
+        if tool.plain != (inside is None):
+            wrong.append(f"{platform}: an archive needs the digest of its program, and only it")
+        elif inside and (len(inside) != 64 or set(inside) - set("0123456789abcdef")):
+            wrong.append(f"{platform}: the program's digest is not a SHA-256")
     return wrong
 
 
@@ -127,6 +132,11 @@ async def verify(tool: Tool, cosign: Path, http: httpx.AsyncClient, folder: Path
             await _fetch(http, f"{asset.url}{tool.signed.bundle}", bundle)
             await _cosign(cosign, cosign_arguments(tool, target, {"bundle": bundle}))
         target.unlink()
+        if not tool.plain:
+            # The program inside the verified archive: what an install is held to on disk.
+            inside = hashlib.sha256(tools.extract(tool.name, data, asset.sha256)).hexdigest()
+            if inside != asset.binary_sha256:
+                raise PinError(f"{tool.name} {platform}: the program inside hashes to {inside}")
         done.append(f"{tool.name} {tool.version} {platform}")
     return done
 

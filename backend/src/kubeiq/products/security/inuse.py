@@ -5,8 +5,11 @@ that agent records what every container opens and runs, and Kubescape keeps, per
 list of vulnerabilities in the packages that were loaded (its "filtered" vulnerability manifests).
 KubeiQ reads those lists and marks each vulnerability of a scan: loaded, not loaded, or not known.
 
-"Not loaded" is only said for a workload Kubescape has a finished list for. Everything else stays
-"not known" and keeps its place in the ranking.
+"Not loaded" is only said for an image whose own list was read, complete, in a workload the agent
+has finished watching. Everything else stays "not known" and keeps its place in the ranking.
+
+The names of Kubescape's labels and the values of its status are taken from its source and its
+documentation; they have not been checked against a real install (ADR 0071).
 """
 
 import re
@@ -32,7 +35,11 @@ _NAME = "kubescape.io/workload-name"
 _NAMESPACE = "kubescape.io/workload-namespace"
 _CONTEXT = "kubescape.io/context"
 _STATUS = "kubescape.io/status"
-_DONE = {"ready", "completed", "complete"}
+_COMPLETION = "kubescape.io/completion"
+_IMAGES = ("kubescape.io/image-tag", "kubescape.io/image-id")
+_DONE = "completed"  # "ready" is a profile that is still learning
+_WHOLE = "complete"  # "partial": the agent missed the start of the container
+_HUB = ("docker-pullable://", "index.docker.io/", "docker.io/", "library/")
 _CLUSTER = re.compile(r"[^a-z0-9-]+")
 
 State = Literal["not_installed", "recording", "ready", "unreadable"]
@@ -43,6 +50,22 @@ def ref(namespace: str | None, kind: str, name: str) -> str:
     return f"{namespace or '-'}/{kind.lower()}/{name}"
 
 
+def image_keys(image: str) -> set[str]:
+    """One image, the same whether Trivy or Kubescape names it: by tag, by digest, or both."""
+    name = image.strip()
+    for prefix in _HUB:
+        name = name.removeprefix(prefix)
+    if not name:
+        return set()
+    name, _, digest = name.partition("@")
+    keys = {f"{name.rsplit(':', 1)[0] if ':' in name.rsplit('/', 1)[-1] else name}@{digest}"}
+    if not digest:
+        keys = {name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"}
+    elif ":" in name.rsplit("/", 1)[-1]:
+        keys.add(name)
+    return keys
+
+
 @dataclass
 class InUse:
     """What Kubescape knows, for one scan."""
@@ -50,8 +73,14 @@ class InUse:
     state: State = "not_installed"
     note: str | None = None
     profiled: set[str] = field(default_factory=set)  # workloads the agent has watched
-    loaded: dict[str, set[str]] = field(default_factory=dict)  # workload -> CVE ids in use
-    partial: int = 0  # workloads whose lists are unfinished, too long or not all read
+    # workload -> image (image_keys) -> CVE ids in use. Only images whose own list was read.
+    loaded: dict[str, dict[str, set[str]]] = field(default_factory=dict)
+    partial: int = 0  # workloads with a list that is unfinished, too long or not read
+
+    def ids(self, workload: str, image: str) -> set[str] | None:
+        """What this image loads in this workload. None: not known."""
+        lists = self.loaded.get(workload) or {}
+        return next((lists[key] for key in image_keys(image) if key in lists), None)
 
 
 class RuntimeUse(BaseModel):
@@ -91,15 +120,28 @@ def _workload(item: dict[str, Any], own_namespace: bool = False) -> str | None:
     return ref(namespace, kind, name)
 
 
-def _done(item: dict[str, Any]) -> bool:
-    return _labels(item).get(_STATUS, "").lower() in _DONE
+def _done(profile: dict[str, Any]) -> bool:
+    """The agent has finished watching, and it watched from the start of the container."""
+    labels = _labels(profile)
+    return (
+        labels.get(_STATUS, "").lower() == _DONE and labels.get(_COMPLETION, "").lower() == _WHOLE
+    )
 
 
 def _not_unfinished(manifest: dict[str, Any]) -> bool:
-    """A list that says it is unfinished (still learning, incomplete, too large) is not used.
+    """A list that says it is unfinished (still learning, partial, too large) is not used.
     One that says nothing about itself counts only through its workload's finished profile."""
-    said = _labels(manifest).get(_STATUS)
-    return said is None or said.lower() in _DONE
+    labels = _labels(manifest)
+    status, completion = labels.get(_STATUS), labels.get(_COMPLETION)
+    return (status is None or status.lower() == _DONE) and (
+        completion is None or completion.lower() == _WHOLE
+    )
+
+
+def _images(manifest: dict[str, Any]) -> set[str]:
+    """The image a list is about, under every name Kubescape gives it."""
+    labels = _labels(manifest)
+    return set().union(*(image_keys(labels.get(name) or "") for name in _IMAGES))
 
 
 def _list(api: ApiClient, version: str, resource: str) -> list[dict[str, Any]]:
@@ -154,31 +196,40 @@ def collect(api: ApiClient) -> InUse:
         listed = [
             m for m in _list(api, version, MANIFESTS) if _labels(m).get(_CONTEXT) == "filtered"
         ]
-        # A workload has one list per container. "Not loaded" needs all of them, finished, for a
-        # workload the agent has finished watching. Anything less leaves the workload unknown.
-        partial: set[str] = set()
+        # A workload has one list per container. "Not loaded" is said for an image only from
+        # its own lists, all of them finished, in a workload the agent has finished watching.
+        # A list that does not say which image it is about leaves the whole workload unknown.
+        partial: set[tuple[str, str | None]] = set()
         for position, item in enumerate(listed):
             meta = item.get("metadata") or {}
             workload = _workload(item)
-            if workload is None or not meta.get("name"):
+            if workload is None or not meta.get("name") or workload not in found.profiled:
                 continue
-            if (
-                position >= MAX_MANIFESTS
-                or workload not in found.profiled
-                or not _not_unfinished(item)
-            ):
-                partial.add(workload)
+            images = _images(item)
+            if not images:
+                partial.add((workload, None))
+                continue
+            if position >= MAX_MANIFESTS or not _not_unfinished(item):
+                partial.update((workload, image) for image in images)
                 continue
             path = resource_path(GROUP, version, MANIFESTS, meta.get("namespace"), meta["name"])
             full = get_json(api, path)
             ids = cve_ids(full) if _not_unfinished(full) else None
             if ids is None:
-                partial.add(workload)
+                partial.update((workload, image) for image in images)
                 continue
-            found.loaded.setdefault(workload, set()).update(ids)
-        for workload in partial:
-            found.loaded.pop(workload, None)
-        found.partial = len(partial)
+            lists = found.loaded.setdefault(workload, {})
+            shared = next((lists[image] for image in images if image in lists), set())
+            shared.update(ids)
+            for image in images:
+                lists[image] = shared
+        for workload, unread in partial:
+            if unread is None:
+                found.loaded.pop(workload, None)
+            else:
+                found.loaded.get(workload, {}).pop(unread, None)
+        found.loaded = {workload: lists for workload, lists in found.loaded.items() if lists}
+        found.partial = len({workload for workload, _ in partial})
     except InvalidPathError:
         return InUse(state="unreadable", note="Kubescape's results have names KubeiQ cannot read")
     except ApiException as exc:
@@ -206,7 +257,8 @@ def collect(api: ApiClient) -> InUse:
 
 
 def mark(vulnerabilities: list[Vulnerability], found: InUse) -> RuntimeUse:
-    """Say for each vulnerability, per workload that runs the image, whether it is loaded."""
+    """Say for each vulnerability, per workload that runs the image, whether it is loaded.
+    Only the image's own list counts: a sidecar without one stays not known."""
     usage = RuntimeUse(
         state=found.state,
         note=found.note,
@@ -216,7 +268,7 @@ def mark(vulnerabilities: list[Vulnerability], found: InUse) -> RuntimeUse:
     by_severity: dict[str, int] = dict.fromkeys(SEVERITIES, 0)
     for v in vulnerabilities:
         for i, workload in enumerate(v.workloads):
-            ids = found.loaded.get(ref(workload.namespace, workload.kind, workload.name))
+            ids = found.ids(ref(workload.namespace, workload.kind, workload.name), v.image)
             v.workloads[i] = workload.model_copy(
                 update={"loaded": None if ids is None else v.id in ids}
             )

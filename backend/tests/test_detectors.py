@@ -17,6 +17,7 @@ from kubeiq.collectors.models import (
     ServiceSnapshot,
     WorkloadSnapshot,
 )
+from kubeiq.detectors.changes import SetProbePort
 from kubeiq.detectors.correlate import correlate
 from kubeiq.detectors.helpers import workload_of
 from kubeiq.detectors.models import Certainty, Finding, Severity
@@ -220,6 +221,11 @@ def test_readiness_probe_wrong_port() -> None:
         '"path":"/spec/template/spec/containers/0/readinessProbe/httpGet/port","value":80'
         in root.commands[0]
     )
+    assert isinstance(root.change, SetProbePort) and root.change.refused
+    # A port that answers is not proven wrong by being undeclared: the fix is a person's.
+    answered = "Readiness probe failed: HTTP probe failed with statuscode: 404"
+    root = only_incident(bundle(pods=[p], events=[event(p.ref, "Unhealthy", answered)])).root
+    assert isinstance(root.change, SetProbePort) and not root.change.refused
 
 
 def test_service_selector_typo() -> None:

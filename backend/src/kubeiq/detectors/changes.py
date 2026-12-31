@@ -60,6 +60,9 @@ class SetProbePort(InContainer):
     handler: Literal["httpGet", "tcpSocket"]
     was: int
     port: int
+    # The probe's own port refused the connection: nothing listens there. Without that the port
+    # may answer (a 404, a timeout) and only be undeclared, which is allowed: a person decides.
+    refused: bool = False
 
 
 class SetResource(BaseModel):

@@ -108,6 +108,17 @@ class Settings(BaseSettings):
     # without one runs under this cap only when the token cap above bounds it (ADR 0026).
     llm_daily_cost: float = 0
 
+    @field_validator("admin_username")
+    @classmethod
+    def _not_the_platform(cls, value: str) -> str:
+        # The names the activity log gives to what KubeiQ does by itself (auth/models.py).
+        if value.strip().lower() in ("kubeiq", "kubeiq-autofix"):
+            raise ValueError(
+                f"KUBEIQ_ADMIN_USERNAME cannot be {value!r}: KubeiQ records its own actions "
+                "under that name. Choose another name for the admin"
+            )
+        return value
+
     @field_validator("products", mode="before")
     @classmethod
     def _parse_products(cls, value: object) -> object:

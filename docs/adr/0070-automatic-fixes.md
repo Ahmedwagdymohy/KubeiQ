@@ -5,7 +5,8 @@
 - **Extends:** ADR 0009 (opt-in cluster changes), ADR 0023 (Apply Fix)
 - **Decided by:** the founder, 2026-12-31 ("automatic fixes go ahead behind a new ADR")
 - **Revised:** 2026-12-31, after an independent review, before any release (points 3a to 3c, 9a,
-  10a, 11a and 14a, and the list of kinds went from six to five)
+  10a, 11a and 14a, and the list of kinds went from six to five); and again after its second
+  round (points 3d, 9b, 9c, 10b and 11b, and the known limits at the end)
 
 ## Context
 ADR 0009 says every change is confirmed in the UI by a person. ADR 0023 keeps that for Apply Fix: a
@@ -49,6 +50,13 @@ change what ADR 0009 and ADR 0023 require of a change a person makes.
 3c. **A memory limit has a ceiling**: at most 4 times the limit KubeiQ first found on that
    container (kept on the first run, so ten daily doublings do not add up), and never above
    8 Gi. Both are settings an admin sees and can change. At the ceiling the run is refused.
+   The smallest step a fix makes (to 256 Mi) is always within reach, so a container that
+   started with 16 Mi gets that one step and no more.
+3d. **A probe is moved only from a port that refuses the connection.** The ports a container
+   declares are a note in its spec, not what it listens on. The rule proposes the one declared
+   port when the probe asks another; that runs on its own only when the probe's present port
+   answered "connection refused". A port that answers (a 404, a timeout) may be the right one:
+   the fix stays with a person.
 
 ### Who turns it on
 4. **Off by default, three switches deep.** Cluster changes are on (ADR 0009). An admin turns
@@ -79,12 +87,28 @@ change what ADR 0009 and ADR 0023 require of a change a person makes.
    through owner references that resolve by uid on the live cluster (pod, ReplicaSet,
    Deployment; or pod, StatefulSet). One pod that is not stops the fix. The guards and the
    patch use one read of the object: if it changed in between, nothing is applied.
+9b. **That check comes first, and reads by name.** It is made when Watch reports the problem,
+   before a run is stored: a pod that only looks like the workload's gets no request in front
+   of an editor, no message, no place in the hourly limit and does not use up the workload's
+   try of the day. It is made again when the fix runs. Each pod and each ReplicaSet is read by
+   its own name, never from a list of the namespace, so the size of the namespace does not
+   matter. The other guards that do list (the pods behind a Service) read in pages.
+9c. **An object that keeps changing is checked again, three times.** A fix is bound to the
+   version of the object it was checked at, and that version moves with every status update,
+   which a crash-looping workload has many of. When the object moved between the check and the
+   write, KubeiQ reads it, runs every guard and reviews the fix again. After three tries the
+   run ends as "will look again": nothing was changed, nobody is messaged, and it is not the
+   problem's try of the day (at most three such runs a day).
 10. **The same rules decide whether it worked** (ADR 0023, point 13). "Fixed" keeps the change.
     Anything else, "still there", "another problem" or "not known after three minutes", puts the
     previous values back with Apply Fix's undo. KubeiQ keeps only what it can show worked.
 10a. **A run applies the change it stored, or nothing.** The exact change is kept on the run
     when it is proposed. After the fresh scan, a different change (another value, another
     container) ends the run as "gone": an approval is for what the approver saw.
+10b. **A run says it is alive every 30 seconds** while it scans, applies, checks and puts back.
+    Only a run silent for six minutes is taken over by another copy of KubeiQ. A run whose undo
+    is refused because someone else (a person, or that other copy) is already putting the fix
+    back waits for them and records how it ended; it is not "stuck" and pauses nothing.
 11. **Once per problem.** The same problem on the same workload is tried once in 24 hours, whatever
     the outcome. KubeiQ never retries its own fix.
 11a. **Where projects overlap, the most careful one wins.** A namespace can be in several
@@ -130,8 +154,8 @@ change what ADR 0009 and ADR 0023 require of a change a person makes.
   a person, who is not bound by the three minutes.
 - The engine runs in the KubeiQ process. After a restart, a fix that was applied and not yet
   checked is put back if it can be, and reported either way. A run says it is alive when it
-  starts and when it has applied; only a run silent for six minutes is taken over, and by one
-  process, so a second copy of KubeiQ that starts meanwhile does not undo a live run.
+  every 30 seconds; only a run silent for six minutes is taken over, and by one process, so a
+  second copy of KubeiQ that starts meanwhile does not undo a live run.
 - The hourly limits are counted and then used. One process decides one scan at a time, so they
   hold there. Two copies of KubeiQ deciding at the same instant could pass a limit by one.
 - "Managed by GitOps" is read from the marks Helm, Argo CD and Flux leave. An object applied
@@ -141,5 +165,13 @@ change what ADR 0009 and ADR 0023 require of a change a person makes.
   That is the safe direction, and the refusal names the pod.
 - Objects owned by GitOps are never patched. `autofix/delivery.py` names the call a pull request
   integration needs (`propose_change`); until one registers, the refusal tells people to change Git.
+- **Known limits of the second review, not closed here:**
+  - The uid check covers workloads. A Service selector, an Ingress backend and an autoscaler
+    target are fixed from the object's own spec and from what it points at; nothing ties the
+    finding to pods by uid there. Their guards are the ones of point 9 (it must reach no ready
+    pod now, and the new target must exist).
+  - The hourly limits and the one try a day are counted and then used, in one process.
+  - A second copy of KubeiQ that takes a silent run over may announce the end of a run the
+    first copy also ends, in the seconds between the two.
 - A new kind of change is allowed here only by editing `ALLOWED` in `autofix/models.py` and this
   ADR together.

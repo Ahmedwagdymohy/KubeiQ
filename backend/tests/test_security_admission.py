@@ -393,7 +393,7 @@ def test_drafted_policies_close_the_side_doors() -> None:
     def spec(template: str, **more: Any) -> dict[str, Any]:
         body = admission.DraftIn(template=template, engine="kubernetes", enforce=True, **more)
         made = admission.draft(body, engines)
-        assert "keep running" in made.notes[0] and "changes to a pod" in made.notes[0]
+        assert "keep running" in made.notes[0] and "finalizers can still change" in made.notes[0]
         return dict(next(yaml.safe_load_all(made.yaml))["spec"])
 
     # A registry is the start of an image name up to a "/", so acme does not allow acme-evil.
@@ -407,3 +407,14 @@ def test_drafted_policies_close_the_side_doors() -> None:
     assert "variables.debug.all(" in privileged["validations"][1]["expression"]
     # It has no resources to set, so a memory rule would refuse every debug container.
     assert len(spec("memory-limits")["validations"]) == 1
+    # A pod that already breaks the policy can still lose a finalizer or get a label: only a
+    # new pod, or a change to a pod's spec (its image, a debug container), is looked at.
+    for engine in ("kubernetes", "kyverno"):
+        body = admission.DraftIn(template="no-privileged", engine=engine, enforce=True)  # type: ignore[arg-type]
+        made = next(yaml.safe_load_all(admission.draft(body, engines).yaml))["spec"]
+        assert made["matchConditions"] == [
+            {
+                "name": "new-or-changed",
+                "expression": "request.operation != 'UPDATE' || object.spec != oldObject.spec",
+            }
+        ]

@@ -162,6 +162,9 @@ def format_memory(mebibytes: float) -> str:
     return f"{mi // 1024}Gi" if mi >= 1024 and mi % 1024 == 0 else f"{mi}Mi"
 
 
+MIN_MEMORY_MI = 256
+
+
 def raised_memory(limit: str | None) -> str | None:
     """Next memory limit to try: double, and at least 256Mi.
 
@@ -171,7 +174,7 @@ def raised_memory(limit: str | None) -> str | None:
     current = to_mebibytes(limit)
     if current is None:
         return None
-    return format_memory(max(current * 2, 256))
+    return format_memory(max(current * 2, MIN_MEMORY_MI))
 
 
 def to_millicores(quantity: str | None) -> int | None:

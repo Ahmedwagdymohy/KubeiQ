@@ -18,6 +18,7 @@ from kubeiq.detectors.changes import (
 from kubeiq.fixes import live
 
 MAX_REPLICAS = 20
+MAX_PODS = 50  # of one finding, each read by name
 SYSTEM_NAMESPACES = frozenset({"kube-system", "kube-public", "kube-node-lease", "kubeiq"})
 # A reader of other objects in the fix's namespace: (kind, name or None, label selector) -> items.
 # It returns None when the cluster would not say.
@@ -54,12 +55,12 @@ def _uid(obj: dict[str, Any]) -> str:
     return str((obj.get("metadata") or {}).get("uid") or "")
 
 
-def _controller(obj: dict[str, Any]) -> tuple[str, str]:
-    """The kind and uid of the controller an object says it has."""
+def _controller(obj: dict[str, Any]) -> tuple[str, str, str]:
+    """The kind, uid and name of the controller an object says it has."""
     for ref in (obj.get("metadata") or {}).get("ownerReferences") or []:
         if ref.get("controller"):
-            return str(ref.get("kind") or ""), str(ref.get("uid") or "")
-    return "", ""
+            return str(ref.get("kind") or ""), str(ref.get("uid") or ""), str(ref.get("name") or "")
+    return "", "", ""
 
 
 def owned(kind: str, obj: dict[str, Any], affected: list[str], read: Reader) -> str | None:
@@ -67,32 +68,42 @@ def owned(kind: str, obj: dict[str, Any], affected: list[str], read: Reader) -> 
 
     The rules tie a pod to its workload by name and labels, which anyone who may create a pod can
     imitate. Before KubeiQ changes a workload on its own, every pod the finding came from must be
-    owned by it, by uid: Pod -> ReplicaSet -> Deployment, or Pod -> StatefulSet."""
+    owned by it, by uid: Pod -> ReplicaSet -> Deployment, or Pod -> StatefulSet.
+
+    Each pod and each ReplicaSet is read by its name, never from a list of the namespace: a
+    namespace with many old ReplicaSets is as easy to answer for as a small one."""
     target = _uid(obj)
     # A finding also names the workload itself (its stalled rollout): only its pods are checked.
-    names = {ref.rsplit("/", 1)[-1] for ref in affected if ref.startswith("Pod/")}
+    names = sorted({ref.rsplit("/", 1)[-1] for ref in affected if ref.startswith("Pod/")})
     if not target or not names:
         return "KubeiQ could not tie this problem to pods of the workload"
-    live_pods = read("Pod", None, None)
-    if live_pods is None:
-        return "KubeiQ could not read the pods of the namespace"
-    parents = {target}
-    if kind == "Deployment":
-        sets = read("ReplicaSet", None, None)
-        if sets is None:
-            return "KubeiQ could not read the ReplicaSets of the namespace"
-        parents = {_uid(s) for s in sets if _controller(s) == ("Deployment", target) and _uid(s)}
-    wanted = "ReplicaSet" if kind == "Deployment" else kind
-    mine = {
-        str((p.get("metadata") or {}).get("name"))
-        for p in live_pods
-        if _controller(p)[0] == wanted and _controller(p)[1] in parents
-    }
-    if strangers := sorted(names - mine):
-        return (
-            f"Pod {strangers[0]} shows the problem but is not owned by this {kind}, so the "
-            "problem may not be the workload's"
-        )
+    if len(names) > MAX_PODS:
+        return f"The problem shows on more than {MAX_PODS} pods, too many to check one by one"
+    sets: dict[tuple[str, str], bool] = {}  # (name, uid) of a ReplicaSet -> it is this Deployment's
+    for name in names:
+        found = read("Pod", name, None)
+        if found is None:
+            return f"KubeiQ could not read pod {name}"
+        owner, uid, owner_name = _controller(found[0]) if found else ("", "", "")
+        if kind != "Deployment":
+            mine = (owner, uid) == (kind, target)
+        elif owner != "ReplicaSet" or not uid or not owner_name:
+            mine = False
+        else:
+            if (owner_name, uid) not in sets:
+                parent = read("ReplicaSet", owner_name, None)
+                if parent is None:
+                    return f"KubeiQ could not read ReplicaSet {owner_name}"
+                sets[(owner_name, uid)] = bool(parent) and (
+                    _uid(parent[0]) == uid and _controller(parent[0])[:2] == ("Deployment", target)
+                )
+            mine = sets[(owner_name, uid)]
+        if not mine:
+            gone = "" if found else " (it is gone)"
+            return (
+                f"Pod {name} shows the problem but is not owned by this {kind}{gone}, so the "
+                "problem may not be the workload's"
+            )
     return None
 
 

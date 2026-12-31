@@ -65,13 +65,24 @@ every vulnerability on **Vulnerabilities**:
 | Mark | Meaning |
 |------|---------|
 | **Loaded** | A workload that runs the image loads the vulnerable package. These lead their severity |
-| **Not loaded** | Kubescape has a finished, complete list for every workload that runs the image, and the package is on none. These come last |
+| **Not loaded** | Kubescape has a finished, complete list for this image in every workload that runs it, and the package is on none. These come last |
 | No mark | Not known. These keep the place their severity gives them |
 
-"Not loaded" lowers a vulnerability, so KubeiQ says it only when it can. A workload stays not
-known while the node agent is still learning it, while any of its lists says it is unfinished,
-when a list is longer than KubeiQ reads (20,000 entries), or when the cluster has more lists than
-KubeiQ reads in one scan (400). The line above the list says how many workloads that is.
+"Not loaded" lowers a vulnerability, so KubeiQ says it only when it can:
+
+- The node agent's profile of the workload says it is completed and complete. One that is still
+  learning ("ready"), or that missed the start of a container ("partial"), does not count.
+- The answer comes from the image's own list. A workload has one list per container; a sidecar
+  without a list of its own stays not known, whatever the list of the main container says.
+- The list is finished, no longer than KubeiQ reads (20,000 entries), and among the lists KubeiQ
+  reads in one scan (400).
+
+The line above the list says how many workloads have a list KubeiQ could not use.
+
+The names and values KubeiQ reads from Kubescape (its labels, "completed", "complete") come from
+Kubescape's source and documentation and have not been checked against a real install. If your
+version writes them differently, everything stays not known, never wrongly "not loaded"; tell us
+what you see.
 
 The line above the list says how many are loaded, and **Only loaded at runtime** filters to them.
 Severity is not changed: a critical that is not loaded is still shown as critical, lower down.
@@ -135,7 +146,8 @@ An image's maker can state that a vulnerability does not affect the image, in an
 moves to the end of the list. Nothing is removed, and every upload is in the activity log.
 
 A statement counts only for the images it names, as an image reference or a package URL
-(`pkg:oci/...`). A product named another way (a CPE, a hash) is left out, and a document with a
+(`pkg:oci/...`). A package URL needs its `repository_url`: `pkg:oci/nginx` alone does not say
+whose nginx, and counts only for the image with the digest it carries. A product named another way (a CPE, a hash) is left out, and a document with a
 statement that names no product is refused: a statement never comes to mean every image.
 
 ## AI Workloads

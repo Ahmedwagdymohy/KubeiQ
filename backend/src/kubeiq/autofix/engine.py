@@ -6,6 +6,8 @@ to start one, and what to do with the answer.
 """
 
 import asyncio
+import contextlib
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -30,7 +32,7 @@ from kubeiq.clusters.kube import InvalidPathError, resource_path
 from kubeiq.clusters.registry import ClusterRegistry
 from kubeiq.collectors.models import Scope
 from kubeiq.core.config import get_settings
-from kubeiq.db.models import DEFAULT_ORG, AutofixRun, Fix
+from kubeiq.db.models import DEFAULT_ORG, AutofixRun, Fix, Investigation
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.detectors.changes import (
     WORKLOADS,
@@ -55,11 +57,18 @@ ACTION = "autofix"
 ACTOR = "kubeiq-autofix"  # the name every automatic change is recorded under
 ACTOR_ID = "autofix"  # not a user id: nobody can sign in as it
 SCAN_TIMEOUT = 120
+OWNER_TIMEOUT = 30
 LIST_LIMIT = 200
-# A run says it is alive when it starts and when it has applied. One that has been silent for
-# longer than a scan, a check and an undo can take was cut short, by a restart or a crash. A second
-# copy of KubeiQ that starts meanwhile leaves the younger ones alone.
+LIST_PAGES = 10  # a namespace with more objects of a kind than this is not answered for
+# An object's version moves with every status update, and a workload that keeps crashing has many.
+# A fix is bound to the version it was checked at, so it is checked and reviewed again this often
+# before KubeiQ gives up until the next scan.
+APPLY_TRIES = 3
+# A run says it is alive every BEAT while it works. One that has been silent for STALE was cut
+# short, by a restart or a crash. A second copy of KubeiQ leaves the ones that still speak alone.
+BEAT = timedelta(seconds=30)
 STALE = timedelta(minutes=6)
+UNDO_WAIT = 60  # seconds, for someone else's undo of the same fix to finish
 _READS: dict[str, tuple[str, str, str]] = {
     **plan.PATHS,
     "Pod": ("", "v1", "pods"),
@@ -95,6 +104,10 @@ def eligible(diagnosis: Diagnosis) -> Change | None:
     if diagnosis.source != "rules" or change is None or not diagnosis.problem:
         return None
     if change.type not in ALLOWED or plan.ask(change) is not None:
+        return None
+    if isinstance(change, SetProbePort) and not change.refused:
+        # The port the container declares is only a note in its spec. The probe is moved on its
+        # own only when its present port refuses the connection (ADR 0070, point 5a).
         return None
     if isinstance(change, SetResource) and not (
         change.section == "limits" and change.resource == "memory" and change.container
@@ -137,12 +150,14 @@ def describe(change: Change) -> str:
 # --- From a Watch scan to a run ---------------------------------------------------------------
 
 
-async def consider(report: DiagnosisReport, now: datetime | None = None) -> list[str]:
+async def consider(
+    registry: ClusterRegistry, report: DiagnosisReport, now: datetime | None = None
+) -> list[str]:
     """Look at one Watch scan of a cluster. Returns the runs to start now; those that wait for a
     person are stored and announced. Never raises: Watch goes on without it."""
     try:
         async with _considering, get_sessionmaker()() as session:
-            return await _consider(session, report, now or datetime.now(UTC))
+            return await _consider(session, registry, report, now or datetime.now(UTC))
     except Exception as exc:
         logger.warning("Automatic fixes: {} was not looked at: {}", report.cluster_id, exc)
         await _note_failure(report.cluster_id, exc)
@@ -165,7 +180,32 @@ async def _note_failure(cluster_id: str, exc: Exception) -> None:
         logger.warning("Automatic fixes: the failure was not recorded: {}", again)
 
 
-async def _consider(session: AsyncSession, report: DiagnosisReport, now: datetime) -> list[str]:
+async def _strangers(
+    registry: ClusterRegistry, cluster_id: str, change: Change, affected: list[str]
+) -> str | None:
+    """Why a finding is not proven to come from its workload's own pods, or None (blast.owned).
+
+    Asked before anything is stored: a pod that only looks like the workload's must not get a
+    request in front of an editor, a message, a place in the hourly limit or the workload's one
+    try of the day."""
+    target = change.target
+    if target.kind not in WORKLOADS:
+        return None
+
+    def look() -> str | None:
+        api = registry.api_client(cluster_id)
+        obj = live.get(api, plan.path_of(target))
+        return blast.owned(target.kind, obj, affected, _reader(api, target.namespace))
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(look), OWNER_TIMEOUT)
+    except Exception as exc:
+        return f"its pods could not be checked: {describe_error(exc)}"
+
+
+async def _consider(
+    session: AsyncSession, registry: ClusterRegistry, report: DiagnosisReport, now: datetime
+) -> list[str]:
     await expire(session, now)
     if not await policy.is_on(session):
         return []
@@ -195,6 +235,10 @@ async def _consider(session: AsyncSession, report: DiagnosisReport, now: datetim
             change=frozen(change),
         )
         if await policy.tried(session, run, now):
+            continue
+        if why := await _strangers(registry, cluster_id, change, diagnosis.affected):
+            # Nothing is stored and nobody is told: the next scan asks again.
+            logger.info("Automatic fixes: {} is left alone: {}", run.workload, why)
             continue
         if why := await policy.ceiling(session, cluster_id, run.workload, change):
             await end(session, _add(session, run), "refused", why)
@@ -284,31 +328,63 @@ async def execute(registry: ClusterRegistry, run_id: str) -> None:
         run = await get(session, run_id)
         if run is None or run.status != "running":
             return
+        async with _alive(run.id):
+            await _execute(session, registry, run)
+
+
+@contextlib.asynccontextmanager
+async def _alive(run_id: str) -> AsyncIterator[None]:
+    """Say that a run is being worked on, every BEAT, for as long as it is."""
+    task = asyncio.create_task(_beat(run_id), name=f"autofix-beat-{run_id}")
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+async def _beat(run_id: str) -> None:
+    while True:
+        await asyncio.sleep(BEAT.total_seconds())
         try:
-            fix, confirm = await _apply(session, registry, run)
-        except Stop as stop:
-            await end(session, run, stop.status, str(stop))
+            async with get_sessionmaker()() as session:
+                await session.execute(
+                    update(AutofixRun)
+                    .where(AutofixRun.id == run_id, AutofixRun.status.in_(("running", "applied")))
+                    .values(heartbeat_at=datetime.now(UTC))
+                )
+                await session.commit()
+        except Exception as exc:  # the next beat tries again
+            logger.warning("Automatic fixes: run {} could not say it is alive: {}", run_id, exc)
+
+
+async def _execute(session: AsyncSession, registry: ClusterRegistry, run: AutofixRun) -> None:
+    try:
+        fix, confirm = await _apply(session, registry, run)
+    except Stop as stop:
+        # "retry" is not a try: it is recorded, and the next scan may start again.
+        await end(session, run, stop.status, str(stop), announce=stop.status != "retry")
+        return
+    except Exception as exc:
+        # Something outside the cluster failed. If the change was made anyway it must still be
+        # checked, never left alone.
+        made = await fixes.get(session, run.fix_id) if run.fix_id else None
+        if made is None or made.status != "applied":
+            await end(session, run, "refused", describe_error(exc))
             return
-        except Exception as exc:
-            # Something outside the cluster failed. If the change was made anyway it must still be
-            # checked, never left alone.
-            made = await fixes.get(session, run.fix_id) if run.fix_id else None
-            if made is None or made.status != "applied":
-                await end(session, run, "refused", describe_error(exc))
-                return
-            fix, confirm = made, await production_name(session, registry, run.cluster_id)
-        try:
-            await _conclude(session, registry, run, fix, confirm)
-        except Exception as exc:
-            # Applied and not checked is the one state nobody may be left in.
-            await session.rollback()
-            await end(
-                session,
-                run,
-                "stuck",
-                f"The fix was applied and could not be checked: {describe_error(exc)}. "
-                "Look at it now",
-            )
+        fix, confirm = made, await production_name(session, registry, run.cluster_id)
+    try:
+        await _conclude(session, registry, run, fix, confirm)
+    except Exception as exc:
+        # Applied and not checked is the one state nobody may be left in.
+        await session.rollback()
+        await end(
+            session,
+            run,
+            "stuck",
+            f"The fix was applied and could not be checked: {describe_error(exc)}. Look at it now",
+        )
 
 
 async def _apply(
@@ -363,52 +439,79 @@ async def _apply(
     run.investigation_id = investigation.id
     await session.commit()
 
+    caller = fixes.Caller(session, registry, actor(run.cluster_id, run.namespace))
+    for _ in range(APPLY_TRIES):
+        fix = await _reviewed(session, api, caller, run, investigation, diagnosis)
+        if fix is None:
+            continue  # the object moved between the check and the review: check it again
+        if not await policy.is_on(session):  # the kill switch, a moment before the write
+            raise Stop("refused", "Automatic fixes were turned off before it was applied")
+        try:
+            fix = await fixes.apply(caller, fix, name)
+        except HTTPException as exc:
+            await session.refresh(fix)
+            if fix.status == "unknown":
+                raise Stop("stuck", str(exc.detail)) from None
+            if exc.status_code == 409:
+                continue  # it moved between the review and the write: nothing was changed
+            raise Stop("refused", str(exc.detail)) from None
+        run.status, run.heartbeat_at = "applied", datetime.now(UTC)
+        await session.commit()
+        await _say(session, run, "Applied a fix", f"{run.summary}. Checking whether it worked")
+        return fix, name
+    raise Stop(
+        "retry",
+        f"The object kept changing while KubeiQ was checking it ({APPLY_TRIES} tries). Nothing "
+        "was changed. KubeiQ looks again at the next scan",
+    )
+
+
+async def _reviewed(
+    session: AsyncSession,
+    api: ApiClient,
+    caller: fixes.Caller,
+    run: AutofixRun,
+    investigation: Investigation,
+    diagnosis: Diagnosis,
+) -> Fix | None:
+    """Check the live object and review the fix on it. None when the object moved in between:
+    the patch is bound to the version the review read, which must be the one that was checked."""
+    change = diagnosis.change
+    if change is None:
+        raise Stop("gone", "The problem has no fix any more")
     try:
         obj = await asyncio.to_thread(live.get, api, plan.path_of(change.target))
     except (ApiException, InvalidPathError) as exc:
         raise Stop("refused", f"The object could not be read: {describe_error(exc)}") from None
-    if why := blast.check(change, obj, _reader(api, run.namespace)):
+    read = _reader(api, run.namespace)
+    if why := await asyncio.to_thread(blast.check, change, obj, read):
         if live.managed_by(obj) and (sent := await delivery.propose(run, diagnosis)):
             why = f"{why}. {sent}"
         raise Stop("refused", why)
     if change.target.kind in WORKLOADS and (
-        why := blast.owned(change.target.kind, obj, diagnosis.affected, _reader(api, run.namespace))
+        why := await asyncio.to_thread(
+            blast.owned, change.target.kind, obj, diagnosis.affected, read
+        )
     ):
         raise Stop("refused", why)
     if why := await policy.ceiling(session, run.cluster_id, run.workload, change):
         raise Stop("refused", why)
-
-    caller = fixes.Caller(session, registry, actor(run.cluster_id, run.namespace))
     try:
         review = await fixes.review(caller, investigation, diagnosis, None)
     except HTTPException as exc:
+        if exc.status_code == 409:
+            return None
         raise Stop("refused", str(exc.detail)) from None
     fix = await fixes.get(session, review.id)
     if fix is None:
         raise Stop("refused", "The review was lost")
     run.fix_id = fix.id
     await session.commit()
-    # The patch is bound to the object the review read. It must be the one that was checked.
     bound = fixes.load(fix)
-    meta_now = obj.get("metadata") or {}
-    if bound is None or (bound.uid, bound.version) != (
-        meta_now.get("uid"),
-        meta_now.get("resourceVersion"),
-    ):
-        raise Stop("refused", "The object changed while KubeiQ was checking it")
-    if not await policy.is_on(session):  # the kill switch, a moment before the write
-        raise Stop("refused", "Automatic fixes were turned off before it was applied")
-    try:
-        fix = await fixes.apply(caller, fix, name)
-    except HTTPException as exc:
-        await session.refresh(fix)
-        if fix.status == "unknown":
-            raise Stop("stuck", str(exc.detail)) from None
-        raise Stop("refused", str(exc.detail)) from None
-    run.status, run.heartbeat_at = "applied", datetime.now(UTC)
-    await session.commit()
-    await _say(session, run, "Applied a fix", f"{run.summary}. Checking whether it worked")
-    return fix, name
+    checked = obj.get("metadata") or {}
+    if bound is None or bound.uid != checked.get("uid"):
+        raise Stop("refused", "The object was replaced while KubeiQ was checking it")
+    return fix if bound.version == checked.get("resourceVersion") else None
 
 
 def _reader(api: ApiClient, namespace: str) -> blast.Reader:
@@ -418,19 +521,24 @@ def _reader(api: ApiClient, namespace: str) -> blast.Reader:
         try:
             group, version, resource = _READS[kind]
             path = resource_path(group, version, resource, namespace, name)
-            query: list[tuple[str, Any]] = [] if name else [("limit", str(LIST_LIMIT))]
+            if name:
+                return [live.get(api, path, [])]
+            query: list[tuple[str, Any]] = [("limit", str(LIST_LIMIT))]
             if selector:
                 query.append(("labelSelector", ",".join(f"{k}={v}" for k, v in selector.items())))
-            found = live.get(api, path, query)
+            items: list[dict[str, Any]] = []
+            token = ""
+            for _ in range(LIST_PAGES):
+                page = live.get(api, path, [*query, ("continue", token)] if token else query)
+                items += page.get("items") or []
+                token = (page.get("metadata") or {}).get("continue") or ""
+                if not token:
+                    return items
+            return None  # more than was read: not enough to say "none"
         except ApiException as exc:
             return [] if name and exc.status == 404 else None
         except Exception:
             return None
-        if name:
-            return [found]
-        if found.get("metadata", {}).get("continue"):
-            return None  # more than was read: not enough to say "none"
-        return list(found.get("items") or [])
 
     return read
 
@@ -445,6 +553,17 @@ async def _conclude(
     """Ask the rules whether it worked, and put the change back unless they say yes."""
     await checker.run(fix.id, registry)
     await session.refresh(fix)
+    await session.refresh(run)
+    if run.status not in ("running", "applied"):
+        return  # another copy of KubeiQ took this run over and ended it: its word stands
+    if fix.status == "undoing":  # someone is putting it back right now
+        if await _undone_elsewhere(session, run, fix, "It was undone while KubeiQ was checking"):
+            return
+        if fix.status == "undoing":
+            await end(
+                session, run, "stuck", "Someone else's undo of this fix did not finish. Look at it"
+            )
+            return
     if fix.status != "applied":  # a person undid it meanwhile
         who = f" by {fix.undone_by}" if fix.undone_by else ""
         await end(session, run, "reverted", f"It was undone{who} while KubeiQ was checking")
@@ -459,11 +578,32 @@ async def _conclude(
     try:
         await fixes.undo(caller, fix, confirm)
     except HTTPException as exc:
+        if await _undone_elsewhere(session, run, fix, why):
+            return
         await end(
             session, run, "stuck", f"{why}. It could not be put back: {exc.detail}. Look at it now"
         )
         return
     await end(session, run, "reverted", f"{why}. The previous values are back")
+
+
+async def _undone_elsewhere(session: AsyncSession, run: AutofixRun, fix: Fix, why: str) -> bool:
+    """Whether an undo that was refused here is in someone else's hands: a person, or another copy
+    of KubeiQ that took this run over. Then nothing failed, and nothing is "stuck": the one who
+    has it says how it ended."""
+    for _ in range(UNDO_WAIT):
+        await session.refresh(fix)
+        await session.refresh(run)
+        if run.status not in ("running", "applied"):
+            return True  # the other copy of KubeiQ finished the run
+        if fix.status == "undone":
+            who = f" by {fix.undone_by}" if fix.undone_by else ""
+            await end(session, run, "reverted", f"{why}. It was put back{who}")
+            return True
+        if fix.status != "undoing":
+            return False
+        await asyncio.sleep(1)
+    return False
 
 
 async def interrupted(session: AsyncSession) -> bool:
@@ -532,7 +672,8 @@ async def _resume_one(session: AsyncSession, registry: ClusterRegistry, run: Aut
         await session.commit()
         try:
             name = await production_name(session, registry, run.cluster_id)
-            await _conclude(session, registry, run, fix, name)
+            async with _alive(run.id):
+                await _conclude(session, registry, run, fix, name)
         except Exception as exc:
             await session.rollback()
             await end(session, run, "stuck", f"Not checked: {describe_error(exc)}")
@@ -553,6 +694,7 @@ _TITLES = {
     "stuck": "Could not put a fix back",
     "refused": "Did not fix",
     "gone": "Did not fix",
+    "retry": "Did not fix yet",
     "rejected": "Fix rejected",
     "expired": "Fix request expired",
 }

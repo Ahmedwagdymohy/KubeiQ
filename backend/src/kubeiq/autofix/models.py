@@ -18,6 +18,7 @@ RunStatus = Literal[
     "rejected",  # a person said no
     "expired",  # nobody answered in time
     "gone",  # the problem was no longer there when KubeiQ looked again
+    "retry",  # the object kept changing under the check: nothing changed, not counted as a try
 ]
 OPEN: tuple[str, ...] = ("pending", "running", "applied")
 
