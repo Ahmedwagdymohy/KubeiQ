@@ -8,6 +8,8 @@ outcome. From there the export, the retention and the live stream of ADR 0033 ca
 KubeiQ's own JSON or as OpenTelemetry logs.
 """
 
+import re
+
 from kubeiq.auth import plan
 from kubeiq.core import toolcalls
 from kubeiq.core.extensions import Extensions
@@ -17,11 +19,17 @@ from kubeiq.db.session import get_sessionmaker
 FEATURE = "agent-audit"
 
 
+def _word(value: object) -> str:
+    """One word: a token's name is typed by a person, and a space, a tab or a line break in it
+    would otherwise read as another ``key=value`` when the detail is taken apart again."""
+    return re.sub(r"[\s\x00-\x1f\x7f=]+", "_", str(value))[:200]
+
+
 def describe(call: toolcalls.ToolCall) -> str:
     """The identity of a call, as ``key=value`` words: read by people in Activity and taken
     apart again for OpenTelemetry (audit/otlp.py). Values never hold a space."""
     said = {"agent": call.agent, "session": call.session, "token": call.token, "ms": call.ms}
-    words = [f"{k}={str(v).replace(' ', '_')}" for k, v in said.items() if v is not None]
+    words = [f"{k}={_word(v)}" for k, v in said.items() if v is not None]
     if call.refused:
         words.append("refused=access")
     return " ".join(words)

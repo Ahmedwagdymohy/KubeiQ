@@ -86,6 +86,8 @@ class Investigation(Base):
     tokens: Mapped[int | None] = mapped_column(Integer)  # model tokens this run used
     # Who started it when it was not a person: "alert:<alert source id>" (ADR 0024).
     origin: Mapped[str | None] = mapped_column(String(64))
+    # Who asked for it. None: KubeiQ itself (Watch, an alert, an automatic fix).
+    started_by: Mapped[str | None] = mapped_column(String(254))
     # What they cost in US dollars; None when the price of any of them is not known.
     cost: Mapped[float | None] = mapped_column(Float)
 

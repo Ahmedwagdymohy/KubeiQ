@@ -66,7 +66,9 @@ async def start_investigation(
         registry.get_cluster(request.cluster_id)
     except ClusterNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    investigation = await repository.create(session, request.cluster_id, request.namespace)
+    investigation = await repository.create(
+        session, request.cluster_id, request.namespace, started_by=user.username
+    )
     runner.start(investigation)
     return InvestigationSummary.model_validate(investigation)
 

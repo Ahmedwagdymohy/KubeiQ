@@ -3,7 +3,8 @@
     uv run python -m kubeiq.products.security.pins            # every pinned program
     uv run python -m kubeiq.products.security.pins trivy      # one
 
-Run by whoever changes a pin, and by CI when ``tools.py`` changes. It downloads every pinned file,
+Run by whoever changes a pin, and by CI when ``tools.py`` or this file changes
+(``.github/workflows/pins.yml``). It downloads every pinned file,
 compares it with the pinned SHA-256, and has Cosign verify the publisher's Sigstore signature:
 the signer must be the publisher's own release workflow for exactly that version. Cosign is the
 pinned one, installed and digest-checked like any other; with ``KUBEIQ_COSIGN_PATH`` yours.

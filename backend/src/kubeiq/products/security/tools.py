@@ -219,7 +219,54 @@ def resolve(name: ToolName) -> Path | None:
             raise ToolError(f"{name} is set to {custom}, which does not exist")
         return path
     path = installed_path(name)
-    return path if path.is_file() else None
+    return path if path.is_file() and intact(name, path) else None
+
+
+_checked: dict[str, tuple[int, int]] = {}  # binary -> the size and time it was last hashed at
+
+
+def _seal(path: Path) -> Path:
+    return path.with_name(path.name + ".sha256")
+
+
+def expected_digest(name: ToolName, path: Path) -> str | None:
+    """What the installed binary must hash to. A program that is its own download (Cosign) is
+    held to the digest pinned in this file. One that came out of an archive is held to the digest
+    written beside it when the verified archive was unpacked."""
+    tool = REGISTRY[name]
+    if tool.plain:
+        asset = tool.assets.get(platform_key())
+        return asset.sha256 if asset else None
+    try:
+        return _seal(path).read_text().strip() or None
+    except OSError:
+        return None
+
+
+def intact(name: ToolName, path: Path) -> bool:
+    """Whether the installed binary is still the one that was verified, checked before every use.
+    Hashed again only when the file's size or time changed. A binary that fails is installed
+    again from the pinned download, never run."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    seen = (stat.st_size, stat.st_mtime_ns)
+    if _checked.get(str(path)) == seen:
+        return True
+    expected = expected_digest(name, path)
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as file:
+            while chunk := file.read(1024 * 1024):
+                digest.update(chunk)
+    except OSError:
+        return False
+    if expected is None or digest.hexdigest() != expected:
+        _checked.pop(str(path), None)
+        return False
+    _checked[str(path)] = seen
+    return True
 
 
 def extract(name: ToolName, archive: bytes, sha256: str) -> bytes:
@@ -264,5 +311,9 @@ async def install(name: ToolName, client: httpx.AsyncClient | None = None) -> Pa
     partial = target.with_suffix(".partial")
     partial.write_bytes(binary)
     os.chmod(partial, 0o700)  # only KubeiQ's own user runs it
+    seal = _seal(target)
+    seal.write_text(hashlib.sha256(binary).hexdigest())
+    os.chmod(seal, 0o600)
     partial.replace(target)
+    _checked.pop(str(target), None)
     return target

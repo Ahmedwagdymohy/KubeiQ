@@ -162,7 +162,11 @@ def collect(api: ApiClient) -> InUse:
             workload = _workload(item)
             if workload is None or not meta.get("name"):
                 continue
-            if position >= MAX_MANIFESTS or workload not in found.profiled or not _not_unfinished(item):
+            if (
+                position >= MAX_MANIFESTS
+                or workload not in found.profiled
+                or not _not_unfinished(item)
+            ):
                 partial.add(workload)
                 continue
             path = resource_path(GROUP, version, MANIFESTS, meta.get("namespace"), meta["name"])

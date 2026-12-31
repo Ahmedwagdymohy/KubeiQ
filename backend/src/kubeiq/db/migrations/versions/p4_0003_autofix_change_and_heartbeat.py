@@ -1,4 +1,4 @@
-"""automatic fixes: the exact change of a run, and a heartbeat
+"""automatic fixes: the exact change of a run, and a heartbeat; who started an investigation
 
 Revision ID: p4_0003
 Revises: p4_0002
@@ -22,7 +22,10 @@ def upgrade() -> None:
         "autofix_runs", sa.Column("heartbeat_at", sa.DateTime(timezone=True), nullable=True)
     )
 
+    op.add_column("investigations", sa.Column("started_by", sa.String(length=254), nullable=True))
+
 
 def downgrade() -> None:
+    op.drop_column("investigations", "started_by")
     op.drop_column("autofix_runs", "heartbeat_at")
     op.drop_column("autofix_runs", "change")
