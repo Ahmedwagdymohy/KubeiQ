@@ -191,6 +191,11 @@ and says so.
 Closing the tab or the panel closes the streams to the cluster. Lines of the same instant from
 different pods can come in either order: each node stamps its own lines.
 
+Lists in Cluster Manager update by themselves in the same way, through a watch that stays open.
+KubeiQ asks every 30 seconds whether you may still read the kind and closes the watch when you may
+not. One person can keep 12 lists live at once, everyone together 96. A list beyond that still
+works: it refreshes every few seconds instead.
+
 ### Earlier Logs
 
 When a [log source](log-sources.md) covers the cluster, a pod's **Logs** tab gets a second menu:

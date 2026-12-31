@@ -172,3 +172,8 @@ may still read the namespace's logs, with the session or token looked up again, 
   `core.addresses.check_source_address` answers a name that cannot be found, a private address
   and a metadata address with the same message, so the form cannot be used to learn which names
   exist inside the network. The time a lookup takes is not hidden.
+- **Manager's live lists follow the same rule as a followed log.** The watch behind a list
+  (`products/manager/watch.changes`) asks every 30 seconds whether its reader may still read
+  the kind and ends with a `denied` event when not; 12 may be open per person and 96 for
+  everyone, a `busy` event says when there is no place. The page closes the stream on either
+  event and goes on polling, so it does not ask again in a loop.

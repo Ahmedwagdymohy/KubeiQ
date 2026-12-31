@@ -142,8 +142,19 @@ async def watch_objects(
         resource_path(group, version, resource, namespace or None)
     except InvalidPathError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    async def allowed() -> bool:
+        return await _may_still(request, "read", cluster_id, namespace or None)
+
     stream = watch.changes(
-        api, group, version, resource, namespace or None, request.is_disconnected
+        api,
+        group,
+        version,
+        resource,
+        namespace or None,
+        request.is_disconnected,
+        user.user_id,
+        allowed,
     )
     return EventSourceResponse(stream, ping=15)
 
@@ -313,7 +324,7 @@ async def follow_logs(
 
 
 async def _may_still(
-    request: Request, permission: Permission, cluster_id: str, namespace: str
+    request: Request, permission: Permission, cluster_id: str, namespace: str | None
 ) -> bool:
     """Whether the caller of a stream that stays open would be let in now. The session or
     token is looked up again, so a sign-out, a removed user, a revoked token and a changed
