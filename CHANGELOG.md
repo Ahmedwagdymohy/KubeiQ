@@ -4,6 +4,11 @@ All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+### Fixed
+
+- **Solid text:** text in the app and on the website no longer looks thin at 100% zoom, most of all on a
+  Mac. Every weight is one step heavier in the app, and grey text is darker in the light theme.
+
 ## 0.6.0 — 2026-12-31
 
 Connect clusters KubeiQ cannot reach. Nothing has to be done before the upgrade; existing data is kept.
