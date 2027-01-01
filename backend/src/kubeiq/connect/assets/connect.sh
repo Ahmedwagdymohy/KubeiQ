@@ -43,6 +43,7 @@ say() { printf '\033[36m==>\033[0m %s\n' "$1" >&2; }
 fail() { printf '\033[31merror:\033[0m %s\n' "$1" >&2; exit 1; }
 
 main() {
+  given=$(without_context "$@")
   name="" context="" server="" changes=0 identity="" user="" group="" remove=0 code=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -77,11 +78,9 @@ main() {
   fi
 
   command -v kubectl >/dev/null 2>&1 || fail "kubectl is required: https://kubernetes.io/docs/tasks/tools/"
-  [ -n "$context" ] || context=$(kubectl config current-context 2>/dev/null) ||
-    fail "No current kubectl context. Connect kubectl to the cluster first, or pass --context"
+  find_context
   k() { kubectl --context "$context" "$@"; }
-  k version --request-timeout=10s >/dev/null 2>&1 ||
-    fail "kubectl cannot reach the cluster of context $context. Check kubectl config get-contexts"
+  k version --request-timeout=10s >/dev/null 2>"$tmp/why" || unreachable
 
   if [ "$remove" = 1 ]; then
     say "Removing KubeiQ access from $context"
@@ -183,6 +182,89 @@ EOF
   fi
   [ "$status" = 200 ] || fail "$(cat "$tmp/reply")"
   say "$(cat "$tmp/reply")"
+}
+
+# quote WORD: WORD as the shell reads it back, in quotes only where it needs them
+quote() {
+  case "$1" in
+    "" | *[!A-Za-z0-9_.,:@/=+-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# without_context ARGS: the options this script was given, without --context, ready to print
+without_context() {
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --context ]; then
+      [ $# -gt 1 ] || return 0
+      shift 2
+    else
+      printf ' %s' "$(quote "$1")"
+      shift
+    fi
+  done
+}
+
+# again CONTEXT: the command that runs this script once more with the same options and CONTEXT
+again() {
+  if [ -n "$KUBEIQ_URL" ]; then from="$KUBEIQ_URL/api/v1/connect.sh"
+  else from="https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/$REF/deploy/connect.sh"
+  fi
+  printf 'curl -fsSL %s | sh -s --%s --context %s' "$(quote "$from")" "$given" "$(quote "$1")"
+  # Without a code the kubeconfig goes to a file: keep it out of the terminal this time too.
+  if [ -z "$code" ] && [ "$remove" = 0 ] && [ ! -t 1 ]; then printf ' > kubeiq-cluster.yaml'; fi
+}
+
+# still_valid: nothing was sent to KubeiQ yet, so the one-time code can be used again
+still_valid() {
+  [ -z "$code" ] || printf '\nNothing was changed, and the code in the command still works.\n' >&2
+}
+
+# find_context: set $context to one kubectl knows. Never chooses another cluster by itself: it
+# lists what there is and prints the command to run.
+find_context() {
+  contexts=$(kubectl config get-contexts -o name 2>/dev/null || true)
+  current=$(kubectl config current-context 2>/dev/null || true)
+  if [ -z "$contexts" ]; then
+    printf '\033[31merror:\033[0m %s\n' "kubectl knows no cluster in this terminal" >&2
+    printf '\nRun the same command in a terminal where this works:\n\n  kubectl get nodes\n' >&2
+    still_valid
+    exit 1
+  fi
+  [ -n "$context" ] || context="$current"
+  if [ -n "$context" ] && printf '%s\n' "$contexts" | grep -Fqx -e "$context"; then return 0; fi
+
+  if [ -n "$context" ]; then why="kubectl has no context named $context"
+  else why="No kubectl context is selected"
+  fi
+  printf '\033[31merror:\033[0m %s\n\nIt knows these:\n\n' "$why" >&2
+  pick=""
+  printf '%s\n' "$contexts" >"$tmp/contexts"
+  while IFS= read -r c; do
+    if [ "$c" = "$current" ]; then pick="$c"; printf '  %s (current)\n' "$c" >&2
+    else printf '  %s\n' "$c" >&2
+    fi
+  done <"$tmp/contexts"
+  [ -n "$pick" ] || pick=$(head -n 1 "$tmp/contexts")
+  printf '\nTo connect %s, run:\n\n  %s\n' "$pick" "$(again "$pick")" >&2
+  [ "$(wc -l <"$tmp/contexts")" -le 1 ] ||
+    printf '\nFor another one, change the name after --context.\n' >&2
+  still_valid
+  exit 1
+}
+
+# unreachable: the context exists, but its cluster does not answer. Say why, in kubectl's words.
+unreachable() {
+  printf '\033[31merror:\033[0m %s\n' "The cluster of context $context does not answer" >&2
+  reason=$(grep -v '^[[:space:]]*$' "$tmp/why" | tail -n 1 | cut -c 1-300)
+  [ -z "$reason" ] || printf '\n  %s\n' "$reason" >&2
+  if k config view --minify 2>/dev/null | grep -q 'minikube.sigs.k8s.io'; then
+    printf '\nCheck that it is running:\n\n  minikube status -p %s\n' "$(quote "$context")" >&2
+  else
+    printf '\nRun the same command again once this works:\n\n  kubectl --context %s get nodes\n' "$(quote "$context")" >&2
+  fi
+  still_valid
+  exit 1
 }
 
 # api METHOD PATH: call KubeiQ with the code; prints the HTTP status, the reply goes to $tmp/reply
