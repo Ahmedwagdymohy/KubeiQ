@@ -828,7 +828,7 @@ function LedgerSkeleton() {
 /* ---------- What to do: every workload that needs attention, each with Investigate ---------- */
 
 const ATTENTION_ROWS = 20;
-const PROBLEM_ROW = "md:grid-cols-[minmax(150px,1fr)_110px_minmax(0,2.2fr)_170px] gap-x-4";
+const PROBLEM_ROW = "md:grid-cols-[minmax(150px,1fr)_170px_minmax(0,2.2fr)_170px] gap-x-4";
 
 function NeedsAttention({
   problems,
