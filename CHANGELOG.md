@@ -108,6 +108,10 @@ their features.
 
 ### Changed
 
+- **A new look for the whole app.** A bar with search across the top, a menu grouped by what you came to do
+  (Diagnose, Resources, Optimize), and pages that start with a title, their commands and the essentials.
+  Workloads, Services and Storage have pages of their own; everything else is under All Resources. Overview
+  lists what is failing by namespace. Links, pins and saved layouts keep working (ADR 0091).
 - A Service whose Deployment is scaled to zero is now reported as that, as a warning. It used to be called a
   wrong selector.
 - **The free plan has no user limit and includes 5 clusters** (was 3 users and 3 clusters). It still has one

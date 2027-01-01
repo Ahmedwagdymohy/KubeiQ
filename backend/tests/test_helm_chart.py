@@ -268,7 +268,7 @@ def test_removing_access_never_deletes_kubeiq_itself(
     log, kubectl = tmp_path / "log", tmp_path / "kubectl"
     kubectl.write_text(
         f'#!/bin/sh\necho "$@" >>"{log}"\n'
-        f'case "$*" in *"get statefulsets"*) {answer or ":"} ;; esac\n'
+        f'case "$*" in *get-contexts*) echo test ;; *"get statefulsets"*) {answer or ":"} ;; esac\n'
     )
     kubectl.chmod(0o755)
     done = subprocess.run(  # noqa: S603

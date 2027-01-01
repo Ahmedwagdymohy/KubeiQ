@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 
-import { CheckIcon, CopyIcon } from "@/components/icons";
+import { CheckIcon, ChevronDownIcon, CopyIcon } from "@/components/icons";
 import { useToast } from "@/components/toast";
 import { exactTime, timeAgo } from "@/lib/time";
 
@@ -33,6 +33,25 @@ export function Dot({ tone, pulse = false, label }: { tone: string; pulse?: bool
       aria-label={label ?? DOT_LABELS[tone] ?? tone}
       className={`inline-block h-2 w-2 shrink-0 ${shape} ${DOTS[tone] ?? "bg-subtle"} ${pulse ? "animate-pulse" : ""}`}
     />
+  );
+}
+
+export type StatusTone = "critical" | "warning" | "healthy" | "info";
+const STATUS_COLOUR: Record<StatusTone, string> = { critical: "text-danger", warning: "text-warning", healthy: "text-healthy", info: "text-subtle" };
+
+/** A state as an icon and its word, for tables and Essentials. Each state has a shape of its own. */
+export function Status({ tone, children }: { tone: StatusTone; children: ReactNode }) {
+  return (
+    <span className="inline-flex min-w-0 max-w-full items-center gap-2">
+      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={`shrink-0 ${STATUS_COLOUR[tone]}`}>
+        {tone === "warning" ? <path d="M8 2 14.5 13.5h-13L8 2Z" /> : <circle cx="8" cy="8" r="6.25" />}
+        {tone === "healthy" && <path d="m5.25 8.25 2 2 3.5-4" />}
+        {tone === "critical" && <path d="M8 4.75v3.75M8 11v.01" />}
+        {tone === "warning" && <path d="M8 6.5v3M8 11.5v.01" />}
+        {tone === "info" && <path d="M8 7.5v3.25M8 5v.01" />}
+      </svg>
+      <span className="min-w-0 truncate">{children}</span>
+    </span>
   );
 }
 
@@ -89,6 +108,66 @@ export function PageHeader({ title, subline, children }: { title: string; sublin
   );
 }
 
+/** The page's actions in one flat row between two rules, right under its title. Bleeds to the edges of a padded page. */
+export function CommandBar({ label = "Page actions", end, flush = false, children }: { label?: string; end?: ReactNode; flush?: boolean; children: ReactNode }) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className={`flex min-h-11 shrink-0 flex-wrap items-center gap-x-1 border-y border-border px-2 py-1 sm:px-4 ${flush ? "" : "-mx-4 sm:-mx-6"}`}
+    >
+      {children}
+      {end && <div className="ml-auto flex flex-wrap items-center gap-3 px-2 text-sm text-subtle">{end}</div>}
+    </div>
+  );
+}
+
+const command =
+  "inline-flex h-9 items-center gap-2 rounded px-2 text-sm text-fg transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:bg-surface-2 aria-pressed:font-semibold [&>svg]:shrink-0 [&>svg]:text-accent";
+
+/** One action of a `CommandBar`: an icon and a verb. A link when it has an `href`. */
+export function Command({ icon, href, children, ...button }: { icon: ReactNode; href?: string; children: ReactNode } & ComponentProps<"button">) {
+  if (href)
+    return (
+      <Link href={href} className={command}>
+        {icon}
+        {children}
+      </Link>
+    );
+  return (
+    <button type="button" {...button} className={command}>
+      {icon}
+      {children}
+    </button>
+  );
+}
+
+/** The facts about what a page is on, as names and values in two columns. Folds away. */
+export function Essentials({ title = "Essentials", items }: { title?: string; items: [name: string, value: ReactNode][] }) {
+  const [open, setOpen] = useState(true);
+  const shown = items.filter(([, value]) => value !== null && value !== undefined && value !== false);
+  return (
+    <section className="flex flex-col gap-3">
+      <h2>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex items-center gap-2 rounded text-sm font-semibold">
+          <ChevronDownIcon width={14} height={14} className={`transition-transform ${open ? "" : "-rotate-90"}`} />
+          {title}
+        </button>
+      </h2>
+      {open && (
+        <dl className="grid gap-x-12 gap-y-2.5 text-sm sm:pl-[22px] lg:max-w-[1100px] lg:grid-flow-col lg:grid-cols-2 lg:grid-rows-[repeat(var(--rows),auto)]" style={{ "--rows": Math.ceil(shown.length / 2) } as CSSProperties}>
+          {shown.map(([name, value]) => (
+            <div key={name} className="grid grid-cols-[140px_minmax(0,1fr)] items-start gap-4">
+              <dt className="text-muted">{name}</dt>
+              <dd className="min-w-0">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
 export type TabItem = { id: string; label: string; href: string };
 
 /**
@@ -104,8 +183,8 @@ export function TabNav({ label, items, active }: { label: string; items: TabItem
           key={item.id}
           href={item.href}
           current={item.id === active}
-          className={`shrink-0 border-b-2 px-2 py-2 text-sm sm:px-3 font-medium outline-offset-[-2px] transition-colors ${
-            item.id === active ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"
+          className={`shrink-0 border-b-2 px-2 py-2 text-sm outline-offset-[-2px] transition-colors ${
+            item.id === active ? "border-accent font-semibold text-fg" : "border-transparent font-medium text-muted hover:text-fg"
           }`}
         >
           {item.label}
@@ -172,7 +251,7 @@ const PILLS = {
 /** A state as a word in a pill, inside a row or beside a value. The word carries the meaning. */
 export function Pill({ tone = "neutral", title, children }: { tone?: keyof typeof PILLS; title?: string; children: ReactNode }) {
   return (
-    <span title={title} className={`inline-flex h-5 max-w-full shrink-0 items-center truncate rounded-full px-2 text-xs font-medium ${PILLS[tone]}`}>
+    <span title={title} className={`inline-flex h-5 max-w-full shrink-0 items-center truncate rounded px-2 text-xs font-medium ${PILLS[tone]}`}>
       {children}
     </span>
   );

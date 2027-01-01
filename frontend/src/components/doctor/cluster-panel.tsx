@@ -3,10 +3,10 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import Link from "next/link";
 
-import { ChevronIcon } from "@/components/icons";
-import { input, primaryButton, secondaryButton } from "@/components/settings/fields";
+import { ChevronIcon, StethoscopeIcon } from "@/components/icons";
+import { control, secondaryButton } from "@/components/settings/fields";
 import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
-import { Dot, SectionLabel } from "@/components/ui";
+import { Command, CommandBar, Dot } from "@/components/ui";
 import { healthLabel, useClusterHealth } from "@/hooks/use-cluster-health";
 import { useAllNamespaces, useMe } from "@/hooks/use-me";
 import { api, type Cluster, type UnhealthyWorkload } from "@/lib/api";
@@ -47,8 +47,8 @@ type Props = {
   onInvestigate: (namespace: string) => void;
 };
 
-/** What to scan: the cluster in scope, one namespace or all of them, and Investigate. */
-export function ScanPanel({ clusters, cluster, namespace, running, onNamespace, onInvestigate }: Props) {
+/** What to scan, as the page's command bar: one namespace or all of the cluster in scope, and Investigate. */
+export function ScanBar({ clusters, cluster, namespace, running, onNamespace, onInvestigate }: Props) {
   const id = cluster?.id ?? null;
   const namespaces = useQuery({
     queryKey: ["namespaces", id],
@@ -62,49 +62,33 @@ export function ScanPanel({ clusters, cluster, namespace, running, onNamespace, 
   const options = namespaces.data ?? [];
   const listed = effective && !options.includes(effective) ? [effective, ...options] : options;
 
-  if (clusters.isPending) {
+  if (clusters.isPending)
     return (
-      <aside className="flex flex-col gap-4 bg-bg p-6">
-        <Skeleton className="h-4 w-24" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-10 w-full" />
-      </aside>
+      <CommandBar flush>
+        <Skeleton className="mx-2 h-8 w-64" />
+      </CommandBar>
     );
-  }
-  if (clusters.error) {
-    return (
-      <aside className="bg-bg">
-        <ErrorState title="Clusters did not load" error={clusters.error} onRetry={() => clusters.refetch()} className="py-8" />
-      </aside>
-    );
-  }
-  if (!cluster) {
-    return (
-      <aside className="flex flex-col gap-1.5 bg-bg p-6">
-        <SectionLabel>Cluster</SectionLabel>
-        <p className="text-sm text-muted">No cluster to scan yet</p>
-      </aside>
-    );
-  }
+  if (clusters.error) return <ErrorState title="Clusters did not load" error={clusters.error} onRetry={() => clusters.refetch()} className="border-y border-border py-8" />;
+  if (!cluster) return null;
 
   const state = connection(cluster);
   return (
-    <aside className="flex flex-col gap-5 bg-bg p-6">
-      <div className="flex flex-col gap-1.5">
-        <SectionLabel>Cluster</SectionLabel>
-        <p className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-semibold text-fg">{cluster.name}</span>
-          <span className={`shrink-0 text-sm ${state.ok ? "text-subtle" : "text-danger"}`}>{state.label}</span>
-        </p>
-        {!state.ok && cluster.status?.error && <p className="break-words text-sm text-muted">{cluster.status.error}</p>}
-      </div>
-
-      <label className="flex flex-col gap-2">
-        <SectionLabel>Namespace</SectionLabel>
+    <CommandBar
+      flush
+      end={
+        !state.ok && (
+          <span title={cluster.status?.error ?? undefined} className="text-danger">
+            {cluster.name}: {state.label}
+          </span>
+        )
+      }
+    >
+      <label className="flex items-center gap-2 px-2 text-sm text-muted">
+        Namespace
         {namespaces.isPending ? (
-          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-8 w-44" />
         ) : (
-          <select value={effective} onChange={(e) => onNamespace(e.target.value)} className={input}>
+          <select value={effective} onChange={(e) => onNamespace(e.target.value)} className={`${control} max-w-56`}>
             {allNamespaces && <option value="">All namespaces</option>}
             {listed.map((ns) => (
               <option key={ns} value={ns}>
@@ -115,23 +99,14 @@ export function ScanPanel({ clusters, cluster, namespace, running, onNamespace, 
         )}
       </label>
       {namespaces.error && (
-        <p className="text-sm text-muted">
-          Namespaces did not load.{" "}
-          <button type="button" onClick={() => namespaces.refetch()} className="font-medium text-accent hover:underline">
-            Try Again
-          </button>
-        </p>
+        <button type="button" onClick={() => namespaces.refetch()} className="text-sm font-medium text-accent hover:underline">
+          Namespaces did not load. Try Again
+        </button>
       )}
-
-      <button
-        type="button"
-        onClick={() => onInvestigate(effective)}
-        disabled={running || !state.ok || (!allNamespaces && !effective)}
-        className={`${primaryButton} h-10`}
-      >
+      <Command icon={<StethoscopeIcon />} onClick={() => onInvestigate(effective)} disabled={running || !state.ok || (!allNamespaces && !effective)}>
         {running ? "Investigating" : effective ? "Investigate Namespace" : "Investigate Cluster"}
-      </button>
-    </aside>
+      </Command>
+    </CommandBar>
   );
 }
 

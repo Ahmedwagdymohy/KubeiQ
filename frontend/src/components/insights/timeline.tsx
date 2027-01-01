@@ -271,7 +271,7 @@ export function Timeline() {
   return (
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex flex-col gap-4 border-b border-border p-4 sm:p-6">
+        <div className="flex flex-col gap-4 border-b border-border px-4 py-4 sm:px-6">
           <div className="flex flex-wrap items-baseline gap-3">
             <h1 className="text-2xl font-semibold tracking-tight">Timeline</h1>
             {feed.data && (
@@ -284,7 +284,7 @@ export function Timeline() {
               </span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="-mx-4 flex flex-wrap items-center gap-2 border-y border-border px-4 py-1.5 sm:-mx-6 sm:px-6">
             <Segmented value={type} options={TYPES} onChange={(v) => setParams({ type: v })} label="Type" />
             <Segmented value={source} options={SOURCES} onChange={(v) => setParams({ source: v })} label="Source" />
             <NamespacePicker value={namespace} namespaces={namespaces.data ?? []} allowAll={allNamespaces} disabled={!cluster} onChange={(ns) => setParams({ namespace: ns })} />

@@ -5,7 +5,7 @@ can open a pull request with a fix, and says after each rollout whether the work
 
 ## See What Argo CD and Flux Deliver
 
-Open **Cluster Manager › GitOps**. Every Argo CD Application and every Flux Kustomization and
+Open **All Resources › GitOps**. Every Argo CD Application and every Flux Kustomization and
 HelmRelease is listed with:
 
 | Column | What it says |
@@ -60,7 +60,7 @@ After every rollout of a Deployment, StatefulSet or DaemonSet, KubeiQ checks whe
 stays healthy and gives a verdict. There is nothing to set up: it needs **Watch** to be on
 (**Settings › Notifications**, on by default) and works without an AI model.
 
-Open **Cluster Manager › Rollouts**. A workload's own page shows its **Last rollout**.
+Open **All Resources › Rollouts**. A workload's own page shows its **Last rollout**.
 
 | Verdict | Meaning |
 |---------|---------|

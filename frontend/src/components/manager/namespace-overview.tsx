@@ -188,7 +188,7 @@ function OneNamespace({ cluster, namespace, onKind }: { cluster: string; namespa
   const scope = `cluster=${encodeURIComponent(cluster)}&namespace=${encodeURIComponent(namespace)}`;
   const data = overview.data;
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 p-4 sm:p-6">
+    <div className="flex w-full max-w-5xl flex-col gap-8 p-4 sm:p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <h2 className="break-all text-lg font-semibold">{namespace}</h2>
@@ -296,7 +296,7 @@ function AllNamespaces({ cluster, namespaces, onNamespace }: { cluster: string; 
     ...namespaces.filter((n) => !troubled.has(n)).map((namespace) => ({ namespace, failing: 0, degraded: 0 })),
   ];
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 sm:p-6">
+    <div className="flex w-full max-w-3xl flex-col gap-4 p-4 sm:p-6">
       <div className="flex flex-col gap-1">
         <h2 className="text-lg font-semibold">Namespaces</h2>
         <p className="text-sm text-muted">Pick one to see its health, usage, quotas and warnings</p>

@@ -64,7 +64,7 @@ export function ClusterCost() {
   return (
     <div className="flex flex-col gap-6 p-4 sm:p-6">
       <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">Cluster Cost</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Cost</h1>
         <p className="max-w-3xl text-sm text-muted">
           {r ? (
             <>
@@ -81,7 +81,7 @@ export function ClusterCost() {
       <TabNav label="Cost views" active={tab} items={tabs.map(([id, label]) => ({ id, label, href: `#${id}` }))} />
 
       {tab === "prices" && <PricesView />}
-      {tab !== "prices" && !cluster && <EmptyState title="Choose a Cluster" text="Cluster Cost prices the cluster in scope. Pick one in the bar above." />}
+      {tab !== "prices" && !cluster && <EmptyState title="Choose a Cluster" text="Cost prices one cluster at a time. Pick one at the top of the menu" />}
       {tab === "overview" && cluster && <OverviewView key={cluster} cluster={cluster} />}
       {tab === "savings" && cluster && <SavingsView key={cluster} cluster={cluster} />}
       {tab === "sleep" && cluster && <SleepView key={cluster} cluster={cluster} />}

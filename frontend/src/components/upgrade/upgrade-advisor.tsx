@@ -7,7 +7,8 @@ import { useState, type ReactNode } from "react";
 import { control } from "@/components/settings/fields";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
-import { Dot, PreviewNote, Terminal } from "@/components/ui";
+import { RefreshIcon } from "@/components/icons";
+import { Command, CommandBar, Dot, PageHeader, PreviewNote, Terminal } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import { api, type UpgradeLevel, type UpgradeReport } from "@/lib/api";
 
@@ -59,13 +60,13 @@ export function UpgradeAdvisor() {
 
   return (
     <div className="flex flex-col gap-8 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="mr-auto flex flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Upgrade Advisor</h1>
-          <PreviewNote untried="on GKE, EKS or AKS" />
-        </div>
-        {r && (
-          <label className="flex items-center gap-2 text-sm text-muted">
+      <div className="flex flex-col gap-1">
+        <PageHeader title="Upgrades" subline="What stands between this cluster and its next Kubernetes version" />
+        <PreviewNote untried="on GKE, EKS or AKS" />
+      </div>
+      {r && (
+        <CommandBar>
+          <label className="mr-2 flex items-center gap-2 px-2 text-sm text-muted">
             Upgrade to
             <select
               value={r.target}
@@ -79,8 +80,11 @@ export function UpgradeAdvisor() {
               ))}
             </select>
           </label>
-        )}
-      </div>
+          <Command icon={<RefreshIcon className={report.isFetching ? "animate-spin [animation-duration:1.2s]" : ""} />} onClick={() => void report.refetch()}>
+            Check Again
+          </Command>
+        </CommandBar>
+      )}
 
       {!cluster ? (
         clusters.isPending ? (

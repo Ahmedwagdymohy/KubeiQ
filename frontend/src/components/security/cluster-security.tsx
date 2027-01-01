@@ -16,9 +16,9 @@ import { SupplyView } from "@/components/security/supply";
 import { ScheduleLine } from "@/components/security/schedule";
 import { OverviewView } from "@/components/security/overview";
 import { VulnerabilitiesView } from "@/components/security/vulnerabilities";
-import { primaryButton } from "@/components/settings/fields";
+import { ShieldIcon } from "@/components/icons";
 import { useScopedClusters } from "@/components/shell/status-bar";
-import { PageHeader, PreviewNote, SectionNav, Spinner, TabNav, TimeAgo } from "@/components/ui";
+import { Command, CommandBar, PageHeader, PreviewNote, SectionNav, Spinner, TabNav, TimeAgo } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { api, type SecurityFinding } from "@/lib/api";
@@ -124,7 +124,7 @@ export function ClusterSecurity() {
   return (
     <div className="flex flex-col gap-6 p-4 sm:p-6">
       <PageHeader
-        title="Cluster Security"
+        title="Security"
         subline={
           done && (
             <>
@@ -132,18 +132,14 @@ export function ClusterSecurity() {
             </>
           )
         }
-      >
-        {canScan && (
-          <button
-            type="button"
-            onClick={() => start.mutate()}
-            disabled={running || start.isPending}
-            className={primaryButton}
-          >
+      />
+      {canScan && (
+        <CommandBar>
+          <Command icon={<ShieldIcon />} onClick={() => start.mutate()} disabled={running || start.isPending}>
             {running ? "Scanning" : done ? "Scan Again" : "Scan Cluster"}
-          </button>
-        )}
-      </PageHeader>
+          </Command>
+        </CommandBar>
+      )}
 
       {status.data && cluster && <ScheduleLine key={`schedule-${cluster}`} cluster={cluster} name={current?.name ?? cluster} status={status.data} />}
 

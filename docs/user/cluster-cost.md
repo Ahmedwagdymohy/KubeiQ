@@ -12,7 +12,7 @@ time on real ones. Try applying and sleep schedules on a cluster that is not pro
 
 ## See What a Cluster Costs
 
-1. Open **Cluster Cost** and choose the cluster at the top.
+1. Open **Cost** and choose the cluster at the top.
 2. Read the cards: the monthly run-rate, how much of it is **Idle**, and where it goes (nodes, storage,
    load balancers).
 3. Under **Who is charged**, group by **Namespace**, **Workload**, **Label** or **Node**.

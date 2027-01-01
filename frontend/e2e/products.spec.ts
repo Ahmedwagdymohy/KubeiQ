@@ -24,7 +24,7 @@ test("a product that is off leaves no way to it, and its page says so", async ({
   const nav = page.getByRole("navigation", { name: "Main" });
   for (const path of ["/", "/manager", "/timeline", "/distribution", "/settings#alerts"]) {
     await page.goto(path);
-    await expect(nav.getByRole("link", { name: "Cluster Manager" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "All Resources" })).toBeVisible();
     await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
     const links = await page.locator("a[href]").evaluateAll((all) => all.map((a) => a.getAttribute("href") ?? ""));
     expect(links.filter((href) => OFF.test(href)), path).toEqual([]);
