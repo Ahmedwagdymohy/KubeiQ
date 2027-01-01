@@ -116,7 +116,7 @@ export default function ManagerProductPage() {
               And Across All of Them
             </h2>
             <p data-rise style={rise(1)} className="max-w-[46ch] text-lg leading-relaxed md:col-span-5 md:col-start-8 md:self-end">
-              Fleet, in the same sidebar, asks every cluster at once. It reads them when you ask, so the answer is
+              Fleet, in the same menu, asks every cluster at once. It reads them when you ask, so the answer is
               as current as they are
             </p>
           </div>
@@ -188,7 +188,7 @@ export default function ManagerProductPage() {
         </div>
       </section>
 
-      <InstallBand sentence="Install KubeiQ once and Cluster Manager is in the sidebar" />
+      <InstallBand sentence="Install KubeiQ once and Cluster Manager is in the menu" />
     </>
   );
 }

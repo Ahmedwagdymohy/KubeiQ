@@ -130,7 +130,7 @@ export default function UpgradesProductPage() {
         </div>
       </section>
 
-      <InstallBand sentence="Install KubeiQ once and Upgrade Advisor is in the sidebar, free on every plan" />
+      <InstallBand sentence="Install KubeiQ once and Upgrade Advisor is in the menu, free on every plan" />
     </>
   );
 }

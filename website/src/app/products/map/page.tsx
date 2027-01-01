@@ -132,7 +132,7 @@ export default function MapProductPage() {
         </p>
       </Split>
 
-      <InstallBand sentence="Install KubeiQ once and Cluster Map is in the sidebar" />
+      <InstallBand sentence="Install KubeiQ once and Cluster Map is in the menu" />
     </>
   );
 }
