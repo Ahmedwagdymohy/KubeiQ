@@ -131,6 +131,16 @@ their features.
 
 ### Fixed
 
+- **Connect command:** when kubectl does not know the cluster, the command now lists the ones it knows
+  and prints the same command with a name that works. When the cluster does not answer, it gives
+  kubectl's reason and what to check. Before, both gave the same short message.
+- **Add a cluster, minikube and kind:** a **Cluster name** field is shown, so a cluster with another
+  name than the default connects with the copied command. kind now always names its cluster; before,
+  the command used whichever one was current.
+- **Add a cluster, GKE, EKS and AKS:** the cluster, region and project are fields that fill in the
+  provider's command, in place of `<values>` to edit by hand.
+- **Solid text:** text in the app and on the website no longer looks thin at 100% zoom, most of all on a
+  Mac. Every weight is one step heavier in the app, and grey text is darker in the light theme.
 - In Cluster Manager the name filter no longer slides under the details panel.
 
 ## 0.6.0 — 2026-12-31
