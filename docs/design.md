@@ -22,6 +22,12 @@ theme. When the brand accent, ink or status colours change, change both `globals
   flat in the current ink with a cyan cube at the hub, used in the website wordmark.
 - Accent: logo cyan.
 
+## Text Weight
+
+Manrope is drawn light, so the app sets every weight one step up in `globals.css`: body text is 500,
+`font-medium` is 600 and `font-semibold` is 700. Do not add `antialiased`: on macOS it makes all text
+thinner.
+
 ## App Themes
 
 Light is the default; dark follows the system or the top bar toggle (stored in `localStorage`
@@ -38,8 +44,8 @@ greys, never navy or slate.
 | `--border` | `#e1e7ea` | `#212427` | sheet edge, card edges, row rules |
 | `--control` | `#ccd4d9` | `#3a3f44` | input, select and outlined button borders |
 | `--text` | `#0b1115` | `#f5f7f8` | primary text |
-| `--text-muted` | `#47525c` | `#b4b9be` | secondary text |
-| `--text-subtle` | `#5f6a75` | `#8b9298` | captions, metadata (4.5:1 on white and on the frame) |
+| `--text-muted` | `#3f4a52` | `#b4b9be` | secondary text |
+| `--text-subtle` | `#56616a` | `#8b9298` | captions, metadata (4.5:1 on white and on the frame) |
 | `--accent` | `#0b7f96` | `#39c1db` | the one filled primary button, tab underline, links |
 | `--healthy` | `#0e8fa8` | `#39c1db` | healthy status (dots, the ledger bar) |
 | `--warning` / `--warning-soft` | `#a8590a` / `#fdf3e2` | `#f0b43c` / `#241b0b` | degraded |

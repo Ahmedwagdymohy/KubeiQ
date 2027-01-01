@@ -15,8 +15,8 @@
   --control: #ccd4d9;
   --grid: rgba(15, 23, 42, 0.05);
   --text: #0b1115;
-  --text-muted: #47525c;
-  --text-subtle: #5f6a75;
+  --text-muted: #3f4a52;
+  --text-subtle: #56616a;
   --accent: #0b7f96;
   --accent-strong: #096a7e;
   --accent-ink: #ffffff;
@@ -199,6 +199,10 @@
   --color-label-cyan: var(--label-cyan);
   --color-label-pink: var(--label-pink);
   --color-label-slate: var(--label-slate);
+  /* Manrope is drawn light: every weight sits one step up, so small grey text stays solid. */
+  --font-weight-normal: 500;
+  --font-weight-medium: 600;
+  --font-weight-semibold: 700;
   --font-sans: var(--font-manrope);
   --font-mono: var(--font-code, var(--font-jetbrains-mono));
 }
@@ -207,6 +211,7 @@ body {
   background: var(--frame);
   color: var(--text);
   font-family: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+  font-weight: 500;
 }
 
 /* Show the right theme-toggle icon without JS (server and client markup stay identical) */
