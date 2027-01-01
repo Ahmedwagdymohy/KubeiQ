@@ -17,6 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         database: [sqlite, postgres]
+        part: [1, 2, 3] # every test file is in exactly one
     services:
       postgres:
         # Started for both runs (a service cannot depend on the matrix); only one uses it.
@@ -42,16 +43,16 @@ jobs:
           version: "0.11.21"
       - run: uv sync --frozen
       - run: uv run ruff format --check .
-        if: matrix.database == 'sqlite'
+        if: matrix.database == 'sqlite' && matrix.part == 1
       - run: uv run ruff check .
-        if: matrix.database == 'sqlite'
+        if: matrix.database == 'sqlite' && matrix.part == 1
       - run: uv run mypy src
-        if: matrix.database == 'sqlite'
-      - run: uv run pytest
+        if: matrix.database == 'sqlite' && matrix.part == 1
+      - run: uv run pytest --part ${{ matrix.part }}/3
         if: matrix.database == 'sqlite'
       - name: Tests on Postgres
         if: matrix.database == 'postgres'
-        run: uv run pytest
+        run: uv run pytest --part ${{ matrix.part }}/3
         env:
           KUBEIQ_TEST_DATABASE_URL: postgresql+asyncpg://kubeiq:kubeiq@localhost:5432/kubeiq_test
 

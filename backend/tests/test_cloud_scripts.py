@@ -563,6 +563,10 @@ def kubernetes_probe(**env: str) -> str:
     code = subprocess.run(  # noqa: S603 - our own script
         [BASH, "-c", script, "-", str(CLOUD)], capture_output=True, text=True, check=True
     ).stdout
+    # A CI machine may be a cloud VM, where the real metadata service answers.
+    metadata = 'attempt("169.254.169.254", 80)'
+    assert metadata in code
+    code = code.replace(metadata, "False")
     done = subprocess.run(  # noqa: S603 - our own script
         [sys.executable, "-I", "-c", code],
         env={"PATH": os.environ["PATH"]} | env,

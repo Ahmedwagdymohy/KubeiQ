@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +15,7 @@ from kubeiq.auth import mcp_oauth
 from kubeiq.db.models import McpSource, McpSourceTool, OAuthClient, OAuthCode, OAuthGrant
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.mcp_sources import service as mcp_sources
+from tests.database import POSTGRES_URL
 
 BACK = "http://localhost:53682/callback"
 
@@ -59,6 +61,7 @@ def _grant(client_id: str, user_id: str, at: datetime) -> OAuthGrant:
     )
 
 
+@pytest.mark.skipif(bool(POSTGRES_URL), reason="Postgres cascades; the tests below hold anyway")
 def test_this_database_does_not_cascade_by_itself(client: TestClient) -> None:
     async def pragma(session: AsyncSession) -> int:
         return int((await session.execute(text("PRAGMA foreign_keys"))).scalar() or 0)
