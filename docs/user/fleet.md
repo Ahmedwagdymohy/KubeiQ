@@ -1,6 +1,6 @@
 # Fleet: Search, Inventory and Compare
 
-**Fleet** in the sidebar is about all your clusters at once. It has three views: **Inventory**,
+**Fleet** in the menu is about all your clusters at once. It has three views: **Inventory**,
 **Search** and **Compare**. Everything is read from the clusters when you ask, so it is as current
 as the clusters themselves. Nothing here changes a cluster.
 

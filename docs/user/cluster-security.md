@@ -5,7 +5,7 @@ gives them read-only access without Secrets, merges what they find and ranks it 
 
 ## Scan a Cluster
 
-1. Open **Cluster Security** and choose the cluster at the top.
+1. Open **Security** and choose the cluster at the top.
 2. Select **Scan cluster**. You need access to the whole cluster. The first scan downloads the scanners
    and Trivy's vulnerability database. Each download must match a checksum that is fixed in KubeiQ, and
    every result names the scanner and the version that reported it.

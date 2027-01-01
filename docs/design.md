@@ -1,18 +1,18 @@
 # Design System
 
-Mood: technical, calm, human. One cyan accent taken from the logo, crisp Manrope type. Confident
+Mood: technical, calm, human. One teal accent from the logo's cyan, clear type. Confident
 and minimal, never "AI-generated looking".
 
-- **The app is "Sheet"**: the chrome is one tinted frame (sidebar and top bar) and every page sits
-  on a white sheet inside it.
+- **The app is "Console"** (ADR 0091): a work tool in the manner of a cloud console. A teal bar across the
+  window, a grey menu grouped by what people come to do, and flat white pages: title, command bar,
+  Essentials, dense tables. Square corners, 1px rules, no cards where a rule will do.
 - **The website is "Helm"**: "Kubernetes" is Greek for helmsman and the logo is a helm wheel around
   a cube, so the marketing site is dressed as a chart room. The nautical world is art direction
   only; the words stay plain and concrete.
 
-The two share the brand: the logo cyan (`#39c1db`, darker in light text), the ink colours,
-Manrope, the copy voice and the diagnosis content. Their grounds differ on purpose: the app is a
-light-first working tool, the website a dark-first poster with cyan fields and a chart-paper light
-theme. When the brand accent, ink or status colours change, change both `globals.css` files.
+The two share the logo, the copy voice and the diagnosis content. Type and colours differ on purpose:
+the app uses Open Sans and the Console palette below, the website Manrope, the logo cyan (`#39c1db`) and
+its own grounds.
 
 ## Brand
 
@@ -22,43 +22,47 @@ theme. When the brand accent, ink or status colours change, change both `globals
   flat in the current ink with a cyan cube at the hub, used in the website wordmark.
 - Accent: logo cyan.
 
+## Text Weight
+
+The app sets every weight one step up in `globals.css`: body text is 500, `font-medium` is 600 and
+`font-semibold` is 700. Do not add `antialiased`: on macOS it makes all text thinner.
+
 ## App Themes
 
 Light is the default; dark follows the system or the top bar toggle (stored in `localStorage`
-as `kubeiq-theme`, applied before paint by `src/lib/theme.ts`). Dark is true black and neutral
+as `kubeiq-theme`, applied before paint by `src/lib/theme.ts`). Dark is neutral
 greys, never navy or slate.
 
 | Token | Light | Dark | Use |
 |-------|-------|------|-----|
-| `--frame` | `#edf2f4` | `#0b0c0d` | sidebar and top bar ground (blue-grey from the logo) |
-| `--frame-hover` | `#e2e9ec` | `#17191b` | active nav item, hover in the frame |
-| `--bg` | `#ffffff` | `#000000` | the sheet (page background) |
-| `--surface` | `#f6f8f9` | `#0c0d0e` | settings panels, hover rows, notices |
-| `--surface-2` | `#edf1f3` | `#17191b` | selected rows, skeleton bars |
-| `--border` | `#e1e7ea` | `#212427` | sheet edge, card edges, row rules |
-| `--control` | `#ccd4d9` | `#3a3f44` | input, select and outlined button borders |
-| `--text` | `#0b1115` | `#f5f7f8` | primary text |
-| `--text-muted` | `#47525c` | `#b4b9be` | secondary text |
-| `--text-subtle` | `#5f6a75` | `#8b9298` | captions, metadata (4.5:1 on white and on the frame) |
-| `--accent` | `#0b7f96` | `#39c1db` | the one filled primary button, tab underline, links |
-| `--healthy` | `#0e8fa8` | `#39c1db` | healthy status (dots, the ledger bar) |
-| `--warning` / `--warning-soft` | `#a8590a` / `#fdf3e2` | `#f0b43c` / `#241b0b` | degraded |
-| `--danger` / `--danger-soft` | `#c4242a` / `#fdecea` | `#f2706d` / `#2a1414` | failing, destructive |
+| `--bar` | `#00556a` | `#073a47` | the top bar; controls on it take the class `.on-bar` |
+| `--bar-field` | `#0b6b82` | `#0f4f60` | search field on the bar |
+| `--frame` | `#f3f2f1` | `#1b1b1b` | the menu ground |
+| `--frame-hover` | `#e5e3e1` | `#2c2c2c` | active menu item, hover in the menu |
+| `--bg` | `#ffffff` | `#121212` | pages |
+| `--surface` | `#faf9f8` | `#1b1b1b` | notices, hover rows |
+| `--surface-2` | `#f0eeec` | `#282828` | group rows, selected rows, skeleton bars |
+| `--border` | `#dcdfe1` | `#343434` | rules between rows and sections |
+| `--control` | `#aeb6bb` | `#5a5f63` | input, select and outlined button borders |
+| `--text` | `#11181c` | `#f4f5f5` | primary text |
+| `--text-muted` | `#414a50` | `#c6cacd` | secondary text |
+| `--text-subtle` | `#5a6369` | `#a0a6aa` | captions, metadata |
+| `--accent` | `#0b6b82` | `#4fc3da` | links, names that open, tab underline, the filled primary button |
+| `--healthy` | `#0b6a0b` | `#6ccb5f` | healthy status: green, so it never reads as a link |
+| `--warning` | `#9a5400` | `#f2b94b` | degraded |
+| `--danger` | `#a4262c` | `#f1767c` | failing, destructive |
 | `--terminal` | `#0f1418` | `#0b0e11` | command blocks (dark in both themes) |
 | `--terminal-pod-1` … `-8` | 8 colours | the same | the pod a line comes from, in logs of several pods. On the terminal ground only. No red or amber: those mean error and warning |
 
 Never hard-code colors; use the Tailwind tokens (`bg-frame`, `bg-surface`, `text-muted`,
 `bg-accent`, `border-control`, ...).
 
-**Status colours as text.** In the light theme `text-accent`, `text-healthy` and `text-warning` use
-slightly darker values (`--accent-text` and `--healthy-text` `#0a7389`, `--warning-text` `#9c5309`)
-so links, pills and status words keep 4.5:1 on white, on `--surface`, on the frame and on their own
-tints. Fills, borders and dots (`bg-*`, `border-*`) keep the brand hues in the table. Dark uses the
-same value for both. Measured results are in `docs/design-review-2027.md`.
+**Status colours as text.** Every colour used for words keeps 4.5:1 on pages, on
+`--surface` and on the menu ground, in both themes.
 
 ## Typography
 
-- **Manrope for everything users read**: headings, labels, lists, progress, history.
+- **Open Sans for everything users read**: headings, labels, lists, progress, history.
 - Labels are normal case (`text-sm font-medium text-muted`), never mono uppercase.
 - Side menus (the app sidebar, the Settings areas, Cluster Manager's kinds) use medium (500) for
   items and semibold (600) for the active one, so they read clearly on the tinted frame.
@@ -118,22 +122,22 @@ main information the word is shown.
 
 ## Layout patterns
 
-- **App shell (framed sheet)**: one tinted frame holds a 228px labelled sidebar (logo + KubeiQ,
-  Overview, Cluster Doctor, Cluster Map, Cluster Manager; Settings, Docs and the user row at the
-  bottom) and a 48px top bar (breadcrumb, Search, theme toggle), with no
-  rule between them. The page sits on a white sheet inset 8px from the right and bottom, 1px edge,
-  16px radius, no shadow. Active nav item: a neutral grey pill. On a phone the frame disappears: a
-  48px top bar with a menu button that opens the navigation as a full-screen sheet.
-- **Sidebar** (`components/shell/sidebar.tsx`): Pinned (up to 5), Products, Insights (Timeline,
-  Pod Distribution, Fleet), then Settings, Activity, Docs and the user row. Resource kinds are not repeated
-  here: they live in Cluster Manager's kind list, where any kind (custom resources too) can be pinned
-  to the sidebar. Pins show on hover. The collapse button beside the logo folds it to a 60px icon rail
-  with tooltips. Pins and the rail are saved per user (`use-preferences`).
-- **Cluster status bar**: a 40px row at the top of the sheet (not on Settings): the cluster switcher
-  (dot, mono name; a menu with every cluster, working first, broken ones with their reason, Ctrl+N
-  hints, Add a cluster), health as coloured text that links to its fix, version, nodes, namespaces,
-  pods, then CPU and memory bars on the right (60% amber, 80% red). Narrow screens keep the switcher
-  and health; usage hides without metrics-server, never shows zero.
+- **App shell** (`components/shell/app-shell.tsx`): a 48px teal bar across the window (logo, search field,
+  Assistant, theme, Docs, the user), a 240px grey menu under it, and the page beside the menu. A 40px row
+  on top of the page holds the breadcrumb (Home, cluster, page, object) and, at its end, the cluster's
+  state. On a phone the bar stays and its menu button opens the menu as a full-screen sheet.
+- **Menu** (`components/shell/sidebar.tsx`): the cluster switcher on top (name, Kubernetes version), then
+  Overview and Activity, Pinned (up to 5), and groups by task: Diagnose, Resources, Optimize, All Clusters.
+  Settings and the collapse button are at the foot. Products use their short `label` here (Map, Security,
+  Cost, Upgrades). Workloads, Services and Storage open the resource lists with their kinds as tabs; every
+  other kind is under All Resources, where it can be pinned. Collapsed, the menu is a 48px icon rail.
+- **Cluster state**, at the end of the breadcrumb row (not on Settings or Fleet): connection problems
+  with a link to the fix, failing and degraded counts, CPU and memory bars. Usage hides without
+  metrics-server, never shows zero. The rest about a cluster is under Essentials on Overview.
+- **Page** (`components/ui.tsx`): `PageHeader` (title and one plain line), then `CommandBar` with flat
+  `Command`s (icon and verb, no boxes) and the page's pickers, then `TabNav`. Essentials (`Essentials`)
+  lists facts as names and values in two columns and folds away. Tables have no outer box.
+- **Status in a table** is `Status`: an icon and its word. Each state has a shape of its own.
 - **Cluster in scope**: the switcher (`lib/scope.ts`) is the cluster every product opens on;
   picking one switches the page you are on, and is remembered per user. A `?cluster=` link still
   wins on the page it opens. Ctrl+1..9 switch with a short toast.
@@ -142,11 +146,10 @@ main information the word is shown.
   Resources, Settings, Actions; arrow keys, Enter opens, Shift+Enter investigates.
 - **Buttons**: one filled primary per screen, in the cyan accent. Everything else is outlined
   (`border-control`) or a text action. Tabs are 2px underlines. Cards are 8px radius, 1px edge.
-- **Overview**: answers "is anything broken and what do I do?". Title row with the finding as the
-  subline ("9 failing of 25 workloads in kind-kubeiq-dev") and the primary Investigate action; the
-  AI-off notice; the **cluster ledger** (one row per cluster, workload health as a 100% stacked bar
-  of healthy / degraded / failing with the figures, then its namespaces as thinner rows); Failing
-  Workloads with their reason and an Investigate action; Recent Investigations.
+- **Overview**: answers "is anything broken and what do I do?". With one cluster the title is its name; the
+  commands are Investigate, Open Map, Refresh and Edit Layout. Then Essentials of the cluster in scope, and
+  Needs Attention: a table grouped by namespace with name, type, problem, since and Investigate. With
+  several clusters the **cluster ledger** (one row per cluster, workload health as a 100% bar) comes first.
 - **Overview fleet**: a Cards / Ledger switch (saved per user). Cards come in four sizes as a
   segmented control (Glance, Standard, Detailed, Full), a sort select and label chips that dim the
   cards that do not match. A card: status dot, mono name (opens the large view), version and method,
@@ -159,7 +162,7 @@ main information the word is shown.
   Refresh, from 1280px up. Each card gets a dashed frame with a bar (grip, name) to drag it by and a
   handle at its right edge; what is inside is inert. While a card is dragged it dims in place, its name
   follows the pointer and a 3px accent line shows where it will land. Arrow keys do the same on the bar
-  and the handle. Reset Layout and Done take the place of the page's actions. A layout is an order and
+  and the handle. Reset Layout and Done take the place of the page's commands. A layout is an order and
   widths of twelve columns, never positions, so cards cannot overlap; heights follow the content, so
   no problem hides in an inner scrollbar. Clusters is always full width. Cluster cards move and resize
   the same way: their order adds "My order" to the sort, their widths are kept per size. Below 1280px
@@ -320,7 +323,8 @@ main information the word is shown.
   Compliance with one sentence on where they stand. Runtime alerts open in place: what the model says
   first, then Falco's own words in mono as text, never as a command block to copy.
 
-- **Cluster Manager**: toolbar (cluster, namespace), kind sidebar grouped by category with a
+- **Resource pages** (Cluster Manager): title, commands (namespace, Create, Refresh), then kinds as tabs for
+  Workloads, Services and Storage. All Resources has a kind sidebar grouped by category with a
   filter and an icon per kind (`manager/kind-icons.tsx`, drawn in our stroke style; the active
   kind's icon is cyan), a table from the server's own columns, and an object panel with Overview / YAML / Events /
   Logs tabs. Actions sit in the panel header next to Investigate and Show on Map, only when the
@@ -331,8 +335,8 @@ main information the word is shown.
   filter. Headers sort (click again for descending, a third time to clear). A header's right edge resizes
   its column (a 1px line on hover, always on touch screens): drag, or focus it and use the arrow keys
   (Shift for bigger steps); double-click or Enter gives the column its own width back. Widths are saved
-  with the other column choices of the kind. Columns without one share the room that is left. Status is a pill with soft
-  background (healthy, warning, danger; grey for Completed); containers are 10px squares; restarts
+  with the other column choices of the kind. Columns without one share the room that is left. Names are links in the accent. Status is an
+  icon and its word (`Status`); containers are 10px squares; restarts
   amber above 0 and bold red above 10; usage is a 48px bar plus the value, or the value alone when no
   limit is set. Failing rows show Investigate on hover. Namespace cells filter on click.
 - **Object panel tabs**: Overview, YAML, Events, Logs, and for pods (when changes are allowed)

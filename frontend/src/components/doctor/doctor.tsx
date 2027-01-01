@@ -12,7 +12,7 @@ import {
 } from "react";
 
 import { AutofixRequests } from "@/components/doctor/autofix-requests";
-import { NoCluster, ScanPanel, SuggestedScopes } from "@/components/doctor/cluster-panel";
+import { NoCluster, ScanBar, SuggestedScopes } from "@/components/doctor/cluster-panel";
 import { HistoryList } from "@/components/doctor/history-list";
 import { AskKubeiQ } from "@/components/doctor/incident-chat";
 import { IncidentList, initialIncident } from "@/components/doctor/incident-list";
@@ -21,7 +21,7 @@ import { PrintableReport, ShareReport } from "@/components/doctor/report";
 import { RefreshIcon } from "@/components/icons";
 import { secondaryButton } from "@/components/settings/fields";
 import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
-import { Dot, TimeAgo } from "@/components/ui";
+import { Dot, PageHeader, TimeAgo } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { useClusterName } from "@/hooks/use-cluster-name";
 import { useInvestigation, type ScanScope } from "@/hooks/use-investigation";
@@ -214,24 +214,25 @@ function DoctorView() {
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
+      <div className="px-4 pb-4 pt-4 sm:px-6 sm:pt-6">
+        <PageHeader title="Cluster Doctor" subline="Finds what is broken, why, and the command that fixes it" />
+      </div>
+      <ScanBar
+        clusters={clusters}
+        cluster={cluster}
+        namespace={namespace}
+        running={investigation.running}
+        onNamespace={setNamespace}
+        onInvestigate={(ns) => cluster && scan(cluster.id, ns || null)}
+      />
       <AutofixRequests />
       <div
         style={{ "--sidebar": `${width}px` } as CSSProperties}
-        className="grid w-full flex-1 grid-cols-[minmax(0,1fr)] gap-px bg-border max-lg:grid-rows-[auto_auto_1fr] lg:grid-cols-[var(--sidebar)_minmax(0,1fr)]"
+        className="grid w-full flex-1 grid-cols-[minmax(0,1fr)] gap-px bg-border max-lg:grid-rows-[auto_1fr] lg:grid-cols-[var(--sidebar)_minmax(0,1fr)]"
       >
-        {/* Below lg this wrapper dissolves, so the results sit right under Investigate and above History. */}
-        <div className="relative flex min-w-0 flex-col gap-px max-lg:contents">
-          <div className="order-1 min-w-0">
-            <ScanPanel
-              clusters={clusters}
-              cluster={cluster}
-              namespace={namespace}
-              running={investigation.running}
-              onNamespace={setNamespace}
-              onInvestigate={(ns) => cluster && scan(cluster.id, ns || null)}
-            />
-          </div>
-          <div className="order-3 min-w-0 flex-1 bg-bg">
+        {/* Below lg the results sit right under Investigate, above the history. */}
+        <div className="relative flex min-w-0 flex-col max-lg:order-2">
+          <div className="min-w-0 flex-1 bg-bg">
             <HistoryList
               activeId={investigation.id}
               loadingId={investigation.loadingId}
@@ -251,7 +252,7 @@ function DoctorView() {
         <div
           ref={results}
           aria-busy={investigation.loading || investigation.running}
-          className={`order-2 flex min-w-0 scroll-mt-4 flex-col gap-px transition-opacity ${
+          className={`flex min-w-0 scroll-mt-4 flex-col gap-px transition-opacity ${
             investigation.loading ? "opacity-60" : ""
           }`}
         >
@@ -445,7 +446,7 @@ function Welcome({
 }) {
   if (!loading && !cluster) return <NoCluster className="flex-1 bg-bg" />;
   return (
-    <div className="flex flex-1 flex-col items-start justify-center gap-8 bg-bg px-6 py-16 sm:px-12">
+    <div className="flex flex-1 flex-col items-start gap-8 bg-bg px-6 py-8 sm:px-8">
       <div className="flex flex-col gap-2">
         <h2 className="text-xl font-semibold tracking-tight">No Investigation Open</h2>
         <p className="max-w-lg text-muted">

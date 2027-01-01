@@ -108,6 +108,10 @@ their features.
 
 ### Changed
 
+- **A new look for the whole app.** A bar with search across the top, a menu grouped by what you came to do
+  (Diagnose, Resources, Optimize), and pages that start with a title, their commands and the essentials.
+  Workloads, Services and Storage have pages of their own; everything else is under All Resources. Overview
+  lists what is failing by namespace. Links, pins and saved layouts keep working (ADR 0091).
 - A Service whose Deployment is scaled to zero is now reported as that, as a warning. It used to be called a
   wrong selector.
 - **The free plan has no user limit and includes 5 clusters** (was 3 users and 3 clusters). It still has one
@@ -131,6 +135,16 @@ their features.
 
 ### Fixed
 
+- **Connect command:** when kubectl does not know the cluster, the command now lists the ones it knows
+  and prints the same command with a name that works. When the cluster does not answer, it gives
+  kubectl's reason and what to check. Before, both gave the same short message.
+- **Add a cluster, minikube and kind:** a **Cluster name** field is shown, so a cluster with another
+  name than the default connects with the copied command. kind now always names its cluster; before,
+  the command used whichever one was current.
+- **Add a cluster, GKE, EKS and AKS:** the cluster, region and project are fields that fill in the
+  provider's command, in place of `<values>` to edit by hand.
+- **Solid text:** text in the app and on the website no longer looks thin at 100% zoom, most of all on a
+  Mac. Every weight is one step heavier in the app, and grey text is darker in the light theme.
 - In Cluster Manager the name filter no longer slides under the details panel.
 
 ## 0.6.0 — 2026-12-31

@@ -257,7 +257,7 @@ def test_connect_script_binds_the_role_without_creating_a_token(
 ) -> None:
     log = tmp_path / "log"
     kubectl = tmp_path / "kubectl"
-    kubectl.write_text(f'#!/bin/sh\necho "$@" >>"{log}"\ncat >/dev/null </dev/null\n')
+    kubectl.write_text(f'#!/bin/sh\necho "$@" >>"{log}"\n[ "$2" != get-contexts ] || echo test\n')
     kubectl.chmod(0o755)
     done = subprocess.run(  # noqa: S603
         ["/bin/sh", str(CONNECT_SH), "--context", "test", *args],

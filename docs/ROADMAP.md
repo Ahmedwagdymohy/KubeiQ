@@ -7,6 +7,7 @@ Update this file in the same commit that completes a task.
 - [x] Repository governance: license, README, CLAUDE.md, ADRs, roadmap
 - [x] Design system (`docs/design.md`)
 - [x] UI revamp: "Sheet" app (framed shell, cluster ledger Overview) and "Helm" website (chart room, bearing finder)
+- [x] "Console" look of the app: top bar, menu by task, command bars, Essentials, resource pages with tabs (ADR 0091)
 - [x] Backend skeleton: FastAPI, config, structured logging, `/healthz` `/readyz`, tests
 - [x] Frontend skeleton: Next.js + Tailwind landing/dashboard shell with backend status
 - [x] Docker images + `docker-compose.yml`

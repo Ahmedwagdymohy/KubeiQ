@@ -50,7 +50,7 @@ export function ThemeToggle() {
       type="button"
       onClick={toggle}
       aria-label="Toggle light and dark mode"
-      className="rounded-md p-2 text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+      className="on-bar rounded-md p-2 text-muted transition-colors hover:bg-surface-2 hover:text-fg"
     >
       {/* Both icons render; CSS shows the right one, so server and client markup match. */}
       <SunIcon className="show-in-dark" />

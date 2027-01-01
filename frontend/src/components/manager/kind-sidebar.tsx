@@ -76,7 +76,7 @@ export function KindSidebar({
               key={page.key}
               type="button"
               onClick={() => onSelect(page.key)}
-              className={`mx-2 flex items-center gap-2.5 rounded-lg py-1.5 pl-4 pr-8 text-left text-sm transition-colors ${
+              className={`mx-2 flex items-center gap-2.5 rounded-lg py-1.5 pl-4 pr-2 text-left text-sm transition-colors ${
                 active ? "bg-surface-2 font-semibold text-fg" : "font-medium text-muted hover:bg-surface hover:text-fg"
               }`}
             >
@@ -121,7 +121,7 @@ export function KindSidebar({
                         type="button"
                         onClick={() => onSelect(key)}
                         title={k.group ? `${k.kind} (${k.group})` : k.kind}
-                        className={`flex w-full items-center gap-2.5 rounded-lg py-1.5 pl-4 pr-8 text-left text-sm transition-colors ${
+                        className={`flex w-full items-center gap-2.5 rounded-lg py-1.5 pl-4 pr-2 text-left text-sm transition-colors ${
                           active
                             ? "bg-surface-2 font-semibold text-fg"
                             : "font-medium text-muted hover:bg-surface hover:text-fg"

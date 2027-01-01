@@ -10,7 +10,7 @@ import { goToHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/api";
 
-/** The signed-in user at the foot of the sidebar; opens Account and Sign Out. */
+/** The signed-in user: an avatar in the top bar (`compact`), a row in the phone menu. Opens Account and Sign Out. */
 export function UserMenu({ onNavigate, compact = false }: { onNavigate?: () => void; compact?: boolean }) {
   const me = useMe();
   const router = useRouter();
@@ -50,7 +50,7 @@ export function UserMenu({ onNavigate, compact = false }: { onNavigate?: () => v
         : "No projects yet";
 
   const avatar = (
-    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-control bg-bg text-xs font-semibold uppercase text-fg">
+    <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold uppercase ${compact ? "bg-white text-[#00556a]" : "border border-control bg-bg text-fg"}`}>
       {username.slice(0, 1)}
     </span>
   );
@@ -64,7 +64,7 @@ export function UserMenu({ onNavigate, compact = false }: { onNavigate?: () => v
           aria-label={`Account: ${username}`}
           title={username}
           onClick={() => setOpen((v) => !v)}
-          className="flex h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-frame-hover"
+          className="on-bar flex h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-frame-hover"
         >
           {avatar}
         </button>
@@ -89,7 +89,13 @@ export function UserMenu({ onNavigate, compact = false }: { onNavigate?: () => v
       </button>
       )}
       {open && (
-        <div className={`absolute bottom-full z-30 mb-1 ${compact ? "left-0 w-48" : "inset-x-0"} flex flex-col rounded-lg border border-border bg-bg p-1 text-sm shadow-overlay`}>
+        <div className={`absolute z-30 ${compact ? "right-0 top-full mt-1 w-56" : "inset-x-0 bottom-full mb-1"} flex flex-col rounded-lg border border-border bg-bg p-1 text-sm shadow-overlay`}>
+          {compact && (
+            <p className="mb-1 flex flex-col border-b border-border px-3 pb-2 pt-1.5">
+              <span className="truncate font-semibold text-fg">{username}</span>
+              <span className="truncate text-xs text-subtle">{scope}</span>
+            </p>
+          )}
           <Link
             href="/settings#account"
             onClick={(event) => {

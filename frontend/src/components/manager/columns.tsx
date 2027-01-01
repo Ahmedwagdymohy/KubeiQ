@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 
 import { age } from "@/components/manager/kinds";
+import { Status, type StatusTone } from "@/components/ui";
 import type { KindInfo, ResourceList, ResourceRow, RowExtra, Thresholds } from "@/lib/api";
 import { bytes, cores, DEFAULT_THRESHOLDS, USAGE_BAR, usageTone } from "@/lib/usage";
 
@@ -18,17 +19,12 @@ export type Column = {
 };
 
 const BAD = /(Error|BackOff|Failed|Pending|Unknown|NotReady|Evicted|OOMKilled|Terminating)/;
-const TONE: Record<NonNullable<RowExtra["tone"]>, string> = {
-  ok: "text-healthy bg-healthy/10",
-  warning: "text-warning bg-warning/10",
-  bad: "text-danger bg-danger/10",
-  done: "text-muted bg-surface-2",
-};
+const TONE: Record<NonNullable<RowExtra["tone"]>, StatusTone> = { ok: "healthy", warning: "warning", bad: "critical", done: "info" };
 
 export function StatusPill({ text, tone }: { text: string; tone: NonNullable<RowExtra["tone"]> }) {
   return (
-    <span className={`inline-flex h-5 max-w-full items-center truncate rounded-full px-2 text-xs font-medium ${TONE[tone]}`} title={text}>
-      {text}
+    <span className="flex min-w-0" title={text}>
+      <Status tone={TONE[tone]}>{text}</Status>
     </span>
   );
 }

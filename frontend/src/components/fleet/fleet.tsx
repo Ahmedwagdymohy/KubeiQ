@@ -10,7 +10,7 @@ import { FleetSearch } from "@/components/fleet/fleet-search";
 import { primaryButton } from "@/components/settings/fields";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
-import { TabNav } from "@/components/ui";
+import { PageHeader, TabNav } from "@/components/ui";
 import { useMe } from "@/hooks/use-me";
 import type { FleetView } from "@/lib/fleet-api";
 
@@ -50,7 +50,7 @@ export function Fleet() {
 
   return (
     <div className="flex flex-col gap-5 p-4 sm:p-6">
-      <h1 className="text-2xl font-semibold tracking-tight">Fleet</h1>
+      <PageHeader title="Fleet" subline="Every cluster of your projects at once" />
       <TabNav label="Fleet views" active={view} items={VIEWS.map(([id, label]) => ({ id, label, href: `/fleet?view=${id}` }))} />
 
       {/* Inventory and Search ask the server themselves; only Compare needs the list of clusters. */}

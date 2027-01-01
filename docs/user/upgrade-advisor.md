@@ -3,7 +3,7 @@
 Upgrade Advisor shows what stands between a cluster and its next Kubernetes version. It reads
 the cluster and changes nothing. It needs no AI model.
 
-Open **Upgrade Advisor** in the sidebar. Pick the version to upgrade to: the next one by default,
+Open **Upgrades** in the menu. Pick the version to upgrade to: the next one by default,
 or up to three ahead to see what is coming.
 
 You need read access to the whole cluster.

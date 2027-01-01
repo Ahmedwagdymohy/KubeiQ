@@ -9,6 +9,7 @@ import { NamespacePicker } from "@/components/manager/namespace-picker";
 import { ProductLink } from "@/components/shared/product-link";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
+import { PageHeader } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { useMe } from "@/hooks/use-me";
 import { useProducts } from "@/hooks/use-products";
@@ -87,8 +88,8 @@ export function PodDistribution() {
 
   return (
     <div className="flex flex-col gap-6 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-2xl font-semibold tracking-tight">Pod Distribution</h1>
+      <PageHeader title="Pod Distribution" subline="How pods spread over the nodes of this cluster" />
+      <div className="-mx-4 flex flex-wrap items-center gap-2 border-y border-border px-4 py-1.5 sm:-mx-6 sm:px-6">
         <NamespacePicker value={namespace} namespaces={namespaces.data ?? []} allowAll disabled={!cluster} onChange={setNamespace} />
         <input
           type="search"

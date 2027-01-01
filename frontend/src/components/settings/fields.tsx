@@ -54,15 +54,15 @@ export function Section({
   return (
     <section
       id={id}
-      className="mx-auto grid max-w-[800px] scroll-mt-6 gap-x-10 gap-y-4 border-t border-border py-8 first:border-t-0 first:pt-0 2xl:max-w-[1152px] 2xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)]"
+      className="grid max-w-[880px] scroll-mt-6 gap-x-10 gap-y-4 border-t border-border py-8 first:border-t-0 first:pt-0 2xl:max-w-[1152px] 2xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)]"
     >
       <div className="flex flex-col gap-1.5 2xl:pt-2">
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         <p className="text-sm text-muted">{description}</p>
         {preview && <PreviewNote untried={preview} className="mt-1" />}
         {aside && <div className="mt-3 text-sm text-muted">{aside}</div>}
       </div>
-      <div className="min-w-0 rounded-2xl bg-surface p-4 sm:p-5">{children}</div>
+      <div className="min-w-0 rounded-lg border border-border bg-bg p-4 sm:p-5">{children}</div>
     </section>
   );
 }

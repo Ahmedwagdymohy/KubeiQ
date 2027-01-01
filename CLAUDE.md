@@ -159,7 +159,7 @@ frontend/           The self-hosted app: Next.js (TypeScript, Tailwind, App Rout
   src/app/welcome/    First sign-in: create the project, then add clusters (AuthGate sends new admins)
   src/app/shared/     the page behind a public link: no app shell, no session
   src/app/settings/   Settings: AI model, clusters, cluster changes, users, projects, activity, account
-  src/components/     UI building blocks (ui.tsx, icons.tsx), shell/ (sidebar, top bar, status bar,
+  src/components/     UI building blocks (ui.tsx, icons.tsx), shell/ (top bar, menu, cluster state,
                       command palette), overview/, doctor/ ...
   src/hooks/          use-investigation (SSE progress), use-me (signed-in user, access), use-can-edit, use-hash,
                       use-preferences (per-user settings saved on the server: pins, sidebar, last cluster)
@@ -266,7 +266,7 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 - **Config via env** (`KUBEIQ_*`, see `backend/.env.example`). No secrets in code or git.
   Values saved in Settings override env. Secrets saved there are encrypted (`settings/crypto.py`)
   and are write-only: APIs return `*_set` / last-4 hints, never the value.
-- **UI follows `docs/design.md`**: logo-cyan accent, dark + light themes, Manrope for all text
+- **UI follows `docs/design.md`**: the "Console" look (ADR 0091), dark + light themes, Open Sans for all text
   (mono only for commands/resource refs), concise root causes, no internals shown to users.
   Use the Tailwind tokens (`bg-surface`, `text-muted`, `bg-accent`, ...), never hard-coded colors.
 - **Events are history.** Kubernetes keeps events for an hour. A detector that reads events must
@@ -284,9 +284,9 @@ kind create cluster --name kubeiq-dev # adds context kind-kubeiq-dev
 - Code adapted from Headlamp (Apache-2.0) keeps its copyright header plus a "Modified by the KubeiQ
   Authors" note saying what changed. Reference clone: `~/Desktop/headlamp-reference`.
 - Website vs app: marketing copy, pricing and install instructions belong in `website/`; the app
-  never shows marketing. Every "Get Started" points to the single install page. `website/` shares the
-  brand tokens (accent, ink, status colours) with `frontend/src/app/globals.css`; change both together.
-  The grounds differ by design: the app is "Sheet", the website "Helm" (see `docs/design.md`).
+  never shows marketing. Every "Get Started" points to the single install page. `website/` has
+  tokens of its own.
+  Type and colours differ by design: the app is "Console", the website "Helm" (see `docs/design.md`).
 - Frontend uses Next.js 16 — read `frontend/AGENTS.md` and the bundled docs before using new APIs.
 - Verify UI changes visually: headless Chrome screenshots (`--headless=new --screenshot`, add
   `--force-dark-mode` for dark). Minimum width is 500px, so test phone layouts in a 390px iframe.

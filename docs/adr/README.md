@@ -79,3 +79,4 @@ Short records of significant decisions. To change a decision, add a new ADR that
 | [0081](0081-selling-paid-plans.md) | Selling paid plans: own keys, a merchant of record, issued by hand at first | Accepted; checkout proposed |
 | [0085](0085-kubeiq-cloud-one-instance-per-customer.md) | KubeiQ Cloud: one KubeiQ per customer, and hosted mode | Accepted |
 | [0090](0090-website-buying-path.md) | The website's buying path is configured when the site is built | Accepted |
+| [0091](0091-console-look.md) | The app looks and works like a cloud console; the menu is grouped by task | Accepted |

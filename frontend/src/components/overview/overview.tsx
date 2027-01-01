@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 
 import { headline, tone } from "@/components/doctor/history-list";
-import { CheckIcon, RefreshIcon } from "@/components/icons";
+import { CheckIcon, ChevronDownIcon, GripIcon, MapIcon, RefreshIcon, StethoscopeIcon } from "@/components/icons";
 import { ARRANGE_FROM, CardGrid } from "@/components/overview/card-grid";
 import { ClusterCards, SIZES, type CardSize, type CardSort, type ClusterLayout } from "@/components/overview/cluster-cards";
 import { type ClusterHealth, useFleet } from "@/components/overview/use-fleet";
@@ -15,16 +15,18 @@ import { Ending, SeenBefore } from "@/components/shared/seen-before";
 import { useMediaQuery } from "@/components/shared/use-media-query";
 import { WhatChanged } from "@/components/shared/what-changed";
 import { EmptyState, ErrorState, Skeleton } from "@/components/states";
-import { Dot, TimeAgo } from "@/components/ui";
+import { useScopedClusters } from "@/components/shell/status-bar";
+import { Command, CommandBar, Dot, Essentials, PageHeader, Status, TimeAgo } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { useClusterName } from "@/hooks/use-cluster-name";
 import { useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
 import { useProducts } from "@/hooks/use-products";
-import { api, type WatchIncident } from "@/lib/api";
+import { api, type Gauge, type IntakeAlert, type WatchIncident } from "@/lib/api";
 import { brokenObject, investigateHref, managerHref, type Workload, type WorkloadStatus } from "@/lib/fleet";
 import { GRID_COLUMNS, moveCard, placeCards, resizeCard, savedFrom, type CardSpec, type PlacedCard, type SavedCard } from "@/lib/overview-layout";
 import { exactTime } from "@/lib/time";
+import { bytes } from "@/lib/usage";
 
 const STATUS: Record<WorkloadStatus, { label: string; bar: string; text: string }> = {
   healthy: { label: "Healthy", bar: "bg-healthy", text: "text-fg" },
@@ -45,9 +47,9 @@ type Checked = "loading" | "error" | "none" | "unchecked" | "checked";
  */
 const CARDS: (CardSpec & { label: string })[] = [
   { id: "clusters", label: "Clusters", span: 12, min: 12 },
-  { id: "attention", label: "Needs Attention", span: 8, min: 5 },
-  { id: "resolved", label: "Resolved Recently", span: 4, min: 4 },
-  { id: "recent", label: "Recent Investigations", span: 4, min: 4 },
+  { id: "attention", label: "Needs Attention", span: 12, min: 6 },
+  { id: "resolved", label: "Resolved Recently", span: 6, min: 4 },
+  { id: "recent", label: "Recent Investigations", span: 6, min: 4 },
 ];
 
 /** The user's own arrangement of this page; empty means the usual one. */
@@ -69,9 +71,13 @@ export function Overview() {
   const failing = ready.reduce((sum, h) => sum + h.counts.failing, 0);
   const degraded = ready.reduce((sum, h) => sum + h.counts.degraded, 0);
   const total = ready.reduce((sum, h) => sum + h.total, 0);
-  const worst = [...ready].sort(
-    (a, b) => b.counts.failing - a.counts.failing || b.counts.degraded - a.counts.degraded,
-  )[0];
+  const worst = ready.find((h) => h.counts.failing + h.counts.degraded > 0);
+  const { current } = useScopedClusters();
+  const { to } = useProducts();
+  const scoped = fleet.health.find((h) => h.cluster.id === current?.id);
+  const scope = scoped?.state === "ready" ? `cluster=${encodeURIComponent(scoped.cluster.id)}` : null;
+  const investigate = scope && access.somewhere("investigate", scoped?.cluster.id) ? to(`/doctor?${scope}`) : null;
+  const map = scope && to(`/map?${scope}`);
   const updated = Math.max(0, ...fleet.health.map((h) => h.updatedAt));
   const count = fleet.clusters.data?.length ?? 0;
   // The clusters did not load at all: say so instead of pretending there are none.
@@ -117,10 +123,12 @@ export function Overview() {
   const customised = Object.keys(layout).length > 0 || prefs.sort === "custom";
   // Nothing resolved lately: the card would only add noise, so it shows just while arranging.
   const ended = editing || resolved.length > 0;
+  // One cluster that answers is described by Essentials; the ledger is for comparing several.
+  const ledger = count !== 1 || fleet.health[0]?.state !== "ready";
   const cards = placeCards(
-    CARDS.filter((c) => (c.id === "recent" ? recent : c.id !== "resolved" || ended))
+    CARDS.filter((c) => (c.id === "recent" ? recent : c.id === "resolved" ? ended : c.id === "clusters" ? ledger : true))
       // Nothing beside it: it takes the row.
-      .map((c) => (c.id === "attention" && !recent && !ended ? { ...c, span: GRID_COLUMNS } : c)),
+      .map((c) => ((c.id === "recent" && !ended) || (c.id === "resolved" && !recent) ? { ...c, span: GRID_COLUMNS } : c)),
     layout.cards,
   );
   const setCards = (next: PlacedCard[]) => setLayout({ ...layout, cards: savedFrom(next, layout.cards) });
@@ -150,57 +158,47 @@ export function Overview() {
 
   return (
     <div className="flex flex-col gap-6 p-4 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
-          <p className="text-[15px] text-muted">
-            {failing + degraded > 0 ? <span className="text-fg">{capitalise(finding)}</span> : finding}
-          </p>
-        </div>
+      <PageHeader title={count === 1 && scoped ? scoped.cluster.name : "Overview"} subline={count === 1 && scoped?.state === "ready" ? "Kubernetes cluster" : capitalise(finding)} />
+      <CommandBar end={!editing && updated > 0 && <span className="hidden sm:inline">Updated {clock(updated)}</span>}>
         {editing ? (
-          <div key="editing" className="flex items-center gap-3">
-            <button
-              type="button"
+          <>
+            <Command icon={<CheckIcon />} autoFocus onClick={done}>
+              Done
+            </Command>
+            <Command
+              icon={<RefreshIcon />}
               disabled={!customised}
               onClick={() => {
                 setLayout(NO_LAYOUT);
                 if (prefs.sort === "custom") setPrefs({ sort: FLEET_DEFAULT.sort });
               }}
-              className={secondaryButton}
             >
               Reset Layout
-            </button>
-            <button type="button" autoFocus onClick={done} className={primaryButton}>
-              Done
-            </button>
-          </div>
+            </Command>
+          </>
         ) : (
-          <div className="flex items-center gap-3">
-            <span className="hidden text-sm text-subtle sm:inline">
-              {updated ? `Updated ${clock(updated)}` : ""}
-            </span>
-            <button
-              type="button"
-              onClick={fleet.refetch}
-              aria-label="Refresh"
-              title="Refresh"
-              className={`${secondaryButton} flex h-9 w-9 items-center justify-center !px-0`}
-            >
-              <RefreshIcon className={fleet.fetching ? "animate-spin [animation-duration:1.2s]" : ""} />
-            </button>
+          <>
+            {investigate && (
+              <Command icon={<StethoscopeIcon />} href={investigate}>
+                Investigate
+              </Command>
+            )}
+            {map && (
+              <Command icon={<MapIcon />} href={map}>
+                Open Map
+              </Command>
+            )}
+            <Command icon={<RefreshIcon className={fleet.fetching ? "animate-spin [animation-duration:1.2s]" : ""} />} onClick={fleet.refetch}>
+              Refresh
+            </Command>
             {roomy && !failed && count > 0 && (
-              <button ref={editButton} type="button" onClick={() => setArranging(true)} className={secondaryButton}>
+              <Command icon={<GripIcon />} ref={editButton} onClick={() => setArranging(true)}>
                 Edit Layout
-              </button>
+              </Command>
             )}
-            {worst && access.somewhere("investigate", worst.cluster.id) && (
-              <ProductLink href={`/doctor?cluster=${encodeURIComponent(worst.cluster.id)}`} className={primaryButton}>
-                Investigate {worst.cluster.name}
-              </ProductLink>
-            )}
-          </div>
+          </>
         )}
-      </div>
+      </CommandBar>
 
       {editing && (
         <p className="rounded-lg bg-surface px-4 py-3 text-sm text-muted">
@@ -211,6 +209,7 @@ export function Overview() {
       <LicenseNotice />
       <AINotice />
       <OutsideProjectNotice />
+      {scoped && !editing && <ClusterEssentials health={scoped} title={count === 1 ? "Essentials" : scoped.cluster.name} />}
 
       <CardGrid
         stacked
@@ -226,6 +225,65 @@ export function Overview() {
         onResize={(id, w) => setCards(resizeCard(cards, id, w))}
       />
     </div>
+  );
+}
+
+/** The cluster in scope at a glance: its state, version and nodes, and how full it is. */
+function ClusterEssentials({ health, title }: { health: ClusterHealth; title: string }) {
+  const { cluster, counts, total, state } = health;
+  const summary = useQuery({
+    queryKey: ["cluster-summary", cluster.id],
+    queryFn: () => api.clusterSummary(cluster.id),
+    refetchInterval: 30_000,
+  });
+  const admin = useMe().data?.role === "admin";
+  const s = summary.data;
+  const bad = counts.failing + counts.degraded;
+  const notReady = s?.nodes != null && s.nodes_ready != null ? s.nodes - s.nodes_ready : 0;
+  const usage = (gauge: Gauge | null | undefined, format: (n: number) => string, unit = "") =>
+    gauge && gauge.capacity > 0 ? `${Math.round((100 * gauge.used) / gauge.capacity)}%, ${format(gauge.used)} of ${format(gauge.capacity)}${unit}` : null;
+
+  return (
+    <Essentials
+      title={title}
+      items={[
+        [
+          "Status",
+          state === "loading" ? (
+            <Skeleton className="h-4 w-40" />
+          ) : state !== "ready" ? (
+            <span className="flex flex-col gap-1">
+              <Status tone="critical">{SUB[state]}</Status>
+              {health.error && <span className="break-words text-muted">{health.error}</span>}
+              {admin && state !== "error" && (
+                <Link href={CONNECT_HREF} className="w-fit font-medium text-accent hover:underline">
+                  Fix in Settings
+                </Link>
+              )}
+            </span>
+          ) : total === 0 ? (
+            <Status tone="info">Nothing runs here yet</Status>
+          ) : bad ? (
+            <Status tone={counts.failing ? "critical" : "warning"}>
+              {[counts.failing && `${counts.failing} failing`, counts.degraded && `${counts.degraded} degraded`].filter(Boolean).join(", ")} of {plural(total, "workload")}
+            </Status>
+          ) : (
+            <Status tone="healthy">All {plural(total, "workload")} healthy</Status>
+          ),
+        ],
+        ["Kubernetes version", s?.version ?? cluster.status?.version],
+        [
+          "Nodes",
+          s?.nodes != null && (
+            <Status tone={notReady ? "critical" : "healthy"}>{notReady ? `${notReady} of ${s.nodes} not ready` : `${s.nodes} ready`}</Status>
+          ),
+        ],
+        ["Namespaces", s?.namespaces],
+        ["Pods", s?.pods != null && (s.pods_running != null ? `${s.pods_running} running of ${s.pods}` : s.pods)],
+        ["CPU", usage(s?.cpu, (n) => `${Number(n.toFixed(1))}`, " cores")],
+        ["Memory", usage(s?.memory, bytes)],
+      ]}
+    />
   );
 }
 
@@ -341,8 +399,8 @@ function Panel({
   className?: string;
 }) {
   return (
-    <section className={`flex flex-1 flex-col rounded-lg border border-border bg-bg ${className}`}>
-      <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2.5">
+    <section className={`flex flex-1 flex-col bg-bg ${className}`}>
+      <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2.5">
         <div className="flex items-baseline gap-2">
           <h2 className="text-base font-semibold">{title}</h2>
           {meta && <span className="text-sm text-subtle">{meta}</span>}
@@ -670,7 +728,7 @@ function LedgerRow({
     >
       <div role="cell" className={`flex min-w-0 flex-col ${strong ? "" : "lg:pl-5"}`}>
         <span
-          className={`truncate font-mono ${strong ? "text-[14px] font-medium text-fg" : "text-[13px] text-muted"}`}
+          className={`truncate text-sm ${strong ? "font-semibold text-fg" : "text-muted"}`}
         >
           {name}
         </span>
@@ -769,7 +827,8 @@ function LedgerSkeleton() {
 
 /* ---------- What to do: every workload that needs attention, each with Investigate ---------- */
 
-const ATTENTION_ROWS = 6;
+const ATTENTION_ROWS = 20;
+const PROBLEM_ROW = "md:grid-cols-[minmax(150px,1fr)_170px_minmax(0,2.2fr)_170px] gap-x-4";
 
 function NeedsAttention({
   problems,
@@ -800,6 +859,21 @@ function NeedsAttention({
   );
   const several = new Set(problems.map((p) => p.cluster)).size > 1;
   const shown = all ? problems : problems.slice(0, ATTENTION_ROWS);
+  const groups = [
+    ...shown
+      .reduce((map, p) => {
+        const key = `${p.cluster}|${p.w.namespace}`;
+        return map.set(key, [...(map.get(key) ?? []), p]);
+      }, new Map<string, typeof shown>())
+      .entries(),
+  ];
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const toggle = (key: string) =>
+    setClosed((was) => {
+      const next = new Set(was);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   return (
     <Panel
       title="Needs Attention"
@@ -849,72 +923,118 @@ function NeedsAttention({
             {unchecked > 0 && `. ${plural(unchecked, "cluster")} could not be checked`}
           </li>
         )}
-        {shown.map(({ cluster, w }) => {
-          const broken = brokenObject(w);
-          // The workload runs; something it depends on is what is broken.
-          const indirect = Boolean(w.broken) && (broken.kind !== w.kind || broken.name !== w.name);
-          const incident = history.get(`${cluster}|${w.ref}`);
-          const alert = alerted.get(`${cluster}|${w.ref}`);
-          return (
-            <li
-              key={`${cluster}|${w.ref}|${w.broken ?? ""}`}
-              className="flex min-h-[70px] flex-wrap items-center gap-x-3 border-t border-border/70 px-4 py-2.5 first:border-t-0"
+        {shown.length > 0 && (
+          <li aria-hidden="true" className={`${PROBLEM_ROW} hidden h-9 items-center px-4 text-xs font-medium text-muted md:grid`}>
+            <span>Name</span>
+            <span>Type</span>
+            <span>Problem</span>
+            <span>Since</span>
+          </li>
+        )}
+        {groups.map(([key, group]) => (
+          <li key={key}>
+            <button
+              type="button"
+              aria-expanded={!closed.has(key)}
+              onClick={() => toggle(key)}
+              className="flex h-9 w-full items-center gap-2 border-t border-border bg-surface-2 px-4 text-left text-sm font-semibold"
             >
-              <Dot tone={w.status === "failing" ? "critical" : "warning"} label={w.status === "failing" ? "Failing" : "Degraded"} />
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                  <span className="truncate font-medium">{broken.name}</span>
-                  <span className="truncate font-mono text-xs text-subtle">
-                    {broken.kind}/{broken.namespace}
-                  </span>
-                  {several && <span className="truncate text-xs text-subtle">{nameOf(cluster)}</span>}
-                </span>
-                {/* Why it is failing (the root cause when rules know it), not just the symptom. */}
-                <span className="line-clamp-2 text-sm text-muted sm:truncate" title={w.reason || undefined}>
-                  {w.reason || w.problem || "Not ready"}
-                  {indirect && ` · affects ${w.kind} ${w.name}`}
-                </span>
-                {incident && (
-                  <span className="text-[13px] text-subtle">
-                    Since <time dateTime={incident.first_seen} title={exactTime(incident.first_seen)}>{sinceText(incident.first_seen)}</time>
-                    {incident.recurrence > 1 && (
-                      <span className="text-warning"> · {timesText(incident.recurrence)}</span>
-                    )}
-                    {incident.changes[0]?.headline && ` · ${incident.changes[0].headline}`}
-                  </span>
-                )}
-                {alert && (
-                  <span className="flex min-w-0 flex-wrap gap-x-2 text-[13px] text-subtle">
-                    <span className="min-w-0 truncate" title={alert.title}>
-                      Alert from {alert.source}: {alert.title}
-                    </span>
-                    <ProductLink
-                      href={`/doctor?id=${alert.investigation_id}&focus=${encodeURIComponent(alert.workload ?? "")}`}
-                      className="shrink-0 text-accent hover:underline"
-                    >
-                      Open Diagnosis
-                    </ProductLink>
-                  </span>
-                )}
-              </div>
-              <ProductLink
-                href={managerHref(cluster, broken)}
-                className="hidden shrink-0 text-sm text-subtle transition-colors hover:text-fg sm:inline"
-              >
-                Open
-              </ProductLink>
-              {can("investigate", cluster, w.namespace) && (
-                <ProductLink href={investigateHref(cluster, w)} className={`${secondaryButton} shrink-0`}>
-                  Investigate
-                </ProductLink>
-              )}
-              {/* On its own line, so opening it does not move the buttons. */}
-              {incident && <SeenBefore memory={incident.memory} className="ml-5 mt-2 w-[calc(100%-1.25rem)]" />}
-            </li>
-          );
-        })}
+              <ChevronDownIcon width={14} height={14} className={`shrink-0 transition-transform ${closed.has(key) ? "-rotate-90" : ""}`} />
+              <span className="truncate">
+                {group[0].w.namespace} ({group.length})
+              </span>
+              {several && <span className="truncate font-normal text-muted">{nameOf(group[0].cluster)}</span>}
+            </button>
+            {!closed.has(key) && (
+              <ul className="flex flex-col">
+                {group.map(({ cluster, w }) => (
+                  <ProblemRow
+                    key={`${w.ref}|${w.broken ?? ""}`}
+                    cluster={cluster}
+                    w={w}
+                    incident={history.get(`${cluster}|${w.ref}`)}
+                    alert={alerted.get(`${cluster}|${w.ref}`)}
+                    investigate={can("investigate", cluster, w.namespace)}
+                  />
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
       </ul>
     </Panel>
+  );
+}
+
+/** One broken object: its name, what it is, why it fails and since when. */
+function ProblemRow({
+  cluster,
+  w,
+  incident,
+  alert,
+  investigate,
+}: {
+  cluster: string;
+  w: Workload;
+  incident?: WatchIncident;
+  alert?: IntakeAlert;
+  investigate: boolean;
+}) {
+  const broken = brokenObject(w);
+  // The workload runs; something it depends on is what is broken.
+  const indirect = Boolean(w.broken) && (broken.kind !== w.kind || broken.name !== w.name);
+  const more = [
+    indirect && `Affects ${w.kind} ${w.name}`,
+    incident && incident.recurrence > 1 && timesText(incident.recurrence),
+    incident?.changes[0]?.headline,
+  ].filter(Boolean);
+  return (
+    <li className={`${PROBLEM_ROW} grid items-start gap-y-0.5 border-t border-border px-4 py-2.5 text-sm transition-colors hover:bg-surface`}>
+      <span className="flex min-w-0 items-center gap-2.5 md:pl-[22px]">
+        <Dot tone={w.status === "failing" ? "critical" : "warning"} label={w.status === "failing" ? "Failing" : "Degraded"} />
+        <ProductLink
+          href={managerHref(cluster, broken)}
+          plain="min-w-0 truncate font-medium"
+          className="min-w-0 truncate font-medium text-accent hover:underline"
+          title={broken.name}
+        >
+          {broken.name}
+        </ProductLink>
+      </span>
+      <span className="truncate text-muted">{broken.kind}</span>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        {/* Why it is failing (the root cause when rules know it), not just the symptom. */}
+        <span className="line-clamp-2" title={w.reason || undefined}>
+          {w.reason || w.problem || "Not ready"}
+        </span>
+        {more.length > 0 && <span className="text-[13px] text-muted">{more.join(" · ")}</span>}
+        {alert && (
+          <span className="flex min-w-0 flex-wrap gap-x-2 text-[13px] text-muted">
+            <span className="min-w-0 truncate" title={alert.title}>
+              Alert from {alert.source}: {alert.title}
+            </span>
+            <ProductLink href={`/doctor?id=${alert.investigation_id}&focus=${encodeURIComponent(alert.workload ?? "")}`} className="shrink-0 text-accent hover:underline">
+              Open Diagnosis
+            </ProductLink>
+          </span>
+        )}
+        {incident && <SeenBefore memory={incident.memory} className="mt-2" />}
+      </div>
+      <span className="flex items-baseline justify-between gap-3 text-muted">
+        {incident ? (
+          <time dateTime={incident.first_seen} title={exactTime(incident.first_seen)} className="tabular-nums">
+            {sinceText(incident.first_seen)}
+          </time>
+        ) : (
+          <span />
+        )}
+        {investigate && (
+          <ProductLink href={investigateHref(cluster, w)} className="shrink-0 font-medium text-accent hover:underline">
+            Investigate
+          </ProductLink>
+        )}
+      </span>
+    </li>
   );
 }
 
