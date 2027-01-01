@@ -26,6 +26,7 @@ from kubeiq.core import config
 from kubeiq.db.models import ChatEvent
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.investigations import runner
+from tests.database import POSTGRES_URL
 from tests.test_alert_intake import CLUSTER, Scans
 from tests.test_api_tokens import member, new_token, sign_in, with_token
 from tests.test_settings import KUBECONFIG
@@ -742,6 +743,7 @@ async def test_requests_that_arrive_together_do_not_pass_a_limit(chat: Chat) -> 
     answers = await asyncio.gather(*(one() for _ in range(40)))
     passed = sum(a is None for a in answers)
     assert 1 <= passed <= 5  # never past the limit, however many are in flight
+    assert passed == 5 or not POSTGRES_URL  # where they take turns, all that fit get through
     for _ in range(5 - passed):  # what a burst refused too early is still to be had
         assert await one() is None
     passed = 5

@@ -140,14 +140,19 @@ async def allow(session: AsyncSession, kind: str, key: str, limits: Limits) -> s
     """Count one more of ``kind`` for ``key``, unless a limit is used up: then the words for that
     limit ("an hour") and nothing is counted. Counted in the database, across replicas.
 
-    The row is written first and then counted with the others, so requests that arrive together
-    each see the rest: a limit is never passed by those in flight. In such a burst some may be
-    refused that would just have fitted; their rows are taken out again."""
+    The row is written first and then counted with the others, so a limit is never passed by
+    requests in flight. On Postgres those of one key take turns: seeing each other before any is
+    decided, a burst would be refused as a whole. SQLite has one writer; there a few of a burst
+    may be refused that would just have fitted."""
     now = datetime.now(UTC)
     key = key[:160]
     mine = str(uuid.uuid4())
+    turns = session.get_bind().dialect.name == "postgresql"
+    if turns:  # until the commit below
+        name = func.hashtextextended(f"chat:{kind}:{key}", 0)
+        await session.execute(select(func.pg_advisory_xact_lock(name)))
     session.add(ChatEvent(id=mine, kind=kind, key=key, created_at=now))
-    await session.commit()
+    await (session.flush() if turns else session.commit())
     for most, window, words in sorted(limits, key=lambda limit: limit[1], reverse=True):
         place = await session.scalar(
             select(func.count())
