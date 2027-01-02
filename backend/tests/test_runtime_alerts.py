@@ -412,6 +412,17 @@ def _deliver() -> list[Alert]:
     return asyncio.run(run())
 
 
+def _delivered(kit: Kit, count: int) -> None:
+    """Send what is queued until ``count`` messages went out: an alert is settled a moment before
+    its message is queued."""
+    out: list[Alert] = []
+    deadline = time.monotonic() + 5
+    while len(out) < count and time.monotonic() < deadline:
+        out += _deliver()
+        time.sleep(0.02)
+    kit.posted(out, count)
+
+
 def test_critical_ones_reach_a_channel_when_asked_for(
     kit: Kit, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -429,7 +440,7 @@ def test_critical_ones_reach_a_channel_when_asked_for(
     kit.send(source, payload("falco"))
     kit.send(source, event("Only a warning", priority="Warning"))
     kit.settled(source)
-    kit.posted(_deliver(), 1)
+    _delivered(kit, 1)
     (message,) = sent
     assert message.title.startswith("Falco: Terminal shell in container: payment-7f9c6d5b4x-bcdf2")
     # The command line is an attacker's words: it stays in KubeiQ.
@@ -441,7 +452,7 @@ def test_critical_ones_reach_a_channel_when_asked_for(
     database(update(AlertOutbox).values(sent_at=long_ago, created_at=long_ago))
     kit.send(source, payload("falco"))
     kit.settled(source)
-    assert len(_deliver()) == 1  # still going on after the cooldown
+    _delivered(kit, 1)  # still going on after the cooldown
 
 
 def test_no_more_than_ten_messages_an_hour(kit: Kit) -> None:
