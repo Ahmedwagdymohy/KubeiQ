@@ -3,7 +3,7 @@
   "name": "io.github.ahmedwagdymohy/kubeiq",
   "title": "KubeiQ",
   "description": "Ask your self-hosted KubeiQ why a Kubernetes workload is broken. Read-only, secrets masked.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "websiteUrl": "https://kubeiq.pages.dev",
   "repository": {
     "url": "https://github.com/Ahmedwagdymohy/KubeiQ",
