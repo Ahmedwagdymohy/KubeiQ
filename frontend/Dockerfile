@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
-FROM node:22-alpine AS base
+# The app is compiled once, on the machine that builds: compiling it for ARM under emulation can hang.
+# What comes out is JavaScript, the same for every processor.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS base
 RUN corepack enable && corepack prepare pnpm@10.34.3 --activate
 
 FROM base AS deps
@@ -16,6 +18,10 @@ COPY . .
 ARG NEXT_PUBLIC_API_BASE_URL=""
 ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
+# sharp resizes images, which is off (next.config.ts), and is built for one processor. Anything else
+# like it would break the image for the other one, so it stops the build.
+RUN rm -rf .next/standalone/node_modules/.pnpm/*sharp* \
+    && test -z "$(find .next/standalone -name '*.node' -o -name '*.so' -o -name '*.so.*')"
 
 FROM node:22-alpine AS runner
 WORKDIR /app

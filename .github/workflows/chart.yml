@@ -50,12 +50,15 @@ jobs:
       - uses: helm/kind-action@v1
         with:
           cluster_name: kubeiq-try
-      # On a release tag the images of that version are being built at this moment (images.yml),
-      # so the chart is tried with the release before it. Otherwise with the chart's own version.
+      # The images of a version exist once its tag is built (images.yml). On the tag itself, and while
+      # a new version waits for its tag, the chart is tried with the release before it. Otherwise
+      # with the chart's own version.
       - name: Try the chart
         run: |
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then
-            last=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          version=$(sed -n 's/^version: *//p' deploy/helm/kubeiq/Chart.yaml)
+          if [ "${GITHUB_REF_TYPE}" = tag ] || ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            if [ "${GITHUB_REF_TYPE}" = tag ]; then from="${GITHUB_REF_NAME}^"; else from=HEAD; fi
+            last=$(git describe --tags --abbrev=0 --match 'v*' "$from" 2>/dev/null || true)
             if [ -n "$last" ]; then export KUBEIQ_TRY_TAG="${last#v}"; fi
           fi
           deploy/helm/try.sh --kubeconfig "$HOME/.kube/config" --context kind-kubeiq-try
