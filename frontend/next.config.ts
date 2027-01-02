@@ -5,6 +5,9 @@ const nextConfig: NextConfig = {
   // Keep the dev badge out of screenshots; compile and runtime errors still show.
   devIndicators: false,
   cacheComponents: true,
+  // The only image is our own small logo. Without resizing, the server needs no native library, so
+  // one build runs on every processor (Dockerfile).
+  images: { unoptimized: true },
   partialPrefetching: true,
   // The page behind a public link (ADR 0029). Its token is after the #, so it is not in here.
   headers: async () => [
