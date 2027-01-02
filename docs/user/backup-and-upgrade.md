@@ -78,7 +78,7 @@ be in place before the first `docker compose up`.
    stack. Your env files, keys, port and domain are kept.
 
    ```bash
-   export KUBEIQ_REF=v0.6.0
+   export KUBEIQ_REF=v0.7.0
    curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/install.sh | sh
    ```
 

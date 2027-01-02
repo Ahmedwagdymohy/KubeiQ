@@ -58,7 +58,7 @@ export const PRO_LIMITS = { clusters: 25 };
 export const PRO_PRICE = 30;
 
 /** The release this site describes, as a git tag: used to show how to pin a version. */
-export const RELEASE_TAG = "v0.6.0";
+export const RELEASE_TAG = "v0.7.0";
 
 /** The one install command. Every "Get Started" leads to /install, which shows this. */
 export const INSTALL_COMMAND =

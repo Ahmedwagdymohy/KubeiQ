@@ -2,7 +2,7 @@
 
 All notable changes to KubeiQ. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.7.0 — 2027-01-02
 
 Two new products (Cluster Cost and Upgrade Advisor), KubeiQ on Kubernetes with Helm, a command line, and
 investigations that read your metrics, logs, Git and runbooks. Read

@@ -4,8 +4,8 @@ description: AI operations for Kubernetes, self-hosted. Investigations, a cluste
 type: application
 # Both follow the app's version (a test checks it), so a chart always installs the images it was
 # made with.
-version: 0.6.0
-appVersion: "0.6.0"
+version: 0.7.0
+appVersion: "0.7.0"
 # Postgres runs as a native sidecar container, which starts before the app and stops after it.
 kubeVersion: ">=1.29.0-0"
 home: https://kubeiq.pages.dev
