@@ -195,7 +195,7 @@ export default function CostProductPage() {
         </div>
       </section>
 
-      <InstallBand sentence="Install KubeiQ once and Cluster Cost is in the sidebar, free on every plan" />
+      <InstallBand sentence="Install KubeiQ once and Cluster Cost is in the menu, free on every plan" />
     </>
   );
 }

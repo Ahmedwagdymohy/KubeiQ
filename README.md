@@ -26,9 +26,10 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-<p align="center">
-  <img src="docs/assets/doctor-incident-dark.jpg" alt="Cluster Doctor showing a root cause, the fix command and how to check it" width="100%">
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/public/screens/doctor-incident-dark.webp">
+  <img src="website/public/screens/doctor-incident-light.webp" alt="Cluster Doctor showing a root cause, the fix command and how to check it" width="100%">
+</picture>
 
 ## Why KubeiQ
 
@@ -56,38 +57,29 @@ $ kubectl rollout status deployment/payment -n kubeiq-demo --timeout=120s
 > KubeiQ is in active development. The core is usable today; see the [roadmap](docs/ROADMAP.md)
 > for what is next and the [user guide](docs/user/README.md) for how to run it.
 
-## New in 0.6.0
+## New in 0.7.0
 
-- **KubeiQ Agent.** For private clusters KubeiQ cannot reach. One command installs a small agent that
-  connects out to KubeiQ: no open port, read-only, no credentials stored. See
-  [Private Clusters Through the Agent](docs/user/connect-clusters.md#private-clusters-through-the-agent).
+- **A new look.** Search across the top, a menu grouped by what you came to do (Diagnose, Resources,
+  Optimize), and an Overview that lists what is failing by namespace.
+- **Cost** (Preview). What a cluster costs a month, what is wasted, and right-sizing you can apply and take
+  back.
+- **Upgrades** (Preview). What the next Kubernetes version would break: old API versions, node versions and
+  add-ons.
+- **More evidence.** Investigations can read Prometheus, Loki or Elasticsearch, Argo CD and Flux, your Git
+  history and your own runbooks.
+- **More ways to run it.** A [Helm chart](docs/user/helm.md), a
+  [command line and kubectl plugin](docs/user/cli.md), and a [chat bot](docs/user/chat-bot.md) for Slack and
+  Teams.
+- **A scoreboard you can repeat.** With rules only and no AI model, KubeiQ finds the cause in 25 of 38 open
+  scenarios. The ones it misses are [listed too](docs/scoreboard/README.md).
 
-## New in 0.5.0
+Several of these have only run against stand-ins or a local cluster.
+[Verified Environments](docs/user/verified-environments.md) says what has been tried and what has not. If
+something misbehaves on your cluster, please [open an issue](https://github.com/Ahmedwagdymohy/KubeiQ/issues).
 
-- **Cluster Security.** A fourth product: Trivy and Kubescape results in one ranked list, image
-  vulnerabilities, NSA-CISA, MITRE ATT&CK and CIS compliance, network coverage, scheduled scans and
-  what is new since the last one, and a check for manifests before they reach a cluster. The scanners
-  can only read. See [Cluster Security](docs/user/cluster-security.md).
-- **From the cause to the end of the incident.** What Changed shows the rollout or edit that came
-  just before. Apply Fix makes the fixes the rules know exactly, after your review and with undo.
-  Team Memory opens a returning problem with what fixed it last time. Reports go out as a Slack
-  message, Markdown, a PDF or a public link.
-- **Alert Intake.** Alertmanager, PagerDuty and Opsgenie alerts start an investigation. See
-  [Alert Intake](docs/user/alert-intake.md).
-- **AI tools can ask KubeiQ.** A read-only [MCP server](docs/user/mcp.md) for Claude Code, Cursor and
-  others, and personal API tokens.
-- **Cluster Manager and Map.** Helm releases, Blast Radius before a change, port-forward commands, a
-  Namespace Overview, and a map that stays fast on large clusters.
-- **Your install.** Two-factor sign-in, several AI connections with costs and a daily budget, EKS and
-  AKS through a cloud identity, and a choice of which products run.
-
-SAML and LDAP sign-in, custom roles and activity export are in [`ee/`](ee) for the Pro and Enterprise plans,
-which are not on sale yet. Everything new is in the [changelog](CHANGELOG.md).
-
-Coming from 0.4? Read
-[Upgrading from 0.4](docs/user/backup-and-upgrade.md#upgrading-from-04).
-Coming from 0.3.0? Read
-[Upgrading from 0.3.0](docs/user/backup-and-upgrade.md#upgrading-from-030).
+Everything else is in the [changelog](CHANGELOG.md). Updating? Read
+[Upgrading from 0.6](docs/user/backup-and-upgrade.md#upgrading-from-06), or the section for
+[your version](docs/user/backup-and-upgrade.md).
 
 ## Quick Start
 
@@ -115,7 +107,7 @@ The full walk-through is in [Install](docs/user/install.md).
 |------|---------|
 | Use another port | `export KUBEIQ_PORT=3001` before running the installer |
 | Serve over HTTPS | `export KUBEIQ_DOMAIN=kubeiq.example.com` (DNS pointing at the server, ports 80 and 443 open) |
-| Install a release | `export KUBEIQ_REF=v0.6.0` |
+| Install a release | `export KUBEIQ_REF=v0.7.0` |
 | Update | Run the installer again |
 | Logs | `cd ~/kubeiq && docker compose logs -f` |
 | Stop | `cd ~/kubeiq && docker compose down` |
@@ -197,6 +189,11 @@ root cause and fix command with no model. See
 
 Every product ships in the same install and shares your clusters, users and AI settings.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/public/screens/overview-dark.webp">
+  <img src="website/public/screens/overview-light.webp" alt="The Overview of a cluster: what is failing, by namespace" width="100%">
+</picture>
+
 ### Cluster Doctor
 
 The AI troubleshooting agent. It collects evidence, recognizes known failures in seconds, sends
@@ -204,40 +201,64 @@ an agent after the unclear ones, and returns the root cause, fix steps, exact co
 that prove the fix, why it happened and how to prevent it. Investigations stream live and every
 result has a shareable link.
 
-### Cluster Map
+It also shows what changed just before the failure, applies the fixes its rules know exactly after your
+review and with undo, and opens a returning problem with what fixed it last time. Alerts from
+Alertmanager, Grafana, PagerDuty and others can start an investigation: see
+[Alert Intake](docs/user/alert-intake.md).
 
-<img src="docs/assets/map-overview-dark.jpg" alt="Cluster Map with broken apps in red" width="100%">
+### Map
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/public/screens/map-overview-dark.webp">
+  <img src="website/public/screens/map-expanded-light.webp" alt="The map of a namespace with broken apps in red" width="100%">
+</picture>
 
 A live picture of your namespace: every workload, pod, service, ingress, volume claim, ConfigMap
 and Secret reference, how they connect, and which ones are broken with a one-line reason. Select a
 broken resource and **Investigate** opens Cluster Doctor on it. Built on the resource map of
 [Headlamp](https://github.com/kubernetes-sigs/headlamp) (see [`NOTICE`](NOTICE)).
 
-### Cluster Manager
+### Resources
 
-<img src="docs/assets/manager-logs-dark.jpg" alt="Cluster Manager with live pod logs" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/public/screens/manager-dark.webp">
+  <img src="website/public/screens/manager-light.webp" alt="The workloads of a namespace with one of them open" width="100%">
+</picture>
 
-Browse every resource kind your cluster serves, custom resources included. Read YAML, events and
-live pod logs (including the run before the last crash). Admins can turn on changes such as scale,
-restart, drain, delete, editing YAML with a diff and a terminal in a container: limited to project
-editors, confirmed in the UI and recorded in the activity log. See
-[Cluster Changes](docs/user/cluster-changes.md).
+**Workloads**, **Services** and **Storage** have a page each, and **All Resources** has every kind your
+cluster serves, custom resources included. Read YAML, events and live pod logs (including the run before
+the last crash). Admins can turn on changes such as scale, restart, drain, delete, editing YAML with a diff
+and a terminal in a container: limited to project editors, confirmed in the UI and recorded in the
+activity log. See [Cluster Changes](docs/user/cluster-changes.md).
 
-### Cluster Security
+### Security
 
-<img src="docs/assets/security-dark.jpg" alt="Cluster Security with a score, findings by severity and the highest risks" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/public/screens/security-dark.webp">
+  <img src="website/public/screens/security-light.webp" alt="Security with a score, findings by severity and what to fix first" width="100%">
+</picture>
 
 Misconfigurations, risky permissions, vulnerable images and compliance in one list, ranked by what is
 reachable and what runs as root. Trivy and Kubescape do the checking, behind a proxy that refuses every
 write and every Secret. See [Cluster Security](docs/user/cluster-security.md).
 
-### Cluster Cost (Preview)
+### Cost (Preview)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/public/screens/cost-dark.webp">
+  <img src="website/public/screens/cost-light.webp" alt="The monthly cost of a cluster, by namespace" width="100%">
+</picture>
 
 What a cluster costs a month and what is wasted, by namespace and workload, with right-sizing you can apply
 and take back, budgets, and sleep schedules for namespaces that are not production. Every amount is an
 estimate and says what it rests on. See [Cluster Cost](docs/user/cluster-cost.md).
 
-### Upgrade Advisor
+### Upgrades (Preview)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/public/screens/upgrades-dark.webp">
+  <img src="website/public/screens/upgrades-light.webp" alt="What blocks the next Kubernetes version" width="100%">
+</picture>
 
 What the next Kubernetes version would break in your cluster: removed API versions still in use, nodes too
 far behind, and add-ons that do not support it. See [Upgrade Advisor](docs/user/upgrade-advisor.md).
@@ -248,11 +269,23 @@ Scheduled scans keep incidents with their root cause and history, and send them 
 Microsoft Teams, Discord, Telegram, email or a signed webhook, with a cooldown, quiet hours and
 rules per cluster. See [Watch and Alerts](docs/user/watch-and-alerts.md).
 
-### Insights and the Assistant
+### Ask From Claude Code or Cursor
 
-Timeline shows what happened in a cluster in one feed, and Pod Distribution how evenly pods
-spread across nodes. With a model configured, the assistant answers questions about the cluster
-in scope with read-only tools, inside the namespaces you may read.
+KubeiQ is a read-only MCP server, so your AI tool can ask it what is broken and why, without getting a
+kubeconfig. Create a token under **Settings › API Tokens**, then for Claude Code:
+
+```bash
+claude mcp add --scope user --transport http kubeiq http://localhost:3000/api/v1/mcp \
+  --header "Authorization: Bearer $KUBEIQ_TOKEN"
+```
+
+The tool sees only what your projects cover. See [API Tokens and MCP](docs/user/mcp.md).
+
+### Assistant, Timeline and Fleet
+
+With a model configured, the assistant answers questions about the cluster in scope with read-only
+tools, inside the namespaces you may read. **Timeline** shows what happened in a cluster in one feed,
+**Pod Distribution** how evenly pods spread across nodes, and **Fleet** every cluster at once.
 
 ## What It Detects
 
@@ -399,23 +432,12 @@ make check
 
 ## Roadmap
 
-Highlights from [docs/ROADMAP.md](docs/ROADMAP.md):
+Built: everything above. Next, from [docs/ROADMAP.md](docs/ROADMAP.md):
 
-- [x] Cluster Doctor, Cluster Map, Cluster Manager and Cluster Security
-- [x] Users, projects, master key sign-in and an activity log
-- [x] Opt-in, audited cluster changes
-- [x] A terminal, files and YAML edit with a diff in Cluster Manager
-- [x] Port-forward commands and Helm releases in Cluster Manager
-- [x] Apply Fix, What Changed, Team Memory and Alert Intake
-- [x] API tokens and a read-only MCP server
-- [x] KubeiQ Agent for private clusters
-- [x] Helm chart, a command line and a kubectl plugin
-- [x] Cluster Cost and Upgrade Advisor
-- [x] Metrics, logs, Git and runbooks as evidence
-- [x] Sign in with Google
-- [ ] Pro and Enterprise plans on sale (custom roles, SAML, LDAP and audit export are built)
-- [x] Scheduled scans (Watch) and alerts
-- [x] Incident reports: a Slack message, Markdown and PDF
+- [ ] Recorded runs on real GKE, EKS and AKS clusters
+- [ ] Scoreboard results with AI models, local ones included
+- [ ] Pro and Enterprise plans on sale. Custom roles, SAML, LDAP and audit export are built in [`ee/`](ee).
+  Everything in the core stays free.
 
 ## Contributing
 

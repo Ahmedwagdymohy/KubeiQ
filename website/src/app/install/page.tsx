@@ -70,7 +70,7 @@ export default function InstallPage() {
       <section data-reveal className="frame grid gap-12 pt-[clamp(96px,12vw,200px)] md:grid-cols-12 md:gap-6">
         <div className="md:col-span-5">
           <div className="flex flex-col gap-4 md:sticky md:top-8">
-            <Screen dark="/screens/overview-dark.webp" light="/screens/overview-light.webp" alt="The KubeiQ Overview with the cluster ledger and the failing workloads" />
+            <Screen dark="/screens/overview-dark.webp" light="/screens/overview-light.webp" alt="The KubeiQ Overview of a cluster with its failing workloads and why each one fails" />
             <p className="text-base text-muted">Five steps to the Overview, the same on a laptop or a server</p>
           </div>
         </div>

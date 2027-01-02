@@ -141,7 +141,7 @@ export default function ComparePage() {
           <Screen
             dark="/screens/overview-dark.webp"
             light="/screens/overview-light.webp"
-            alt="The KubeiQ Overview with the cluster ledger and the failing workloads"
+            alt="The KubeiQ Overview of a cluster with its failing workloads and why each one fails"
             priority
             sizes="(min-width: 768px) 44vw, 86vw"
           />

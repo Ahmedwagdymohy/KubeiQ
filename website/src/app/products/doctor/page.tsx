@@ -345,7 +345,7 @@ export default function DoctorPage() {
         rows={SAFE}
       />
 
-      <InstallBand sentence="Install KubeiQ once and Cluster Doctor is in the sidebar" />
+      <InstallBand sentence="Install KubeiQ once and Cluster Doctor is in the menu" />
     </>
   );
 }

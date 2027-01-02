@@ -124,7 +124,7 @@ const FACTS = [
     title: "The Core Stays Open",
     text: "Paid plans add room and organization features: more projects and clusters, custom roles, SAML and LDAP. Never the tools themselves, and never a limit on users",
     picture: "/screens/overview-dark.webp",
-    alt: "The KubeiQ Overview with the cluster ledger and the failing workloads",
+    alt: "The KubeiQ Overview of a cluster with its failing workloads and why each one fails",
   },
   {
     title: "Your Servers, Your Model",
