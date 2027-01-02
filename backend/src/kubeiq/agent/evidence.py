@@ -24,6 +24,7 @@ _FACTS: dict[str, str] = {
     "message": "What Kubernetes says",
     "log_line": "Log line",
     "registry": "What the registry says",
+    "metric": "What the metrics say",
 }
 
 
@@ -47,6 +48,7 @@ def resolve(root: Finding, bundle: EvidenceBundle) -> list[EvidenceItem]:
     items: list[EvidenceItem] = []
     events = {e.ref: e for e in bundle.events}
     logs = {(lg.pod, lg.container, lg.previous): lg for lg in bundle.logs}
+    here = {pod.ref for pod in bundle.pods}
     quoted = False
     for ref in root.evidence:
         if found := _LOG.match(ref):
@@ -56,6 +58,9 @@ def resolve(root: Finding, bundle: EvidenceBundle) -> list[EvidenceItem]:
             if excerpt is None or not 0 < number <= len(excerpt.lines):
                 continue
             run = " (previous run)" if previous else ""
+            if previous and excerpt.origin:
+                when = "before the last restart" if found["pod"] in here else "a pod that is gone"
+                run = f" ({when}, from {excerpt.origin})"
             items.append(
                 EvidenceItem(
                     kind="log",

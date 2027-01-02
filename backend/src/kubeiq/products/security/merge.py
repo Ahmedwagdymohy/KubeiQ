@@ -8,13 +8,15 @@ fields it wants changed; for Trivy's checks the field comes from the table below
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from kubeiq.products.security.models import (
+    IN_CLUSTER,
     SEVERITIES,
     WEIGHT,
     Finding,
     FixPath,
+    Scanner,
     ScanResult,
     Target,
     Vulnerability,
@@ -107,7 +109,7 @@ def field_key(path: str) -> str:
 def _fields(finding: Finding) -> set[str]:
     keys = {field_key(f.path) for f in finding.fixes}
     for check in finding.checks:
-        if check.tool == "trivy":
+        if check.tool in ("trivy", "trivy-operator"):
             keys.update(TRIVY_FIELDS.get(check.id, ()))
         if check.tool == "kubelinter":
             keys.update(KUBELINTER_FIELDS.get(check.id, ()))
@@ -123,8 +125,13 @@ def clean_title(title: str) -> str:
 def _join(group: list[Finding]) -> Finding:
     group.sort(key=lambda f: (SEVERITIES.index(f.severity), _VOICE.get(f.checks[0].tool, 2)))
     severity = group[0].severity
-    group.sort(key=lambda f: f.checks[0].tool != "kubeiq")
+    # The words are those of a scanner KubeiQ ran, when one reported it: a report that was read
+    # from the cluster (reports.py) is written by whoever may create it there.
+    group.sort(key=lambda f: (f.checks[0].tool in IN_CLUSTER, f.checks[0].tool != "kubeiq"))
     lead = group[0]
+    own = [
+        f for f in group if (f.checks[0].tool in IN_CLUSTER) == (lead.checks[0].tool in IN_CLUSTER)
+    ]
     checks, seen = [], set()
     fixes: list[FixPath] = []
     for f in group:
@@ -135,8 +142,8 @@ def _join(group: list[Finding]) -> Finding:
         for fix in f.fixes:
             if all(fix.path != x.path for x in fixes):
                 fixes.append(fix)
-    description = lead.description or next((f.description for f in group if f.description), "")
-    remediation = lead.remediation or next((f.remediation for f in group if f.remediation), "")
+    description = lead.description or next((f.description for f in own if f.description), "")
+    remediation = lead.remediation or next((f.remediation for f in own if f.remediation), "")
     return lead.model_copy(
         update={
             "key": f"{lead.target.ref}:{'+'.join(sorted(f'{c.tool}:{c.id}' for c in checks))}",
@@ -203,7 +210,8 @@ def rank(
     for v in vulnerabilities:
         if v.severity == "critical" and v.fixed:
             for w in v.workloads:
-                fixable[w.ref] += 1
+                if w.loaded is not False:  # a package nothing loads does not raise the risk
+                    fixable[w.ref] += 1
     for f in findings:
         ref = f.target.ref
         risk = WEIGHT[f.severity] * 10
@@ -240,13 +248,30 @@ def _in_its_namespace(finding: Finding) -> Finding:
     return finding
 
 
-def combine(results: list[ScanResult], exposed: set[str]) -> ScanResult:
-    """Without Kubescape, the first result with weights sets the fallback score."""
+def combine(
+    results: list[ScanResult],
+    exposed: set[str],
+    mark: Callable[[list[Vulnerability]], object] | None = None,
+) -> ScanResult:
+    """Without Kubescape, the first result with weights sets the fallback score. ``mark`` is
+    given the vulnerabilities once each is one row, to say what is loaded at runtime."""
     weighted = next((r for r in results if r.passed_weight + r.failed_weight), ScanResult())
     findings = merge_findings(_in_its_namespace(f) for r in results for f in r.findings)
-    vulnerabilities = [v for r in results for v in r.vulnerabilities]
+    vulnerabilities, extra_images = merge_vulnerabilities(
+        v for r in results for v in r.vulnerabilities
+    )
+    if mark is not None:
+        mark(vulnerabilities)  # after the scanners' rows are one, before anything is ranked
+    # What no workload loads at runtime comes after everything else (inuse.py).
     vulnerabilities.sort(
-        key=lambda v: (SEVERITIES.index(v.severity), v.fixed is None, v.image, v.id)
+        key=lambda v: (
+            v.loaded is False,
+            SEVERITIES.index(v.severity),
+            v.loaded is not True,
+            v.fixed is None,
+            v.image,
+            v.id,
+        )
     )
     return ScanResult(
         findings=rank(findings, vulnerabilities, exposed),
@@ -255,13 +280,63 @@ def combine(results: list[ScanResult], exposed: set[str]) -> ScanResult:
         frameworks=[f for r in results for f in r.frameworks],
         coverage=[w for r in results for w in r.coverage],
         rules=[rule for r in results for rule in r.rules],
-        images=sum(r.images for r in results),
+        images=sum(r.images for r in results) + extra_images,
         images_failed=[i for r in results for i in r.images_failed],
         compliance=next((r.compliance for r in results if r.compliance is not None), None),
         checked=weighted.checked,
         passed_weight=weighted.passed_weight,
         failed_weight=weighted.failed_weight,
     )
+
+
+def image_name(image: str) -> str:
+    """One name for an image however it is written: nginx:1.27 is docker.io/library/nginx:1.27."""
+    for prefix in ("index.docker.io/", "docker.io/", "registry-1.docker.io/"):
+        image = image.removeprefix(prefix)
+    return image.removeprefix("library/")
+
+
+def image_repository(image: str) -> str:
+    """The image without its tag and digest: what stays the same from one version to the next."""
+    name = image_name(image).split("@", 1)[0]
+    head, _, last = name.rpartition("/")
+    last = last.split(":", 1)[0]
+    return f"{head}/{last}" if head else last
+
+
+def merge_vulnerabilities(found: Iterable[Vulnerability]) -> tuple[list[Vulnerability], int]:
+    """The same CVE in the same package of the same image is one row that names every scanner
+    which reported it. Also returns how many images only a report in the cluster knew."""
+    merged: dict[tuple[str, str, str], Vulnerability] = {}
+    ours: set[str] = set()
+    theirs: set[str] = set()
+    for v in found:
+        if not v.scanners:
+            v.scanners = [Scanner(tool="trivy")]  # the version is filled in by ``stamp``
+        own = any(s.tool not in IN_CLUSTER for s in v.scanners)
+        (ours if own else theirs).add(image_name(v.image))
+        key = (image_name(v.image), v.id, v.package)
+        known = merged.get(key)
+        if known is None:
+            merged[key] = v
+            continue
+        if own and all(s.tool in IN_CLUSTER for s in known.scanners):
+            known, v = v, known  # the words of the scanner KubeiQ ran itself win
+            merged[key] = known
+        known.workloads += [w for w in v.workloads if w not in known.workloads]
+        known.scanners += [s for s in v.scanners if s not in known.scanners]
+        known.fixed = known.fixed or v.fixed
+    return list(merged.values()), len(theirs - ours)
+
+
+def stamp(result: ScanResult, versions: dict[str, str]) -> None:
+    """Each result says which version of its scanner produced it."""
+    for f in result.findings:
+        for c in f.checks:
+            c.version = c.version or versions.get(c.tool, "")
+    for v in result.vulnerabilities:
+        for s in v.scanners:
+            s.version = s.version or versions.get(s.tool, "")
 
 
 def score(result: ScanResult) -> int:

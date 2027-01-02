@@ -1,0 +1,45 @@
+{
+  "name": "kubeiq",
+  "version": "0.1.0",
+  "description": "KubeiQ's diagnosis and fix beside a failing workload in Headlamp. Read-only.",
+  "license": "Apache-2.0",
+  "author": "The KubeiQ Authors",
+  "homepage": "https://github.com/Ahmedwagdymohy/KubeiQ/tree/main/integrations/headlamp-plugin",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ahmedwagdymohy/KubeiQ.git",
+    "directory": "integrations/headlamp-plugin"
+  },
+  "scripts": {
+    "start": "headlamp-plugin start",
+    "build": "headlamp-plugin build",
+    "format": "headlamp-plugin format",
+    "lint": "headlamp-plugin lint",
+    "lint-fix": "headlamp-plugin lint --fix",
+    "tsc": "headlamp-plugin tsc",
+    "test": "headlamp-plugin test",
+    "package": "headlamp-plugin package"
+  },
+  "keywords": [
+    "headlamp",
+    "headlamp-plugin",
+    "kubernetes",
+    "kubernetes-ui",
+    "kubernetes-debugging",
+    "plugins"
+  ],
+  "prettier": "@headlamp-k8s/eslint-config/prettier-config",
+  "eslintConfig": {
+    "extends": [
+      "@headlamp-k8s",
+      "prettier",
+      "plugin:jsx-a11y/recommended"
+    ]
+  },
+  "devDependencies": {
+    "@kinvolk/headlamp-plugin": "^0.14.0"
+  },
+  "overrides": {
+    "typescript": "5.6.2"
+  }
+}

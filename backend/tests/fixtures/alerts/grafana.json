@@ -1,0 +1,44 @@
+{
+  "receiver": "KubeiQ",
+  "status": "firing",
+  "orgId": 1,
+  "version": "1",
+  "groupKey": "{}:{}",
+  "truncatedAlerts": 0,
+  "state": "alerting",
+  "externalURL": "https://grafana.example.com/",
+  "groupLabels": {},
+  "commonLabels": {
+    "team": "shop"
+  },
+  "commonAnnotations": {},
+  "title": "[FIRING:1] Payment is down",
+  "message": "**Firing**",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "Payment is down",
+        "cluster": "staging",
+        "namespace": "shop",
+        "deployment": "payment",
+        "severity": "critical"
+      },
+      "annotations": {
+        "summary": "Nobody can pay"
+      },
+      "startsAt": "2026-12-21T09:14:03.157076+00:00",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "values": {
+        "B": 44.2,
+        "C": 1
+      },
+      "generatorURL": "https://grafana.example.com/alerting/1afz29v7z/edit",
+      "fingerprint": "c6eadffa33fcdf37",
+      "silenceURL": "https://grafana.example.com/alerting/silence/new",
+      "dashboardURL": "",
+      "panelURL": "",
+      "imageURL": ""
+    }
+  ]
+}

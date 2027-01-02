@@ -19,6 +19,9 @@ How to read the tables:
 Every root cause has a **Show Evidence** fold with the log line, event or field it comes from, and
 [**What Changed**](watch-and-alerts.md#what-changed) when a change came just before it.
 
+You can add rules of your own, with no code, as a [detector pack](../detector-packs.md), and your
+team's steps for any of these failures as a [runbook](runbooks.md).
+
 Source: `backend/src/kubeiq/detectors/`. Each release must diagnose and fix the 18 workloads in
 [`examples/broken-workloads`](../../examples/broken-workloads/README.md) with no model; that test
 is the release gate.
@@ -121,6 +124,7 @@ The re-run commands use `jq`.
 | Failure | Root cause KubeiQ gives | Fix offered |
 |---------|-------------------------|-------------|
 | Service selector matches no pods, and pods have a near-identical label | `Service selector app=<wrong> matches no pods (pods use app=<right>)` | `kubectl patch service <name> -p ...` with the label the pods use |
+| Service whose workload is scaled to zero | `Deployment <name> is scaled to zero, so Service <name> has no pods` | `kubectl scale deployment/<name> --replicas=1`. Not reported while a sleep schedule holds the workload at zero |
 | Service selector matches no pods | `Service selector <selector> matches no pods` | `kubectl edit service <name>` |
 | Ingress routes to a Service that does not exist | `Ingress <name> routes to Service <service>, which does not exist (the namespace has Service <near>)` | A `kubectl patch ingress ... --type json` pointing at the near-named Service; without one, `kubectl edit ingress` |
 | cert-manager certificate expired | `The certificate for <names> expired on <date>` | Guidance: fix what the issuer reports; cert-manager then renews it |
@@ -139,6 +143,16 @@ role. Expiry is read from the Certificate's status, never from the Secret.
 | HPA gets no metrics because metrics-server is missing | `The cluster's resource metrics are not available: metrics-server is missing or not ready` | The `kubectl apply` that installs metrics-server |
 | HPA asks for a custom metric nobody serves | `The metric the autoscaler asks for is not served: <message>` | Guidance: check the metrics adapter |
 | HPA at its maximum | `Load asks for more than <max> replicas and the autoscaler may not add any` | `kubectl patch hpa <name> --type merge -p '{"spec":{"maxReplicas":<n>}}'`, raising the maximum by half |
+
+## From Metrics
+
+These run only when the cluster has a [metrics source](metrics.md). Each shows the query behind it.
+
+| What KubeiQ sees | Root cause it reports | Fix it offers |
+|---|---|---|
+| A container with a CPU limit, throttled in a quarter or more of its CPU periods over 10 minutes | `CPU limit <limit> is too low: container '<name>' is throttled <n>% of the time` | `kubectl set resources <workload> -c <container> --limits=cpu=<value>`: double the current limit, at least 200m |
+| 5xx answers at 5% or more, and at least three times what they were one minute before a rollout in the last hour (Istio or ingress-nginx counters) | `5xx answers rose from <n>% to <m>% after the rollout at <time> UTC` | `kubectl rollout undo <workload>`. Medium certainty: a model, when configured, looks further |
+| OOMKilled, and memory climbed for 10 minutes or more before the kill | The OOMKilled cause above, with the climb as evidence | The same command, and the advice to look for a leak: a higher limit only delays it |
 
 ## Cluster DNS
 

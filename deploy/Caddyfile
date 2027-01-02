@@ -1,24 +1,51 @@
+# Is another proxy or load balancer in front of this one (a cloud load balancer, an ingress)?
+# Then every visitor reaches KubeiQ with that proxy's address, and the limits that count per
+# address (company sign-in answers, opening shared links) are shared by everyone: one visitor can
+# use them up. Name the proxy's addresses here, so that this proxy takes the visitor's address
+# from the X-Forwarded-For header it sends. Name only addresses you run: from anyone else the
+# header is a thing the visitor typed. Without this block the header from outside is ignored,
+# which is right when this proxy is the first thing visitors reach.
+#
+# {
+# 	servers {
+# 		trusted_proxies static 10.0.0.0/8
+# 	}
+# }
+#
+# The API trusts the header from this proxy only because nothing else can reach its port
+# (uvicorn --forwarded-allow-ips "*" in backend/Dockerfile; docker-compose.yml does not publish
+# it). Do not publish the API's port.
+
 # One origin for the app and the API, so the browser needs no CORS and cookies stay first-party.
 # KUBEIQ_SITE comes from docker-compose.yml: ":80" (plain HTTP, published as KUBEIQ_PORT) or
 # KUBEIQ_DOMAIN, served over HTTPS with a Let's Encrypt certificate (ports 80 and 443 public).
+# The Helm chart serves this same file from inside the KubeiQ pod, with the two addresses set
+# (`make sync-chart` copies it there).
 {$KUBEIQ_SITE} {
 	# The map of a large cluster is megabytes of repetitive JSON. Exact path: its answer is not a stream.
 	handle /api/v1/map {
 		encode zstd gzip
-		reverse_proxy backend:8000
+		reverse_proxy {$KUBEIQ_API_ADDRESS:backend:8000}
 	}
 	handle /api/* {
 		# Investigation progress is streamed over SSE; flush every event immediately.
-		reverse_proxy backend:8000 {
+		reverse_proxy {$KUBEIQ_API_ADDRESS:backend:8000} {
 			flush_interval -1
 		}
 	}
 	handle /healthz {
+		reverse_proxy {$KUBEIQ_API_ADDRESS:backend:8000}
+	}
+	# Where MCP clients look for the OAuth metadata of the MCP endpoint (ADR 0054).
+	handle /.well-known/oauth-* {
+		reverse_proxy backend:8000
+	}
+	handle /.well-known/openid-configuration/* {
 		reverse_proxy backend:8000
 	}
 	handle {
 		encode zstd gzip
-		reverse_proxy frontend:3000
+		reverse_proxy {$KUBEIQ_APP_ADDRESS:frontend:3000}
 	}
 
 	header {

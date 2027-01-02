@@ -15,6 +15,7 @@ from kubeiq.agent.routing import get_llm
 from kubeiq.agent.service import diagnose
 from kubeiq.auth import membership
 from kubeiq.auth import repository as auth_repository
+from kubeiq.autofix import engine as autofix
 from kubeiq.changes import journal
 from kubeiq.changes.models import problem
 from kubeiq.changes.service import ChangeFinder
@@ -26,6 +27,9 @@ from kubeiq.db.session import get_sessionmaker
 from kubeiq.memory import service as memory
 from kubeiq.memory.conclusions import Concluded
 from kubeiq.memory.conclusions import record as record_conclusions
+from kubeiq.metrics import service as metric_service
+from kubeiq.rollouts import service as rollouts
+from kubeiq.runbooks.service import for_incidents
 from kubeiq.settings.ai import effective_settings
 from kubeiq.watch import service
 
@@ -54,6 +58,7 @@ async def scan_cluster(
             llm = await get_llm(session, get_settings(), Task.WATCH)
             # The model looks at an incident once, when it is new.
             known = {i.workload for i in open_now}
+        metrics = await metric_service.source_for(session, registry, cluster_id)
     finder = ChangeFinder(cluster_id, record=True, known=looked)
     report = await asyncio.wait_for(
         diagnose(
@@ -64,12 +69,21 @@ async def scan_cluster(
             skip_ai=known,
             changes=finder,
             memory=True,
+            runbooks=lambda problems: for_incidents(problems, None),
+            about="Watch scan",
+            metrics=metrics,
         ),
         SCAN_TIMEOUT,
     )
     async with get_sessionmaker()() as session:
         opened, resolved = await service.sync(session, report, now)
+        interval = timedelta(minutes=(await service.load(session)).interval_minutes)
     await _remember(report, opened, resolved, finder, now)
+    await rollouts.after_scan(
+        api, report, cluster_id.split(":", 1)[-1], now, rollouts.late_after(interval)
+    )
+    # Fixes an admin allowed to run on their own (ADR 0070). Off unless turned on.
+    autofix.runner.start(registry, await autofix.consider(registry, report, now))
     if opened or resolved:
         logger.info(
             "Watch {}: {} new, {} resolved, {} open",

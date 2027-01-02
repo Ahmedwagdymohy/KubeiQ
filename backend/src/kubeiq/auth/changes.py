@@ -1,14 +1,17 @@
 """The one gate every change to a cluster passes (ADR 0009), whichever part of KubeiQ asks."""
 
+from typing import Any
+
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.auth import repository as audit
 from kubeiq.auth.access import Permission
 from kubeiq.auth.deps import Principal, check
-from kubeiq.clusters import meta
+from kubeiq.clusters import home, meta
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.registry import ClusterRegistry
+from kubeiq.core.config import get_settings
 from kubeiq.settings.service import changes_enabled
 
 
@@ -37,13 +40,15 @@ async def allow_change(
     *,
     permission: Permission,
     ask_name: bool = True,
+    applied: dict[str, Any] | None = None,
 ) -> None:
     """ADR 0009: changes are on, the user has ``permission`` here, and production names are typed.
     No role skips any of it (ADR 0036).
 
     A refused attempt is recorded before the refusal is raised: "every attempt" includes the
     ones that were not allowed. ``ask_name=False`` is for a review that changes nothing and is
-    followed by a confirmed call.
+    followed by a confirmed call. ``applied`` is the object being written, when the caller
+    sends one whole: on the cluster KubeiQ runs in, it may not ask for access to a node.
     """
     try:
         if not await changes_enabled(session):
@@ -52,6 +57,16 @@ async def allow_change(
                 detail="Cluster changes are turned off. An admin can turn them on in Settings",
             )
         check(user, permission, cluster_id, namespace)
+        # KubeiQ's own namespace holds its keys: no role changes or opens it (clusters/home.py).
+        if home.names_home(target) or await home.is_home(registry, cluster_id, namespace):
+            raise HTTPException(status_code=403, detail=home.REFUSAL)
+        reach = None if applied is None else home.host_reach(applied)
+        if (
+            reach
+            and not get_settings().allow_host_pods_on_home_cluster
+            and await home.runs_here(registry, cluster_id)
+        ):
+            raise HTTPException(status_code=403, detail=home.HOST_REFUSAL.format(what=reach))
         name = await production_name(session, registry, cluster_id) if ask_name else None
         if name and (confirm or "").strip() != name:
             raise HTTPException(

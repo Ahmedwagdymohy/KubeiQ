@@ -107,3 +107,16 @@ export const ManagerIcon = (props: IconProps) => (
     <path d="M3 9h18M9 9v11" />
   </Icon>
 );
+
+export const CoinIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 6.5v11M15 9c-.6-.9-1.7-1.4-3-1.4-1.7 0-3 .8-3 2.1 0 3 6 1.6 6 4.6 0 1.3-1.3 2.1-3 2.1-1.3 0-2.4-.5-3-1.4" />
+  </Icon>
+);
+
+export const UpgradeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 20h14" />
+  </Icon>
+);

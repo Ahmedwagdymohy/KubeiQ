@@ -14,7 +14,20 @@ Category = Literal[
     "workload", "access", "network", "policy", "cluster", "image", "infrastructure", "node"
 ]
 # kubeiq: what KubeiQ works out itself, from the cluster's own objects.
-Source = Literal["trivy", "kubescape", "kubelinter", "gatekeeper", "kubeiq", "kube-bench"]
+# The last three are results other tools left in the cluster, which KubeiQ only reads (reports.py).
+Source = Literal[
+    "trivy",
+    "kubescape",
+    "kubelinter",
+    "gatekeeper",
+    "kubeiq",
+    "kube-bench",
+    "trivy-operator",
+    "policy-report",
+    "kubescape-operator",
+]
+# Written by something in the cluster: whoever may create these objects chooses their words.
+IN_CLUSTER: frozenset[str] = frozenset({"trivy-operator", "policy-report", "kubescape-operator"})
 
 
 def severity_of(value: str | None) -> Severity:
@@ -28,6 +41,9 @@ class Target(BaseModel):
     kind: str
     name: str
     namespace: str | None = None
+    # Only on the workloads of a vulnerability: whether this one loads the package at runtime
+    # (inuse.py). None: not known.
+    loaded: bool | None = None
 
     @property
     def ref(self) -> str:
@@ -41,6 +57,26 @@ class Check(BaseModel):
     id: str
     name: str
     frameworks: list[str] = Field(default_factory=list)
+    version: str = ""  # of the scanner that reported it; empty when it does not say
+    by: str = ""  # a policy report names the engine that wrote it: kyverno
+
+
+class Scanner(BaseModel):
+    """Which scanner reported a vulnerability, and in which version."""
+
+    tool: Source
+    version: str = ""
+
+
+class Accepted(BaseModel):
+    """Someone decided to live with this for a while (acceptances.py). It is still listed."""
+
+    id: str
+    reason: str
+    by: str
+    at: datetime
+    until: datetime
+    scope: Literal["object", "namespace", "image"]
 
 
 class FixPath(BaseModel):
@@ -68,10 +104,20 @@ class Finding(BaseModel):
     file: str | None = None  # a manifest scan: where it is written
     line: int | None = None
     new: bool = False  # it was not there when these scanners looked before (compare.py)
+    accepted: Accepted | None = None  # set when it is read, never stored with the scan
 
     @property
     def tools(self) -> list[str]:
         return sorted({c.tool for c in self.checks})
+
+    @property
+    def from_cluster(self) -> bool:
+        """Only reports that were read from the cluster say it: its words are not KubeiQ's."""
+        return bool(self.checks) and all(c.tool in IN_CLUSTER for c in self.checks)
+
+
+# What an image's maker can say (VEX) that leaves nothing to do about a vulnerability in it.
+SETTLED: frozenset[str] = frozenset({"not_affected", "fixed"})
 
 
 class Vulnerability(BaseModel):
@@ -87,6 +133,18 @@ class Vulnerability(BaseModel):
     url: str | None = None
     workloads: list[Target] = Field(default_factory=list)
     new: bool = False  # not in at least one of these workloads before (compare.py)
+    # Loaded at runtime in at least one of these workloads; False: in none; None: not known.
+    loaded: bool | None = None
+    # What an uploaded VEX document says about it for this image (supply.py); None: nothing.
+    vex: str | None = None
+    vex_note: str | None = None
+    scanners: list[Scanner] = Field(default_factory=list)
+    accepted: Accepted | None = None  # set when it is read, never stored with the scan
+
+    @property
+    def to_do(self) -> bool:
+        """Somebody still has to look: nobody accepted it, and its maker has not settled it."""
+        return self.accepted is None and self.vex not in SETTLED
 
 
 class Control(BaseModel):

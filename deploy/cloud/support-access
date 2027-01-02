@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Sign in to a customer's KubeiQ as its built-in admin, for support they asked for or an incident.
+#
+#   support-access <name> --reason "<ticket or what happened>"
+#
+# Prints the address and the master key of that customer. The reason is written to
+# $KUBEIQ_CLOUD_HOME/access.log, and the customer sees the sign-in in their own activity log
+# (user "admin"). Never use it without a reason you could show the customer.
+. "$(dirname "$0")/lib.sh"
+
+case "${1:-}" in -h | --help | "") sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+name="$1"
+[ "${2:-}" = --reason ] && [ -n "${3:-}" ] || fail "Say why: support-access $name --reason \"ticket 12: locked out\""
+load_cloud
+use_tenant "$name"
+printf '%s %s by=%s reason=%s\n' "$(now)" "$name" "$(id -un)" "$3" >>"$CLOUD_HOME/access.log"
+say "Access to $name is on record"
+note "Address:   $(t_url "$name")/login"
+note "User name: admin"
+note "Password:  $(get_var "$(tenant_secrets "$name")" KUBEIQ_MASTER_KEY)"
+note "Sign out when you are done, and clear this terminal."

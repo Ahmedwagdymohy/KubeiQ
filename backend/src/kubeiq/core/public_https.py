@@ -5,8 +5,9 @@ public address, and the connection goes to the very address that was checked: lo
 again to connect would let its owner answer differently the second time. Redirects are returned,
 never followed. Blocks: call it from a thread.
 
-``get`` checks the address itself. ``post`` takes one that its caller checked, because a receiver
-an admin typed may be on a private network (``notifications/channels.check_address``).
+``get`` checks the address itself. ``post`` and ``send`` take one that their caller checked,
+because a receiver an admin typed may be on a private network
+(``notifications/channels.check_address``, ``git/http.py``).
 """
 
 import http.client
@@ -28,6 +29,20 @@ PORT = 443
 MAX_URL = 4096
 _HOST = re.compile(r"(?=.{4,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# The one list of what is not public (``addresses.is_public`` asks here too), whatever the
+# standard library says of them in this Python version: protocol
+# assignments, benchmarking, the old 6to4 relays, and site-local IPv6.
+_NEVER = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "192.0.0.0/24",
+        "198.18.0.0/15",
+        "192.88.99.0/24",
+        "100.64.0.0/10",
+        "fec0::/10",
+        "64:ff9b:1::/48",  # NAT64 inside one network
+    )
+)
 _CHUNK = 64 * 1024
 
 
@@ -57,6 +72,8 @@ def is_public(address: addresses.IPAddress) -> bool:
         if inner is not None:
             return is_public(inner)
     if addresses.is_metadata(address) or address.is_multicast or address.is_reserved:
+        return False
+    if any(address.version == net.version and address in net for net in _NEVER):
         return False
     return address.is_global
 
@@ -184,3 +201,34 @@ def post(
         "POST", parts.hostname, port, path, address, headers, body, deadline=deadline
     ) as response:
         return response.status
+
+
+def send(
+    method: str,
+    url: str,
+    address: addresses.IPAddress,
+    headers: dict[str, str],
+    body: bytes | None = None,
+    *,
+    deadline: float,
+    max_bytes: int,
+) -> Answer:
+    """Any request with its answer read, to an address its caller checked. HTTPS only."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise NotPublicError("not an HTTPS address")
+    if len(url) > MAX_URL or not url.isascii():
+        raise NotPublicError("not a valid address")
+    path = f"{parts.path or '/'}?{parts.query}" if parts.query else parts.path or "/"
+    port = parts.port or PORT
+    with _exchange(
+        method, parts.hostname, port, path, address, headers, body, deadline=deadline
+    ) as response:
+        data = bytearray()
+        while chunk := response.read1(_CHUNK):
+            data += chunk
+            if len(data) > max_bytes:
+                raise FetchError("its answer is too large")
+        if time.monotonic() >= deadline:
+            raise FetchError("it took too long")
+        return Answer(response.status, response.headers, bytes(data))

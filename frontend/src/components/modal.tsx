@@ -23,7 +23,7 @@ export function Tabs<T extends string>({
           aria-selected={active === id}
           onClick={() => onChange(id)}
           className={`shrink-0 px-3 py-2.5 text-sm transition-colors ${
-            active === id ? "font-medium text-fg shadow-[inset_0_-2px_0_var(--accent)]" : "text-muted hover:text-fg"
+            active === id ? "font-semibold text-fg shadow-[inset_0_-2px_0_var(--accent)]" : "text-muted hover:text-fg"
           }`}
         >
           {label}

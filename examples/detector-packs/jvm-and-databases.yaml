@@ -1,0 +1,57 @@
+# An example detector pack for KubeiQ's Cluster Doctor (docs/detector-packs.md).
+# Copy it into the folder named by KUBEIQ_DETECTOR_PACKS_DIR and restart KubeiQ.
+name: jvm-and-databases
+version: 1
+description: Common failures of Java services and of apps that cannot reach their database.
+rules:
+  - id: java-heap-space
+    type: JavaHeapExhausted
+    severity: critical
+    certainty: high
+    match:
+      log_contains:
+        - "java.lang.OutOfMemoryError: Java heap space"
+        - "java.lang.OutOfMemoryError: GC overhead limit exceeded"
+    cause: The Java heap is full, so the JVM stops before Kubernetes ever sees the memory limit
+    fix: >-
+      Raise the heap with -Xmx or -XX:MaxRAMPercentage, and raise the container's memory limit
+      with it so the heap fits. If the heap keeps growing after that, take a heap dump and look
+      for a leak.
+
+  - id: java-metaspace
+    type: JavaMetaspaceExhausted
+    severity: critical
+    certainty: high
+    match:
+      log_contains: "java.lang.OutOfMemoryError: Metaspace"
+    cause: The JVM ran out of Metaspace, the memory that holds loaded classes
+    fix: Raise -XX:MaxMetaspaceSize, or remove it so Metaspace can grow within the memory limit.
+
+  - id: postgres-too-many-connections
+    type: DatabaseConnectionsExhausted
+    severity: warning
+    certainty: medium
+    match:
+      log_contains:
+        - "FATAL: sorry, too many clients already"
+        - "remaining connection slots are reserved"
+        - "Too many connections"
+    cause: The database refuses new connections because every connection slot is taken
+    fix: >-
+      Lower the connection pool size of each replica so that replicas times pool size stays under
+      the database's max_connections, or put a connection pooler such as PgBouncer in front.
+
+  - id: flyway-migration-failed
+    type: SchemaMigrationFailed
+    severity: critical
+    certainty: medium
+    match:
+      container_reason: [CrashLoopBackOff, Error]
+      log_contains:
+        - "FlywayException"
+        - "Migration checksum mismatch"
+        - "liquibase.exception"
+    cause: The app stops at start because a database schema migration fails
+    fix: >-
+      Read the migration error in the previous container log. Repair the migration history or
+      fix the failing script, then roll the workload out again.

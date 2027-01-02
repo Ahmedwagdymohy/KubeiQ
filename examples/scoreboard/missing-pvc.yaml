@@ -1,0 +1,26 @@
+# The pod mounts a PersistentVolumeClaim that does not exist.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: uploads
+  namespace: kubeiq-eval-missing-pvc
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: uploads
+  template:
+    metadata:
+      labels:
+        app: uploads
+    spec:
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: uploads-data
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        volumeMounts:
+        - name: data
+          mountPath: /data

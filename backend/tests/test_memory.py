@@ -111,8 +111,9 @@ def failing(*found: Any) -> None:
     run(lambda s: watch.sync(s, report(*found), now()))
 
 
-def on(day: datetime) -> str:
-    year = "" if day.year == now().year else f" {day.year}"
+def on(day: datetime, seen: datetime | None = None) -> str:
+    """As a reader sees it at ``seen``: the year only when it is another one."""
+    year = "" if day.year == (seen or now()).year else f" {day.year}"
     return f"on {day.day} {day:%b}{year}"
 
 
@@ -335,7 +336,7 @@ def test_an_alert_tells_only_what_its_namespace_may_know(client: TestClient) -> 
     names = {CLUSTER: "staging"}
     (alert,) = run(lambda s: alerts.incident_alerts(s, names, Rules(), later))
     line = next(x for x in alert.text.splitlines() if x.startswith("Seen"))
-    first, second = (on(now() - timedelta(days=d)) for d in (2, 3))
+    first, second = (on(now() - timedelta(days=d), later) for d in (2, 3))
     assert line == (
         f"Seen 2 times before. Last resolved {first}. "
         f"Fixed {second} by raising the memory limit to 512Mi. There is a note from sara"
@@ -358,7 +359,7 @@ def test_the_model_gets_a_redacted_hint_and_no_more_confidence(
     remembered(step(), **(same | {"signature": "x", "workload": "Deployment/billing/web"}))
 
     earlier = asyncio.run(service.seen_before(CLUSTER, [incident], now()))[incident.id]
-    context = build_incident_context(incident, b, [], earlier)
+    context = build_incident_context(incident, b, [], None, earlier)
     assert "raising the memory limit to 512Mi" in context
     assert "note_by_a_person" in context and "hunter2" not in context
     assert "n7" not in context and "billing" not in context
@@ -368,7 +369,7 @@ def test_the_model_gets_a_redacted_hint_and_no_more_confidence(
 
     given: list[Any] = []
 
-    async def investigated_by_ai(*args: Any) -> tuple[AgentAnswer, list[Any]]:
+    async def investigated_by_ai(*args: Any, **_: Any) -> tuple[AgentAnswer, list[Any]]:
         given.append(args[-1])
         return AgentAnswer(root_cause="x", explanation="y", confidence=60), []
 

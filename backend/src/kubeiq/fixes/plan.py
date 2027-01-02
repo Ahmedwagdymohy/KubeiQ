@@ -283,7 +283,7 @@ def _backend(change: SetIngressBackend, live: dict[str, Any]) -> Plan:
 # Reading and patching fields.
 
 
-def _find(node: Any, step: str) -> Any:
+def find(node: Any, step: str) -> Any:
     """The list index or dict key ``step`` means in ``node``; None when it is not there."""
     if isinstance(node, list):
         if step.startswith(_NAMED):
@@ -299,7 +299,7 @@ def _find(node: Any, step: str) -> Any:
 def read(obj: dict[str, Any], at: list[str]) -> Any:
     node: Any = obj
     for step in at:
-        key = _find(node, step)
+        key = find(node, step)
         if key is None:
             return None
         node = node[key]
@@ -367,7 +367,7 @@ def write(obj: dict[str, Any], edit: Edit) -> dict[str, Any] | None:
     node: Any = obj
     pointer = ""
     for i, step in enumerate(edit.at):
-        key = _find(node, step)
+        key = find(node, step)
         last = i == len(edit.at) - 1
         if key is None:
             if edit.after is None:

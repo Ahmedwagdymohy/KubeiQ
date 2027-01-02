@@ -9,6 +9,8 @@ import { CheckResult } from "@/components/settings/cloud-parts";
 import { secondaryButton } from "@/components/settings/fields";
 import { checkProject, GkePanel, GkeProjectCard } from "@/components/settings/gke-connect";
 import { SkeletonRows } from "@/components/states";
+import { Preview } from "@/components/ui";
+import { useMe } from "@/hooks/use-me";
 import { api, type CloudCheck, type Cluster, type EksScope } from "@/lib/api";
 
 type Cloud = "gke" | "eks" | "aks";
@@ -27,9 +29,11 @@ export const CLOUD_METHOD = {
 
 /** What KubeiQ reads from each cloud, and in which one this server runs (it has an identity). */
 export function useClouds() {
-  const gke = useQuery({ queryKey: ["settings", "gke"], queryFn: api.gke });
-  const eks = useQuery({ queryKey: ["settings", "eks"], queryFn: api.eks });
-  const aks = useQuery({ queryKey: ["settings", "aks"], queryFn: api.aks });
+  // KubeiQ Cloud runs on our machines: their cloud identity is not the customer's to use.
+  const enabled = !useMe().data?.hosted;
+  const gke = useQuery({ queryKey: ["settings", "gke"], queryFn: api.gke, enabled });
+  const eks = useQuery({ queryKey: ["settings", "eks"], queryFn: api.eks, enabled });
+  const aks = useQuery({ queryKey: ["settings", "aks"], queryFn: api.aks, enabled });
   const known: Cloud | null =
     gke.data?.identity.email && !gke.data.identity.error
       ? "gke"
@@ -46,7 +50,8 @@ export function useClouds() {
       : aks.data?.identity.subscription_id
         ? "aks"
         : null;
-  return { gke, eks, aks, here: known ?? machine, available: known !== null, pending: gke.isPending || eks.isPending || aks.isPending };
+  const pending = enabled && (gke.isPending || eks.isPending || aks.isPending);
+  return { gke, eks, aks, here: known ?? machine, available: known !== null, pending };
 }
 
 /** Add clusters of a cloud: opens on the one this server runs in. */
@@ -56,21 +61,24 @@ export function CloudPanel() {
   const cloud = chosen ?? here ?? (pending ? null : "gke");
   return (
     <div className="flex flex-col gap-6 rounded-lg border border-border bg-bg p-4">
-      <div role="tablist" aria-label="Cloud" className="flex flex-wrap gap-1.5">
-        {CLOUDS.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            role="tab"
-            aria-selected={c.id === cloud}
-            onClick={() => setChosen(c.id)}
-            className={`h-8 rounded-lg px-3 text-sm transition-colors ${
-              c.id === cloud ? "bg-surface-2 font-medium text-fg" : "text-muted hover:text-fg"
-            }`}
-          >
-            {c.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-3">
+        <div role="tablist" aria-label="Cloud" className="flex flex-wrap gap-1.5">
+          {CLOUDS.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              role="tab"
+              aria-selected={c.id === cloud}
+              onClick={() => setChosen(c.id)}
+              className={`h-8 rounded-lg px-3 text-sm transition-colors ${
+                c.id === cloud ? "bg-surface-2 font-medium text-fg" : "text-muted hover:text-fg"
+              }`}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+        {(cloud === "eks" || cloud === "aks") && <Preview untried={`with a real ${cloud === "eks" ? "AWS" : "Azure"} account`} />}
       </div>
       {cloud === null && <SkeletonRows rows={4} />}
       {cloud === "gke" && <GkePanel />}

@@ -10,7 +10,9 @@ from typing import Any, Literal
 from kubernetes.client import ApiClient, CoreV1Api
 from pydantic import BaseModel, Field, ValidationError
 
+from kubeiq.agent.answers import vet_answer
 from kubeiq.agent.llm import LLMClient
+from kubeiq.agent.untrusted import Fence, strip_links, vet_commands
 from kubeiq.collectors import events, pods
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 from kubeiq.security.redaction import redact
@@ -161,14 +163,13 @@ async def analyze(
         context, api, namespace, pod, container, previous
     )
     numbered = "\n".join(line if line == GAP else f"[{i}] {line}" for i, line in enumerate(excerpt))
+    fence = Fence()
+    shown = (
+        json.dumps(facts, indent=1, default=str) + "\n\nLogs:\n" + (numbered or "(no log lines)")
+    )
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": LOG_ANALYSIS_PROMPT},
-        {
-            "role": "user",
-            "content": json.dumps(facts, indent=1, default=str)
-            + "\n\nLogs:\n"
-            + (numbered or "(no log lines)"),
-        },
+        {"role": "system", "content": LOG_ANALYSIS_PROMPT + fence.rule},
+        {"role": "user", "content": fence.wrap("pod status, events and logs", shown)},
     ]
     reply = await llm.complete(messages)
     try:
@@ -179,6 +180,14 @@ async def analyze(
             {"role": "user", "content": "Reply again with only the JSON object described above."},
         ]
         analysis = parse((await llm.complete(messages)).content, len(excerpt))
+    # A model's commands and links, kept to what the logs and the pod's state support (ADR 0040).
+    analysis.commands, _ = vet_commands(analysis.commands, shown, fence.injections > 0)
+
+    def prose(text: str) -> str:
+        return strip_links(vet_answer(text, shown, fence.injections > 0), shown)
+
+    analysis.summary = prose(analysis.summary)
+    analysis.fix_steps = [prose(step) for step in analysis.fix_steps]
     return AnalyzedLogs(
         pod=pod,
         namespace=namespace,

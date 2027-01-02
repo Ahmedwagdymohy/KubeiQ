@@ -1,8 +1,9 @@
 """What this install may use: plan name, limits and feature flags.
 
-The free plan allows 3 users, 1 project and 3 clusters (ADR 0012). A license raises that through
-a ``PlanSource``, which an extension registers (``core/extensions.py``, ADR 0020); core itself
-knows nothing about license keys. Without a source everything here is the free plan.
+The free plan has no limit on users and allows 1 project and 5 clusters (ADR 0038). A license
+raises that through a ``PlanSource``, which an extension registers (``core/extensions.py``,
+ADR 0020); core itself knows nothing about license keys. Without a source everything here is the
+free plan.
 
 Limits stop *adding* only. Nothing that exists is ever removed or switched off by a plan, so code
 that enforces a limit asks ``reached`` before adding and never looks at what is already there.
@@ -14,14 +15,14 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# Where a team that needs more says so. Paid plans are not on sale yet: the limit message
-# sends people here so the demand is counted.
-WAITLIST_URL = "https://kubeiq.pages.dev/pricing#waitlist"
-UPGRADE_HINT = f"Need more? Join the waitlist for Pro: {WAITLIST_URL}"
+# Where plans are compared and bought. The app links here and nowhere else: the website owns
+# prices, checkout and how to reach sales. What each plan includes is in ``auth/plans.py``.
+PRICING_URL = "https://kubeiq.wagdy.tech/pricing"
+UPGRADE_HINT = f"Compare plans: {PRICING_URL}"
 
-FREE_MAX_USERS = 3
+FREE_MAX_USERS: int | None = None  # no cap: colleagues are how a team finds out it works
 FREE_MAX_PROJECTS = 1
-FREE_MAX_CLUSTERS = 3  # distinct clusters across all projects
+FREE_MAX_CLUSTERS = 5  # distinct clusters across all projects
 
 
 class Limits(BaseModel):

@@ -21,8 +21,8 @@ _SERVER_FIELDS = ("managedFields", "resourceVersion", "generation", "uid", "crea
 TYPED = "(the value you entered)"
 
 
-def get(api: ApiClient, path: str) -> dict[str, Any]:
-    return dict(request(api, "GET", path))
+def get(api: ApiClient, path: str, query: list[tuple[str, Any]] | None = None) -> dict[str, Any]:
+    return dict(request(api, "GET", path, query=query))
 
 
 def send(
@@ -139,7 +139,7 @@ def _message(exc: ApiException, secret: str | None) -> str:
     if secret:
         for quoted in (secret, json.dumps(secret)[1:-1]):
             text = text.replace(quoted, "***")
-    text = " ".join(redact(text).split())
+    text = " ".join(redact(text[:8192]).split())  # masking a very long text takes long
     return text if len(text) <= 300 else f"{text[:299].rstrip()}…"
 
 

@@ -199,13 +199,13 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             {pending.text && <p className="text-sm text-muted">{pending.text}</p>}
           </div>
           <div className="flex justify-end gap-2">
-            <button type="button" data-cancel onClick={() => answer(false)} className="h-9 rounded-lg border border-control px-3.5 text-sm font-medium hover:bg-surface">
+            <button type="button" data-cancel onClick={() => answer(false)} className="h-9 rounded-lg border border-control px-3.5 text-sm font-medium transition-colors hover:border-subtle hover:bg-surface">
               Cancel
             </button>
             <button
               type="button"
               onClick={() => answer(true)}
-              className={`h-9 rounded-lg px-3.5 text-sm font-medium ${pending.danger === false ? "bg-accent text-accent-ink hover:bg-accent-strong" : "bg-danger text-accent-ink hover:opacity-90"}`}
+              className={`h-9 rounded-lg px-3.5 text-sm font-semibold transition-[background-color,opacity] ${pending.danger === false ? "bg-accent text-accent-ink hover:bg-accent-strong" : "bg-danger text-accent-ink hover:opacity-90"}`}
             >
               {pending.action}
             </button>

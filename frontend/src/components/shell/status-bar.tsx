@@ -43,17 +43,16 @@ export function useScopedClusters() {
   return { clusters, ordered, current: clusters.data?.find((c) => c.id === id) ?? null };
 }
 
-const BAR = "flex h-10 shrink-0 items-center gap-4 border-b border-border px-3 text-[13px] sm:px-4";
+const BAR = "ml-auto flex min-w-0 shrink-0 items-center gap-4 text-[13px]";
 const retry = "shrink-0 font-medium text-accent underline-offset-2 hover:underline";
 
 /**
- * A slim row under the top bar for the cluster in scope. It states two separate facts: the
- * connection ("Connected", "Unreachable", "No access", with a link to the fix) and the health of
- * the workloads ("9 failing", which opens Cluster Doctor). Then version, nodes, namespaces and
- * usage when metrics-server is there. Narrow screens keep the switcher and the two facts.
+ * How the cluster in scope is doing, at the end of the breadcrumb row. Two separate facts: the
+ * connection, named only when something is wrong with it (with a link to the fix), and the health
+ * of the workloads ("9 failing", which opens Cluster Doctor). Then usage when metrics-server is there.
  */
 export function StatusBar() {
-  const { clusters, current, ordered } = useScopedClusters();
+  const { clusters, current } = useScopedClusters();
   const admin = useMe().data?.role === "admin";
   const workspace = useWorkspace();
   const access = useAccess();
@@ -97,13 +96,12 @@ export function StatusBar() {
 
   return (
     <div className={BAR}>
-      <ClusterSwitcher current={current} ordered={ordered} />
-      {fixHref ? (
+      {connection === "connected" ? null : fixHref ? (
         <Link href={fixHref} title={why} className={`shrink-0 font-medium underline-offset-2 hover:underline ${state.className}`}>
           {state.label}
         </Link>
       ) : (
-        <span title={connection === "connected" ? undefined : why} className={`shrink-0 ${connection === "connected" ? "" : "font-medium"} ${state.className}`}>
+        <span title={why} className={`shrink-0 font-medium ${state.className}`}>
           {state.label}
         </span>
       )}
@@ -143,24 +141,8 @@ export function StatusBar() {
           </button>
         </span>
       )}
-      {s && (
-        <div className="hidden min-w-0 items-center gap-4 text-muted md:flex">
-          {s.version && <span className="shrink-0">Kubernetes {s.version}</span>}
-          {s.nodes !== null && (
-            <span className={`shrink-0 ${s.nodes_ready !== s.nodes ? "text-warning" : ""}`}>
-              {s.nodes_ready !== s.nodes ? `${s.nodes_ready} of ${s.nodes} nodes ready` : plural(s.nodes, "node")}
-            </span>
-          )}
-          {s.namespaces !== null && <span className="hidden shrink-0 lg:inline">{plural(s.namespaces, "namespace")}</span>}
-          {s.pods !== null && s.pods_running !== null && (
-            <span className="hidden shrink-0 xl:inline">
-              {s.pods_running} of {plural(s.pods, "pod")} running
-            </span>
-          )}
-        </div>
-      )}
       {s?.cpu && s.memory && current.settings?.metrics !== false && workspace.show_usage && (
-        <div className="ml-auto hidden items-center gap-4 lg:flex">
+        <div className="hidden shrink-0 items-center gap-4 xl:flex">
           <UsageBar
             label="CPU"
             gauge={s.cpu}
@@ -247,7 +229,7 @@ export function ClusterSwitcher({
   return (
     <div
       ref={ref}
-      className={`relative ${wide ? "w-full" : "min-w-0"}`}
+      className={`relative ${wide ? "w-full" : "min-w-20"}`}
       onKeyDown={(event) => {
         // Escape closes the list only, not the menu or dialog it may sit in.
         if (event.key !== "Escape" || !open) return;
@@ -261,13 +243,22 @@ export function ClusterSwitcher({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`flex h-7 min-w-0 items-center gap-2 rounded-md px-2 transition-colors hover:bg-surface-2 ${
-          wide ? "h-11 w-full border border-control" : "-ml-2 max-w-[420px]"
+        className={`flex min-w-0 items-center gap-2 rounded-md px-2 text-left transition-colors ${
+          wide ? "h-11 w-full hover:bg-frame-hover" : "-ml-2 h-7 max-w-[min(420px,calc(100%+8px))] hover:bg-surface-2"
         }`}
       >
         <span className="sr-only">Cluster:</span>
         <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT[tone]}`} />
-        <span className="truncate font-mono text-[13px] font-medium text-fg">{current.name}</span>
+        {wide ? (
+          <span className="flex min-w-0 flex-1 flex-col leading-tight">
+            <span className="truncate text-sm font-semibold text-fg">{current.name}</span>
+            <span className="truncate text-xs text-subtle">
+              {current.status?.version ? `Kubernetes ${current.status.version}` : "Kubernetes cluster"}
+            </span>
+          </span>
+        ) : (
+          <span className="truncate text-sm font-medium text-fg">{current.name}</span>
+        )}
         {!wide && (
           <span className="hidden xl:flex">
             <LabelList labels={current.labels} max={2} />

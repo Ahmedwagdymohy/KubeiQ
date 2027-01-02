@@ -602,6 +602,11 @@ OWN_KEY = {
     "/api/v1/agent/install.yaml": 401,  # the agent's install code
     "/api/v1/agent/register": 401,  # the agent's install code
     "/api/v1/agent/uninstall.yaml": 200,  # the same static text for everyone
+    # Slack's and Teams' own signatures (ADR 0047)
+    "/api/v1/chat/slack/commands": 401,
+    "/api/v1/chat/slack/events": 401,
+    "/api/v1/chat/slack/actions": 401,
+    "/api/v1/chat/teams/messages": 401,
 }
 
 
@@ -623,10 +628,16 @@ def test_required_users_can_do_nothing_until_they_set_it_up(
     # Every route is closed unless marked, so one added tomorrow is closed too.
     allowed = {ME, MINE, f"{MINE}/setup", f"{MINE}/confirm"}
     public = (LOGIN, "/api/v1/auth/logout", "/api/v1/auth/google", "/api/v1/auth/providers")
-    # Ways to sign in that ee/ adds. Spelled out, so another route there is checked like any other.
+    # What an AI tool reads and sends before anybody is signed in (ADR 0054). Agreeing to it
+    # (/oauth/authorize) and the MCP endpoint itself are closed like everything else.
+    oauth = "/api/v1/oauth"
+    public += (f"{oauth}/resource", f"{oauth}/.well-known", f"{oauth}/register")
+    public += (f"{oauth}/token", f"{oauth}/revoke", "/.well-known/")
+    # Ways to sign in: OpenID Connect, and what ee/ adds. Spelled out, so another route there is
+    # checked like any other.
     sso = "/api/v1/auth/sso"
-    allowed |= {f"{sso}/{{kind}}/start", f"{sso}/oidc/callback", f"{sso}/ldap/login"}
-    allowed |= {f"{sso}/saml/acs", f"{sso}/saml/finish"}
+    allowed |= {f"{sso}/oidc/start", f"{sso}/oidc/callback", f"{sso}/ldap/login"}
+    allowed |= {f"{sso}/saml/start", f"{sso}/saml/acs", f"{sso}/saml/finish"}
     checked = 0
     for path, methods in client.get("/openapi.json").json()["paths"].items():
         if path in allowed or path.startswith((*public, "/healthz", "/readyz", "/api/v1/connect")):

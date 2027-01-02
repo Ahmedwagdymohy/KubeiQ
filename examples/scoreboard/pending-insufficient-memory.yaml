@@ -1,0 +1,22 @@
+# The pod requests far more memory than any node has.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: warehouse
+  namespace: kubeiq-eval-pending-insufficient-memory
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: warehouse
+  template:
+    metadata:
+      labels:
+        app: warehouse
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        resources:
+          requests:
+            memory: 512Gi

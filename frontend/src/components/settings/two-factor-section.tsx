@@ -8,6 +8,7 @@ import { Modal, useConfirm } from "@/components/dialog";
 import { Field, input, primaryButton, QueryState, secondaryButton, Section, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
 import { TimeAgo } from "@/components/ui";
+import { useMe } from "@/hooks/use-me";
 import { api, type TwoFactor } from "@/lib/api";
 
 const KEY = ["me", "two-factor"];
@@ -162,6 +163,7 @@ export function TwoFactorPolicySection() {
   const policy = useQuery({ queryKey: POLICY, queryFn: api.twoFactorPolicy });
   const methods = useQuery({ queryKey: ["auth", "providers"], queryFn: api.signInMethods });
   const directory = methods.data?.sso.some((option) => option.form);
+  const hosted = useMe().data?.hosted;
   const save = useMutation({
     mutationFn: api.saveTwoFactorPolicy,
     onSuccess: (value) => {
@@ -194,8 +196,10 @@ export function TwoFactorPolicySection() {
           <Switch checked={policy.data.required} onChange={change} label="Require two-factor for everyone with a password" />
           <p className="text-[13px] text-muted">
             People who sign in with Google{methods.data?.sso.some((option) => !option.form) && " or your identity provider"} use
-            the second step of that account.{directory && " People who sign in with the company directory are asked here."} The
-            master key never asks for a code, so you can always get back in.
+            the second step of that account.{directory && " People who sign in with the company directory are asked here."}{" "}
+            {hosted
+              ? "If every admin loses their device and backup codes, KubeiQ Cloud support can let you back in."
+              : "The master key never asks for a code, so you can always get back in."}
           </p>
           {save.error && <p role="alert" className="text-sm text-danger">{save.error.message}</p>}
         </div>

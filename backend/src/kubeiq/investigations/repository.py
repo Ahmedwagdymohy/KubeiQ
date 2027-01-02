@@ -25,9 +25,14 @@ async def create(
     namespace: str | None,
     org_id: str = DEFAULT_ORG,
     origin: str | None = None,
+    started_by: str | None = None,
 ) -> Investigation:
     investigation = Investigation(
-        cluster_id=cluster_id, namespace=namespace, org_id=org_id, origin=origin
+        cluster_id=cluster_id,
+        namespace=namespace,
+        org_id=org_id,
+        origin=origin,
+        started_by=started_by,
     )
     session.add(investigation)
     await session.commit()

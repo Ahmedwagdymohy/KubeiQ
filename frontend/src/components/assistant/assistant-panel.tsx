@@ -152,7 +152,7 @@ export function AssistantPanel() {
         aria-label={answering && !open ? "Assistant (answering)" : "Assistant"}
         aria-expanded={open}
         title="Ask the assistant about this cluster"
-        className={`relative flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm transition-colors ${
+        className={`on-bar relative flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium transition-colors ${
           open ? "bg-frame-hover text-fg" : "text-muted hover:bg-frame-hover hover:text-fg"
         }`}
       >
@@ -166,7 +166,7 @@ export function AssistantPanel() {
           onClose={() => setOpen(false)}
           placement="right"
           initialFocus="textarea"
-          className="flex w-full flex-col bg-bg shadow-overlay sm:my-2 sm:mr-2 sm:w-[460px] sm:rounded-xl sm:border sm:border-border"
+          className="flex w-full flex-col bg-bg shadow-overlay sm:w-[460px] sm:border-l sm:border-border"
         >
           <Panel titleId={titleId} clusterName={current?.name ?? null} assistant={assistant} onClose={() => setOpen(false)} />
         </Dialog>

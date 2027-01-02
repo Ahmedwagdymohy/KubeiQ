@@ -24,7 +24,7 @@ export function Providers({ children }: { children: ReactNode }) {
       <ToastProvider>
         <ConfirmProvider>
           <AuthGate>
-            {pathname === "/login" || pathname === "/welcome" ? children : <AppShell>{children}</AppShell>}
+            {pathname === "/login" || pathname === "/welcome" || pathname === "/oauth/authorize" ? children : <AppShell>{children}</AppShell>}
           </AuthGate>
         </ConfirmProvider>
       </ToastProvider>

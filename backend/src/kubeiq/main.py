@@ -12,10 +12,13 @@ from loguru import logger
 
 from kubeiq import __version__
 from kubeiq.api import health
+from kubeiq.api.null_origin import NullOriginMiddleware
+from kubeiq.api.v1 import oauth
 from kubeiq.api.v1.router import create_router
 from kubeiq.auth import plan, providers
 from kubeiq.auth.deps import current_principal
 from kubeiq.auth.master import master_key
+from kubeiq.autofix import engine as autofix
 from kubeiq.clusters.registry import get_registry
 from kubeiq.core import manifest_checks, products
 from kubeiq.core.config import Settings, get_settings
@@ -23,6 +26,7 @@ from kubeiq.core.extensions import Extensions, load_extensions
 from kubeiq.core.logging import setup_logging
 from kubeiq.db.migrate import upgrade_database
 from kubeiq.db.session import get_sessionmaker
+from kubeiq.detectors import packs as detector_packs
 from kubeiq.fixes import service as fixes
 from kubeiq.fixes.verify import checker
 from kubeiq.intake.engine import Intake
@@ -33,6 +37,7 @@ from kubeiq.mcp.tools import TOOLS
 from kubeiq.notifications import engine as alerts
 from kubeiq.products import registry as product_registry
 from kubeiq.products.security import manifests
+from kubeiq.settings import crypto
 from kubeiq.settings.service import (
     refresh_clouds_forever,
     sync_clouds,
@@ -63,6 +68,8 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
     products.use(
         [p.id for p in on],
         [p.forget_clusters for p in product_registry.PRODUCTS if p.forget_clusters],
+        [p.held for p in product_registry.PRODUCTS if p.held],
+        [p.release for p in product_registry.PRODUCTS if p.release],
     )
     manifest_checks.use(manifests.check_edit if products.is_on("security") else None)
     providers.use(extensions.sign_in)
@@ -76,6 +83,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         doctor = products.is_on("doctor")
         await upgrade_database()
         master_key()  # created and announced on first start
+        crypto.prepare()
         async with get_sessionmaker()() as session:
             await plan.load(session)
             # Without Cluster Doctor nobody could open the result of one that starts again.
@@ -84,12 +92,17 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             for product in on:
                 if product.prepare:
                     await product.prepare(session)
+            for product in product_registry.PRODUCTS:
+                if product not in on and product.when_off:
+                    await product.when_off(session)
             await fixes.fail_interrupted(session)
+            unchecked = await autofix.interrupted(session)
             await sharing.forget_expired(session)
             await sync_uploaded_clusters(session)
             await sync_clouds(session)
             await sync_token_clusters(session)
             await agents.sync(session)
+        detector_packs.active()  # read and checked now, so a mistake shows in the start log
         await get_hub().start()
         if interrupted:
             logger.warning("Marked {} interrupted investigation(s) as failed", interrupted)
@@ -107,13 +120,16 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
             )
         if settings.watch:
             tasks.append(asyncio.create_task(watch.run_forever(get_registry())))
+        if unchecked:  # a restart never leaves an automatic change nobody checked (ADR 0070)
+            autofix.runner.start_resume(get_registry())
         for product in on:
             tasks += [asyncio.create_task(loop) for loop in product.background(settings)]
         extra = [asyncio.create_task(run()) for run in extensions.tasks]
         # Before the resumed investigations end, so none of them ends unheard.
         app.state.intake = Intake(get_registry(), get_runner())
         await app.state.intake.start()
-        app.state.mcp = create_manager([*TOOLS, *(tool for p in on for tool in p.tools)])
+        app.state.mcp_tools = [*TOOLS, *(tool for p in on for tool in p.tools)]
+        app.state.mcp = create_manager(app.state.mcp_tools)
         async with app.state.mcp.run():
             yield
         logger.info("KubeiQ shutting down")
@@ -124,6 +140,7 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
                 await product.shutdown()
         if extra:  # they may finish what they are in the middle of
             await asyncio.wait(extra, timeout=EXTENSION_STOP_SECONDS)
+        await autofix.runner.shutdown()
         await checker.shutdown()
         await app.state.intake.shutdown()
         await get_hub().stop()
@@ -137,8 +154,11 @@ def create_app(settings: Settings | None = None, extensions: Extensions | None =
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    if settings.headlamp_desktop:
+        app.add_middleware(NullOriginMiddleware)
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.include_router(health.router)
+    app.include_router(oauth.well_known)
     app.include_router(create_router(on))
     for router in extensions.public_routers:
         app.include_router(router, prefix="/api/v1")

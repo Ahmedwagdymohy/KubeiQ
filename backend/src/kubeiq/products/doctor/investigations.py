@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from kubeiq.agent import chat
-from kubeiq.agent.agent import AgentFailedError
+from kubeiq.agent.agent import AgentFailedError, Outside, Tools
+from kubeiq.agent.audited import AuditedTools
 from kubeiq.agent.connection import Task
 from kubeiq.agent.diagnosis import Diagnosis, DiagnosisReport
 from kubeiq.agent.llm import AnsweredBy, LLMClient, LLMError
@@ -24,6 +25,7 @@ from kubeiq.auth.deps import CurrentUser, check, reads
 from kubeiq.clusters import meta
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
+from kubeiq.core import toolcalls
 from kubeiq.core.config import get_settings
 from kubeiq.db.models import Investigation, InvestigationStatus
 from kubeiq.db.session import get_session, get_sessionmaker
@@ -41,6 +43,7 @@ from kubeiq.investigations.models import (
 from kubeiq.investigations.reading import find_diagnosis, readable, visible
 from kubeiq.investigations.report import IncidentReport
 from kubeiq.investigations.runner import InvestigationRunner, get_broker, get_runner
+from kubeiq.mcp_sources import agent as outside
 from kubeiq.memory import service as memory
 from kubeiq.security.redaction import redact
 from kubeiq.settings.ai import effective_settings
@@ -65,8 +68,10 @@ async def start_investigation(
         registry.get_cluster(request.cluster_id)
     except ClusterNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    investigation = await repository.create(session, request.cluster_id, request.namespace)
-    runner.start(investigation)
+    investigation = await repository.create(
+        session, request.cluster_id, request.namespace, started_by=user.username
+    )
+    runner.start(investigation, started_by=user.username)
     return InvestigationSummary.model_validate(investigation)
 
 
@@ -180,6 +185,15 @@ async def ask(
     llm = await get_llm(session, get_settings(), Task.CHAT)
     if llm is None:
         raise HTTPException(status_code=409, detail="Connect an AI model in Settings first")
+    toolcalls.enter(
+        toolcalls.Acting(
+            agent="chat",
+            actor=user.username,
+            session=investigation_id,
+            token=user.token.name if user.token else None,
+            cluster_id=investigation.cluster_id,
+        )
+    )
     try:
         # The asker's own access, not the scan's: a viewer of one namespace stays inside it.
         tools: ScopedTools | None = ScopedTools(
@@ -197,9 +211,24 @@ async def ask(
     parts = diagnosis.workload.split("/")
     readers = memory.within(investigation.cluster_id, parts[1] if len(parts) == 3 else None)
     earlier = await reading.earlier(session, readers, investigation, [diagnosis])
+    asked: Tools | None = (
+        AuditedTools(
+            tools,
+            investigation.cluster_id,
+            user.username,
+            f"question on investigation {investigation.id}",
+        )
+        if tools
+        else None
+    )
     run = _Ask(investigation, diagnosis, history, redact(question.message.strip()), user.username)
     run.earlier = memory.for_model(earlier.get(diagnosis.incident_id))
-    return EventSourceResponse(run.stream(llm, tools, settings.agent_max_steps), ping=15)
+    # Outside tools answer whoever may investigate there, as in an investigation (ADR 0055).
+    namespace = parts[1] if len(parts) == 3 else None
+    if tools is not None and user.access.can("investigate", investigation.cluster_id, namespace):
+        about = f"a question of {user.username} on investigation {investigation.id}"
+        run.outside = await outside.load_quietly(session, about, user.username)
+    return EventSourceResponse(run.stream(llm, asked, settings.agent_max_steps), ping=15)
 
 
 class _Ask:
@@ -218,9 +247,10 @@ class _Ask:
         self.question = question
         self.author = author
         self.earlier: dict[str, Any] | None = None
+        self.outside: Outside | None = None
 
     async def stream(
-        self, llm: LLMClient, tools: ScopedTools | None, max_steps: int
+        self, llm: LLMClient, tools: Tools | None, max_steps: int
     ) -> AsyncIterator[dict[str, Any]]:
         steps: asyncio.Queue[str | None] = asyncio.Queue()
         by = AnsweredBy(llm)
@@ -239,6 +269,7 @@ class _Ask:
                 max_steps,
                 on_step,
                 self.earlier,
+                self.outside,
             )
         )
         task.add_done_callback(lambda _: steps.put_nowait(None))

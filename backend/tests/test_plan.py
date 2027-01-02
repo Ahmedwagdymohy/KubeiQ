@@ -41,20 +41,21 @@ def test_clusters_are_used_once_they_are_in_a_project(client: TestClient) -> Non
     assert listed() == [STAGING]
 
 
-def test_free_plan_allows_three_clusters_and_keeps_existing_ones(
+def test_free_plan_allows_five_clusters_and_keeps_existing_ones(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     created = client.post(
-        "/api/v1/projects", json={"name": "Platform", "scopes": scopes("a", "b", "c")}
+        "/api/v1/projects", json={"name": "Platform", "scopes": scopes("a", "b", "c", "d", "e")}
     )
     project_id = created.json()["id"]
     put: Callable[..., Any] = lambda *c: client.put(  # noqa: E731
         f"/api/v1/projects/{project_id}", json={"name": "Platform", "scopes": scopes(*c)}
     )
 
-    over = put("a", "b", "c", "d")
+    over = put("a", "b", "c", "d", "e", "f")
     assert over.status_code == 402
-    assert "3 clusters" in over.json()["detail"]
+    assert "5 clusters" in over.json()["detail"]
+    assert put("a", "b", "c").status_code == 200
 
     monkeypatch.setattr(plan, "max_clusters", lambda: 2)  # an install already over the limit
     assert put("a", "b", "c").status_code == 200  # keeps working
@@ -66,7 +67,7 @@ def test_free_plan_allows_three_clusters_and_keeps_existing_ones(
     assert usage["plan"] == "Free"
     assert usage["projects"] == {"used": 1, "max": 1}
     assert usage["clusters"] == {"used": 1, "max": 2}
-    assert usage["users"]["max"] == 3
+    assert usage["users"]["max"] is None  # the free plan has no user limit
 
 
 def test_only_admins_list_every_cluster(client: TestClient) -> None:

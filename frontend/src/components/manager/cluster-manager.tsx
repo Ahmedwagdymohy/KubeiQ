@@ -1,15 +1,19 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type CSSProperties } from "react";
 
 import { Modal, useConfirm } from "@/components/dialog";
+import { PlusIcon, RefreshIcon } from "@/components/icons";
 import { DEFAULT_KIND, kindKey } from "@/components/manager/kinds";
 import { HelmReleasePanel } from "@/components/manager/helm-release-panel";
+import { GitOpsAppPanel, GitOpsApps } from "@/components/manager/gitops-apps";
+import { Rollouts } from "@/components/manager/rollouts";
 import { HelmReleases } from "@/components/manager/helm-releases";
 import { KindSidebar } from "@/components/manager/kind-sidebar";
+import { Tabs } from "@/components/modal";
 import { NamespacePicker } from "@/components/shared/namespace-picker";
 import { NamespaceOverviewPage } from "@/components/manager/namespace-overview";
 import { ObjectPanel, type PanelTab } from "@/components/manager/object-panel";
@@ -18,11 +22,12 @@ import { CreateFromYaml, type YamlDraft } from "@/components/manager/yaml-panel"
 import { control, primaryButton, secondaryButton } from "@/components/settings/fields";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
 import { useToast } from "@/components/toast";
+import { Command, CommandBar, PageHeader } from "@/components/ui";
 import { useCanEdit } from "@/hooks/use-can-edit";
 import { useAllNamespaces, useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
 import { api } from "@/lib/api";
-import { HELM_RELEASES, NAMESPACE_OVERVIEW } from "@/lib/navigation";
+import { findResource, GITOPS_APPS, HELM_RELEASES, NAMESPACE_OVERVIEW, ROLLOUTS } from "@/lib/navigation";
 import { resolveCluster, setClusterScope, useClusterPicked, useClusterScope } from "@/lib/scope";
 
 type Selected = { namespace: string | null; name: string };
@@ -165,7 +170,19 @@ export function ClusterManager() {
   const kind = kinds.data?.flatMap((c) => c.kinds).find((k) => kindKey(k) === kindId) ?? null;
   const overview = kindId === NAMESPACE_OVERVIEW;
   const helm = kindId === HELM_RELEASES;
-  const page = overview || helm;
+  const gitops = kindId === GITOPS_APPS;
+  const rollouts = kindId === ROLLOUTS;
+  const page = overview || helm || gitops || rollouts;
+  // Workloads, Services and Storage are pages of their own, with their kinds as tabs.
+  const found = findResource(kindId)?.group;
+  const group = found?.tabs ? found : null;
+  const served = new Map(kinds.data?.flatMap((c) => c.kinds).map((k) => [`${k.group || "core"}/${k.resource}`, k]));
+  const tabs = (group?.items ?? []).flatMap(({ kind: key, label }): [string, string][] => {
+    const [api_, , resource] = key.split("/");
+    const k = served.get(`${api_}/${resource}`);
+    return k && (allNamespaces || k.namespaced) ? [[kindKey(k), label]] : [];
+  });
+  const queryClient = useQueryClient();
   const canCreate = useCanEdit(cluster ?? "", scope || null);
 
   const sync = (next: {
@@ -268,6 +285,8 @@ export function ClusterManager() {
       {!kind && !page && <option value="">Pick a kind</option>}
       <option value={NAMESPACE_OVERVIEW}>Namespace Overview</option>
       <option value={HELM_RELEASES}>Helm Releases</option>
+      <option value={GITOPS_APPS}>GitOps</option>
+      <option value={ROLLOUTS}>Rollouts</option>
       {kinds.data?.map((category) => (
         <optgroup key={category.name} label={category.name}>
           {category.kinds
@@ -284,7 +303,16 @@ export function ClusterManager() {
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5 sm:px-5">
+      {/* On a narrow screen an open object takes the whole page. */}
+      <div className={`flex flex-col ${selected && (kind || helm || gitops) ? "max-xl:hidden" : ""}`}>
+      <div className="px-4 pb-4 pt-4 sm:px-6 sm:pt-6">
+        <PageHeader
+          title={group?.tabs?.title ?? "All Resources"}
+          subline={group?.tabs?.subline ?? "Everything this cluster holds, by kind"}
+        />
+      </div>
+      <CommandBar flush end={<span className="hidden sm:inline">{canCreate ? "Changes are on" : "Read-only by default"}</span>}>
+        <div className="pl-2 pr-1">
         <NamespacePicker
           value={scope}
           namespaces={namespaces.data ?? []}
@@ -293,30 +321,33 @@ export function ClusterManager() {
           disabled={kind ? !kind.namespaced : false}
           onChange={pickNamespace}
         />
-        {kindSelect("md:hidden")}
-        <span className="ml-auto hidden text-sm text-subtle sm:inline">{canCreate ? "Changes are on" : "Read-only by default"}</span>
+        </div>
+        {!group && kindSelect("md:hidden")}
         {canCreate && (
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            className="h-8 rounded-lg border border-control px-2.5 text-sm text-muted transition-colors hover:text-fg"
-          >
+          <Command icon={<PlusIcon />} onClick={() => setCreating(true)}>
             Create
-          </button>
+          </Command>
         )}
+        <Command icon={<RefreshIcon />} onClick={() => void queryClient.invalidateQueries({ queryKey: ["manager"] })}>
+          Refresh
+        </Command>
+      </CommandBar>
+      {group && <Tabs tabs={tabs} active={kind ? kindKey(kind) : kindId} onChange={pickKind} />}
       </div>
 
       <div className="flex min-h-0 flex-1">
-        <KindSidebar
-          categories={kinds.data ?? []}
-          loading={kinds.isPending}
-          error={kinds.error?.message}
-          activeKey={kindId}
-          allNamespaces={allNamespaces}
-          onSelect={pickKind}
-        />
+        {!group && (
+          <KindSidebar
+            categories={kinds.data ?? []}
+            loading={kinds.isPending}
+            error={kinds.error?.message}
+            activeKey={kindId}
+            allNamespaces={allNamespaces}
+            onSelect={pickKind}
+          />
+        )}
         <div className="flex min-w-0 flex-1">
-          <div className={`min-w-0 flex-1 ${selected && (kind || helm) ? "hidden xl:block" : ""} ${overview ? "overflow-y-auto" : ""}`}>
+          <div className={`min-w-0 flex-1 ${selected && (kind || helm || gitops) ? "hidden xl:block" : ""} ${overview ? "overflow-y-auto" : ""}`}>
             {overview && (
               <NamespaceOverviewPage
                 cluster={cluster}
@@ -329,6 +360,18 @@ export function ClusterManager() {
             )}
             {helm && (
               <HelmReleases
+                key={`${cluster}|${scope}`}
+                cluster={cluster}
+                namespace={scope || null}
+                selected={selected}
+                allNamespaces={allNamespaces}
+                onSelect={select}
+                onNamespace={pickNamespace}
+              />
+            )}
+            {rollouts && <Rollouts key={`${cluster}|${scope}`} cluster={cluster} namespace={scope || null} allNamespaces={allNamespaces} onNamespace={pickNamespace} />}
+            {gitops && (
+              <GitOpsApps
                 key={`${cluster}|${scope}`}
                 cluster={cluster}
                 namespace={scope || null}
@@ -367,7 +410,7 @@ export function ClusterManager() {
               />
             )}
           </div>
-          {(kind || helm) && selected && (
+          {(kind || helm || gitops) && selected && (
             <div
               className="relative w-full min-w-0 border-l border-border xl:w-[var(--panel)] xl:max-w-[calc(100%-18rem)] xl:shrink-0"
               style={{ "--panel": `${panel.width}px` } as CSSProperties}
@@ -386,6 +429,9 @@ export function ClusterManager() {
                 className="absolute -left-1 top-0 z-20 hidden h-full w-2 cursor-col-resize touch-none transition-colors hover:bg-accent/40 focus-visible:bg-accent/40 xl:block"
               />
               {helm && <HelmReleasePanel key={`${cluster}|${selected.namespace}|${selected.name}`} cluster={cluster} namespace={selected.namespace ?? scope} name={selected.name} onClose={() => select(null)} />}
+              {gitops && selected.namespace && (
+                <GitOpsAppPanel key={`${cluster}|${selected.namespace}|${selected.name}`} cluster={cluster} namespace={selected.namespace} name={selected.name} onClose={() => select(null)} />
+              )}
               {kind && (
                 <ObjectPanel
                   key={`${cluster}|${kindId}|${selected.namespace}|${selected.name}`}

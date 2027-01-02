@@ -39,6 +39,15 @@ export function Action({
   );
 }
 
+/** Marks a product or feature that is new and not yet tried on enough real clusters, as the app does. */
+export function Preview({ className = "" }: { className?: string }) {
+  return (
+    <span className={`inline-block whitespace-nowrap border border-current px-1.5 py-0.5 text-[13px] font-bold leading-none tracking-normal ${className}`}>
+      Preview
+    </span>
+  );
+}
+
 /** A plain text link with an underline that appears on hover. */
 export function TextLink({ href, children, className = "" }: { href: string; children: ReactNode; className?: string }) {
   const cls = `underline decoration-transparent decoration-2 underline-offset-4 transition-colors hover:decoration-current ${className}`;

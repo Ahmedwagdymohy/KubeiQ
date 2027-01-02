@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Sheet } from "@/components/dialog";
 import { CloseIcon, RefreshIcon } from "@/components/icons";
 import { ActivityExport, ActivityRecords } from "@/components/settings/activity-records";
+import { EvidencePacks } from "@/components/settings/evidence-packs";
 import { control, QueryState, secondaryButton, Section } from "@/components/settings/fields";
 import { useMediaQuery } from "@/components/shared/use-media-query";
 import { EmptyState } from "@/components/states";
@@ -29,6 +30,17 @@ const ACTIONS: Record<string, string> = {
   "auth.token.refused": "Tried a change with an API token",
   "mcp.investigate": "Investigated over MCP",
   "mcp.get_pod_logs": "Read logs over MCP",
+  "auth.oauth.connect": "Connected an AI tool",
+  "auth.oauth.revoke": "Removed a connected AI tool",
+  "fix.propose": "Proposed a change through an AI tool",
+  "fix.proposal.approve": "Approved a proposed change",
+  "fix.proposal.reject": "Rejected a proposed change",
+  "mcp.source.call": "The AI called an outside tool",
+  "mcp.source.tool.changed": "An outside tool changed and lost its place",
+  "settings.mcp_source.add": "Added an MCP server",
+  "settings.mcp_source.edit": "Changed an MCP server",
+  "settings.mcp_source.remove": "Removed an MCP server",
+  "settings.mcp_source.tools": "Changed the tools the AI may call",
   "user.create": "Added user",
   "user.invite": "Invited",
   "user.update": "Updated user",
@@ -72,9 +84,22 @@ const ACTIONS: Record<string, string> = {
   "settings.gke": "Changed Google Cloud projects",
   "settings.eks": "Changed AWS regions",
   "settings.aks": "Changed Azure subscriptions",
+  "metrics.source.save": "Connected metrics at",
+  "metrics.source.remove": "Disconnected metrics",
   "settings.registry.add": "Added image registry",
   "settings.registry.edit": "Changed image registry",
   "settings.registry.remove": "Removed image registry",
+  "settings.git.add": "Added Git connection",
+  "settings.git.edit": "Changed Git connection",
+  "settings.git.remove": "Removed Git connection",
+  "settings.git.test": "Tested Git connection",
+  "git.pull_request": "Opened a pull request with a fix",
+  "chat.settings": "Changed the chat bot",
+  "chat.diagnose": "Started a scan from chat for",
+  "chat.link": "Linked a chat account on",
+  "chat.unlink": "Unlinked a chat account",
+  "metrics.source.test": "Tested metrics at",
+  "chat.approval": "Decided in chat on",
   "alerts.source.create": "Added alert source",
   "alerts.source.update": "Changed alert source",
   "alerts.source.secret": "Replaced the secret of alert source",
@@ -82,13 +107,20 @@ const ACTIONS: Record<string, string> = {
   "alerts.refused": "Alert delivery",
   "settings.memory": "Changed how long Team Memory is kept",
   "settings.sharing": "Changed public links",
+  "settings.mcp_oauth": "Changed the websites AI tools may return to",
   "security.scan": "Scanned",
   "security.schedule": "Changed the scan schedule of",
+  "security.accept": "Accepted the risk of",
+  "security.accept.end": "Ended the acceptance of",
+  "security.digest": "Changed the weekly security digest",
   "settings.registry_lookup": "Changed registry lookup",
   "report.share.create": "Made a public link to",
   "report.share.revoke": "Revoked a public link to",
   "memory.note": "Edited a note on",
   "memory.dismiss": "Dismissed a rule candidate",
+  "runbook.add": "Added the runbook",
+  "runbook.edit": "Changed the runbook",
+  "runbook.remove": "Removed the runbook",
   "k8s.scale": "Scaled",
   "k8s.restart": "Restarted",
   "k8s.delete": "Deleted",
@@ -106,6 +138,7 @@ const ACTIONS: Record<string, string> = {
   "k8s.download": "Downloaded",
   "k8s.files": "Browsed files in",
   "k8s.logs": "Read logs of",
+  "ai.tool": "The AI model read",
 };
 
 const GROUPS: [string, string][] = [
@@ -320,6 +353,7 @@ export function ActivitySection() {
           </span>
         </div>
         <ActivityRecords />
+        <EvidencePacks />
       </div>
     </Section>
   );

@@ -1,16 +1,18 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { openAssistant } from "@/components/assistant/assistant-panel";
 import { CloseIcon, SparkleIcon } from "@/components/icons";
 import { KindIcon } from "@/components/manager/kind-icons";
-import { kindResource, objectHref, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
+import { AcceptedNote, AcceptForm } from "@/components/security/accept";
+import { IN_CLUSTER, kindResource, objectHref, reporterLabel, reporterVersion, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
 import { AnsweredBy } from "@/components/shared/answered-by";
 import { ProductLink } from "@/components/shared/product-link";
 import { CodeBlock, RichText, Terminal } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
+import { useMayAccept } from "@/hooks/use-may-accept";
 import { useProducts } from "@/hooks/use-products";
 import { api, type SecurityFinding } from "@/lib/api";
 
@@ -30,13 +32,21 @@ export function FindingPanel({
   aiEnabled: boolean;
   onClose: () => void;
 }) {
-  const mayAsk = useAccess().can("investigate", cluster, finding.target.namespace) && aiEnabled;
+  const { can } = useAccess();
+  const allowed = useMayAccept();
+  const mayAsk = can("investigate", cluster, finding.target.namespace) && aiEnabled;
+  // Accepting a risk is a decision about the object: for those who may edit it.
+  const mayAccept = allowed(cluster, finding.target.namespace);
+  const [accepting, setAccepting] = useState(false);
+  // Read from a report in the cluster: its words are whoever wrote the report's, so the model
+  // gets the check's number only.
+  const fromCluster = finding.checks.every((c) => IN_CLUSTER.includes(c.tool));
   const manager = useProducts().has("manager");
   const fix = useMutation({ mutationFn: () => api.securityFix(cluster, finding.key) });
   const href = objectHref(cluster, finding.target);
   const frameworks = [...new Set(finding.checks.flatMap((c) => c.frameworks))];
   useEffect(() => {
-    const escape = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const escape = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector('[aria-modal="true"]') && onClose();
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   }, [onClose]);
@@ -48,7 +58,9 @@ export function FindingPanel({
     openAssistant(
       onNode
         ? `Explain check ${finding.checks[0]?.id} of the CIS Kubernetes Benchmark (kube-bench). Is it a real risk, and how do I fix it safely on a node?`
-        : `Explain this security finding on ${finding.target.kind} ${targetLabel(finding.target)}: "${finding.title}" (${finding.checks
+        : fromCluster
+          ? `Explain check ${finding.checks[0]?.id} of ${reporterLabel(finding.checks[0])} on ${finding.target.kind} ${targetLabel(finding.target)}. Is it a real risk in this cluster, and how do I fix it safely?`
+          : `Explain this security finding on ${finding.target.kind} ${targetLabel(finding.target)}: "${finding.title}" (${finding.checks
         .map((c) => `${toolLabel(c.tool)} ${c.id}`)
         .join(", ")}). Is it a real risk in this cluster, and how do I fix it safely?`,
     );
@@ -100,7 +112,14 @@ export function FindingPanel({
               Open in Cluster Manager
             </ProductLink>
           )}
+          {mayAccept && !finding.accepted && (
+            <button type="button" onClick={() => setAccepting(true)} className="h-8 rounded-lg border border-control px-3 font-medium hover:bg-surface">
+              Accept
+            </button>
+          )}
         </div>
+
+        {finding.accepted && <AcceptedNote cluster={cluster} accepted={finding.accepted} namespace={finding.target.namespace} onEnded={onClose} />}
 
         {fix.error && <p className="text-danger">{fix.error.message}</p>}
         {fix.data && (
@@ -137,7 +156,7 @@ export function FindingPanel({
 
         {finding.reasons.length > 0 && (
           <section className="flex flex-col gap-1.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">Why it ranks here</h3>
+            <h3 className="text-sm font-medium text-muted">Why It Ranks Here</h3>
             <ul className="flex flex-wrap gap-1.5">
               {finding.reasons.map((r) => (
                 <li key={r} className="rounded-md bg-surface px-2 py-1 text-xs text-muted">
@@ -150,21 +169,21 @@ export function FindingPanel({
 
         {finding.description && (
           <section className="flex flex-col gap-1.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">What it means</h3>
+            <h3 className="text-sm font-medium text-muted">What It Means</h3>
             <p className="leading-relaxed text-muted">{finding.description}</p>
           </section>
         )}
 
         {finding.remediation && (
           <section className="flex flex-col gap-1.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">How to fix it</h3>
+            <h3 className="text-sm font-medium text-muted">How to Fix It</h3>
             <p className="whitespace-pre-line leading-relaxed text-muted">{finding.remediation}</p>
           </section>
         )}
 
         {finding.fixes.length > 0 && (
           <section className="flex flex-col gap-1.5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">Fields to change</h3>
+            <h3 className="text-sm font-medium text-muted">Fields to Change</h3>
             <ul className="flex flex-col gap-1 font-mono text-xs">
               {finding.fixes.map((f) => (
                 <li key={f.path} className="break-all rounded-md bg-surface px-2.5 py-1.5">
@@ -178,19 +197,28 @@ export function FindingPanel({
         )}
 
         <section className="flex flex-col gap-1.5">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-subtle">Reported by</h3>
+          <h3 className="text-sm font-medium text-muted">Reported By</h3>
           <ul className="flex flex-col gap-1">
             {finding.checks.map((c) => (
               <li key={`${c.tool}:${c.id}`} className="flex items-baseline gap-2">
-                <span className="w-24 shrink-0 text-subtle">{toolLabel(c.tool)}</span>
-                <span className="font-mono text-xs">{c.id}</span>
-                <span className="min-w-0 truncate text-muted">{c.name}</span>
+                <span className="w-60 shrink-0 text-subtle">
+                  {reporterLabel(c)} {reporterVersion(c)}
+                </span>
+                <span className="break-all font-mono text-xs">{c.id}</span>
+                {c.name !== c.id && !c.id.startsWith(c.name) && <span className="min-w-0 truncate text-muted">{c.name}</span>}
               </li>
             ))}
           </ul>
           {frameworks.length > 0 && <p className="text-xs text-subtle">In {frameworks.join(", ")}</p>}
+          {finding.checks.some((c) => IN_CLUSTER.includes(c.tool)) && (
+            <p className="text-xs text-subtle">
+              {[...new Set(finding.checks.filter((c) => IN_CLUSTER.includes(c.tool)).map((c) => toolLabel(c.tool)))].join(" and ")}: read from reports that were
+              already in the cluster. KubeiQ did not run that check itself.
+            </p>
+          )}
         </section>
       </div>
+      {accepting && <AcceptForm cluster={cluster} subject={{ finding }} onClose={() => setAccepting(false)} onAccepted={onClose} />}
     </aside>
   );
 }

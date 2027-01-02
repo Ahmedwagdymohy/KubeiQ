@@ -10,7 +10,7 @@ export type Health = {
 export type Cluster = {
   id: string;
   name: string;
-  method: "kubeconfig" | "upload" | "gke" | "eks" | "aks" | "token" | "agent";
+  method: "kubeconfig" | "upload" | "gke" | "eks" | "aks" | "token" | "in-cluster" | "agent";
   server: string | null;
   namespace: string | null;
   is_default: boolean;
@@ -94,6 +94,27 @@ export type Change = {
   relation: string | null;
   rollback: string[];
   rollback_note: string | null;
+  source?: ChangeSource | null; // the GitOps app that delivered it, and its commit
+  outside_git?: boolean; // made by hand to an object that Git describes
+};
+
+/** Where a change came from: the GitOps app, and the commit and pull request behind it. */
+export type ChangeSource = {
+  tool: string;
+  app: string;
+  app_kind: string;
+  app_namespace: string;
+  repo: string | null;
+  path: string | null;
+  revision: string | null;
+  commit: string | null;
+  exact: boolean;
+  commit_title: string | null;
+  commit_author: string | null;
+  commit_url: string | null;
+  pull_number: number | null;
+  pull_title: string | null;
+  pull_url: string | null;
 };
 
 /** A change made while an earlier incident was open. */
@@ -173,6 +194,7 @@ export type Diagnosis = {
   evidence: string[];
   proof?: EvidenceItem[]; // missing on reports saved before it existed
   changes?: Change[] | null; // null or missing: not looked at
+  managed_by?: import("@/lib/gitops").GitOpsOwner | null; // the Argo CD or Flux app that delivers it
   affected: string[];
   related: string[];
   source: "rules" | "ai";
@@ -269,7 +291,10 @@ export type Investigation = InvestigationSummary & {
   report: Report | null;
   events: ProgressEvent[];
   memory: Record<string, Recall>; // by incident id
+  runbooks?: Record<string, RunbookShown[]>; // the team's runbooks that fit, by incident id
 };
+/** A runbook beside a diagnosis, and the problem or alert label it is shown for. */
+export type RunbookShown = { id: string; title: string; body: string; matched: string; updated_by: string; updated_at: string };
 
 /** One diagnosis in a report; the times come from Watch and are null when it has no record. */
 export type IssueReport = {
@@ -504,7 +529,29 @@ export type WatchIncident = {
   resolution: Episode | null; // how this one ended, once resolved
 };
 
-export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie" | "falco";
+export type ChatChannel = { channel_id: string; project_id: string };
+export type ChatBot = {
+  slack: {
+    enabled: boolean;
+    signing_secret_set: boolean;
+    bot_token_set: boolean;
+    channels: ChatChannel[];
+    team_id: string | null; // the one workspace and app it listens to, learned from the first signed request
+    app_id: string | null;
+    allow_guests: boolean;
+  };
+  teams: { enabled: boolean; security_token_set: boolean; project_id: string | null };
+  /** Where Slack and Teams post to. Null until KubeiQ knows its own address. */
+  address: string | null;
+};
+/** A secret left out keeps the saved one; an empty one removes it. */
+/** One of the signed-in user's own chat accounts. */
+export type ChatLink = { id: string; platform: "slack" | "teams"; name: string; linked_at: string };
+export type ChatBotInput = {
+  slack: { enabled: boolean; signing_secret?: string; bot_token?: string; channels: ChatChannel[]; team_id?: string; app_id?: string; allow_guests: boolean };
+  teams: { enabled: boolean; security_token?: string; project_id: string | null };
+};
+export type AlertSender = "alertmanager" | "pagerduty" | "opsgenie" | "falco" | "grafana" | "incidentio" | "rootly" | "jsm" | "betterstack";
 /** An alert another tool delivered, and what KubeiQ made of it. */
 export type IntakeAlert = {
   id: string;
@@ -711,11 +758,17 @@ export type Plan = {
   users: Usage;
   projects: Usage;
   clusters: Usage;
-  waitlist_url: string;
+  /** Where plans are compared and bought. Empty once there is a license. */
+  pricing_url: string;
   features: string[];
   license: License | null;
   accepts_keys: boolean;
 };
+export type PlanLimits = { users: number | null; projects: number | null; clusters: number | null };
+export type PlanFeature = { id: string; name: string; plan: string; area: string; flag: string | null; planned: boolean };
+/** One plan and what it adds to the one before it (`auth/plans.py` on the server). */
+export type PlanInfo = { id: string; name: string; price: string; billing: string; limits: PlanLimits; summary: string; features: PlanFeature[] };
+export type PlanMatrix = { plans: PlanInfo[]; pricing_url: string };
 /** Whether the plan has no room for one more. */
 export const atLimit = ({ used, max }: Usage) => max !== null && used >= max;
 
@@ -733,9 +786,11 @@ export type StreamState = {
 export type ActivitySettings = {
   can_export: boolean;
   retention: { licensed: boolean; days: number | null };
-  stream: { licensed: boolean; host: string | null; secret_set: boolean; webhook: StreamState; log: StreamState };
+  stream: { licensed: boolean; host: string | null; secret_set: boolean; format?: ActivityStreamFormat; webhook: StreamState; log: StreamState };
 };
-export type ActivityStreamInput = { webhook: boolean; log: boolean; url?: string; secret?: string };
+/** otlp: each event as an OpenTelemetry log request */
+export type ActivityStreamFormat = "kubeiq" | "otlp";
+export type ActivityStreamInput = { webhook: boolean; log: boolean; format?: ActivityStreamFormat; url?: string; secret?: string };
 export type ActivityFilters = { action?: string; username?: string; cluster_id?: string; q?: string };
 
 export type WorkloadPod = { name: string; status: string; ready: string; restarts: number };
@@ -772,7 +827,7 @@ export type Roles = {
 export type RoleInput = { name: string; permissions: Permission[] };
 
 /** The product modules (ADR 0006). An install may run only some of them. */
-export type ProductId = "doctor" | "map" | "manager" | "security";
+export type ProductId = "doctor" | "map" | "manager" | "security" | "cost" | "upgrades";
 
 export type Me = {
   username: string;
@@ -787,6 +842,8 @@ export type Me = {
   two_factor_setup: boolean;
   /** what this KubeiQ runs (ADR 0037) */
   products: ProductId[];
+  /** KubeiQ Cloud: we run this install, so nothing about its server is shown or used */
+  hosted?: boolean;
 };
 
 /** Where an account signs in. The last three are the company's identity provider (ADR 0031). */
@@ -804,6 +861,8 @@ export type SsoProvider = {
 };
 export type SsoSettings = { licensed: boolean; providers: Record<SsoKind, SsoProvider> };
 export type SsoTest = { ok: boolean; message: string; member_of: string[] };
+/** The OpenID Connect provider every plan has. `by_groups`: groups decide who signs in (a paid feature), not invitations. */
+export type OidcSettings = { provider: SsoProvider; by_groups: boolean };
 /** Proof that it is the account's owner; for LDAP also who they are in the directory. */
 export type SsoConnect = { password?: string; code?: string; directory_username?: string; directory_password?: string };
 
@@ -830,7 +889,11 @@ export type User = {
   created_at: string;
   projects: ProjectAccess[];
   password?: string | null; // only right after it was generated
-  status?: "invited" | "active";
+  /** waiting: someone took this admin invitation at the provider; an admin confirms it was them */
+  status?: "invited" | "waiting" | "active";
+  waiting_as?: string | null;
+  /** who at the identity provider the account belongs to; matched_by: how the invitation's address counted */
+  identity?: { subject: string; matched_by: "verified" | "unstated" | "username" | null; since: string } | null;
   last_sign_in?: string | null;
   two_factor: boolean;
 };
@@ -848,7 +911,9 @@ export type ApiToken = {
   token?: string;
 };
 
-export type Users = { users: User[]; max_users: number | null; plan: string };
+/** `invite_with`: how an allowed email signs in without a password, the default first. Empty: they get a password. */
+export type InviteWay = "google" | "oidc";
+export type Users = { users: User[]; max_users: number | null; plan: string; invite_with: InviteWay[] };
 
 export type ProjectScope = { cluster_id: string; namespaces: string[] };
 export type ProjectMember = { user_id: string; role: ProjectRole; username?: string };
@@ -923,6 +988,15 @@ export type ResourceList = {
   rows: ResourceRow[];
   truncated: boolean;
 };
+/** What KubeiQ knows about a popular custom resource (cert-manager, KEDA, Gateway API, ...). */
+export type CuratedView = {
+  status: string;
+  tone: "ok" | "warning" | "bad" | "done";
+  summary: string;
+  facts: { label: string; value: string }[];
+  conditions: { type: string; state: "ok" | "bad" | "waiting"; text: string; message: string | null; since: string | null }[];
+  related: { label: string; group: string; version: string; resource: string; namespace: string | null; name: string }[];
+};
 export type KubeObject = {
   object: Record<string, unknown> & {
     metadata?: {
@@ -938,6 +1012,7 @@ export type KubeObject = {
   };
   yaml: string;
   values_hidden: boolean;
+  curated?: CuratedView | null;
   /** `kubectl port-forward` commands. Null for kinds without ports. */
   port_forward: PortForward | null;
 };
@@ -1185,14 +1260,26 @@ export type NetworkSummary = {
 };
 export type NetworkCoverage = NetworkSummary & { workloads: WorkloadCoverage[] };
 export type SecurityNetwork = { summary: NetworkSummary | null; workloads: WorkloadCoverage[] };
-export type PolicyRule = { kind: string; name: string; action: string; violations: number; listed: number; audited_at: string | null };
 export type SecuritySeverity = "critical" | "high" | "medium" | "low";
 export type SecurityTarget = { kind: string; name: string; namespace: string | null };
 /** ``access``: the registry asked for credentials, or refused those it got. */
 export type FailedImage = { image: string; reason: "access" | "other" };
 export type ImageRegistry = { host: string; username: string; password_set: boolean; created_by: string; updated_at: string };
-export type SecurityTool = "trivy" | "kubescape" | "kubelinter" | "gatekeeper" | "kubeiq" | "kube-bench";
-export type SecurityCheck = { tool: SecurityTool; id: string; name: string; frameworks: string[] };
+/** The last three are results other tools left in the cluster, which KubeiQ only reads. */
+export type SecurityTool =
+  | "trivy"
+  | "kubescape"
+  | "kubelinter"
+  | "gatekeeper"
+  | "kubeiq"
+  | "kube-bench"
+  | "trivy-operator"
+  | "policy-report"
+  | "kubescape-operator";
+/** ``version``: of the scanner that reported it. ``by``: the engine a policy report names, such as kyverno. */
+export type SecurityCheck = { tool: SecurityTool; id: string; name: string; frameworks: string[]; version?: string; by?: string };
+/** Someone accepted it until a date. It stays listed. */
+export type SecurityAccepted = { id: string; reason: string; by: string; at: string; until: string; scope: "object" | "namespace" | "image" };
 export type SecurityFinding = {
   key: string;
   title: string;
@@ -1210,6 +1297,7 @@ export type SecurityFinding = {
   line?: number | null;
   /** Not there in the scan before. */
   new?: boolean;
+  accepted?: SecurityAccepted | null;
 };
 export type ManifestReport = {
   findings: SecurityFinding[];
@@ -1232,6 +1320,13 @@ export type SecurityVulnerability = {
   url: string | null;
   workloads: SecurityTarget[];
   new?: boolean;
+  /** loaded at runtime in one of these workloads; false: in none; null: not known */
+  loaded?: boolean | null;
+  /** what an uploaded VEX document says about it for this image */
+  vex?: "not_affected" | "fixed" | "under_investigation" | "affected" | null;
+  vex_note?: string | null;
+  scanners?: { tool: SecurityTool; version: string }[];
+  accepted?: SecurityAccepted | null;
 };
 export type SecurityControl = {
   framework: string;
@@ -1344,8 +1439,10 @@ export type PostureSummary = {
 export type SecurityOverview = {
   scan: SecurityScan;
   cluster_wide: boolean;
+  /** Open ones. What someone accepted is counted in ``accepted`` and stays listed. */
   findings: Record<SecuritySeverity, number>;
   vulnerabilities: Record<SecuritySeverity, number>;
+  accepted: { findings: number; vulnerabilities: number };
   fixable: number;
   images: number;
   images_failed: FailedImage[];
@@ -1365,7 +1462,364 @@ export type FindingFix = {
   caution: string | null;
 } & AnsweredBy;
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+// --- Cluster Cost (ADR 0060). Money is a monthly run-rate in the price sheet's currency. ---
+
+/** What a price rests on: a public list price, generic per-resource rates, the admin's own sheet. */
+export type CostBasis = "list" | "generic" | "custom" | "opencost" | "mixed";
+export type CostGroup = "namespace" | "workload" | "label" | "node";
+
+export type CostRow = {
+  key: string;
+  name: string;
+  namespace: string | null;
+  kind: string | null;
+  monthly: number;
+  cpu_monthly: number;
+  memory_monthly: number;
+  gpu_monthly: number;
+  storage_monthly: number;
+  network_monthly: number;
+  cpu_request: number;
+  cpu_usage: number | null;
+  memory_request: number;
+  memory_usage: number | null;
+  pods: number;
+  basis: CostBasis;
+};
+
+export type CostNode = {
+  name: string;
+  instance: string | null;
+  region: string | null;
+  provider: string | null;
+  spot: boolean;
+  basis: CostBasis;
+  cores: number;
+  memory: number;
+  gpus: number;
+  monthly: number;
+  idle_monthly: number;
+  pods: number;
+  cpu_requested: number;
+  memory_requested: number;
+};
+
+export type CostReport = {
+  cluster_id: string;
+  at: string;
+  currency: string;
+  source: "kubeiq" | "opencost";
+  /** The OpenCost in the cluster, if there is one, and whether its prices are used. */
+  opencost: {
+    found: boolean; // an admin confirmed one, and it is there
+    used: boolean;
+    suggested: CostService[]; // what looks like OpenCost; none is read until an admin confirms it
+    namespace: string | null;
+    name: string | null;
+    nodes: number;
+    error: string | null;
+    grant: string | null;
+  };
+  group: CostGroup;
+  label: string | null;
+  whole: boolean;
+  monthly: number;
+  compute_monthly: number | null;
+  storage_monthly: number;
+  network_monthly: number;
+  idle_monthly: number | null;
+  idle_share: number | null;
+  accuracy: Partial<Record<CostBasis, number>>;
+  metrics: boolean;
+  gaps: Record<string, string>;
+  rows: CostRow[];
+  nodes: CostNode[];
+  prices_updated: string;
+  notes: string[];
+};
+
+export type CostFleet = {
+  currency: string;
+  monthly: number;
+  idle_monthly: number;
+  prices_updated: string;
+  clusters: {
+    cluster_id: string;
+    name: string;
+    monthly: number | null;
+    idle_monthly: number | null;
+    idle_share: number | null;
+    nodes: number | null;
+    basis: CostBasis | null;
+    source: "kubeiq" | "opencost";
+    error: string | null;
+  }[];
+};
+
+export type CostConfidence = "high" | "medium" | "low";
+export type WasteType =
+  | "idle_workload"
+  | "abandoned_namespace"
+  | "over_requested"
+  | "never_ready"
+  | "empty_node"
+  | "unattached_volume"
+  | "unused_claim"
+  | "idle_load_balancer"
+  | "zero_replicas";
+export type WasteFinding = {
+  id: string;
+  type: WasteType;
+  title: string;
+  cause: string;
+  namespace: string | null;
+  kind: string;
+  name: string;
+  monthly: number;
+  confidence: CostConfidence;
+  evidence: string[];
+  action: string;
+  check: string | null; // read-only, shown first
+  command: string | null;
+  destructive: boolean; // the command stops or deletes something
+  basis: CostBasis;
+};
+export type CostSavings = {
+  cluster_id: string;
+  currency: string;
+  monthly: number;
+  idle_monthly: number | null;
+  possible_monthly: number;
+  by_type: Partial<Record<WasteType, number>>;
+  findings: WasteFinding[];
+  whole: boolean;
+  measured_hours: number;
+  notes: string[];
+};
+/** One resource of one container: CPU in cores, memory in bytes. */
+export type SizingAmount = {
+  request: number | null;
+  limit: number | null;
+  recommended: number | null;
+  recommended_limit: number | null;
+  p95: number | null;
+  peak: number | null;
+  mean: number | null;
+  now: number | null;
+};
+export type SizingNote = { kind: "oom" | "at_limit" | "jvm" | "python" | "autoscaler" | "short_history" | "first_look" | "no_request"; text: string };
+export type Recommendation = {
+  id: string;
+  namespace: string;
+  kind: string;
+  name: string;
+  container: string;
+  pods: number;
+  cpu: SizingAmount;
+  memory: SizingAmount;
+  hours: number;
+  samples: number;
+  since: string | null;
+  source: string;
+  confidence: CostConfidence;
+  direction: "lower" | "raise" | "mixed";
+  monthly: number;
+  notes: SizingNote[];
+  needs_restart: boolean;
+  applicable: boolean;
+  blocked: string | null; // why KubeiQ does not apply it yet
+};
+export type RightSizing = {
+  cluster_id: string;
+  currency: string;
+  source: string;
+  measured_hours: number;
+  metrics: boolean;
+  lower_monthly: number;
+  raise_monthly: number;
+  recommendations: Recommendation[];
+  whole: boolean;
+};
+
+export type SizingLine = { container: string; field: string; before: string | null; after: string | null };
+export type SizingReview = {
+  id: string;
+  summary: string;
+  namespace: string;
+  kind: string;
+  name: string;
+  lines: SizingLine[];
+  before: string;
+  after: string;
+  owners: { tool: string; text: string }[];
+  warnings: string[];
+  confirm_name: string | null;
+  monthly: number;
+  currency: string;
+  expires_at: string;
+};
+export type LedgerEntry = {
+  id: string;
+  namespace: string;
+  kind: string;
+  name: string;
+  summary: string;
+  lines: SizingLine[];
+  status: "applying" | "applied" | "kept" | "reverted" | "undone" | "changed" | "gone" | "failed" | "dropped";
+  monthly: number;
+  saved: number;
+  currency: string;
+  username: string;
+  applied_at: string | null;
+  watch_until: string | null;
+  ended_at: string | null;
+  ended_by: string | null;
+  reason: string | null;
+  can_undo: boolean;
+};
+// The two totals count entries in `currency` only; `other_currencies` are listed and not added up.
+export type CostLedger = {
+  cluster_id: string;
+  currency: string;
+  in_effect_monthly: number;
+  saved: number;
+  other_currencies: string[];
+  entries: LedgerEntry[];
+  confirm_name: string | null;
+};
+
+export type SleepHours = { days: number[]; wake_at: string; sleep_at: string; timezone: string; enabled: boolean };
+export type SleepSchedule = SleepHours & {
+  id: string;
+  cluster_id: string;
+  namespace: string;
+  state: "awake" | "asleep";
+  held: { kind: string; name: string; replicas: number }[];
+  skipped: { kind: string; name: string; reason: string }[];
+  next_change: string | null;
+  awake_until: string | null;
+  asleep_share: number;
+  monthly: number;
+  saved: number;
+  currency: string;
+  paused: string | null;
+  username: string;
+  created_at: string;
+};
+export type SleepSchedules = { cluster_id: string; production: boolean; changes: boolean; schedules: SleepSchedule[] };
+/** What a schedule would do, read from the cluster now: shown before it is saved. */
+export type SleepPreview = {
+  asleep_now: boolean;
+  next_change: string | null;
+  workloads: { kind: string; name: string; replicas: number }[];
+  skipped: { kind: string; name: string; reason: string }[];
+};
+export type CostService = { namespace: string; name: string; port: number };
+/** The services of one cluster an admin said KubeiQ may read prices and GPU use from. */
+export type CostSources = { opencost: CostService | null; dcgm_namespace: string | null };
+/** Something KubeiQ changed in a cluster and means to change back, with the commands that do it by hand. */
+export type HeldChange = { product: string; cluster_id: string; what: string; restore: string[] };
+export type ChangesSetting = { enabled: boolean; held: HeldChange[] };
+
+export type GpuNode = {
+  name: string;
+  instance: string | null;
+  model: string | null;
+  sharing: "whole" | "time_sliced" | "mig";
+  gpus: number;
+  requested: number;
+  monthly: number;
+  unallocated_monthly: number;
+  basis: CostBasis;
+};
+export type GpuWorkload = {
+  namespace: string;
+  kind: string;
+  name: string;
+  role: "notebook" | "model_server" | "training" | "other";
+  gpus: number;
+  pods: number;
+  monthly: number;
+  since: string | null;
+  reading: { percent: number; memory_gb: number } | null;
+  flags: ("idle" | "notebook" | "pending" | "oom")[];
+};
+export type GpuWaiting = { namespace: string; name: string; queue: string | null; gpus: number; reason: string; since: string | null };
+export type GpuReport = {
+  cluster_id: string;
+  currency: string;
+  gpus: number;
+  requested: number;
+  monthly: number;
+  unallocated_monthly: number;
+  idle_monthly: number;
+  nodes: GpuNode[];
+  workloads: GpuWorkload[];
+  waiting: GpuWaiting[];
+  // "found": exporter pods exist and no admin has confirmed their namespace, so none is read.
+  dcgm: { state: "none" | "found" | "read" | "forbidden" | "error"; namespace: string | null; suggested: string[]; exporters: number; grant: string | null };
+  kueue: boolean;
+};
+export type ScalingAdvice = {
+  kind: string;
+  tone: "blocks" | "limits" | "info";
+  title: string;
+  text: string;
+  todo: string;
+  objects: { kind: string; namespace: string | null; name: string }[];
+  more: number;
+  nodes: string[];
+  monthly: number;
+};
+export type CostAutoscaling = {
+  cluster_id: string;
+  currency: string;
+  autoscaler: "karpenter" | "cluster_autoscaler" | "none";
+  idle_monthly: number;
+  idle_share: number;
+  advice: ScalingAdvice[];
+};
+
+export type CostBudget = {
+  id: string;
+  name: string;
+  cluster_id: string;
+  namespace: string | null;
+  monthly: number;
+  currency: string;
+  spent: number;
+  forecast: number;
+  run_rate: number;
+  seen_days: number;
+  elapsed_days: number;
+  month_days: number;
+  state: "ok" | "near" | "forecast" | "over" | "unknown"; // unknown: set in another currency than the price sheet
+  sheet_currency: string | null;
+};
+export type CostAlertSettings = { anomaly_percent: number; anomaly_min_daily: number; digest_weekday: number; digest_hour: number };
+
+export type CostTrend = { currency: string; points: { day: string; cost: number; hours: number; idle: number | null }[] };
+
+export type PriceSheet = {
+  currency: string;
+  usd_rate: number;
+  mode: "auto" | "custom";
+  cpu_core_hour: number;
+  memory_gb_hour: number;
+  gpu_hour: number;
+  storage_gb_month: number;
+  load_balancer_hour: number;
+  discount: number;
+  spot_discount: number;
+  instances: Record<string, number>;
+  storage_classes: Record<string, number>;
+  opencost: boolean;
+};
+
+export type PriceTableInfo = { updated: string; prices: number; loaded: boolean; providers: Record<string, number> };
+export type CostPrices = { sheet: PriceSheet; table: PriceTableInfo; shipped: PriceTableInfo };
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -1397,14 +1851,75 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export type UpgradeLevel = "blocker" | "warning" | "info" | "ok";
+export type UpgradeReport = {
+  cluster_id: string;
+  current: string;
+  current_full: string;
+  target: string;
+  targets: string[];
+  ready: boolean;
+  apis: {
+    level: UpgradeLevel;
+    kind: string;
+    namespace: string | null;
+    name: string;
+    api_version: string;
+    removed_in: string;
+    replacement: string | null;
+    writers: { manager: string; api_version: string; at: string | null }[];
+    advice: string;
+    command: string | null;
+  }[];
+  api_calls: { level: UpgradeLevel; api_version: string; resource: string; removed_in: string | null; replacement: string | null }[];
+  addons: { level: UpgradeLevel; id: string; name: string; version: string | null; image: string; where: string; summary: string; link: string | null }[];
+  nodes: { level: UpgradeLevel; summary: string; nodes: string[]; count: number }[];
+  support: {
+    provider: string | null;
+    level: UpgradeLevel;
+    summary: string;
+    standard_until: string | null;
+    extended_until: string | null;
+    extra_per_month: number | null;
+    link: string | null;
+    as_of: string | null; // set only when the bundled provider dates are turned on
+  };
+  unknown: { what: string; why: string }[];
+  apis_cover: string;
+  data_checked: string; // the day the list was read against apis_source
+  apis_source: string;
+  scanned_objects: number;
+  truncated: boolean;
+};
+
+export type MetricMeasure = "cpu" | "memory" | "throttling" | "restarts" | "network_errors";
+export type MetricSeries = { labels: Record<string, string>; points: [number, number][] };
+export type MetricHistory = { what: MetricMeasure; unit: string; query: string; series: MetricSeries[]; truncated: boolean };
+/** Where a cluster's Prometheus-compatible metrics are: an address, or a Service in the cluster. */
+export type MetricsConfig = {
+  mode: "url" | "service";
+  url?: string | null;
+  namespace?: string | null;
+  service?: string | null;
+  port?: number | null;
+  scheme?: "http" | "https";
+  path_prefix?: string;
+  auth?: "none" | "bearer" | "basic";
+  username?: string | null;
+  headers?: Record<string, string>;
+};
+export type MetricsSource = { config: MetricsConfig; secret_set: boolean; updated_at: string | null; updated_by: string | null };
+export type MetricsCandidate = { namespace: string; service: string; port: number; product: string };
+export type MetricsTest = { ok: boolean; detail: string | null; targets: number; containers: boolean; throttling: boolean; kube_state: boolean };
+
 const encodeCluster = (id: string) => id.split("/").map(encodeURIComponent).join("/");
 
-const json = (method: string, body?: unknown): RequestInit => ({
+export const json = (method: string, body?: unknown): RequestInit => ({
   method,
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
-const query = (params: Record<string, string | number | boolean | null | undefined>) =>
+export const query = (params: Record<string, string | number | boolean | null | undefined>) =>
   Object.entries(params)
     .filter(([, v]) => v !== null && v !== undefined && v !== "")
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
@@ -1417,11 +1932,15 @@ export const api = {
   /** The second step. The first one left a short-lived cookie that says who is signing in. */
   loginCode: (code: string) => request<Me>("/api/v1/auth/login/code", json("POST", { code })),
   logout: () => request<void>("/api/v1/auth/logout", json("POST")),
-  signInMethods: () => request<{ google: boolean; sso: SsoOption[] }>("/api/v1/auth/providers"),
+  signInMethods: () => request<{ google: boolean; sso: SsoOption[]; hosted?: boolean }>("/api/v1/auth/providers"),
   directoryLogin: (username: string, password: string) =>
     request<Me | { two_factor_required: true }>("/api/v1/auth/sso/ldap/login", json("POST", { username, password })),
   connectSso: (kind: SsoKind, proof: SsoConnect) =>
     request<{ url: string | null }>(`/api/v1/me/sso/${kind}/connect`, json("POST", proof)),
+  oidcSettings: () => request<OidcSettings>("/api/v1/settings/oidc"),
+  saveOidc: (body: Record<string, unknown>) => request<OidcSettings>("/api/v1/settings/oidc", json("PUT", body)),
+  testOidc: (settings: Record<string, unknown>) =>
+    request<{ ok: boolean; message: string }>("/api/v1/settings/oidc/test", json("POST", { settings })),
   ssoSettings: () => request<SsoSettings>("/api/v1/settings/sso"),
   saveSso: (kind: SsoKind, body: Record<string, unknown>) =>
     request<SsoSettings>(`/api/v1/settings/sso/${kind}`, json("PUT", body)),
@@ -1444,17 +1963,19 @@ export const api = {
   twoFactorPolicy: () => request<TwoFactorPolicy>("/api/v1/settings/two-factor"),
   saveTwoFactorPolicy: (required: boolean) =>
     request<TwoFactorPolicy>("/api/v1/settings/two-factor", json("PUT", { required })),
+  confirmFirstSignIn: (userId: string) => request<void>(`/api/v1/users/${userId}/first-sign-in`, json("POST", {})),
+  refuseFirstSignIn: (userId: string) => request<void>(`/api/v1/users/${userId}/first-sign-in`, json("DELETE")),
   resetTwoFactor: (userId: string) => request<void>(`/api/v1/users/${userId}/two-factor`, json("DELETE")),
   apiTokens: () => request<ApiToken[]>("/api/v1/me/tokens"),
   createApiToken: (name: string, expires_days: number | null) =>
     request<ApiToken>("/api/v1/me/tokens", json("POST", { name, expires_days })),
   revokeApiToken: (id: string) => request<void>(`/api/v1/me/tokens/${id}`, json("DELETE")),
   users: () => request<Users>("/api/v1/users"),
-  inviteUser: (body: { email: string; role: InviteRole; project_id?: string }) =>
+  inviteUser: (body: { email: string; role: InviteRole; project_id?: string; sign_in?: InviteWay }) =>
     request<User>("/api/v1/users/invite", json("POST", body)),
   createUser: (body: { username: string; role: Role; password?: string }) =>
     request<User>("/api/v1/users", json("POST", body)),
-  updateUser: (id: string, body: { role?: Role; reset_password?: boolean }) =>
+  updateUser: (id: string, body: { role?: Role; reset_password?: boolean; company_sign_in?: boolean }) =>
     request<User>(`/api/v1/users/${id}`, json("PATCH", body)),
   deleteUser: (id: string) => request<void>(`/api/v1/users/${id}`, json("DELETE")),
   roles: () => request<Roles>("/api/v1/roles"),
@@ -1473,6 +1994,7 @@ export const api = {
   /** Admins: every connected cluster, also those not in a project yet. */
   allClusters: () => request<Cluster[]>("/api/v1/clusters?all=true"),
   plan: () => request<Plan>("/api/v1/plan"),
+  plans: () => request<PlanMatrix>("/api/v1/plans"),
   saveLicense: (key: string) => request<License>("/api/v1/settings/license", json("PUT", { key })),
   removeLicense: () => request<void>("/api/v1/settings/license", json("DELETE")),
   /** Open incidents and the ones resolved in the last `hours`, within the caller's access. */
@@ -1490,6 +2012,18 @@ export const api = {
   saveWatch: (body: WatchSettings) => request<WatchStatus>("/api/v1/watch", json("PUT", body)),
   clusterSummary: (clusterId: string) =>
     request<ClusterSummary>(`/api/v1/clusters/${encodeCluster(clusterId)}/summary`),
+  upgradeReport: (clusterId: string, target: string | null) =>
+    request<UpgradeReport>(`/api/v1/upgrades?${query({ cluster_id: clusterId, target })}`),
+  metricsStatus: (clusterId: string) => request<{ connected: boolean }>(`/api/v1/metrics/status?${query({ cluster_id: clusterId })}`),
+  metricHistory: (clusterId: string, opts: { namespace: string; pod: string; owner: "pod" | "workload"; what: MetricMeasure; minutes: number }) =>
+    request<MetricHistory>(`/api/v1/metrics/history?${query({ cluster_id: clusterId, ...opts })}`),
+  metricsSource: (clusterId: string) => request<MetricsSource | null>(`/api/v1/metrics/source?${query({ cluster_id: clusterId })}`),
+  metricsCandidates: (clusterId: string) => request<MetricsCandidate[]>(`/api/v1/metrics/discover?${query({ cluster_id: clusterId })}`),
+  saveMetricsSource: (clusterId: string, body: { config: MetricsConfig; secret?: string | null }) =>
+    request<MetricsSource>(`/api/v1/metrics/source?${query({ cluster_id: clusterId })}`, json("PUT", body)),
+  testMetricsSource: (clusterId: string, body: { config: MetricsConfig; secret?: string | null }) =>
+    request<MetricsTest>(`/api/v1/metrics/source/test?${query({ cluster_id: clusterId })}`, json("POST", body)),
+  removeMetricsSource: (clusterId: string) => request<void>(`/api/v1/metrics/source?${query({ cluster_id: clusterId })}`, json("DELETE")),
   usage: (clusterId: string, hours = 24) =>
     request<UsagePoint[]>(`/api/v1/clusters/${encodeCluster(clusterId)}/usage?hours=${hours}`),
   feed: (clusterId: string, opts: { namespace?: string | null; warnings?: boolean; limit?: number } = {}) =>
@@ -1533,9 +2067,42 @@ export const api = {
   checkEdit: (body: { cluster_id: string; namespace: string | null; yaml: string; before?: string }) =>
     request<ManifestCheck>("/api/v1/manager/check", json("POST", body)),
   securityNetwork: (clusterId: string) => request<SecurityNetwork>(`/api/v1/security/network?${query({ cluster_id: clusterId })}`),
-  securityPolicies: (clusterId: string) => request<PolicyRule[]>(`/api/v1/security/policies?${query({ cluster_id: clusterId })}`),
   securitySummary: (clusterId: string) => request<PostureSummary>("/api/v1/security/summary", json("POST", { cluster_id: clusterId })),
   securityFix: (clusterId: string, key: string) => request<FindingFix>("/api/v1/security/fix", json("POST", { cluster_id: clusterId, key })),
+  costReport: (clusterId: string, group: CostGroup, label?: string | null) =>
+    request<CostReport>(`/api/v1/cost/report?${query({ cluster_id: clusterId, group, label: group === "label" ? label : null })}`),
+  costLabels: (clusterId: string) => request<string[]>(`/api/v1/cost/labels?${query({ cluster_id: clusterId })}`),
+  costFleet: () => request<CostFleet>("/api/v1/cost/fleet"),
+  costTrend: (clusterId: string, days = 30) => request<CostTrend>(`/api/v1/cost/trend?${query({ cluster_id: clusterId, days })}`),
+  costSavings: (clusterId: string) => request<CostSavings>(`/api/v1/cost/savings?${query({ cluster_id: clusterId })}`),
+  costRightSizing: (clusterId: string) => request<RightSizing>(`/api/v1/cost/rightsizing?${query({ cluster_id: clusterId })}`),
+  reviewRightSizing: (body: { cluster_id: string; namespace: string; kind: string; name: string }) =>
+    request<SizingReview>("/api/v1/cost/rightsizing/review", json("POST", body)),
+  applyCostChange: (id: string, watchMinutes: number, confirm?: string) =>
+    request<LedgerEntry>(`/api/v1/cost/changes/${encodeURIComponent(id)}/apply`, json("POST", { watch_minutes: watchMinutes, confirm })),
+  undoCostChange: (id: string, confirm?: string) => request<LedgerEntry>(`/api/v1/cost/changes/${encodeURIComponent(id)}/undo`, json("POST", { confirm })),
+  costLedger: (clusterId: string) => request<CostLedger>(`/api/v1/cost/ledger?${query({ cluster_id: clusterId })}`),
+  costSleep: (clusterId: string) => request<SleepSchedules>(`/api/v1/cost/sleep?${query({ cluster_id: clusterId })}`),
+  addCostSleep: (body: SleepHours & { cluster_id: string; namespace: string }) => request<SleepSchedule>("/api/v1/cost/sleep", json("POST", body)),
+  saveCostSleep: (id: string, body: SleepHours & { cluster_id: string; namespace: string }) =>
+    request<SleepSchedule>(`/api/v1/cost/sleep/${encodeURIComponent(id)}`, json("PUT", body)),
+  previewCostSleep: (body: SleepHours & { cluster_id: string; namespace: string }) => request<SleepPreview>("/api/v1/cost/sleep/preview", json("POST", body)),
+  costSources: (clusterId: string) => request<CostSources>(`/api/v1/cost/sources?${query({ cluster_id: clusterId })}`),
+  saveCostSources: (clusterId: string, sources: CostSources) => request<CostSources>("/api/v1/cost/sources", json("PUT", { cluster_id: clusterId, ...sources })),
+  wakeCostSleep: (id: string, hours: number) => request<SleepSchedule>(`/api/v1/cost/sleep/${encodeURIComponent(id)}/wake`, json("POST", { hours })),
+  removeCostSleep: (id: string) => request<void>(`/api/v1/cost/sleep/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  costGpu: (clusterId: string) => request<GpuReport>(`/api/v1/cost/gpu?${query({ cluster_id: clusterId })}`),
+  costAutoscaling: (clusterId: string) => request<CostAutoscaling>(`/api/v1/cost/autoscaling?${query({ cluster_id: clusterId })}`),
+  costBudgets: (clusterId: string) => request<CostBudget[]>(`/api/v1/cost/budgets?${query({ cluster_id: clusterId })}`),
+  addCostBudget: (body: { name: string; cluster_id: string; namespace: string | null; monthly: number }) => request<CostBudget>("/api/v1/cost/budgets", json("POST", body)),
+  removeCostBudget: (id: string) => request<void>(`/api/v1/cost/budgets/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  costAlerts: () => request<CostAlertSettings>("/api/v1/cost/alerts"),
+  saveCostAlerts: (body: CostAlertSettings) => request<CostAlertSettings>("/api/v1/cost/alerts", json("PUT", body)),
+  costPrices: () => request<CostPrices>("/api/v1/cost/prices"),
+  saveCostPrices: (sheet: PriceSheet) => request<CostPrices>("/api/v1/cost/prices", json("PUT", sheet)),
+  loadPriceTable: (file: File) =>
+    request<CostPrices>("/api/v1/cost/prices/table", { method: "POST", body: file, headers: { "content-type": "application/octet-stream" } }),
+  forgetPriceTable: () => request<CostPrices>("/api/v1/cost/prices/table", { method: "DELETE" }),
   distribution: (clusterId: string, namespace: string | null) =>
     request<Distribution>(`/api/v1/insights/distribution?${query({ cluster_id: clusterId, namespace })}`),
   workspace: () => request<WorkspaceSettings>("/api/v1/me/workspace"),
@@ -1551,6 +2118,11 @@ export const api = {
   saveRegistry: (body: { host: string; username: string; password?: string }) =>
     request<ImageRegistry>("/api/v1/settings/registries", json("PUT", body)),
   removeRegistry: (host: string) => request<void>(`/api/v1/settings/registries/${encodeURIComponent(host)}`, json("DELETE")),
+  chatBot: () => request<ChatBot>("/api/v1/settings/chat-bot"),
+  saveChatBot: (body: ChatBotInput) => request<ChatBot>("/api/v1/settings/chat-bot", json("PUT", body)),
+  chatLinkCode: () => request<{ code: string; command: string; expires_in_seconds: number }>("/api/v1/chat/link-code", json("POST")),
+  chatLinks: () => request<ChatLink[]>("/api/v1/chat/links"),
+  removeChatLink: (id: string) => request<void>(`/api/v1/chat/links/${encodeURIComponent(id)}`, { method: "DELETE" }),
   alertSources: () => request<AlertSource[]>("/api/v1/settings/alert-sources"),
   createAlertSource: (body: AlertSourceInput) => request<AlertSource>("/api/v1/settings/alert-sources", json("POST", body)),
   saveAlertSource: (id: string, body: AlertSourceInput) => request<AlertSource>(`/api/v1/settings/alert-sources/${id}`, json("PUT", body)),
@@ -1613,8 +2185,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, content }),
     }),
-  deleteKubeconfig: (id: string) =>
-    request<void>(`/api/v1/settings/kubeconfigs/${id}`, { method: "DELETE" }),
+  // force: remove it even though KubeiQ could not give back what it holds in its clusters.
+  deleteKubeconfig: (id: string, force = false) =>
+    request<void>(`/api/v1/settings/kubeconfigs/${id}${force ? "?force=true" : ""}`, { method: "DELETE" }),
   about: () => request<About>("/api/v1/settings/about"),
   gke: () => request<GkeSettings>("/api/v1/settings/gke"),
   putGke: (projects: GkeProject[]) =>
@@ -1643,8 +2216,8 @@ export const api = {
     request<ClusterProbe>("/api/v1/settings/token-clusters", json("POST", body)),
   updateTokenCluster: (body: TokenClusterInput) =>
     request<ClusterProbe>(`/api/v1/settings/token-clusters/${body.name}`, json("PUT", body)),
-  deleteTokenCluster: (name: string) =>
-    request<void>(`/api/v1/settings/token-clusters/${name}`, json("DELETE")),
+  deleteTokenCluster: (name: string, force = false) =>
+    request<void>(`/api/v1/settings/token-clusters/${name}${force ? "?force=true" : ""}`, json("DELETE")),
   hideCluster: (clusterId: string, hidden: boolean) =>
     request<void>("/api/v1/settings/clusters/hidden", json("PUT", { cluster_id: clusterId, hidden })),
   /** Admins: every connected cluster, without probing them (fast). */
@@ -1655,7 +2228,7 @@ export const api = {
     request<AgentCode>("/api/v1/agent/clusters", json("POST", { name, project_id: projectId })),
   agentCode: (name: string) => request<AgentCode>(`/api/v1/agent/clusters/${name}/code`, json("POST", {})),
   revokeAgent: (name: string) => request<AgentCluster>(`/api/v1/agent/clusters/${name}/revoke`, json("POST", {})),
-  deleteAgentCluster: (name: string) => request<void>(`/api/v1/agent/clusters/${name}`, json("DELETE")),
+  deleteAgentCluster: (name: string, force = false) => request<void>(`/api/v1/agent/clusters/${name}${force ? "?force=true" : ""}`, json("DELETE")),
   kinds: (clusterId: string) =>
     request<KindCategory[]>(`/api/v1/manager/resources?${query({ cluster_id: clusterId })}`),
   resources: (clusterId: string, kind: KindInfo, namespace: string | null) =>
@@ -1723,9 +2296,9 @@ export const api = {
   registrySetting: () => request<{ enabled: boolean }>("/api/v1/settings/registry-lookup"),
   saveRegistrySetting: (enabled: boolean) =>
     request<{ enabled: boolean }>("/api/v1/settings/registry-lookup", json("PUT", { enabled })),
-  changesSetting: () => request<{ enabled: boolean }>("/api/v1/settings/changes"),
-  saveChangesSetting: (enabled: boolean) =>
-    request<{ enabled: boolean }>("/api/v1/settings/changes", json("PUT", { enabled })),
+  changesSetting: () => request<ChangesSetting>("/api/v1/settings/changes"),
+  saveChangesSetting: ({ enabled, force = false }: { enabled: boolean; force?: boolean }) =>
+    request<ChangesSetting>("/api/v1/settings/changes", json("PUT", { enabled, force })),
   workloadHealth: (clusterId: string, namespace?: string | null, fresh = false) =>
     request<WorkloadHealth>(`/api/v1/fleet/health?${query({ cluster_id: clusterId, namespace: namespace || undefined, fresh: fresh || undefined })}`),
   map: (clusterId: string, namespace: string | null) =>
@@ -1753,7 +2326,7 @@ export function fileDownloadUrl(clusterId: string, namespace: string, pod: strin
 }
 
 /** A link, not a request: the browser writes the file as it arrives, however long the log is. */
-export function activityExportUrl(format: "csv" | "jsonl", range: { since?: string; until?: string }, filters: ActivityFilters) {
+export function activityExportUrl(format: "csv" | "jsonl" | "otlp", range: { since?: string; until?: string }, filters: ActivityFilters) {
   return `${API_BASE_URL}/api/v1/audit/export?${query({ format, ...range, ...filters })}`;
 }
 
@@ -1871,3 +2444,6 @@ export function askIncident(
     signal,
   );
 }
+
+/** For feature modules that keep their own types and calls beside this file (lib/log-sources.ts). */
+export { request as apiRequest, json as jsonBody };

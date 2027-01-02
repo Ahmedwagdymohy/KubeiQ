@@ -1,0 +1,26 @@
+# The app reads a config file that is not in the container.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: geo
+  namespace: kubeiq-eval-missing-file
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: geo
+  template:
+    metadata:
+      labels:
+        app: geo
+    spec:
+      containers:
+      - name: app
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - |
+          echo "geo-service 0.9"
+          cat /etc/geo/regions.yaml || exit 1
+          exec sleep 3600

@@ -2,12 +2,14 @@
 the namespaces the user may read. Every tool is read-only; Secrets are never read."""
 
 import asyncio
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from kubeiq.agent.tools import _NS, TOOL_SPECS, AgentTools, _dump, _spec
 from kubeiq.collectors import events, pods
+from kubeiq.core import toolcalls
 from kubeiq.core.k8s import REQUEST_TIMEOUT
 
 _OPTIONAL_NS = {"type": "string", "description": "Namespace (optional: all you may read)"}
@@ -59,6 +61,31 @@ class ScopedTools:
         return self.namespaces is None or (namespace is not None and namespace in self.namespaces)
 
     async def run(self, name: str, arguments: dict[str, Any]) -> str:
+        """Run one tool. With a recorder connected (core/toolcalls.py), say who ran it."""
+        if not toolcalls.enabled():
+            return await self._run(name, arguments)
+        started = time.monotonic()
+        result = await self._run(name, arguments)
+        who = toolcalls.current()
+        target = arguments.get("pod") or arguments.get("name") or arguments.get("workload")
+        await toolcalls.emit(
+            toolcalls.ToolCall(
+                agent=who.agent,
+                actor=who.actor,
+                session=who.session,
+                token=who.token,
+                tool=name,
+                cluster_id=who.cluster_id,
+                namespace=str(arguments["namespace"]) if arguments.get("namespace") else None,
+                target=str(target)[:200] if target else None,
+                ok=not result.startswith("error:"),
+                refused=result.startswith("error: you may not read"),
+                ms=int((time.monotonic() - started) * 1000),
+            )
+        )
+        return result
+
+    async def _run(self, name: str, arguments: dict[str, Any]) -> str:
         namespace = arguments.get("namespace")
         if name in NAMESPACED and not self._allowed(namespace):
             return (

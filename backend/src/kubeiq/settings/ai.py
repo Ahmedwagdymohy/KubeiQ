@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kubeiq.agent import budget, prices
 from kubeiq.agent.connection import Connection, Task
 from kubeiq.agent.llm import LiteLLMClient, LLMError, check_endpoint
-from kubeiq.core.config import Settings
+from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import DEFAULT_ORG, AIConnection
 from kubeiq.settings import repository
 from kubeiq.settings.crypto import SecretError, decrypt, encrypt
@@ -29,7 +29,7 @@ from kubeiq.settings.models import (
     ConnectionOut,
     TestResult,
 )
-from kubeiq.settings.providers import BY_ID, litellm_model
+from kubeiq.settings.providers import BY_ID, SERVER_IDENTITY, litellm_model
 from kubeiq.settings.service import registry_lookup
 
 ENVIRONMENT = "environment"
@@ -219,6 +219,11 @@ async def _checked(body: ConnectionIn, saved: AIConnection | None) -> dict[str, 
     provider = BY_ID.get(body.provider)
     if provider is None:
         raise AIError(f"Unknown provider '{body.provider}'")
+    if provider.id in SERVER_IDENTITY and get_settings().hosted:
+        raise AIError(
+            f"KubeiQ Cloud cannot use {provider.label}: it signs in as the server it runs on. "
+            "Choose a provider that takes an API key"
+        )
     base = (body.api_base or "").strip().rstrip("/") or None
     if provider.needs_base and not base:
         raise AIError("Enter the endpoint")

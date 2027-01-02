@@ -6,12 +6,13 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDownIcon, CloseIcon, GitHubIcon, MenuIcon } from "@/components/icons";
 import { Logo } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { Preview } from "@/components/ui";
 import { DOCS_URL, GITHUB_URL, PAGES, PRODUCTS } from "@/lib/site";
 
 const link = "underline decoration-transparent decoration-2 underline-offset-4 transition-colors hover:decoration-current";
 
 /** The pages the wide header names; the rest are in the phone menu and the footer. */
-const BAR = PAGES.filter((p) => p.href === "/pricing" || p.href === "/security");
+const BAR = PAGES.filter((p) => ["/pricing", "/security", "/compare"].includes(p.href));
 
 type Open = "products" | "menu" | null;
 
@@ -68,20 +69,23 @@ export function SiteHeader() {
                   className={`transition-transform motion-reduce:transition-none ${open === "products" ? "rotate-180" : ""}`}
                 />
               </button>
-              <div id="products-menu" hidden={open !== "products"} className="absolute right-0 top-full w-80 pt-2">
-                <div className="bg-bg p-2 text-fg shadow-2xl shadow-shade">
-                  {PRODUCTS.map(({ slug, name, description }) => (
+              <div id="products-menu" hidden={open !== "products"} className="absolute -left-6 top-full w-[620px] pt-2">
+                <div className="grid grid-cols-2 bg-bg p-2 text-fg shadow-2xl shadow-shade">
+                  {PRODUCTS.map(({ slug, name, description, preview }) => (
                     <Link
                       key={slug}
                       href={`/products/${slug}`}
                       onClick={close}
                       className="flex flex-col gap-0.5 px-4 py-3 transition-colors hover:bg-surface-2"
                     >
-                      <span className="text-base font-bold">{name}</span>
+                      <span className="flex items-center gap-2 text-base font-bold">
+                        {name}
+                        {preview && <Preview />}
+                      </span>
                       <span className="text-sm font-medium text-muted">{description}</span>
                     </Link>
                   ))}
-                  <p className="px-4 pb-2 pt-1 text-sm font-medium text-subtle">
+                  <p className="col-span-2 px-4 pb-2 pt-1 text-sm font-medium text-subtle">
                     Every product is included in one install
                   </p>
                 </div>
@@ -130,9 +134,12 @@ export function SiteHeader() {
         <nav aria-label="Menu" className="frame flex flex-col gap-8 py-8">
           <div className="flex flex-col">
             <p className="pb-2 text-base font-semibold text-muted">Products</p>
-            {PRODUCTS.map(({ slug, name, description }) => (
+            {PRODUCTS.map(({ slug, name, description, preview }) => (
               <Link key={slug} href={`/products/${slug}`} onClick={close} className="flex flex-col gap-0.5 py-3">
-                <span className="text-2xl font-extrabold tracking-[-0.03em]">{name}</span>
+                <span className="flex items-center gap-3 text-2xl font-extrabold tracking-[-0.03em]">
+                  {name}
+                  {preview && <Preview />}
+                </span>
                 <span className="text-base font-medium text-muted">{description}</span>
               </Link>
             ))}

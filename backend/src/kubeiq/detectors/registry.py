@@ -31,6 +31,7 @@ def run_detectors(bundle: EvidenceBundle) -> list[Finding]:
         evictions,
         ingress,
         jobs,
+        metrics,
         network,
         nodes,
         probes,
@@ -46,5 +47,14 @@ def run_detectors(bundle: EvidenceBundle) -> list[Finding]:
         except Exception:
             # A buggy detector must never break an investigation.
             logger.exception("Detector {} failed", name)
+    # Rules from the admin's detector packs (ADR 0058), after the built-in ones.
+    try:
+        from kubeiq.detectors import packs
+
+        if loaded := packs.active().packs:
+            findings.extend(packs.findings(bundle, loaded))
+    except Exception:
+        logger.exception("Detector packs failed")
+    metrics.annotate(findings, bundle)
     # Safety net: every unhealthy pod must end up in at least one finding.
     return findings + unexplained_pods(bundle, findings)

@@ -26,6 +26,10 @@ from kubeiq.core.config import get_settings
 from kubeiq.db.models import DEFAULT_ORG, AuditEvent, ChangeState, WatchIncident
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.detectors.models import Incident
+from kubeiq.git import service as git
+from kubeiq.gitops import correlate
+from kubeiq.gitops import service as gitops
+from kubeiq.gitops.models import App, Owner
 
 MAX_INCIDENTS = 30  # looked into per scan
 PARALLEL = 4
@@ -85,6 +89,8 @@ class ChangeFinder:
         # The last scan, for looking back once it is known what it no longer finds.
         self.api: ApiClient | None = None
         self.bundle: EvidenceBundle | None = None
+        # The GitOps app behind each incident's workload, by incident id (ADR 0050).
+        self.owners: dict[str, Owner] = {}
 
     async def find(
         self, api: ApiClient, bundle: EvidenceBundle, incidents: list[Incident]
@@ -206,7 +212,59 @@ class ChangeFinder:
             return changes
 
         results = await asyncio.gather(*(one(i) for i in wanted))
-        return {i.id: r for i, r in zip(wanted, results, strict=True) if r is not None}
+        found = {i.id: r for i, r in zip(wanted, results, strict=True) if r is not None}
+        await self._delivered(api, wanted, targets, found)
+        return found
+
+    async def _delivered(
+        self,
+        api: ApiClient,
+        incidents: list[Incident],
+        targets: dict[str, Target],
+        found: dict[str, list[Change]],
+    ) -> None:
+        """Which GitOps app manages each failing workload, and which of its changes that app
+        delivered. Never raises: a cluster without Argo CD or Flux has nothing to say here."""
+        try:
+            state = await gitops.state_of(self.cluster_id, api)
+            if not state.apps:
+                return
+            delivered: list[tuple[App, list[Change]]] = []
+            for incident in incidents:
+                workloads = targets[incident.id].workloads
+                if not workloads:
+                    continue
+                first = workloads[0]
+                meta = journal.to_dict(api, first.raw)["metadata"]
+                owner = gitops.owner_in(
+                    state,
+                    first.kind,
+                    first.namespace,
+                    first.name,
+                    meta.get("labels") or {},
+                    meta.get("annotations") or {},
+                )
+                # An app that is not believed about this workload is named only when it is in
+                # the workload's own namespace: whoever reads the incident may read that app.
+                owner = gitops.shown(owner, bool(owner and owner.namespace == first.namespace))
+                app = gitops.app_of(state, owner) if owner else None
+                if owner is None or app is None:
+                    continue
+                self.owners[incident.id] = owner
+                managed = {r.ref for r in app.resources} | {first.ref}
+                mine = [c for c in found.get(incident.id, []) if c.ref in managed]
+                correlate.attach(app, mine)
+                if owner.trusted and owner.verified:
+                    delivered.append((app, [c for c in mine if c.source]))
+            if any(changes for _, changes in delivered):
+                left = git.MAX_LOOKUPS
+                async with get_sessionmaker()() as session, asyncio.timeout(git.LOOKUP_SECONDS):
+                    for app, changes in delivered:
+                        left -= await git.enrich(session, self.cluster_id, app, changes, left)
+        except TimeoutError:
+            logger.debug("Git: commit lookups took too long for {}", self.cluster_id)
+        except Exception as exc:
+            logger.warning("GitOps state failed for {}: {}", self.cluster_id, type(exc).__name__)
 
 
 def _quiet(fn: Any, *args: Any) -> list[Found]:

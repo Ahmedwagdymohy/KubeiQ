@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { QueryState, secondaryButton, Section } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
+import { useMe } from "@/hooks/use-me";
 import { api } from "@/lib/api";
 import { GITHUB_URL } from "@/lib/products";
 import { exactTime, timeAgo } from "@/lib/time";
@@ -11,6 +12,7 @@ import { exactTime, timeAgo } from "@/lib/time";
 export function AboutSection() {
   const about = useQuery({ queryKey: ["settings", "about"], queryFn: api.about });
   const toast = useToast();
+  const hosted = useMe().data?.hosted;
   const a = about.data;
   const rows: [string, string][] = a
     ? [
@@ -21,7 +23,9 @@ export function AboutSection() {
         ["Running since", a.started_at ? `${exactTime(a.started_at)} (${timeAgo(a.started_at)})` : "Unknown"],
         ["Clusters", `${a.clusters} connected`],
         ["Users", String(a.users)],
-        ["Server kubeconfig", a.local_kubeconfig.error ? a.local_kubeconfig.error : `${a.local_kubeconfig.contexts} contexts`],
+        ...(hosted
+          ? []
+          : ([["Server kubeconfig", a.local_kubeconfig.error ? a.local_kubeconfig.error : `${a.local_kubeconfig.contexts} contexts`]] as [string, string][])),
       ]
     : [];
   // Support details without secrets: versions, counts and states only.
@@ -32,7 +36,7 @@ export function AboutSection() {
         `Database ${a.database}`,
         `Running since ${a.started_at ?? "?"}`,
         `Clusters ${a.clusters}, users ${a.users}`,
-        `Server kubeconfig: ${a.local_kubeconfig.error ?? `${a.local_kubeconfig.contexts} contexts`}`,
+        ...(hosted ? [] : [`Server kubeconfig: ${a.local_kubeconfig.error ?? `${a.local_kubeconfig.contexts} contexts`}`]),
         `Browser ${typeof navigator === "undefined" ? "" : navigator.userAgent}`,
       ].join("\n")
     : "";
@@ -49,7 +53,7 @@ export function AboutSection() {
           ))}
           <dt className="text-subtle">Docs</dt>
           <dd>
-            <a href={`${GITHUB_URL}/tree/main/docs/user`} className="text-accent hover:underline">
+            <a href={`${GITHUB_URL}/tree/main/docs/user`} className="break-words text-accent hover:underline">
               github.com/Ahmedwagdymohy/KubeiQ
             </a>
           </dd>
@@ -60,7 +64,7 @@ export function AboutSection() {
             </a>
           </dd>
         </dl>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <button
             type="button"
             className={secondaryButton}

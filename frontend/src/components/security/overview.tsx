@@ -4,8 +4,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { SparkleIcon } from "@/components/icons";
 import { Changes } from "@/components/security/changes";
-import { SeverityCounts, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
+import { FixTheseFirst } from "@/components/security/fixes";
+import { IN_CLUSTER, SeverityCounts, SeverityPill, targetLabel, toolLabel } from "@/components/security/shared";
 import { AnsweredBy } from "@/components/shared/answered-by";
+import { ErrorState, SkeletonRows } from "@/components/states";
 import { RichText } from "@/components/ui";
 import { api, type SecurityFinding, type SecurityOverview } from "@/lib/api";
 
@@ -24,7 +26,7 @@ const REFUSED: Record<string, string> = {
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="flex flex-col gap-2 rounded-lg border border-border p-4">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-subtle">{title}</h2>
+      <h2 className="text-sm font-medium text-muted">{title}</h2>
       {children}
     </section>
   );
@@ -70,14 +72,20 @@ export function OverviewView({
     mutationFn: () => api.securitySummary(cluster),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["security-overview", cluster] }),
   });
-  if (data.isPending) return <p className="text-sm text-muted">Reading the last scan</p>;
-  if (data.error) return <p className="text-sm text-danger">{data.error.message}</p>;
+  if (data.isPending) return <SkeletonRows rows={8} />;
+  if (data.error) return <ErrorState title="The last scan did not load" error={data.error} onRetry={() => data.refetch()} />;
   const o = data.data;
   const score = o.scan.score;
   const v = score !== null ? verdict(score) : null;
   const notes = [...new Set(o.tools.flatMap((t) => t.notes ?? []))];
   const blocked = Object.entries(o.refused);
   const ai = o.ai_summary ?? summary.data ?? null;
+  const accepted = o.accepted.findings + o.accepted.vulnerabilities;
+  const openFinding = async (key: string) => {
+    const all = await queryClient.fetchQuery({ queryKey: ["security-findings", cluster], queryFn: () => api.securityFindings(cluster) });
+    const found = all.find((f) => f.key === key);
+    if (found) onOpen(found);
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -99,6 +107,11 @@ export function OverviewView({
             {Object.values(o.findings).reduce((a, b) => a + b, 0)}
           </button>
           <SeverityCounts counts={o.findings} />
+          {accepted > 0 && (
+            <button type="button" onClick={() => onTab("accepted")} className="w-fit text-xs text-subtle hover:text-accent">
+              Open ones. {accepted} more {accepted === 1 ? "is" : "are"} accepted
+            </button>
+          )}
         </Card>
         <Card title="Vulnerabilities">
           <button type="button" onClick={() => onTab("vulnerabilities")} className="text-left text-3xl font-semibold tabular-nums hover:text-accent">
@@ -131,6 +144,8 @@ export function OverviewView({
           )}
         </Card>
       </div>
+
+      <FixTheseFirst cluster={cluster} onOpenFinding={openFinding} onTab={onTab} />
 
       {o.changes && <Changes changes={o.changes} onOpen={onOpen} onTab={onTab} />}
 
@@ -167,7 +182,7 @@ export function OverviewView({
               )}
               {ai.quick_wins.length > 0 && (
                 <div className="flex flex-col gap-1 text-sm">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-subtle">Quick wins</span>
+                  <span className="text-sm font-medium text-muted">Quick Wins</span>
                   <ul className="ml-4 list-disc space-y-0.5 text-muted">
                     {ai.quick_wins.map((w) => (
                       <li key={w}>
@@ -198,9 +213,9 @@ export function OverviewView({
 
       <section className="flex flex-col rounded-lg border border-border">
         <div className="flex items-center justify-between px-4 py-3">
-          <h2 className="font-semibold">Highest risk</h2>
+          <h2 className="font-semibold">Highest Risk</h2>
           <button type="button" onClick={() => onTab("findings")} className="text-sm text-accent hover:underline">
-            All findings
+            All Findings
           </button>
         </div>
         <ul className="flex flex-col border-t border-border">
@@ -239,7 +254,9 @@ export function OverviewView({
                 ? t.ok
                   ? "kube-bench's results read"
                   : `No result from kube-bench: ${t.error}`
-                : `${toolLabel(t.tool)} ${t.version} ${t.ok ? `ran in ${Math.round(t.seconds)}s` : `failed: ${t.error}`}`,
+                : IN_CLUSTER.includes(t.tool)
+                  ? `${toolLabel(t.tool)}${t.tool === "policy-report" ? "s" : "'s reports"} read from the cluster${t.version ? ` (${t.version})` : ""}`
+                  : `${toolLabel(t.tool)} ${t.version} ${t.ok ? `ran in ${Math.round(t.seconds)}s` : `failed: ${t.error}`}`,
           )
           .join(". ")}
         .{" "}

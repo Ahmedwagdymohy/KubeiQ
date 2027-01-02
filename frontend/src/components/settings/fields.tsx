@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { ErrorState, SkeletonRows } from "@/components/states";
+import { PreviewNote } from "@/components/ui";
 
 export const input =
   "h-10 w-full rounded-lg border border-control bg-bg px-3 text-sm text-fg transition-colors placeholder:text-subtle focus:border-accent";
@@ -39,25 +40,29 @@ export function Section({
   title,
   description,
   aside,
+  preview,
   children,
 }: {
   id: string;
   title: string;
   description: string;
+  /** What of it has not run on the real thing yet: see `PreviewNote`. */
+  preview?: string;
   aside?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section
       id={id}
-      className="mx-auto grid max-w-[800px] scroll-mt-6 gap-x-10 gap-y-4 border-t border-border py-8 first:border-t-0 first:pt-0 2xl:max-w-[1152px] 2xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)]"
+      className="grid max-w-[880px] scroll-mt-6 gap-x-10 gap-y-4 border-t border-border py-8 first:border-t-0 first:pt-0 2xl:max-w-[1152px] 2xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)]"
     >
       <div className="flex flex-col gap-1.5 2xl:pt-2">
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         <p className="text-sm text-muted">{description}</p>
+        {preview && <PreviewNote untried={preview} className="mt-1" />}
         {aside && <div className="mt-3 text-sm text-muted">{aside}</div>}
       </div>
-      <div className="min-w-0 rounded-2xl bg-surface p-4 sm:p-5">{children}</div>
+      <div className="min-w-0 rounded-lg border border-border bg-bg p-4 sm:p-5">{children}</div>
     </section>
   );
 }
@@ -131,6 +136,6 @@ export function Switch({
 
 /** The one filled action on a screen: the logo cyan. */
 export const primaryButton =
-  "inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-strong active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-strong active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50";
 export const secondaryButton =
-  "inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-control bg-bg px-3.5 text-sm font-medium text-fg transition-colors hover:border-subtle hover:bg-surface active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-control bg-bg px-3.5 text-sm font-medium text-fg transition-colors hover:border-subtle hover:bg-surface active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50";

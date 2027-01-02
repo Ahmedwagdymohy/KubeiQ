@@ -1,0 +1,17 @@
+# Nothing kept in the cluster: your own Postgres, your own keys, no access to this cluster.
+url: https://kubeiq.example.com
+database:
+  existingSecret: kubeiq-database
+  key: url
+keys:
+  encryption:
+    existingSecret: kubeiq-keys
+  master:
+    existingSecret: kubeiq-keys
+    key: master
+persistence:
+  enabled: false
+cluster:
+  enabled: false
+images:
+  pullSecrets: [registry]

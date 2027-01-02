@@ -1,21 +1,26 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { AboutSection } from "@/components/settings/about-section";
 import { AlertsSection } from "@/components/settings/alerts-section";
+import { ChatBotSection } from "@/components/settings/chat-bot-section";
 import { NotificationsSection } from "@/components/settings/notifications-section";
 import { AppearanceSection, DangerSection, GeneralSection } from "@/components/settings/workspace-sections";
+import { GitSection } from "@/components/settings/git-section";
 import { LicenseSection } from "@/components/settings/license-section";
+import { LogSourcesSection } from "@/components/settings/log-sources-section";
 import { AccountSection } from "@/components/settings/account-section";
 import { ActivitySection } from "@/components/settings/activity-section";
 import { AISection } from "@/components/settings/ai-section";
 import { ChangesSection } from "@/components/settings/changes-section";
 import { ClustersSection } from "@/components/settings/clusters-section";
+import { McpSourcesSection } from "@/components/settings/mcp-sources-section";
 import { MemorySection } from "@/components/settings/memory-section";
 import { ProjectsSection } from "@/components/settings/projects-section";
 import { RegistriesSection } from "@/components/settings/registries-section";
 import { RegistryLookupSection } from "@/components/settings/registry-lookup-section";
+import { RunbooksSection } from "@/components/settings/runbooks-section";
 import { RolesSection } from "@/components/settings/roles-section";
 import { SharingSection } from "@/components/settings/sharing-section";
 import { SignInSection } from "@/components/settings/signin-section";
@@ -34,12 +39,15 @@ const VIEWS: Record<SettingsArea, (has: (product: ProductId) => boolean) => Reac
   general: () => <GeneralSection />,
   notifications: () => <NotificationsSection />,
   alerts: () => <AlertsSection />,
+  chat: () => <ChatBotSection />,
   appearance: () => <AppearanceSection />,
   license: () => <LicenseSection />,
   danger: () => <DangerSection />,
   ai: () => <AISection />,
+  "mcp-sources": (has) => (has("doctor") ? <McpSourcesSection /> : <p className="text-sm text-muted">MCP sources are used by Cluster Doctor, which is not turned on.</p>),
   clusters: () => <ClustersSection />,
   memory: () => <MemorySection />,
+  runbooks: () => <RunbooksSection />,
   registries: (has) => (
     <>
       {has("security") && <RegistriesSection />}
@@ -47,6 +55,8 @@ const VIEWS: Record<SettingsArea, (has: (product: ProductId) => boolean) => Reac
     </>
   ),
   changes: () => <ChangesSection />,
+  git: () => <GitSection />,
+  logs: () => <LogSourcesSection />,
   users: () => <UsersSection />,
   signin: () => (
     <>
@@ -78,10 +88,15 @@ export function SettingsView() {
   const active = areaFromHash(hash, admin);
 
   const groups = [...new Set(areas.map((a) => a.group))];
+  const nav = useRef<HTMLElement>(null);
+  // The list is longer than a small window: the current area has to be in it.
+  useEffect(() => {
+    nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+  }, [active]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-      {/* Below lg: one grouped picker instead of a long strip of fourteen links. */}
+    <div className="flex flex-1 flex-col lg:flex-row">
+      {/* Below lg: one grouped picker instead of a long strip of links. */}
       <div className="shrink-0 border-b border-border px-4 py-3 sm:px-6 lg:hidden">
         <label className="mx-auto flex max-w-[800px] items-center gap-3 text-sm">
           <span className="shrink-0 font-medium text-muted">Settings</span>
@@ -100,7 +115,12 @@ export function SettingsView() {
           </select>
         </label>
       </div>
-      <nav aria-label="Settings" className="hidden w-[208px] shrink-0 border-r border-border p-3 lg:block">
+      {/* It stays while the area scrolls, and scrolls by itself when the window is short. */}
+      <nav
+        ref={nav}
+        aria-label="Settings"
+        className="hidden w-[208px] shrink-0 self-start overflow-y-auto p-3 lg:sticky lg:top-0 lg:block lg:max-h-[calc(100dvh-58px)]"
+      >
         <ul className="flex flex-col gap-0.5">
           {areas.map(({ id, label, group }, i) => (
             <li key={id}>
@@ -120,7 +140,7 @@ export function SettingsView() {
           ))}
         </ul>
       </nav>
-      <div className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:py-8">{VIEWS[active](has)}</div>
+      <div className="min-w-0 flex-1 border-border px-4 py-6 sm:px-6 lg:border-l lg:py-8">{VIEWS[active](has)}</div>
     </div>
   );
 }

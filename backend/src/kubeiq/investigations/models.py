@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from kubeiq.agent.diagnosis import DiagnosisReport
 from kubeiq.core.times import UtcDatetime as UtcDatetime
 from kubeiq.memory.models import Recall
+from kubeiq.runbooks.models import RunbookShown
 
 
 class InvestigationRequest(BaseModel):
@@ -49,6 +50,8 @@ class InvestigationDetail(InvestigationSummary):
     events: list[EventOut] = []
     # Earlier times of the same problems, by incident, as far as this reader may see them.
     memory: dict[str, Recall] = {}
+    # The team's runbooks that fit each incident, found when the report is read (ADR 0058).
+    runbooks: dict[str, list[RunbookShown]] = {}
 
 
 class ChatQuestion(BaseModel):

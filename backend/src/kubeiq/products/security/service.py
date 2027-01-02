@@ -22,16 +22,21 @@ from kubeiq.network.models import NetworkCoverage, WorkloadCoverage
 from kubeiq.network.service import coverage as network_coverage
 from kubeiq.notifications import outbox
 from kubeiq.products.security import (
+    acceptances,
     announce,
     compare,
     exposure,
     gatekeeper,
+    inuse,
     merge,
     network,
     nodes,
+    reports,
     runner,
+    supply,
     tools,
 )
+from kubeiq.products.security.inuse import RuntimeUse
 from kubeiq.products.security.models import (
     SEVERITIES,
     Comparison,
@@ -39,6 +44,7 @@ from kubeiq.products.security.models import (
     NodeChecks,
     ScanResult,
     ToolRun,
+    Vulnerability,
 )
 from kubeiq.settings import registries
 
@@ -191,11 +197,12 @@ async def run(registry: ClusterRegistry, scan_id: str, cluster_id: str) -> None:
         if not results:
             errors = "; ".join(f"{r.tool}: {r.error}" for r in runs if r.error)
             raise RuntimeError(errors or "No scanner finished")
-        await progress("Reading network policies, node checks and Gatekeeper's results")
+        await progress("Reading network policies, node checks and the cluster's own reports")
         state, more, own_runs, checks = await asyncio.to_thread(read_cluster, api, name)
         results += more
         runs += own_runs
         await progress("Ranking what was found")
+        in_use = await asyncio.to_thread(inuse.collect, api)
         try:
             exposed = await asyncio.to_thread(exposure.exposed_workloads, api)
         except Exception as exc:
@@ -203,8 +210,13 @@ async def run(registry: ClusterRegistry, scan_id: str, cluster_id: str) -> None:
             exposed = set()
         # Kubescape's result first: its compliance score is the scan's score.
         results.sort(key=lambda r: r.compliance is None)
-        combined = merge.combine(results, exposed)
-        await save(scan_id, combined, runs, refused, state, checks, name)
+        # Marked once the scanners' rows are one, so the numbers count each vulnerability once.
+        usage: list[RuntimeUse] = []
+        combined = merge.combine(
+            results, exposed, lambda found: usage.append(inuse.mark(found, in_use))
+        )
+        merge.stamp(combined, {r.tool: r.version for r in runs})
+        await save(scan_id, combined, runs, refused, state, checks, name, usage[0])
     except asyncio.CancelledError:
         await _update(
             scan_id,
@@ -270,6 +282,12 @@ def read_cluster(
         results.append(on_nodes)
     if (run_ := nodes.tool_run(checks, time.monotonic() - started)) is not None:
         runs.append(run_)
+    try:
+        for read in reports.collect(api):
+            results.append(read.result)
+            runs.append(read.run())
+    except Exception as exc:
+        logger.warning("Could not read the reports in the cluster: {}", exc)
     return state, results, runs, checks
 
 
@@ -280,6 +298,7 @@ def summarize(
     state: NetworkCoverage | None = None,
     checks: NodeChecks | None = None,
     comparison: Comparison | None = None,
+    usage: RuntimeUse | None = None,
 ) -> dict[str, Any]:
     findings = Counter(f.severity for f in result.findings)
     vulns = Counter(v.severity for v in result.vulnerabilities)
@@ -298,6 +317,7 @@ def summarize(
         "rules": [r.model_dump() for r in result.rules],
         "nodes": checks.model_dump(mode="json") if checks else None,
         "comparison": comparison.model_dump(mode="json") if comparison else None,
+        "in_use": usage.model_dump() if usage else None,
     }
 
 
@@ -309,6 +329,7 @@ async def save(
     state: NetworkCoverage | None = None,
     checks: NodeChecks | None = None,
     cluster: str | None = None,
+    usage: RuntimeUse | None = None,
 ) -> None:
     async with get_sessionmaker()() as session:
         scan = await session.get(SecurityScan, scan_id)
@@ -344,9 +365,9 @@ async def save(
                     (v.image, v.id, v.package, w.ref) in change.vulnerabilities for w in workloads
                 )
                 v.new = v.new or new
-                data = v.model_copy(update={"workloads": workloads, "new": new}).model_dump(
-                    mode="json"
-                )
+                # Each namespace's row says what its own workloads load, and no other's.
+                mine = {"workloads": workloads, "new": new, "loaded": inuse.overall(workloads)}
+                data = v.model_copy(update=mine).model_dump(mode="json")
                 rows.append(
                     SecurityItem(
                         scan_id=scan_id,
@@ -375,7 +396,14 @@ async def save(
         scan.step = None
         scan.finished_at = datetime.now(UTC)
         scan.score = merge.score(result)
-        scan.summary = summarize(result, runs, refused, state, checks, change.comparison)
+        scan.summary = summarize(result, runs, refused, state, checks, change.comparison, usage)
+        # What someone accepted is not news, also when it is new on another object.
+        acceptances.mark(
+            await acceptances.active(session, scan.cluster_id),
+            result.findings,
+            result.vulnerabilities,
+        )
+        supply.apply_vex(result.vulnerabilities, await supply.statements(session))
         if message := announce.message(
             scan_id, scan.cluster_id, await _cluster_name(session, scan.cluster_id, cluster), result
         ):
@@ -458,6 +486,7 @@ async def forget_clusters(session: AsyncSession, cluster_ids: set[str]) -> None:
     await session.execute(
         delete(SecuritySchedule).where(SecuritySchedule.cluster_id.in_(cluster_ids))
     )
+    await acceptances.forget_clusters(session, cluster_ids)
     await session.commit()
 
 
@@ -476,6 +505,22 @@ async def items(
         query = query.where(SecurityItem.namespace.in_(sorted(namespaces)))
     rows = await session.execute(query.order_by(SecurityItem.position, SecurityItem.id))
     return list(rows.scalars())
+
+
+def whole_vulnerabilities(rows: list[dict[str, Any]]) -> list[Vulnerability]:
+    """A vulnerability is stored once per namespace that runs the image: put the workloads back
+    together."""
+    merged: dict[tuple[str, str, str], Vulnerability] = {}
+    for row in rows:
+        v = Vulnerability.model_validate(row)
+        key = (v.image, v.id, v.package)
+        if key in merged:
+            merged[key].workloads.extend(v.workloads)
+            merged[key].new |= v.new
+            merged[key].loaded = inuse.overall(merged[key].workloads)
+        else:
+            merged[key] = v
+    return list(merged.values())
 
 
 async def count_for(session: AsyncSession, scan_id: str, namespaces: set[str]) -> dict[str, int]:

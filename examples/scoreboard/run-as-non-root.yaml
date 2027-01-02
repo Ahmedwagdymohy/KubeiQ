@@ -1,0 +1,21 @@
+# The pod requires a non-root user and the image runs as root.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: banner
+  namespace: kubeiq-eval-run-as-non-root
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: banner
+  template:
+    metadata:
+      labels:
+        app: banner
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        securityContext:
+          runAsNonRoot: true

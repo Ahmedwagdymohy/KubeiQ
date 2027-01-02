@@ -5,14 +5,16 @@ import { useState, type ReactNode } from "react";
 
 import { Modal } from "@/components/dialog";
 import { Tabs } from "@/components/modal";
-import { AgentConnection, AgentPanel } from "@/components/settings/agent-panel";
+import { AGENT_UNTRIED, AgentConnection, AgentPanel } from "@/components/settings/agent-panel";
 import { CLOUD_METHOD, CloudAccess, CloudPanel, useClouds } from "@/components/settings/cloud-connect";
 import { LabelEditor } from "@/components/settings/cluster-labels";
+import { MetricsTab } from "@/components/settings/cluster-metrics";
 import { connectUrl } from "@/components/settings/cluster-parts";
 import { ConnectPanel, FixPanel, PasteKubeconfig } from "@/components/settings/connect-panel";
 import { control, Field, input, primaryButton, QueryState, secondaryButton, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
-import { Terminal } from "@/components/ui";
+import { Preview, Terminal } from "@/components/ui";
+import { useMe } from "@/hooks/use-me";
 import { useProducts } from "@/hooks/use-products";
 import {
   api,
@@ -34,6 +36,7 @@ export const METHOD_LABEL: Record<Cluster["method"], string> = {
   eks: "AWS",
   aks: "Azure",
   token: "Token",
+  "in-cluster": "KubeiQ's own cluster",
   agent: "Agent",
 };
 
@@ -54,7 +57,7 @@ function useRefresh() {
   };
 }
 
-type EditTab = "general" | "connection" | "usage" | "alerts";
+type EditTab = "general" | "connection" | "usage" | "alerts" | "metrics";
 
 /** Edit a cluster: General (name, labels, namespace, project), Connection, Usage thresholds. */
 export function EditClusterDialog({
@@ -88,6 +91,7 @@ export function EditClusterDialog({
           ["connection", "Connection"],
           ["usage", "Usage"],
           ["alerts", "Alerts"],
+          ["metrics", "Metrics"],
         ]}
         active={tab}
         onChange={setTab}
@@ -97,8 +101,9 @@ export function EditClusterDialog({
         {tab === "connection" && <ConnectionTab cluster={cluster} onFixed={() => { refresh(); onClose(); }} />}
         {tab === "usage" && <UsageTab meta={meta} onChange={setMeta} />}
         {tab === "alerts" && <AlertsTab cluster={cluster} onSaved={onClose} />}
+        {tab === "metrics" && <MetricsTab cluster={cluster} onSaved={onClose} />}
       </div>
-      {tab !== "connection" && tab !== "alerts" && (
+      {tab !== "connection" && tab !== "alerts" && tab !== "metrics" && (
         <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-3 border-t border-border bg-bg px-5 py-3">
           {save.error && <span className="mr-auto text-sm text-danger">{(save.error as Error).message}</span>}
           <button type="button" className={secondaryButton} onClick={onClose}>
@@ -208,7 +213,7 @@ export function ProjectSwitch({ cluster }: { cluster: Cluster }) {
       >
         <input
           type="checkbox"
-          className="h-4 w-4 accent-[var(--accent)]"
+          className="h-4 w-4 shrink-0 accent-[var(--accent)]"
           checked={on}
           disabled={save.isPending || (!on && full)}
           onChange={(e) => save.mutate({ project, on: e.target.checked })}
@@ -238,10 +243,12 @@ function ConnectionTab({ cluster, onFixed }: { cluster: Cluster; onFixed: () => 
     ["Method", METHOD_LABEL[cluster.method]],
     ...(file ? ([["File", file]] as [string, ReactNode][]) : []),
     ...cloudFacts(cluster),
+    ...(cluster.method === "agent" || cluster.method === "in-cluster"
+      ? []
+      : ([["Context", <span key="c" className="font-mono text-[13px]">{context}</span>]] as [string, ReactNode][])),
     ...(cluster.method === "agent"
       ? []
       : ([
-          ["Context", <span key="c" className="font-mono text-[13px]">{context}</span>],
           ["API server", <span key="s" className="break-all font-mono text-[13px]">{cluster.server ?? "Unknown"}</span>],
         ] as [string, ReactNode][])),
   ];
@@ -283,6 +290,12 @@ function ConnectionTab({ cluster, onFixed }: { cluster: Cluster; onFixed: () => 
         </div>
       )}
       {cloudFacts(cluster).length > 0 && <CloudAccess cluster={cluster} />}
+      {cluster.method === "in-cluster" && (
+        <p className="border-t border-border pt-5 text-[13px] text-subtle">
+          KubeiQ runs in this cluster and reads it with its own service account; nothing is stored.
+          What it may do is set by the cluster values of its Helm chart
+        </p>
+      )}
     </>
   );
 }
@@ -329,7 +342,7 @@ function AlertsTab({ cluster, onSaved }: { cluster: Cluster; onSaved: () => void
             <label key={c.id} className="flex items-center gap-2.5 text-sm">
               <input
                 type="checkbox"
-                className="h-4 w-4 accent-[var(--accent)]"
+                className="h-4 w-4 shrink-0 accent-[var(--accent)]"
                 checked={value.channels === null || value.channels.includes(c.id)}
                 onChange={(e) => setDraft({ ...value, channels: pick(value.channels, channels.map((x) => x.id), c.id, e.target.checked) })}
               />
@@ -345,7 +358,7 @@ function AlertsTab({ cluster, onSaved }: { cluster: Cluster; onSaved: () => void
           <label key={r.id} className="flex items-center gap-2.5 text-sm">
             <input
               type="checkbox"
-              className="h-4 w-4 accent-[var(--accent)]"
+              className="h-4 w-4 shrink-0 accent-[var(--accent)]"
               checked={value.events === null || value.events.includes(r.id)}
               onChange={(e) => setDraft({ ...value, events: pick(value.events, enabled.map((x) => x.id), r.id, e.target.checked) })}
             />
@@ -537,7 +550,12 @@ const METHODS: { id: Method; title: string; text: string; badge?: string; disabl
 export function AddClusterDialog({ onClose }: { onClose: () => void }) {
   const refresh = useRefresh();
   const { available } = useClouds();
-  const [method, setMethod] = useState<Method>("command");
+  const hosted = useMe().data?.hosted;
+  // On KubeiQ Cloud nothing comes from the server itself: no kubeconfig file, no cloud identity.
+  const methods = hosted
+    ? METHODS.filter((m) => m.id !== "kubeconfig" && m.id !== "cloud").map((m) => ({ ...m, badge: m.id === "agent" ? "Recommended" : undefined }))
+    : METHODS;
+  const [method, setMethod] = useState<Method>(hosted ? "agent" : "command");
   const done = () => {
     refresh();
     onClose();
@@ -546,7 +564,7 @@ export function AddClusterDialog({ onClose }: { onClose: () => void }) {
     <Modal title="Add a Cluster" description="KubeiQ only reads, unless an admin turns on cluster changes" onClose={onClose} wide>
       <div className="flex flex-col gap-5 p-5">
         <div role="radiogroup" aria-label="How to connect" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {METHODS.map((m) => (
+          {methods.map((m) => (
             <button
               key={m.id}
               type="button"
@@ -565,6 +583,7 @@ export function AddClusterDialog({ onClose }: { onClose: () => void }) {
                     {m.id === "cloud" ? "Available here" : m.badge}
                   </span>
                 )}
+                {m.id === "agent" && <Preview untried={AGENT_UNTRIED} />}
               </span>
               <span className="text-[13px] text-muted">{m.text}</span>
             </button>

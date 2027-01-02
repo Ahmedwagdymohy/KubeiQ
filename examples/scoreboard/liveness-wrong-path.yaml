@@ -1,0 +1,27 @@
+# The liveness probe asks for /healthz, which nginx answers with 404, so the container is restarted.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docs
+  namespace: kubeiq-eval-liveness-wrong-path
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: docs
+  template:
+    metadata:
+      labels:
+        app: docs
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+        ports:
+        - containerPort: 80
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 80
+          periodSeconds: 5
+          failureThreshold: 2

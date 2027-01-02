@@ -1,5 +1,5 @@
 # The KubeiQ Agent image (ADR 0017): one static binary on distroless, multi-arch.
-#   docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=0.6.0 agent/
+#   docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=0.7.0 agent/
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS TARGETARCH VERSION=dev
 WORKDIR /src

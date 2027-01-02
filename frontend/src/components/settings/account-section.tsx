@@ -3,6 +3,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
+import { ChatAccountSection } from "@/components/settings/chat-account";
 import { CompanyAccountSection } from "@/components/settings/company-account";
 import { Field, input, primaryButton, QueryState, Section } from "@/components/settings/fields";
 import { TwoFactorSection } from "@/components/settings/two-factor-section";
@@ -39,7 +40,11 @@ export function AccountSection() {
   return (
     <>
       <Section id="account" title="Account" description={`Signed in as ${me.data.username}`}>
-        {me.data.builtin ? (
+        {me.data.builtin && me.data.hosted ? (
+          <p className="max-w-2xl text-sm text-muted">
+            This is the KubeiQ Cloud support account. It has no password to change here.
+          </p>
+        ) : me.data.builtin ? (
           <p className="max-w-2xl text-sm text-muted">
             This account signs in with the master key created at install. To change it, set{" "}
             <code className="font-mono text-xs">KUBEIQ_MASTER_KEY</code> and restart KubeiQ.
@@ -87,6 +92,8 @@ export function AccountSection() {
       </Section>
       {!me.data.builtin && !isCompanyAccount(me.data.auth_provider) && <CompanyAccountSection me={me.data} />}
       {!me.data.builtin && <TwoFactorSection />}
+      {/* The built-in admin is never a chat account: it would carry the master key's rights there. */}
+      {!me.data.builtin && <ChatAccountSection />}
     </>
   );
 }

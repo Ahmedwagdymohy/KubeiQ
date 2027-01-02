@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Remove a customer for good: a final backup first, then the KubeiQ, its database and its keys.
+#
+#   delete-tenant <name> [--confirm <name>] [--skip-final-backup]
+#
+# The name must be typed (or passed with --confirm). The final backup stays in
+# $KUBEIQ_CLOUD_HOME/backups/<name>/ so a mistake can be undone with restore-tenant; when the
+# agreed time is over, purge-backups <name> removes it and the customer's data is gone from this
+# host. --skip-final-backup is only for a database that can no longer be read, when an earlier
+# backup exists.
+. "$(dirname "$0")/lib.sh"
+. "$CLOUD_DIR/backup.sh"
+
+name="" typed="" skip=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --confirm) typed="${2:-}"; shift 2 ;;
+    --skip-final-backup) skip=yes; shift ;;
+    -h | --help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) fail "Unknown option $1 (see --help)" ;;
+    *) [ -z "$name" ] || fail "One customer at a time"; name="$1"; shift ;;
+  esac
+done
+load_cloud
+t_requirements
+use_tenant "$name"
+state="$(tenant "$name" TENANT_STATUS)"
+say "This removes $name ($(tenant "$name" TENANT_HOST), $state): its KubeiQ, database and keys"
+confirm_name "$name" "$typed" "delete"
+
+backup="none"
+if [ "$state" = provisioning ] && ! t_ready "$name"; then
+  note "It never finished starting: there is nothing to back up"
+elif [ -n "$skip" ]; then
+  ls "$(backup_dir "$name")"/*.tar.gz* >/dev/null 2>&1 ||
+    fail "There is no earlier backup of $name, so --skip-final-backup would lose everything. Nothing was changed"
+  warn "No final backup, as asked. The newest earlier one is what remains"
+else
+  say "Taking the final backup"
+  backup="$(take_backup "$name" final)" ||
+    fail "The final backup failed, so nothing was deleted. Repair the database, or pass --skip-final-backup if an earlier backup is enough"
+  note "$backup"
+fi
+
+say "Removing $name"
+t_destroy "$name"
+rm -rf "$(tenant_dir "$name")"
+t_forget
+printf '%s deleted=%s host=%s final_backup=%s\n' "$name" "$(now)" "$(hostname)" "$backup" >>"$CLOUD_HOME/deleted.log"
+say "$name is deleted"
+[ "$backup" = none ] || note "Final backup: $backup"
+note "When the agreed time is over, finish the deletion: purge-backups $name"

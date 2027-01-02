@@ -1,30 +1,39 @@
 @import "tailwindcss";
 
-/* Design tokens: see docs/design.md ("Sheet" theme). Light is the default; dark follows the
-   system or the theme toggle. The frame holds the sidebar and top bar; pages sit on the sheet. */
+/* Design tokens: see docs/design.md ("Console" theme). Light is the default; dark follows the
+   system or the theme toggle. The bar is the teal top bar, the frame is the grey menu beside the
+   page. */
 /* A printed report uses the light tokens in both themes. */
 :root,
 .print-report {
   color-scheme: light;
-  --frame: #edf2f4;
-  --frame-hover: #e2e9ec;
+  --bar: #00556a;
+  --bar-field: #0b6b82;
+  --frame: #f3f2f1;
+  --frame-hover: #e5e3e1;
   --bg: #ffffff;
-  --surface: #f6f8f9;
-  --surface-2: #edf1f3;
-  --border: #e1e7ea;
-  --control: #ccd4d9;
+  --surface: #faf9f8;
+  --surface-2: #f0eeec;
+  --border: #dcdfe1;
+  --control: #aeb6bb;
   --grid: rgba(15, 23, 42, 0.05);
-  --text: #0b1115;
-  --text-muted: #47525c;
-  --text-subtle: #5f6a75;
-  --accent: #0b7f96;
-  --accent-strong: #096a7e;
+  --text: #11181c;
+  --text-muted: #414a50;
+  --text-subtle: #5a6369;
+  --accent: #0b6b82;
+  --accent-strong: #00556a;
   --accent-ink: #ffffff;
-  --healthy: #0e8fa8;
-  --warning: #a8590a;
-  --warning-soft: #fdf3e2;
-  --danger: #c4242a;
-  --danger-soft: #fdecea;
+  --healthy: #0b6a0b;
+  --warning: #9a5400;
+  --warning-soft: #fff4e0;
+  --danger: #a4262c;
+  --danger-soft: #fdeceb;
+  /* The same hues as text. On white the fills above are 4.7, 3.8 and 5.1 to 1 and drop under
+     4.5 on --surface, --frame and their own tints; these stay at 4.5 or more on all of them. */
+  --accent-text: #00617a;
+  --healthy-text: #0b6a0b;
+  --warning-text: #8a4b00;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%235f6a75' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   --overlay: rgba(11, 17, 21, 0.4);
   --overlay-shadow: rgba(11, 17, 21, 0.3);
   --terminal: #0f1418;
@@ -42,39 +51,55 @@
   --label-cyan: #0b7f96;
   --label-pink: #be2f7a;
   --label-slate: #5f6a75;
+  /* One per pod in a log of several pods. On the terminal ground, which is dark in both themes,
+     so they are set once. No red or amber: those mean error and warning in a log. */
+  --terminal-pod-1: #7fd4e6;
+  --terminal-pod-2: #9fd8a8;
+  --terminal-pod-3: #b9a5f5;
+  --terminal-pod-4: #f2a3cb;
+  --terminal-pod-5: #8fb6f7;
+  --terminal-pod-6: #6fd1b8;
+  --terminal-pod-7: #d3c08f;
+  --terminal-pod-8: #a9b4be;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --frame: #0b0c0d;
-    --frame-hover: #17191b;
-    --bg: #000000;
-    --surface: #0c0d0e;
-    --surface-2: #17191b;
-    --border: #212427;
-    --control: #3a3f44;
+    --bar: #073a47;
+    --bar-field: #0f4f60;
+    --frame: #1b1b1b;
+    --frame-hover: #2c2c2c;
+    --bg: #121212;
+    --surface: #1b1b1b;
+    --surface-2: #282828;
+    --border: #343434;
+    --control: #5a5f63;
     --grid: rgba(255, 255, 255, 0.05);
-    --text: #f5f7f8;
-    --text-muted: #b4b9be;
-    --text-subtle: #8b9298;
-    --accent: #39c1db;
-    --accent-strong: #66d3e8;
-    --accent-ink: #03161b;
-    --healthy: #39c1db;
-    --warning: #f0b43c;
-    --warning-soft: #241b0b;
-    --danger: #f2706d;
-    --danger-soft: #2a1414;
+    --text: #f4f5f5;
+    --text-muted: #c6cacd;
+    --text-subtle: #a0a6aa;
+    --accent: #4fc3da;
+    --accent-strong: #7ad5e7;
+    --accent-ink: #04171c;
+    --healthy: #6ccb5f;
+    --warning: #f2b94b;
+    --warning-soft: #2b210f;
+    --danger: #f1767c;
+    --danger-soft: #34191b;
+    --accent-text: #62cbe0;
+    --healthy-text: #6ccb5f;
+    --warning-text: #f2b94b;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23a0a6aa' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
     --overlay: rgba(0, 0, 0, 0.62);
     --overlay-shadow: rgba(0, 0, 0, 0.6);
     --terminal: #0b0e11;
     --terminal-text: #e3e9ee;
     --terminal-warn: #fbbf24;
-  --terminal-error: #f2706d;
-  --terminal-key: #7fd4e6;
-  --terminal-string: #9fd8a8;
-  --terminal-number: #f0c46c;
+    --terminal-error: #f2706d;
+    --terminal-key: #7fd4e6;
+    --terminal-string: #9fd8a8;
+    --terminal-number: #f0c46c;
     --label-red: #f2706d;
     --label-amber: #f0b43c;
     --label-blue: #79a8f5;
@@ -88,25 +113,31 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --frame: #0b0c0d;
-  --frame-hover: #17191b;
-  --bg: #000000;
-  --surface: #0c0d0e;
-  --surface-2: #17191b;
-  --border: #212427;
-  --control: #3a3f44;
+  --bar: #073a47;
+  --bar-field: #0f4f60;
+  --frame: #1b1b1b;
+  --frame-hover: #2c2c2c;
+  --bg: #121212;
+  --surface: #1b1b1b;
+  --surface-2: #282828;
+  --border: #343434;
+  --control: #5a5f63;
   --grid: rgba(255, 255, 255, 0.05);
-  --text: #f5f7f8;
-  --text-muted: #b4b9be;
-  --text-subtle: #8b9298;
-  --accent: #39c1db;
-  --accent-strong: #66d3e8;
-  --accent-ink: #03161b;
-  --healthy: #39c1db;
-  --warning: #f0b43c;
-  --warning-soft: #241b0b;
-  --danger: #f2706d;
-  --danger-soft: #2a1414;
+  --text: #f4f5f5;
+  --text-muted: #c6cacd;
+  --text-subtle: #a0a6aa;
+  --accent: #4fc3da;
+  --accent-strong: #7ad5e7;
+  --accent-ink: #04171c;
+  --healthy: #6ccb5f;
+  --warning: #f2b94b;
+  --warning-soft: #2b210f;
+  --danger: #f1767c;
+  --danger-soft: #34191b;
+  --accent-text: #62cbe0;
+  --healthy-text: #6ccb5f;
+  --warning-text: #f2b94b;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23a0a6aa' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   --overlay: rgba(0, 0, 0, 0.62);
   --overlay-shadow: rgba(0, 0, 0, 0.6);
   --terminal: #0b0e11;
@@ -127,6 +158,8 @@
 }
 
 @theme inline {
+  --color-bar: var(--bar);
+  --color-bar-field: var(--bar-field);
   --color-frame: var(--frame);
   --color-frame-hover: var(--frame-hover);
   --color-bg: var(--bg);
@@ -145,6 +178,11 @@
   --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  /* `text-accent`, `text-healthy` and `text-warning` take the text-safe values; fills, borders
+     and dots (`bg-*`, `border-*`) keep the brand hues. */
+  --text-color-accent: var(--accent-text);
+  --text-color-healthy: var(--healthy-text);
+  --text-color-warning: var(--warning-text);
   --color-overlay: var(--overlay);
   --shadow-overlay: 0 24px 48px -12px var(--overlay-shadow);
   --color-terminal: var(--terminal);
@@ -154,6 +192,14 @@
   --color-terminal-key: var(--terminal-key);
   --color-terminal-string: var(--terminal-string);
   --color-terminal-number: var(--terminal-number);
+  --color-terminal-pod-1: var(--terminal-pod-1);
+  --color-terminal-pod-2: var(--terminal-pod-2);
+  --color-terminal-pod-3: var(--terminal-pod-3);
+  --color-terminal-pod-4: var(--terminal-pod-4);
+  --color-terminal-pod-5: var(--terminal-pod-5);
+  --color-terminal-pod-6: var(--terminal-pod-6);
+  --color-terminal-pod-7: var(--terminal-pod-7);
+  --color-terminal-pod-8: var(--terminal-pod-8);
   --color-label-red: var(--label-red);
   --color-label-amber: var(--label-amber);
   --color-label-blue: var(--label-blue);
@@ -162,14 +208,26 @@
   --color-label-cyan: var(--label-cyan);
   --color-label-pink: var(--label-pink);
   --color-label-slate: var(--label-slate);
-  --font-sans: var(--font-manrope);
+  /* Solid text at every size: body 500, labels 600, titles 700. */
+  --font-weight-normal: 500;
+  --font-weight-medium: 600;
+  --font-weight-semibold: 700;
+  /* One small corner for every box and control; only pills and dots are round. */
+  --radius-sm: 2px;
+  --radius: 3px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+  --radius-2xl: 4px;
+  --font-sans: var(--font-open-sans);
   --font-mono: var(--font-code, var(--font-jetbrains-mono));
 }
 
 body {
   background: var(--frame);
   color: var(--text);
-  font-family: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-open-sans), ui-sans-serif, system-ui, sans-serif;
+  font-weight: 500;
 }
 
 /* Show the right theme-toggle icon without JS (server and client markup stay identical) */
@@ -182,19 +240,87 @@ body {
   :root:not([data-theme="light"]) .show-in-light { display: none; }
 }
 
-/* One focus ring for every control, shown for keyboard use only. Components must not remove
-   it (no `outline-none` on anything a user can reach); the dialog panel itself is the one
-   exception, because focus lands on it only to be moved on. */
+/* The top bar is teal in both themes, so the text, hover and focus colours of what sits on it are
+   light ones. Put it on the controls, not on the bar: the menus they open keep the page's colours. */
+.on-bar {
+  --text: #ffffff;
+  --text-muted: #e3f0f3;
+  --text-subtle: #cfe4e9;
+  --accent: #ffffff;
+  --accent-text: #ffffff;
+  --frame-hover: var(--bar-field);
+  --surface-2: var(--bar-field);
+}
+
+/* Command blocks are dark in both themes, so status colours used as text inside them take the
+   dark theme's values. */
+.bg-terminal {
+  --accent-text: #62cbe0;
+  --healthy-text: #6ccb5f;
+  --warning-text: #f2b94b;
+}
+
+/* The parts of the page the browser draws: selection, caret, native checkboxes and radios,
+   scrollbars. */
+::selection {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+:root {
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+  scrollbar-color: var(--control) transparent;
+}
+
+/* Figures line up digit for digit in every table. */
+table {
+  font-variant-numeric: tabular-nums;
+}
+
+/* One focus ring for every control, shown for keyboard use only. It follows the control's own
+   corners. Components must not remove it (no `outline-none` on anything a user can reach). Two
+   exceptions: the dialog panel, because focus lands on it only to be moved on, and the command
+   palette's search field, which shows focus as an accent line under its row. The colour is set
+   at rest too, so a control with `transition-colors` does not fade the ring in from its text
+   colour. */
+*,
+::before,
+::after {
+  outline-color: var(--accent);
+}
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 4px;
 }
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline-offset: 0;
-  border-radius: inherit;
+  outline-offset: -1px;
+}
+
+/* A search row that is a dialog's only field (the command palette) shows focus as an accent
+   line under the row; a ring would be a box inside the card. */
+.focus-line:has(input:focus-visible) {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.focus-line input:focus-visible {
+  outline: none;
+}
+
+/* Every select has the app's chevron in place of the system arrow, with room beside it. */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  background-image: var(--chevron);
+  background-repeat: no-repeat;
+  background-position: right 0.625rem center;
+  background-size: 1rem;
+  padding-right: 2.125rem;
+  text-overflow: ellipsis;
+}
+
+/* The disclosure triangle of a plain <summary> is quiet, like the chevrons. */
+summary::marker {
+  color: var(--text-subtle);
+  font-size: 0.8em;
 }
 
 /* Loading placeholders and toasts */
@@ -210,6 +336,12 @@ textarea:focus-visible {
 .toast-in { animation: toast-in 160ms ease-out; }
 @media (prefers-reduced-motion: reduce) {
   .skeleton, .toast-in { animation: none; }
+}
+
+/* With reduced motion nothing pulses or slides; colour and opacity changes stay. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse { animation: none; }
+  .transition-transform, .transition-all, .transition-\[flex-grow\] { transition-duration: 0s; }
 }
 
 /* Indeterminate scanning bar shown while an investigation runs */

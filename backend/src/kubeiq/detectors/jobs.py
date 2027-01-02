@@ -101,8 +101,37 @@ def detect_stopped_jobs(bundle: EvidenceBundle) -> list[Finding]:
             finding.symptom = True
             tries = f" after {job.failed} failed pod(s)" if job.failed else ""
             finding.summary = f"Job {job.name} gave up{tries} (backoffLimit {job.backoff_limit})"
+            _quote_gone_pod(finding, bundle, job)
         findings.append(finding)
     return findings
+
+
+def _quote_gone_pod(finding: Finding, bundle: EvidenceBundle, job: JobSnapshot) -> None:
+    """The Job's pods are gone, but a log store kept what the last one wrote: quote the line it
+    failed on. Then this finding is the cause, not a symptom of a pod finding beside it."""
+    prefix = f"Pod/{job.namespace}/{job.name}-"
+    here = {pod.ref for pod in bundle.pods}
+    for excerpt in bundle.logs:
+        if not excerpt.origin or not excerpt.pod.startswith(prefix) or excerpt.pod in here:
+            continue
+        found = applog.error_line(excerpt.lines)
+        if not found:
+            continue
+        number, line = found
+        finding.symptom = False
+        finding.cause = applog.quote(line)
+        finding.certainty = Certainty.MEDIUM
+        finding.details["log_line"] = line
+        finding.evidence.append(f"{excerpt.ref}@previous#L{number + 1}")
+        finding.fix = "Fix what the log line names, then run the Job again"
+        cronjob = _cronjob_of(job)
+        finding.commands.insert(
+            0,
+            rerun_from_cronjob(job.name, job.namespace, cronjob)
+            if cronjob
+            else rerun_command(job.name, job.namespace),
+        )
+        return
 
 
 @detector("cronjob")

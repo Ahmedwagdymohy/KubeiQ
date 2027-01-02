@@ -559,12 +559,22 @@ def test_everything_else_needs_a_sign_in(client: TestClient) -> None:
         ("get", "/api/v1/connect.sh"),
         # What anyone may read: it only names what to delete, no address and no cluster.
         ("get", "/api/v1/agent/uninstall.yaml"),
-        # Company sign-in, added by ee/ (ADR 0031).
-        ("get", "/api/v1/auth/sso/{kind}/start"),
+        # OpenID Connect sign-in (ADR 0039).
+        ("get", "/api/v1/auth/sso/oidc/start"),
         ("get", "/api/v1/auth/sso/oidc/callback"),
+        # SAML and LDAP, added by ee/ (ADR 0031).
+        ("get", "/api/v1/auth/sso/saml/start"),
         ("post", "/api/v1/auth/sso/saml/acs"),
         ("get", "/api/v1/auth/sso/saml/finish"),
         ("post", "/api/v1/auth/sso/ldap/login"),
+        # OAuth for the MCP endpoint (ADR 0054): public facts, a registration that gives nothing
+        # until a signed-in person agrees, and doors that need a code or a token of their own.
+        ("get", "/api/v1/oauth/resource"),
+        ("get", "/api/v1/oauth/.well-known/oauth-authorization-server"),
+        ("get", "/api/v1/oauth/.well-known/openid-configuration"),
+        ("post", "/api/v1/oauth/register"),
+        ("post", "/api/v1/oauth/token"),
+        ("post", "/api/v1/oauth/revoke"),
     }
     paths = client.get("/openapi.json").json()["paths"]
     outside = stranger(client)

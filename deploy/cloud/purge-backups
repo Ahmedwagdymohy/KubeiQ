@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Remove every backup of a deleted customer from this host: the last step of deleting their data.
+#
+#   purge-backups <name> [--confirm <name>]
+#
+# Copies you made elsewhere (object storage, another machine) are yours to remove as well.
+. "$(dirname "$0")/lib.sh"
+
+case "${1:-}" in -h | --help | "") sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+name="$1" typed=""
+[ "${2:-}" = --confirm ] && typed="${3:-}"
+check_name "$name"
+load_cloud
+exists "$name" && fail "$name still exists. Backups of a running customer are pruned by backup-tenant"
+dir="$(backup_dir "$name")"
+[ -d "$dir" ] || fail "There are no backups of '$name' on this host"
+say "This removes $(ls -1 "$dir" | wc -l | tr -d ' ') backup(s) of $name. They cannot be brought back"
+confirm_name "$name" "$typed" "purge the backups of"
+rm -rf "$dir"
+printf '%s purged=%s host=%s\n' "$name" "$(now)" "$(hostname)" >>"$CLOUD_HOME/deleted.log"
+say "The backups of $name are gone from this host"

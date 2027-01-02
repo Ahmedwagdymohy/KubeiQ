@@ -9,6 +9,8 @@ the user reviews; applying it goes through Cluster Manager, where ADR 0009 appli
 import asyncio
 import json
 import re
+from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 
 import yaml
@@ -21,9 +23,11 @@ from kubernetes.client import (
 )
 from pydantic import BaseModel, Field, ValidationError
 
+from kubeiq.agent import vetting
 from kubeiq.agent.llm import LLMClient
+from kubeiq.agent.untrusted import Fence
 from kubeiq.core.k8s import REQUEST_TIMEOUT
-from kubeiq.products.security.models import Finding, Target, Vulnerability
+from kubeiq.products.security.models import IN_CLUSTER, SEVERITIES, Finding, Target, Vulnerability
 from kubeiq.security.redaction import redact
 
 MAX_OBJECT_CHARS = 12_000
@@ -117,20 +121,36 @@ def _json(text: str | None) -> dict[str, Any]:
     return data
 
 
-async def _ask(llm: LLMClient, system: str, content: str) -> dict[str, Any]:
+async def _ask(llm: LLMClient, system: str, content: str) -> tuple[dict[str, Any], Fence]:
+    """The reply, and the fence the facts were sent in (ADR 0040): names, annotations, env values
+    and scanner text are written by whoever owns the object, not by KubeiQ."""
+    fence = Fence()
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": system},
-        {"role": "user", "content": redact(content)},
+        {"role": "system", "content": system + fence.rule},
+        {"role": "user", "content": fence.wrap("scan results", redact(content))},
     ]
     reply = await llm.complete(messages)
     try:
-        return _json(reply.content)
+        return _json(reply.content), fence
     except (ValueError, json.JSONDecodeError):
         messages += [
             reply.as_message(),
             {"role": "user", "content": "Reply again with only the JSON object described above."},
         ]
-        return _json((await llm.complete(messages)).content)
+        return _json((await llm.complete(messages)).content), fence
+
+
+def _title(finding: Finding) -> str:
+    if finding.target.kind == "Node":
+        return "A CIS Benchmark check of a node"
+    if finding.from_cluster:
+        return "A result read from a report in the cluster"
+    return finding.title
+
+
+def _by_severity(found: Sequence[Finding | Vulnerability]) -> dict[str, int]:
+    counts = Counter(f.severity for f in found)
+    return {s: counts.get(s, 0) for s in SEVERITIES}
 
 
 def summary_input(
@@ -139,18 +159,20 @@ def summary_input(
     findings: list[Finding],
     vulnerabilities: list[Vulnerability],
 ) -> str:
+    """``findings`` and ``vulnerabilities``: all that are open. The counts are of those."""
     facts = {
         "score": score,
-        "findings_by_severity": summary.get("findings"),
-        "vulnerabilities_by_severity": summary.get("vulnerabilities"),
-        "fixable_vulnerabilities": summary.get("fixable"),
+        "findings_by_severity": _by_severity(findings),
+        "vulnerabilities_by_severity": _by_severity(vulnerabilities),
+        "fixable_vulnerabilities": sum(1 for v in vulnerabilities if v.fixed),
         "frameworks": [
             {"name": f["name"], "score": f["score"]} for f in summary.get("frameworks") or []
         ],
         "top_findings": [
             {
-                # kube-bench's words come from a pod's log, which others may write.
-                "title": f.title if f.target.kind != "Node" else "A CIS Benchmark check of a node",
+                # kube-bench's words come from a pod's log, and a report in the cluster from
+                # whoever may create one: others may write both.
+                "title": _title(f),
                 "severity": f.severity,
                 "object": f.target.ref,
                 "risk": f.risk,
@@ -175,7 +197,7 @@ def summary_input(
 
 
 async def summarize(llm: LLMClient, content: str) -> PostureSummary:
-    data = await _ask(llm, SUMMARY_PROMPT, content)
+    data, _ = await _ask(llm, SUMMARY_PROMPT, content)
     try:
         result = PostureSummary.model_validate(data)
     except ValidationError as exc:
@@ -250,23 +272,119 @@ def _patched_containers(patch: Any) -> set[str]:
     return names
 
 
+_POD_SPEC = re.compile(r"^spec\.(jobTemplate\.spec\.)?(template\.spec\.)?")
+_LISTED = re.compile(r"\[[^\]]*\]")
+# What a hardening patch may set without the finding naming it, as a path inside the pod spec.
+# The value must also be the safer one (``_weakens``).
+_HARDENING = re.compile(
+    r"^(?:"
+    r"(?:(?:containers|initContainers)\.)?securityContext\.[A-Za-z.]+"
+    r"|(?:containers|initContainers)\.(?:name|imagePullPolicy)"
+    r"|(?:containers|initContainers)\.resources\.(?:limits|requests)\.[^.]+"
+    r"|automountServiceAccountToken|hostPID|hostIPC|hostNetwork"
+    r")$"
+)
+_META = re.compile(
+    r"^(?:spec\.(?:jobTemplate\.spec\.)?template\.)?metadata\.(?:labels|annotations)\."
+)
+
+
+def _leaves(node: Any, path: str = "") -> list[tuple[str, Any]]:
+    """Every value a patch sets, with where: ``containers.securityContext.runAsNonRoot``."""
+    if isinstance(node, dict) and node:
+        return [
+            leaf
+            for key, value in node.items()
+            for leaf in _leaves(value, f"{path}.{key}" if path else str(key))
+        ]
+    if isinstance(node, list) and node and all(isinstance(item, dict) for item in node):
+        return [leaf for item in node for leaf in _leaves(item, path)]
+    return [(path, node)]
+
+
+def _weakens(field: str, value: Any) -> bool:
+    """Would setting this make the object less safe? A fix never does."""
+    name = field.rsplit(".", 1)[-1]
+    if name in ("privileged", "allowPrivilegeEscalation", "hostPID", "hostIPC", "hostNetwork"):
+        return value is not False
+    if name == "automountServiceAccountToken":
+        return value is not False
+    if name in ("runAsNonRoot", "readOnlyRootFilesystem"):
+        return value is not True
+    if name == "runAsUser":
+        return not isinstance(value, int) or isinstance(value, bool) or value <= 0
+    if ".capabilities." in f".{field}" and not field.endswith("capabilities.drop"):
+        return True  # capabilities.add
+    if "seccompProfile" in field or "appArmorProfile" in field:
+        return name == "type" and value not in ("RuntimeDefault", "Localhost")
+    if "pod-security.kubernetes.io/" in field:
+        return value not in ("restricted", "baseline", "latest")
+    return name in ("procMount", "sysctls", "seLinuxOptions", "windowsOptions") or (
+        "seLinuxOptions" in field or "sysctls" in field or "windowsOptions" in field
+    )
+
+
+def _repository(image: str) -> str:
+    image = image.split("@", 1)[0]
+    head, _, tail = image.rpartition("/")
+    return f"{head}/{tail.split(':', 1)[0]}" if head else tail.split(":", 1)[0]
+
+
+def beyond_the_finding(patch: dict[str, Any], finding: Finding, obj: dict[str, Any]) -> str | None:
+    """The first field of a model's patch that is more than this finding is about, or None.
+
+    A patch may set the fields the scanner named, and the few a hardening change needs (security
+    context, limits, the host switches, to their safer value). An image only when the scanner
+    named it, and then only another tag or digest of an image the object already runs.
+    """
+    named = {_LISTED.sub("", fix.path) for fix in finding.fixes}
+    images = {_repository(image) for path, image in _leaves(obj) if path.endswith(".image")}
+    for path, value in _leaves(patch):
+        if _META.match(path):
+            if _weakens(path, value):
+                return path
+            continue
+        inside = _POD_SPEC.sub("", path)
+        asked = any(path == name or path.startswith(name + ".") for name in named)
+        if inside.endswith(".image"):
+            if not asked or not isinstance(value, str) or _repository(value) not in images:
+                return path
+            continue
+        if _weakens(inside, value) or not (asked or _HARDENING.match(inside)):
+            return path
+    return None
+
+
 async def fix(llm: LLMClient, api: ApiClient, finding: Finding) -> FindingFix:
     if finding.target.kind == "Node":
         # Its text comes from a pod's log, and the change is made on the node, not with kubectl.
         raise ValueError("This is changed on the node. The steps in the finding say how")
     obj = await asyncio.to_thread(read_object, api, finding.target)
     text = yaml.safe_dump(obj, sort_keys=False)[:MAX_OBJECT_CHARS] if obj else "(not available)"
+    # A report in the cluster is written by whoever may create one there: the model gets the
+    # check's number and the object, never those words.
+    own = not finding.from_cluster
     facts = {
-        "finding": finding.title,
+        "finding": _title(finding),
         "severity": finding.severity,
         "object": finding.target.ref,
-        "checks": [f"{c.tool}:{c.id} {c.name}" for c in finding.checks],
-        "description": finding.description[:1500],
-        "scanner_remediation": finding.remediation[:1500],
+        "checks": [
+            f"{c.tool}:{c.id} {c.name}" if c.tool not in IN_CLUSTER else f"{c.tool}:{c.id}"
+            for c in finding.checks
+        ],
+        "description": finding.description[:1500] if own else "",
+        "scanner_remediation": finding.remediation[:1500] if own else "",
         "fields_to_change": [f"{f.path} = {f.value or '<choose>'}" for f in finding.fixes][:20],
     }
-    data = await _ask(llm, FIX_PROMPT, json.dumps(facts, indent=1) + "\n\nObject:\n" + text)
+    data, fence = await _ask(llm, FIX_PROMPT, json.dumps(facts, indent=1) + "\n\nObject:\n" + text)
     patch = data.get("patch") if isinstance(data.get("patch"), dict) else None
+    if fence.injections:
+        # The object or the scanner's text talks to the model. Its patch is not shown: the
+        # finding's own steps still are.
+        raise ValueError(
+            "This object holds text addressed to the AI, so no AI fix is offered for it. "
+            "Follow the steps in the finding"
+        )
     if finding.checks and all(c.tool == "kubeiq" for c in finding.checks):
         patch = None  # what is missing is another object, a policy
     if patch and obj is not None:
@@ -275,6 +393,14 @@ async def fix(llm: LLMClient, api: ApiClient, finding: Finding) -> FindingFix:
             # A patch for containers that do not exist would add new, broken containers.
             names = ", ".join(sorted(unknown))
             raise ValueError(f"The AI patch names containers this object does not have: {names}")
+        more = beyond_the_finding(patch, finding, obj)
+        if more:
+            # Not shown, as YAML or as a command: a hostile line the first check missed could
+            # otherwise still propose another image or a host switch.
+            raise ValueError(
+                f"The AI patch changes more than this finding is about ({more}). "
+                "Follow the steps in the finding"
+            )
     try:
         result = FindingFix(
             summary=str(data.get("summary") or ""),
@@ -285,5 +411,8 @@ async def fix(llm: LLMClient, api: ApiClient, finding: Finding) -> FindingFix:
     except ValidationError as exc:
         raise ValueError("The AI reply was not usable") from exc
     if patch and obj is not None:
-        result.command = patch_command(finding.target, patch)
+        command = patch_command(finding.target, patch)
+        # The same check as every command a model has a hand in. A patch it fails (a quote in a
+        # value, for one) is still shown as YAML; it is only not offered as a line to paste.
+        result.command = vetting.keep(command, text)
     return result

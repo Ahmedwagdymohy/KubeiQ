@@ -236,8 +236,9 @@ def test_core_alone_offers_nothing_more(client: TestClient) -> None:
 def test_codes_in_sign_in_addresses_are_not_logged() -> None:
     from loguru import logger
 
+    # Every library logs through the same handler: a thread another test left behind may too.
     lines: list[str] = []
-    sink = logger.add(lines.append, format="{message}")
+    sink = logger.add(lines.append, format="{message}", filter=lambda r: "/api/v1/" in r["message"])
     try:
         for message in (
             '1.2.3.4 - "GET /api/v1/auth/google/callback?code=the-code&state=s HTTP/1.1" 303',

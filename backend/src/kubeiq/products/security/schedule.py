@@ -272,9 +272,15 @@ async def tick(registry: ClusterRegistry, now: datetime | None = None) -> str | 
 
 
 async def run_forever(registry: ClusterRegistry) -> None:
+    from kubeiq.products.security import digest  # it uses this module's times
+
     while True:
         await asyncio.sleep(TICK_SECONDS)
         try:
             await tick(registry)
         except Exception:
             logger.exception("Could not look for scheduled security scans")
+        try:
+            await digest.tick(registry)
+        except Exception:
+            logger.exception("Could not write the weekly security digest")

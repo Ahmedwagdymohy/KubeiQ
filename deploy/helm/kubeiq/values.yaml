@@ -1,0 +1,141 @@
+# KubeiQ on Kubernetes. Every value has a working default: this file can stay as it is.
+#
+# There is no replica count. KubeiQ runs as exactly one pod: its background work (Watch, alerts,
+# usage samples, alert intake) and its live progress streams live in the one API process, so a second
+# one would scan and alert twice, and show half of the live updates.
+
+# The address people open KubeiQ at, for example https://kubeiq.example.com. Links in alerts and
+# Sign in with Google use it. Empty: taken from the ingress or the httpRoute below.
+url: ""
+
+images:
+  backend: ghcr.io/ahmedwagdymohy/kubeiq-backend
+  frontend: ghcr.io/ahmedwagdymohy/kubeiq-frontend
+  # Empty: the version of this chart, which is the version of the app.
+  tag: ""
+  proxy: caddy:2.10-alpine
+  postgres: postgres:17-alpine
+  pullPolicy: IfNotPresent
+  # Names of image pull Secrets in this namespace.
+  pullSecrets: []
+
+# KubeiQ creates its two keys itself, once, on its volume. Helm never sees them, so no upgrade and no
+# re-render (helm template, Argo CD, Flux) can change them. To bring your own, name an existing Secret
+# before the first install. To move a generated key later, see "Keys" in the chart's README.
+#
+# For production, bring your own (existingSecret): a key in a Secret is backed up and rotated with
+# your other Secrets, and is not lost with the volume. A generated key lives on the volume next to
+# the database.
+keys:
+  # Encrypts saved AI keys, kubeconfigs and tokens. Losing it makes them unreadable.
+  encryption:
+    existingSecret: ""
+    key: KUBEIQ_SECRET_KEY
+  # The password of the built-in user "admin".
+  master:
+    existingSecret: ""
+    key: KUBEIQ_MASTER_KEY
+
+# Empty: a small Postgres in the KubeiQ pod, on the same volume. Or your own: a Secret that holds
+# postgresql+asyncpg://user:password@host:5432/kubeiq
+database:
+  existingSecret: ""
+  key: KUBEIQ_DATABASE_URL
+
+# Holds the database, the keys and the downloaded security scanners. The claim is not deleted with
+# the release. It can only be off with your own database and both of your own keys.
+persistence:
+  enabled: true
+  size: 10Gi
+  # Empty: the cluster's default StorageClass.
+  storageClass: ""
+
+# The cluster KubeiQ runs in appears in KubeiQ under this name, read-only and without Secrets.
+cluster:
+  enabled: true
+  name: in-cluster
+  # Also grant what cluster changes need (scale, restart, edit, terminal, ...). They stay off until
+  # an admin turns on Cluster Changes in Settings as well.
+  #
+  # WARNING: this binds a cluster-wide role that can create pods and open a terminal in any
+  # namespace. Whoever KubeiQ lets edit a namespace then acts there with KubeiQ's rights, which
+  # can be more than their own in the cluster: a pod they create may run under any service account
+  # of that namespace. KubeiQ refuses changes, terminals and file browsing in its own namespace
+  # (it holds KubeiQ's keys), and no project should give editors kube-system or other namespaces
+  # with powerful service accounts. Leave this off unless you need it, and use
+  # keys.*.existingSecret in production.
+  #
+  # An editor on THIS cluster is as trusted as an admin of its nodes, unless every namespace they
+  # can edit enforces the "baseline" Pod Security level
+  # (label pod-security.kubernetes.io/enforce=baseline). KubeiQ itself refuses YAML that asks for
+  # access to a node here (hostPath, hostPID, hostIPC, hostNetwork, privileged, added capabilities,
+  # a node name, host ports, volumes other than the namespace's own), but a pod can also be made
+  # for an editor by a controller: an operator's custom resource, for one. Only Pod Security stops
+  # that. To let KubeiQ apply such YAML here, set env.KUBEIQ_ALLOW_HOST_PODS_ON_HOME_CLUSTER: "true".
+  changes: false
+
+serviceAccount:
+  # For cloud identity, for example iam.gke.io/gcp-service-account.
+  annotations: {}
+
+# More settings, as in backend/.env.example: KUBEIQ_LLM_MODEL: openai/gpt-4.1
+env: {}
+# An existing Secret whose keys become env variables: KUBEIQ_LLM_API_KEY, KUBEIQ_LICENSE_KEY, ...
+envFromSecret: ""
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  # The TLS Secret for the host. Empty: plain HTTP. If TLS ends at a load balancer in front, leave it
+  # empty and set url to the https:// address.
+  tlsSecret: ""
+  annotations: {}
+
+# Gateway API, instead of an ingress.
+httpRoute:
+  enabled: false
+  host: ""
+  # The Gateways to attach to: [{name: my-gateway, namespace: gateways}]
+  parentRefs: []
+  # The Gateway serves this host over HTTPS.
+  https: true
+  annotations: {}
+
+# Whose X-Forwarded-* headers to believe: they decide whether cookies are marked Secure. Empty: private
+# addresses when url, ingress or httpRoute is set, nobody otherwise. Or a list of CIDRs, for pod
+# networks outside the private ranges (100.64.0.0/10 on some EKS clusters).
+trustedProxies: []
+
+networkPolicy:
+  # Only the web port can be reached. KubeiQ may still call out: it needs the API servers of your
+  # clusters, your AI model and your notification channels.
+  enabled: false
+  # Who may reach it, as NetworkPolicy peers. Empty: everyone.
+  from: []
+
+resources:
+  backend:
+    requests: {cpu: 200m, memory: 512Mi}
+    # The security scanners run in this container and need most of it.
+    limits: {cpu: "2", memory: 2Gi}
+  frontend:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: "1", memory: 512Mi}
+  proxy:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {cpu: 500m, memory: 128Mi}
+  postgres:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: "1", memory: 1Gi}
+
+podLabels: {}
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

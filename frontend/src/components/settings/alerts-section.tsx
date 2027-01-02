@@ -15,7 +15,26 @@ import { useProducts } from "@/hooks/use-products";
 import { api, apiOrigin, type AlertMapping, type AlertRule, type AlertSender, type AlertSource, type AlertSourceInput, type SourceAlert } from "@/lib/api";
 
 const KEY = ["alert-sources"];
-const SENDERS: Record<AlertSender, string> = { alertmanager: "Alertmanager", pagerduty: "PagerDuty", opsgenie: "Opsgenie", falco: "Falco" };
+const SENDERS: Record<AlertSender, string> = {
+  alertmanager: "Alertmanager",
+  grafana: "Grafana Alerting",
+  pagerduty: "PagerDuty",
+  incidentio: "incident.io",
+  rootly: "Rootly",
+  jsm: "Jira Service Management",
+  betterstack: "Better Stack",
+  opsgenie: "Opsgenie",
+  falco: "Falco",
+};
+// Tools that sign what they send, and where each shows the secret it signs with.
+const SIGNING: Partial<Record<AlertSender, string>> = {
+  pagerduty: "PagerDuty shows it once, when you add the webhook",
+  grafana: "The secret you typed under HMAC Signature in the contact point",
+  incidentio: "The signing secret of the webhook endpoint in incident.io. It starts with whsec_",
+  rootly: "The secret of the webhook endpoint in Rootly",
+};
+// These cannot be relied on to send KubeiQ's secret, so their signature stands in for it.
+const SIGNATURE_ONLY: AlertSender[] = ["incidentio", "rootly"];
 const list = (text: string) => text.split(",").map((part) => part.trim()).filter(Boolean);
 
 /** Settings › Alert Intake: which tools may send alerts, and what became of those alerts. */
@@ -33,14 +52,15 @@ export function AlertsSection() {
   const { has } = useProducts();
   const description = [
     has("doctor")
-      ? "Alerts from Alertmanager, PagerDuty or Opsgenie start an investigation of the workload they are about. The diagnosis shows on Overview and in Cluster Doctor"
-      : "Alerts from Alertmanager, PagerDuty or Opsgenie are listed here. Cluster Doctor is not turned on, so KubeiQ does not look for their cause",
+      ? "Alerts from the tools you already use start an investigation of the workload they are about. Alerts about the same problem share one. The diagnosis shows on Overview and in Cluster Doctor"
+      : "Alerts from the tools you already use are listed here. Cluster Doctor is not turned on, so KubeiQ does not look for their cause",
     has("security") ? "Alerts from Falco show in Cluster Security, under Runtime" : "Alerts from Falco are listed here too",
   ].join(". ");
   return (
     <Section
       id="alerts"
       title="Alert Intake"
+      preview="with alerts from the real tools, only with recorded ones"
       description={description}
     >
       <div className="flex flex-col gap-6">
@@ -165,6 +185,9 @@ function SourceCard({ source, secret, onSecret }: { source: AlertSource; secret?
       {source.kind === "pagerduty" && !source.signed && source.enabled && (
         <p className="text-[13px] text-warning">Signatures are not checked yet. Enter PagerDuty&apos;s signing secret under Edit</p>
       )}
+      {SIGNATURE_ONLY.includes(source.kind) && !source.signed && source.enabled && (
+        <p className="text-[13px] text-warning">Nothing can arrive yet. Enter the signing secret of {SENDERS[source.kind]} under Edit</p>
+      )}
       {refusal && (
         <p className="break-words text-[13px] text-danger">
           Refused <TimeAgo value={source.last_refused_at} />: {refusal}
@@ -237,7 +260,10 @@ function AlertRow({ alert }: { alert: SourceAlert }) {
         {WORKING.has(alert.state) ? (
           <span className="text-muted">Investigating</span>
         ) : alert.state === "diagnosed" ? (
-          <span className="break-words text-muted">{alert.root_cause}</span>
+          <>
+            <span className="break-words text-muted">{alert.root_cause}</span>
+            {alert.reason && <span className="break-words text-[13px] text-subtle">{alert.reason}</span>}
+          </>
         ) : (
           <span className={`break-words ${alert.state === "unmatched" ? "text-warning" : alert.state === "failed" ? "text-danger" : "text-muted"}`}>{alert.reason}</span>
         )}
@@ -334,6 +360,62 @@ receivers:
             <>Add a header named <b>Authorization</b> with this value:</>,
             <CodeBlock key="header" text={header} className="whitespace-pre-wrap break-all" />,
             <>Turn on sending the alert&apos;s description and details, and send at least the actions <b>Create</b> and <b>Close</b>. KubeiQ reads the cluster, namespace and workload from the details, the tags, the message and the description.</>,
+          ]}
+        />
+      )}
+      {source.kind === "grafana" && (
+        <Steps
+          steps={[
+            <>In Grafana, open <b>Alerting</b>, <b>Contact points</b> and add one with the integration <b>Webhook</b> and this URL:</>,
+            <CodeBlock key="url" text={url} className="whitespace-pre-wrap break-all" />,
+            <>Under <b>Optional Webhook settings</b>, set <b>Authorization Header - Scheme</b> to <b>Bearer</b> and the credentials to this secret:</>,
+            <CodeBlock key="secret" text={value} className="whitespace-pre-wrap break-all" />,
+            <>Add the contact point to a notification policy. Alerts need the labels <b>namespace</b> and one of <b>deployment</b>, <b>statefulset</b> or <b>pod</b>, or a rule under <b>Edit</b>.</>,
+            <>To have Grafana sign each delivery too, type a secret under <b>HMAC Signature</b>, leave its timestamp header empty, and enter the same secret here under <b>Edit</b>.</>,
+          ]}
+        />
+      )}
+      {source.kind === "incidentio" && (
+        <Steps
+          steps={[
+            <>In incident.io, open <b>Settings</b>, <b>Webhooks</b> and add an endpoint with this URL:</>,
+            <CodeBlock key="url" text={url} className="whitespace-pre-wrap break-all" />,
+            <>Subscribe it to the public incident events <b>created</b>, <b>updated</b> and <b>status updated</b>, and to the public alert events <b>created</b> and <b>resolved</b> if you use incident.io alerts.</>,
+            <>Copy the endpoint&apos;s <b>signing secret</b> and enter it here under <b>Edit</b>. KubeiQ takes a delivery only when its signature is right.</>,
+            <>KubeiQ reads the cluster, namespace and workload from custom fields or alert attributes named <b>Cluster</b>, <b>Namespace</b> and <b>Deployment</b>, or from text such as <code className="font-mono text-xs">namespace=shop deployment=payment</code> in the name or summary. Private incidents carry no text and are left out.</>,
+          ]}
+        />
+      )}
+      {source.kind === "rootly" && (
+        <Steps
+          steps={[
+            <>In Rootly, open <b>Configuration</b>, <b>Webhooks</b> and add an endpoint with this URL:</>,
+            <CodeBlock key="url" text={url} className="whitespace-pre-wrap break-all" />,
+            <>Pick the incident events <b>created</b>, <b>updated</b>, <b>mitigated</b>, <b>resolved</b> and <b>cancelled</b>, and the alert events if you use Rootly alerts.</>,
+            <>Copy the endpoint&apos;s <b>secret</b> and enter it here under <b>Edit</b>. Rootly signs every delivery with it, and KubeiQ takes a delivery only when the signature is right.</>,
+            <>KubeiQ reads the cluster, namespace and workload from the incident&apos;s <b>labels</b>, or from text such as <code className="font-mono text-xs">namespace=shop deployment=payment</code> in the title or summary. For a Rootly service, add a rule for the label <b>service</b> under <b>Edit</b>.</>,
+          ]}
+        />
+      )}
+      {source.kind === "jsm" && (
+        <Steps
+          steps={[
+            <>In Jira Service Management, open your team&apos;s <b>Operations</b>, <b>Integrations</b> and add a <b>Webhook</b> integration with this URL:</>,
+            <CodeBlock key="url" text={url} className="whitespace-pre-wrap break-all" />,
+            <>Add a custom header named <b>Authorization</b> with this value:</>,
+            <CodeBlock key="header" text={header} className="whitespace-pre-wrap break-all" />,
+            <>Turn on sending the alert&apos;s description and details, and send at least the actions for an alert that is <b>created</b> and <b>closed</b>. KubeiQ reads the cluster, namespace and workload from the details, the tags, the message and the description, as it did with Opsgenie.</>,
+          ]}
+        />
+      )}
+      {source.kind === "betterstack" && (
+        <Steps
+          steps={[
+            <>In Better Stack, open <b>Integrations</b>, <b>Exporting data</b> and add an <b>Outgoing webhook</b> for incidents with this URL:</>,
+            <CodeBlock key="url" text={url} className="whitespace-pre-wrap break-all" />,
+            <>Keep the default body, and add a header named <b>Authorization</b> with this value:</>,
+            <CodeBlock key="header" text={header} className="whitespace-pre-wrap break-all" />,
+            <>Better Stack watches addresses, not workloads. Add a rule under <b>Edit</b>: when the label <b>monitor</b> is the monitor&apos;s name, the alert is about a namespace or workload you choose. Metadata on the monitor named <b>namespace</b> or <b>deployment</b> works too.</>,
           ]}
         />
       )}
@@ -484,14 +566,14 @@ function SourceForm({ source, onDone }: { source?: AlertSource; onDone: (saved?:
           </div>
         )}
       </div>
-      {source?.kind === "pagerduty" && (
-        <Field label="Signing secret" hint={source.signed ? "Configured. Type a new value to replace it" : "PagerDuty shows it once, when you add the webhook"}>
+      {source && SIGNING[source.kind] && (
+        <Field label="Signing secret" hint={source.signed ? "Configured. Type a new value to replace it" : SIGNING[source.kind]}>
           <input className={`${input} font-mono text-[13px]`} type="password" autoComplete="off" value={signing} onChange={(e) => setSigning(e.target.value)} placeholder={source.signed ? "Configured" : ""} maxLength={256} />
         </Field>
       )}
       {answers && (
         <div className="flex flex-col gap-1.5">
-          <Switch checked={useModel} onChange={setUseModel} label={kind === "falco" ? "Let the AI model say what each alert may mean" : "Let the AI model look at what the rules cannot explain"} />
+          <Switch checked={useModel} onChange={setUseModel} label={kind === "falco" ? "Let the AI model say what each alert may mean" : "Use AI on what KubeiQ cannot explain on its own"} />
           <p className="pl-12 text-[13px] text-subtle">
             {kind === "falco" && "The model gets the command lines Falco reports, with known secrets masked. "}Off by default: alerts arrive with nobody watching. When on, it stays within the daily token budget set under AI Model
           </p>

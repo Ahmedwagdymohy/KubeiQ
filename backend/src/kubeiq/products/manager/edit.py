@@ -13,6 +13,9 @@ from kubeiq.products.manager.resources import clean, is_secret
 MAX_YAML_BYTES = 512_000
 
 
+FALLBACK_NAMESPACE = "default"  # where the API server puts a namespaced object that names none
+
+
 class EditError(ValueError):
     pass
 
@@ -66,7 +69,7 @@ def apply(
     if hides_values(kind.group, kind.resource, str(meta["name"])):
         raise EditError("Helm keeps this record itself. Change the release with Helm instead")
     if kind.namespaced:
-        namespace = meta.get("namespace") or namespace or "default"
+        namespace = meta.get("namespace") or namespace or FALLBACK_NAMESPACE
         meta["namespace"] = namespace
     else:
         namespace = None

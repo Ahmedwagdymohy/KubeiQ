@@ -1,0 +1,31 @@
+# The Service selects a label no pod has, and no pod has a similar one.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger-api
+  namespace: kubeiq-eval-selector-no-pods
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ledger-api
+  template:
+    metadata:
+      labels:
+        app: ledger-api
+    spec:
+      containers:
+      - name: app
+        image: nginx:1.27-alpine
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ledger-public
+  namespace: kubeiq-eval-selector-no-pods
+spec:
+  selector:
+    tier: public-ledger
+  ports:
+  - port: 80
+    targetPort: 80

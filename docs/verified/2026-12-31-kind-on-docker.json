@@ -1,0 +1,19 @@
+{
+  "name": "kind on Docker",
+  "date": "2026-12-31",
+  "kubeiq": "0.6.0",
+  "provider": "kind",
+  "kubernetes": "v1.37.0",
+  "nodes": 1,
+  "connection": "kubeconfig",
+  "found": [
+    "kindnet"
+  ],
+  "checks": {
+    "connected": "ok",
+    "upgrade_advisor": "ok",
+    "investigation": "ok"
+  },
+  "passed": true,
+  "note": "the development branch, not a release"
+}

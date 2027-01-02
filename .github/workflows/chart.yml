@@ -1,0 +1,83 @@
+name: Chart
+
+# Checks the Helm chart on every change to it, and publishes it for a release:
+#   v1.2.3 -> oci://ghcr.io/ahmedwagdymohy/charts/kubeiq:1.2.3
+# The chart's version is the app's version (a test compares them), so the tag decides nothing
+# here: it only says when to publish.
+on:
+  pull_request:
+    paths: ["deploy/**", "backend/tests/test_helm_chart.py", ".github/workflows/chart.yml"]
+  push:
+    branches: [main, staging]
+    paths: ["deploy/**", "backend/tests/test_helm_chart.py", ".github/workflows/chart.yml"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: chart-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - uses: astral-sh/setup-uv@v6
+      - run: cd backend && uv sync
+      - run: make check-chart
+
+  install:
+    # The chart on a real cluster, with the images of the last release: the pod becomes ready and
+    # passes the restricted Pod Security Standard. What the branch changed in the backend is not in
+    # those images; the backend's own tests cover that.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: check
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the tags, to find the last release
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: kubeiq-try
+      # On a release tag the images of that version are being built at this moment (images.yml),
+      # so the chart is tried with the release before it. Otherwise with the chart's own version.
+      - name: Try the chart
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            last=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+            if [ -n "$last" ]; then export KUBEIQ_TRY_TAG="${last#v}"; fi
+          fi
+          deploy/helm/try.sh --kubeconfig "$HOME/.kube/config" --context kind-kubeiq-try
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [check, install]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - name: The tag is the chart's version
+        run: |
+          version=$(awk '/^version:/ {print $2}' deploy/helm/kubeiq/Chart.yaml)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Chart.yaml says $version, the tag is $GITHUB_REF_NAME" >&2; exit 1; }
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: |
+          helm package deploy/helm/kubeiq --destination out
+          helm push out/kubeiq-*.tgz oci://ghcr.io/ahmedwagdymohy/charts

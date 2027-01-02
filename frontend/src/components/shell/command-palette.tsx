@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   ActivityIcon,
+  FleetIcon,
   OverviewIcon,
   SearchIcon,
   SettingsIcon,
@@ -25,6 +26,7 @@ import { useMe } from "@/hooks/use-me";
 import { useProducts } from "@/hooks/use-products";
 import { api, type SearchHit } from "@/lib/api";
 import { clusterTone, TONE_DOT } from "@/lib/clusters";
+import { fleetHref } from "@/lib/fleet-api";
 import { RESOURCE_GROUPS, resourceHref } from "@/lib/navigation";
 import { INSIGHTS, PRODUCTS } from "@/lib/products";
 import { setClusterScope } from "@/lib/scope";
@@ -33,7 +35,7 @@ import { settingsAreas } from "@/lib/settings-nav";
 export const PALETTE_EVENT = "kubeiq:palette";
 export const openPalette = () => window.dispatchEvent(new Event(PALETTE_EVENT));
 
-type Group = "Recent" | "Objects" | "Pages" | "Resources" | "Settings" | "Actions";
+type Group = "Recent" | "Objects" | "All clusters" | "Pages" | "Resources" | "Settings" | "Actions";
 type Command = {
   id: string;
   group: Group;
@@ -49,7 +51,7 @@ type Command = {
 type Recent = { id: string; label: string; sub?: string; href: string; icon: string };
 
 const RECENT_KEY = "kubeiq-recent";
-const ORDER: Group[] = ["Recent", "Objects", "Pages", "Resources", "Settings", "Actions"];
+const ORDER: Group[] = ["Recent", "Objects", "All clusters", "Pages", "Resources", "Settings", "Actions"];
 
 function readRecent(): Recent[] {
   try {
@@ -230,13 +232,18 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
             : undefined,
       };
     });
+    // The objects above are the cluster in scope's. With more clusters, Fleet searches them all.
+    const everywhere: Command[] =
+      q.length >= 2 && ordered.length > 1
+        ? [{ id: "fleet-search", group: "All clusters", label: `Search every cluster for "${text.trim()}"`, icon: <FleetIcon />, href: fleetHref("search", { q: text.trim() }) }]
+        : [];
     const matched = base
       .map((c) => ({ c, s: score(c, q) }))
       .filter((m) => m.s >= 0)
       .sort((a, b) => a.s - b.s)
       .map((m) => m.c);
-    return [...found, ...matched].sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group));
-  }, [q, base, can, objects.data, current, has, to]);
+    return [...found, ...everywhere, ...matched].sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group));
+  }, [q, text, base, can, objects.data, current, has, to, ordered.length]);
 
   const active = Math.min(index, Math.max(0, commands.length - 1));
   // A failed search is not "nothing matches": say so, and keep the pages that did match.
@@ -253,7 +260,7 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
       router.push(c.investigate);
       return;
     }
-    remember(c, icon);
+    if (c.id !== "fleet-search") remember(c, icon);
     if (c.run) c.run();
     else if (c.href) router.push(c.href);
   };
@@ -279,7 +286,7 @@ function Palette({ onClose, onToggleSidebar }: { onClose: () => void; onToggleSi
       initialFocus="input"
       className="flex h-fit max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-xl border border-border bg-bg shadow-overlay"
     >
-      <div className="flex items-center gap-3 border-b border-border px-4">
+      <div className="flex items-center gap-3 border-b border-border focus-line px-4">
         <SearchIcon className="shrink-0 text-subtle" />
         <input
           value={text}

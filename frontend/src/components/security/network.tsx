@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { ChevronDownIcon, ChevronIcon } from "@/components/icons";
 import { KindIcon } from "@/components/manager/kind-icons";
 import { kindResource } from "@/components/security/shared";
+import { control } from "@/components/settings/fields";
 import { CoverageFacts, CoverageLabel } from "@/components/shared/coverage";
 import { ProductLink } from "@/components/shared/product-link";
 import { EmptyState, ErrorState, SkeletonRows } from "@/components/states";
@@ -69,7 +70,7 @@ export function NetworkView({ cluster }: { cluster: string }) {
           aria-label="Namespace"
           value={namespace}
           onChange={(e) => setNamespace(e.target.value)}
-          className="h-8 rounded-lg border border-control bg-bg px-2 text-sm focus:border-accent"
+          className={control}
         >
           <option value="">All namespaces</option>
           {namespaces.map((n) => (

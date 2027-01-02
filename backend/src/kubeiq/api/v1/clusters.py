@@ -127,7 +127,7 @@ async def cluster_usage(
     cluster_id: str,
     user: CurrentUser,
     session: Annotated[AsyncSession, Depends(get_session)],
-    hours: Annotated[int, Query(ge=1, le=168)] = 24,
+    hours: Annotated[int, Query(ge=1, le=720)] = 24,
 ) -> list[history.UsagePoint]:
     """Recorded usage for trend lines: measured samples only, oldest first."""
     if not user.access.can("read", cluster_id, None):

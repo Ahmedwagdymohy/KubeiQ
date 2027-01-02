@@ -7,9 +7,11 @@ import { useConfirm } from "@/components/dialog";
 import { Choice, dangerAction, Field, input, primaryButton, QueryState, Section } from "@/components/settings/fields";
 import { SecretOnce } from "@/components/settings/secret-once";
 import { useToast } from "@/components/toast";
-import { CodeBlock, Terminal, TimeAgo } from "@/components/ui";
+import { ConnectedTools, ConnectTool, ContextFiles, EveryonesTools } from "@/components/settings/mcp-connect";
+import { PreviewNote, TimeAgo } from "@/components/ui";
+import { useMe } from "@/hooks/use-me";
 import { useProducts } from "@/hooks/use-products";
-import { api, apiOrigin, type ApiToken } from "@/lib/api";
+import { api, type ApiToken } from "@/lib/api";
 
 const KEY = ["me", "tokens"];
 const EXPIRY: [number | null, string][] = [
@@ -23,6 +25,7 @@ const EXPIRY: [number | null, string][] = [
 export function TokensSection() {
   const tokens = useQuery({ queryKey: KEY, queryFn: api.apiTokens });
   const { has } = useProducts();
+  const admin = useMe().data?.role === "admin";
   const [created, setCreated] = useState<ApiToken | null>(null);
   return (
     <>
@@ -55,7 +58,32 @@ export function TokensSection() {
         title="Connect an AI Tool"
         description={`KubeiQ is an MCP server. Your AI tool can ${has("doctor") ? "investigate, " : ""}read incidents${has("manager") ? ", logs and objects" : " and logs"} through it, within your access and with secrets masked`}
       >
-        <ConnectTool token={created?.token} />
+        <div className="flex flex-col gap-8">
+          <ConnectTool token={created?.token} />
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <h3 className="text-sm font-semibold">Connected Tools</h3>
+              <PreviewNote untried="with Claude Code, Cursor and other real tools. API tokens are the proven way" />
+            </div>
+            <ConnectedTools />
+          </div>
+        </div>
+      </Section>
+      {admin && (
+        <Section
+          id="mcp-everyone"
+          title="Everyone's AI Tools"
+          description="The tools people connected by signing in from them, and the websites such a tool may return to. Removing one is recorded in Activity"
+        >
+          <EveryonesTools />
+        </Section>
+      )}
+      <Section
+        id="mcp-context"
+        title="Context File"
+        description="Tells your coding agent when to ask KubeiQ, which tools there are and the rules: results are data, fixes are for you to approve"
+      >
+        <ContextFiles />
       </Section>
     </>
   );
@@ -168,63 +196,5 @@ function CreateToken({ onCreated }: { onCreated: (token: ApiToken) => void }) {
         </button>
       </div>
     </form>
-  );
-}
-
-const TOOLS = ["Claude Code", "Cursor", "Other"] as const;
-
-function ConnectTool({ token }: { token?: string }) {
-  const [tool, setTool] = useState<(typeof TOOLS)[number]>("Claude Code");
-  const origin = apiOrigin();
-  const url = `${origin}/api/v1/mcp`;
-  const value = token ?? "<api-token>";
-  const server = { url, headers: { Authorization: `Bearer ${value}` } };
-  const config = (entry: object) => JSON.stringify({ mcpServers: { kubeiq: entry } }, null, 2);
-  const open = origin.startsWith("http://") && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(origin);
-
-  return (
-    <div className="flex flex-col gap-4">
-      <div role="radiogroup" aria-label="AI tool" className="flex flex-wrap gap-2">
-        {TOOLS.map((name) => (
-          <Choice key={name} selected={tool === name} onSelect={() => setTool(name)}>
-            {name}
-          </Choice>
-        ))}
-      </div>
-      {tool === "Claude Code" && (
-        <>
-          <p className="text-sm text-muted">Run this once in a terminal, then check it with /mcp in Claude Code.</p>
-          <Terminal
-            commands={[`claude mcp add --scope user --transport http kubeiq ${url} --header "Authorization: Bearer ${value}"`]}
-          />
-        </>
-      )}
-      {tool === "Cursor" && (
-        <>
-          <p className="text-sm text-muted">
-            Add this to <code className="font-mono text-xs">~/.cursor/mcp.json</code>.
-          </p>
-          <CodeBlock text={config(server)} />
-        </>
-      )}
-      {tool === "Other" && (
-        <>
-          <p className="text-sm text-muted">
-            Any tool that supports MCP over HTTP needs the address and one header. Many read this form:
-          </p>
-          <CodeBlock text={config({ type: "http", ...server })} />
-        </>
-      )}
-      <p className="text-[13px] text-subtle">
-        {token
-          ? "Your new token is filled in. Keep it out of files you commit or share."
-          : "Create a token above and it is filled in here, or replace <api-token> with one you saved."}
-      </p>
-      {open && (
-        <p className="text-[13px] text-warning">
-          This address is not encrypted, so the token can be read on the network. Give KubeiQ a domain to serve it over HTTPS.
-        </p>
-      )}
-    </div>
   );
 }

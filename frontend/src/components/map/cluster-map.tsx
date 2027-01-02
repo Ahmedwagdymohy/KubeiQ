@@ -15,7 +15,7 @@ import { MapContext } from "@/components/map/map-context";
 import { control, secondaryButton } from "@/components/settings/fields";
 import { useMediaQuery } from "@/components/shared/use-media-query";
 import { EmptyState, ErrorState, Skeleton } from "@/components/states";
-import { Dot, Spinner } from "@/components/ui";
+import { Dot, PageHeader, Spinner } from "@/components/ui";
 import { healthLabel } from "@/hooks/use-cluster-health";
 import { useAllNamespaces, useMe } from "@/hooks/use-me";
 import { api, type ClusterMap, type NetworkCoverage } from "@/lib/api";
@@ -338,7 +338,21 @@ export function ClusterMapView() {
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5 sm:px-5">
+      <div className="px-4 pb-4 pt-4 sm:px-6 sm:pt-6">
+        <PageHeader
+          title="Map"
+          subline={
+            map.data && !map.isPlaceholderData ? (
+              <span className="flex flex-wrap items-center gap-x-3">
+                <Verdict map={map.data} />
+              </span>
+            ) : (
+              "What runs here and what it depends on"
+            )
+          }
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-y border-border px-4 py-1.5 sm:px-6">
         <NamespacePicker value={scope} namespaces={namespaces.data ?? []} allowAll={allNamespaces} loading={namespaces.isPending} onChange={pickNamespace} />
         <input
           type="search"
@@ -373,7 +387,6 @@ export function ClusterMapView() {
           </select>
         </label>
         <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
-          {map.data && !map.isPlaceholderData && <Verdict map={map.data} />}
           <UpdatedAgo at={map.dataUpdatedAt} fetching={map.isFetching} failed={map.isRefetchError} />
         </div>
       </div>

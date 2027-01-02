@@ -1,38 +1,72 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { UserMenu } from "@/components/auth/user-menu";
-import { ActivityIcon, DocsIcon, OverviewIcon, PinIcon, SettingsIcon, SidebarIcon } from "@/components/icons";
+import { ActivityIcon, OverviewIcon, PinIcon, SettingsIcon, SidebarIcon } from "@/components/icons";
 import { KindIcon } from "@/components/manager/kind-icons";
 import { useToast } from "@/components/toast";
 import { useAccess } from "@/hooks/use-access";
+import { ClusterSwitcher, useScopedClusters } from "@/components/shell/status-bar";
 import { goToHash, useHash } from "@/hooks/use-hash";
 import { useMe } from "@/hooks/use-me";
 import { usePreference } from "@/hooks/use-preferences";
 import { useProducts } from "@/hooks/use-products";
-import { findResource, MAX_PINS } from "@/lib/navigation";
-import { GITHUB_URL, INSIGHTS, PRODUCTS } from "@/lib/products";
+import type { ProductId } from "@/lib/api";
+import { findResource, MAX_PINS, NAMESPACE_OVERVIEW, RESOURCE_GROUPS, resourceHref } from "@/lib/navigation";
+import { INSIGHTS, PRODUCTS, type Page } from "@/lib/products";
 
-export type Entry = { href: string; label: string; icon: ReactNode };
+export type Entry = {
+  href: string;
+  label: string;
+  icon: ReactNode;
+  /** A page of Cluster Manager: it is the current one while a kind of this group is open. */
+  group?: string;
+};
 
-const PRODUCT_ENTRIES: Entry[] = [
-  { href: "/", label: "Overview", icon: <OverviewIcon width={16} height={16} /> },
-  ...PRODUCTS.map((p) => ({ href: p.href, label: p.name, icon: <p.icon width={16} height={16} /> })),
+const page = (p: Page): Entry => ({ href: p.href, label: p.label ?? p.name, icon: <p.icon width={16} height={16} /> });
+const product = (id: ProductId) => page(PRODUCTS.find((p) => p.id === id)!);
+const insight = (href: string) => page(INSIGHTS.find((p) => p.href === href)!);
+const KIND_PAGES: Entry[] = RESOURCE_GROUPS.flatMap(({ name, icon, tabs }) =>
+  tabs ? [{ href: resourceHref(tabs.home), label: tabs.title, icon: <KindIcon resource={icon} width={16} height={16} />, group: name }] : [],
+);
+
+const OVERVIEW: Entry = { href: "/", label: "Overview", icon: <OverviewIcon width={16} height={16} /> };
+const ACTIVITY: Entry = { href: "/settings#activity", label: "Activity", icon: <ActivityIcon width={16} height={16} /> };
+const SETTINGS: Entry = { href: "/settings", label: "Settings", icon: <SettingsIcon width={16} height={16} /> };
+
+/** The menu, grouped by what someone comes to do. */
+const MENU: { title: string; items: Entry[] }[] = [
+  { title: "Diagnose", items: [product("doctor"), insight("/timeline")] },
+  {
+    title: "Resources",
+    items: [
+      ...KIND_PAGES,
+      product("map"),
+      { ...product("manager"), href: resourceHref(NAMESPACE_OVERVIEW), label: "All Resources", group: "" },
+    ],
+  },
+  { title: "Optimize", items: [product("security"), product("cost"), product("upgrades"), insight("/distribution")] },
+  { title: "All Clusters", items: [insight("/fleet")] },
 ];
+const EVERY_ENTRY = [OVERVIEW, ...MENU.flatMap((g) => g.items)];
+
+/** The Cluster Manager menu item a kind belongs to; everything without its own is in All Resources. */
+function groupOf(kind: string | null): string {
+  const group = findResource(kind)?.group;
+  return group?.tabs ? group.name : "";
+}
 
 function isActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-/** Every entry that can be pinned, by href, so pins keep their label and icon. */
-const INSIGHT_ENTRIES: Entry[] = INSIGHTS.map((p) => ({ href: p.href, label: p.name, icon: <p.icon width={16} height={16} /> }));
-
 export function entryFor(href: string): Entry | null {
-  const product = [...PRODUCT_ENTRIES, ...INSIGHT_ENTRIES].find((e) => e.href === href);
-  if (product) return product;
+  const entry = EVERY_ENTRY.find((e) => e.href === href);
+  if (entry) return entry;
+  // Pinned before the menu had All Resources.
+  if (href === "/manager") return { ...EVERY_ENTRY.find((e) => e.group === "")!, href };
   const kind = new URLSearchParams(href.split("?")[1] ?? "").get("kind");
   if (!kind) return null;
   // Kinds pinned from Cluster Manager, custom resources too: named after their resource.
@@ -43,15 +77,15 @@ export function entryFor(href: string): Entry | null {
 }
 
 /**
- * The app's navigation: products, insights, then system pages. Resource kinds live in Cluster
- * Manager, not here. Collapses to an icon rail; up to five items can be pinned to the top. Both
+ * The app's menu for the cluster in scope: the cluster at the top, then pages grouped by task, and
+ * Settings at the foot. Collapses to an icon rail; up to five items can be pinned to the top. Both
  * are saved per user.
  */
 export function Sidebar({
   pathname,
   kind,
   collapsed = false,
-  hideBrand = false,
+  phone = false,
   onToggle,
   onNavigate,
 }: {
@@ -59,7 +93,8 @@ export function Sidebar({
   /** The Cluster Manager kind on screen, from the URL. */
   kind: string | null;
   collapsed?: boolean;
-  hideBrand?: boolean;
+  /** In the phone menu, which has the account at its foot. */
+  phone?: boolean;
   onToggle?: () => void;
   onNavigate?: () => void;
 }) {
@@ -79,150 +114,122 @@ export function Sidebar({
   };
   const doctor = useAccess().somewhere("investigate");
   const { to } = useProducts();
+  const { current: cluster, ordered } = useScopedClusters();
   // Pins of a product that is off stay saved, and come back with it.
   const here = (e: Entry) => to(e.href) !== null && (e.href !== "/doctor" || doctor);
-  const products = PRODUCT_ENTRIES.filter(here);
   const pinned = pins.map(entryFor).filter((e): e is Entry => e !== null && here(e));
-  const pinActive = (href: string) => {
-    const k = new URLSearchParams(href.split("?")[1] ?? "").get("kind");
-    return k ? pathname === "/manager" && current?.item.kind === findResource(k)?.item.kind : isActive(pathname, href);
+  const active = (e: Entry) => {
+    if (e.group !== undefined) return pathname === "/manager" && groupOf(kind) === e.group;
+    if (e === ACTIVITY) return onActivity;
+    if (e === SETTINGS) return isActive(pathname, "/settings") && !(admin && onActivity);
+    return isActive(pathname, e.href);
   };
+  const pinActive = (e: Entry) => {
+    if (e.group !== undefined) return active(e);
+    const k = new URLSearchParams(e.href.split("?")[1] ?? "").get("kind");
+    return k ? pathname === "/manager" && current !== null && current.item.kind === findResource(k)?.item.kind : isActive(pathname, e.href);
+  };
+  const top = [OVERVIEW, ...(admin ? [ACTIVITY] : [])];
+  const groups = MENU.map((g) => ({ ...g, items: g.items.filter(here) })).filter((g) => g.items.length > 0);
+  // Already in Settings: an area lives in the hash, which a same-page link does not announce.
+  const onClick = (e: Entry) => (pathname !== "/settings" ? undefined : e === ACTIVITY ? () => goToHash("activity") : undefined);
 
   if (collapsed)
     return (
-      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col items-center px-2 pb-3">
-        <div className="flex h-12 shrink-0 items-center">
-          <Link href="/" aria-label="KubeiQ Overview">
-            <Image src="/logo.png" alt="" width={26} height={26} priority />
-          </Link>
-        </div>
-        <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-y-auto pt-2">
+      <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col border-r border-border">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
           {pinned.map((e) => (
-            <RailLink key={`pin-${e.href}`} entry={e} active={pinActive(e.href)} />
+            <RailLink key={`pin-${e.href}`} entry={e} active={pinActive(e)} />
           ))}
-          {pinned.length > 0 && <hr className="my-1.5 w-6 border-border" />}
-          {[...products, ...INSIGHT_ENTRIES].map((e) => (
-            <RailLink key={e.href} entry={e} active={isActive(pathname, e.href)} />
+          {pinned.length > 0 && <hr className="mx-3 my-1.5 border-border" />}
+          {top.map((e) => (
+            <RailLink key={e.href} entry={e} active={active(e)} onClick={onClick(e)} />
+          ))}
+          {groups.map((g) => (
+            <div key={g.title} role="group" aria-label={g.title} className="mt-1.5 flex flex-col border-t border-border pt-1.5">
+              {g.items.map((e) => (
+                <RailLink key={e.href} entry={e} active={active(e)} />
+              ))}
+            </div>
           ))}
         </div>
-        <div className="flex flex-col items-center gap-0.5 pt-3">
-          <RailLink
-            entry={{ href: "/settings", label: "Settings", icon: <SettingsIcon width={16} height={16} /> }}
-            active={isActive(pathname, "/settings")}
-          />
+        <div className="flex flex-col border-t border-border py-1.5">
+          <RailLink entry={SETTINGS} active={active(SETTINGS)} />
           <button
             type="button"
             onClick={onToggle}
-            aria-label="Expand sidebar"
-            title="Expand sidebar"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-frame-hover hover:text-fg"
+            aria-label="Expand menu"
+            title="Expand menu"
+            className="flex h-9 items-center justify-center text-subtle outline-offset-[-2px] transition-colors hover:bg-frame-hover hover:text-fg"
           >
             <SidebarIcon />
           </button>
-          <div className="mt-2 border-t border-border pt-2">
-            <UserMenu compact />
-          </div>
         </div>
       </nav>
     );
 
+  const row = (e: Entry) => (
+    <NavRow
+      key={e.href}
+      entry={e}
+      active={active(e)}
+      pinned={pins.includes(e.href)}
+      onPin={e === OVERVIEW || e === ACTIVITY ? undefined : () => togglePin(e.href)}
+      onClick={onClick(e)}
+      onNavigate={onNavigate}
+    />
+  );
   return (
-    <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col pb-3">
-      {!hideBrand && (
-        <div className="flex h-12 shrink-0 items-center justify-between px-5">
-          <Link href="/" className="flex items-center gap-2 rounded-md text-[15px] font-semibold tracking-tight">
-            <Image src="/logo.png" alt="" width={26} height={26} priority />
-            KubeiQ
-          </Link>
-          {onToggle && (
-            <button
-              type="button"
-              onClick={onToggle}
-              aria-label="Collapse sidebar"
-              title="Collapse sidebar"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-frame-hover hover:text-fg"
-            >
-              <SidebarIcon />
-            </button>
-          )}
+    <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col lg:border-r lg:border-border">
+      {cluster && (
+        <div className="border-b border-border px-2 py-2">
+          <ClusterSwitcher current={cluster} ordered={ordered} wide />
         </div>
       )}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pt-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-2.5">
         {pinned.length > 0 && (
           <Group title="Pinned">
             {pinned.map((e) => (
-              <NavRow
-                key={e.href}
-                entry={e}
-                active={pinActive(e.href)}
-                pinned
-                onPin={() => togglePin(e.href)}
-                onNavigate={onNavigate}
-              />
+              <NavRow key={e.href} entry={e} active={pinActive(e)} pinned onPin={() => togglePin(e.href)} onNavigate={onNavigate} />
             ))}
           </Group>
         )}
-        <Group title="Products">
-          {products.map((e) => (
-            <NavRow
-              key={e.href}
-              entry={e}
-              active={isActive(pathname, e.href)}
-              pinned={pins.includes(e.href)}
-              onPin={() => togglePin(e.href)}
-              onNavigate={onNavigate}
-            />
-          ))}
-        </Group>
-        <Group title="Insights">
-          {INSIGHT_ENTRIES.map((e) => (
-            <NavRow
-              key={e.href}
-              entry={e}
-              active={isActive(pathname, e.href)}
-              pinned={pins.includes(e.href)}
-              onPin={() => togglePin(e.href)}
-              onNavigate={onNavigate}
-            />
-          ))}
-        </Group>
+        <div className="flex flex-col">{top.map(row)}</div>
+        {groups.map((g) => (
+          <Group key={g.title} title={g.title}>
+            {g.items.map(row)}
+          </Group>
+        ))}
       </div>
-      <div className="flex flex-col gap-0.5 px-3 pt-4">
-        <NavRow
-          entry={{ href: "/settings", label: "Settings", icon: <SettingsIcon width={16} height={16} /> }}
-          active={isActive(pathname, "/settings") && !(admin && onActivity)}
-          onNavigate={onNavigate}
-        />
-        {admin && (
-          <NavRow
-            entry={{ href: "/settings#activity", label: "Activity", icon: <ActivityIcon width={16} height={16} /> }}
-            active={onActivity}
-            // Already in Settings: the area lives in the hash, which a same-page link does not announce.
-            onClick={pathname === "/settings" ? () => goToHash("activity") : undefined}
-            onNavigate={onNavigate}
-          />
+      <div className="flex items-center border-t border-border py-1.5">
+        <div className="min-w-0 flex-1">
+          <NavRow entry={SETTINGS} active={active(SETTINGS)} onNavigate={onNavigate} />
+        </div>
+        {onToggle && (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-label="Collapse menu"
+            title="Collapse menu"
+            className="mx-2 flex h-8 w-8 shrink-0 items-center justify-center rounded text-subtle transition-colors hover:bg-frame-hover hover:text-fg"
+          >
+            <SidebarIcon />
+          </button>
         )}
-        <a
-          href={`${GITHUB_URL}/tree/main/docs/user`}
-          className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium text-muted transition-colors hover:bg-frame-hover hover:text-fg lg:h-8"
-        >
-          <span className="text-subtle">
-            <DocsIcon />
-          </span>
-          Docs
-        </a>
-        <div className="mt-3 border-t border-border pt-3">
+      </div>
+      {phone && (
+        <div className="border-t border-border p-2">
           <UserMenu onNavigate={onNavigate} />
         </div>
-      </div>
+      )}
     </nav>
   );
 }
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-0.5">
-      <p className="px-2.5 pb-1 text-xs font-medium text-subtle">{title}</p>
+    <div role="group" aria-label={title} className="flex flex-col">
+      <p className="px-4 pb-1 text-xs font-medium text-subtle">{title}</p>
       {children}
     </div>
   );
@@ -256,7 +263,7 @@ function NavRow({
           onNavigate?.();
         }}
         aria-current={active ? "page" : undefined}
-        className={`flex h-9 items-center gap-2.5 rounded-lg pl-2.5 pr-8 text-sm transition-colors lg:h-8 ${active ? "bg-frame-hover font-semibold text-fg" : "font-medium text-muted hover:bg-frame-hover hover:text-fg"}`}
+        className={`flex h-10 items-center gap-3 border-l-[3px] pl-[13px] pr-8 text-sm outline-offset-[-2px] transition-colors lg:h-8 ${active ? "border-accent bg-frame-hover font-medium text-accent" : "border-transparent text-muted hover:bg-frame-hover hover:text-fg"}`}
       >
         <span className={active ? "text-accent" : "text-subtle"}>{entry.icon}</span>
         <span className="truncate">{entry.label}</span>
@@ -279,15 +286,20 @@ function NavRow({
   );
 }
 
-function RailLink({ entry, active }: { entry: Entry; active: boolean }) {
+function RailLink({ entry, active, onClick }: { entry: Entry; active: boolean; onClick?: () => void }) {
   return (
     <Link
       href={entry.href}
       aria-label={entry.label}
       title={entry.label}
+      onClick={(event) => {
+        if (!onClick) return;
+        event.preventDefault();
+        onClick();
+      }}
       aria-current={active ? "page" : undefined}
-      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors ${
-        active ? "bg-frame-hover text-accent" : "text-subtle hover:bg-frame-hover hover:text-fg"
+      className={`flex h-9 shrink-0 items-center justify-center border-l-[3px] pr-[3px] outline-offset-[-2px] transition-colors ${
+        active ? "border-accent bg-frame-hover text-accent" : "border-transparent text-subtle hover:bg-frame-hover hover:text-fg"
       }`}
     >
       {entry.icon}

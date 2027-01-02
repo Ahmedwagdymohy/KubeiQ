@@ -234,6 +234,43 @@ body {
   }
 }
 
+/*
+ * The first screen does not wait for scripts: a `data-reveal="now"` section (the page's hero) plays
+ * the same rise and shutter as plain CSS animations from the first paint, so the headline and the
+ * picture are there as soon as the HTML and the stylesheet are.
+ */
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes shutter-open {
+  from { clip-path: inset(100% 0 0 0); }
+  to { clip-path: inset(0); }
+}
+@keyframes settle {
+  from { transform: scale(1.12); }
+  to { transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .js [data-reveal="now"] [data-rise] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+    animation: rise-in 700ms var(--ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 80ms);
+  }
+  .js [data-reveal="now"] .shutter {
+    clip-path: inset(0);
+    transition: none;
+    animation: shutter-open 1100ms var(--ease-in-out) 150ms backwards;
+  }
+  .js [data-reveal="now"] .shutter img {
+    transform: none;
+    transition: none;
+    animation: settle 1600ms var(--ease-out) 150ms backwards;
+  }
+}
+
 /* The hero picture opens like a shutter, settling from a slight zoom */
 .shutter { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {

@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Put a customer back from a backup: onto the same host (replacing what is there), or onto a
+# fresh host where the customer does not exist yet.
+#
+#   restore-tenant <name> <backup file> [--version <x.y.z>] [--confirm <name>] [--no-backup-first]
+#
+# Everything the customer has now is replaced by the backup, so the name must be typed (or passed
+# with --confirm). What is there now is backed up first, and the backup is loaded next to the
+# live database: only when it loaded completely do the two change places. A backup that cannot
+# be loaded changes nothing. --no-backup-first is for a database that can no longer be read.
+# The keys come from the backup: saved AI keys and tokens stay readable. KubeiQ starts at the
+# backup's version unless --version says otherwise, and brings the data up to date itself.
+# Never restore onto an older version than the backup was taken from.
+. "$(dirname "$0")/lib.sh"
+. "$CLOUD_DIR/backup.sh"
+
+name="" file="" version="" typed="" unsafe=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version) version="$2"; shift 2 ;;
+    --confirm) typed="${2:-}"; shift 2 ;;
+    --no-backup-first) unsafe=yes; shift ;;
+    -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) fail "Unknown option $1 (see --help)" ;;
+    *) if [ -z "$name" ]; then name="$1"; elif [ -z "$file" ]; then file="$1"; else fail "Too many arguments"; fi; shift ;;
+  esac
+done
+[ -n "$name" ] && [ -n "$file" ] || fail "Usage: restore-tenant <name> <backup file>"
+check_name "$name"
+[ -z "$version" ] || check_version "$version"
+load_cloud
+t_requirements
+work="$(scratch)"
+open_backup "$file" "$work"
+[ "$(get_var "$work/manifest" name)" = "$name" ] ||
+  fail "This is a backup of '$(get_var "$work/manifest" name)', not of '$name'"
+[ "$(get_var "$work/manifest" target)" = "$TARGET" ] ||
+  warn "This backup was taken on a $(get_var "$work/manifest" target) host; the database moves, the limits are this host's"
+version="${version:-$(get_var "$work/manifest" version)}"
+check_version "$version"
+dir="$(tenant_dir "$name")"
+env="$(tenant_env "$name")"
+secrets="$(tenant_secrets "$name")"
+started=$(date +%s)
+taken="$(get_var "$work/manifest" taken)"
+
+before=""
+if exists "$name"; then
+  confirm_name "$name" "$typed" "replace everything of $name with the backup of $taken"
+  if [ -n "$unsafe" ]; then
+    warn "No backup of what $name has now, as asked"
+  else
+    say "Backing up what $name has now"
+    before="$(take_backup "$name" before-restore)" ||
+      fail "Could not back up what $name has now, so nothing was changed. If its database can no longer be read, pass --no-backup-first"
+    note "$before"
+  fi
+  t_start_database "$name"
+else
+  say "$name is not on this host: creating it from the backup"
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  cp "$work/tenant.env" "$env"
+  cp "$work/secrets.env" "$secrets"
+  chmod 600 "$secrets"
+  [ -f "$work/extra.env" ] && cp "$work/extra.env" "$dir/"
+  check_host "$(tenant "$name" TENANT_HOST)"
+  set_var "$env" TENANT_VERSION "$version"
+  set_var "$env" TENANT_STATUS provisioning # not reachable until it is restored and checked
+  t_allocate "$name"
+  t_images "$name"
+  t_start_database "$name"
+fi
+
+say "Loading the backup of $taken next to what is there"
+t_load_beside "$name" "$work/db.dump" ||
+  fail "The backup could not be loaded. Nothing of $name was changed"
+
+say "Switching $name to the backup"
+t_switch "$name" ||
+  fail "Could not put the restored database in place. $name runs on what it had: nothing was changed"
+# From here the customer changed. The keys that read the backup's data come with it; the
+# database on this host keeps its own password.
+back="${before:+ To go back: $CLOUD_DIR/restore-tenant $name $before --confirm $name}"
+password="$(get_var "$secrets" POSTGRES_PASSWORD)"
+cp "$work/secrets.env" "$secrets.new"
+chmod 600 "$secrets.new"
+set_var "$secrets.new" POSTGRES_PASSWORD "$password"
+mv "$secrets.new" "$secrets"
+set_var "$env" TENANT_VERSION "$version"
+t_images "$name"
+t_switch_start "$name" || fail "KubeiQ did not start on the restored data: $(t_logs_hint "$name").$back"
+tries=0
+until t_ready "$name"; do
+  tries=$((tries + 1))
+  [ "$tries" -ge 120 ] && fail "KubeiQ did not become ready after the restore: $(t_logs_hint "$name").$back"
+  sleep 2
+done
+restored "$name" || fail "$name is not running on the database that was restored.$back"
+# The same two checks as a new customer: an old image without hosted mode, or a host without
+# its egress rules, is stopped here and never exposed.
+guard "$name" "${back:-Fix the cause, then: resume-tenant $name}"
+t_switch_done "$name"
+set_var "$env" TENANT_STATUS active
+t_expose "$name"
+set_var "$env" TENANT_RESTORED "$(now)"
+say "$name is restored ($(($(date +%s) - started)) seconds)"
+note "Address: $(t_url "$name")"
+note "Health:  $(t_health "$name")"
+[ -z "$before" ] || note "What it had before: $before"
+note "Clusters connected with the Agent come back by themselves within a minute."

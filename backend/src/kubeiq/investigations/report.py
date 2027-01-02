@@ -124,10 +124,11 @@ def build(
         for d in diagnoses
     ]
     scope = f"namespace {found.namespace}" if found.namespace else "all namespaces"
+    missed = {g.collector for g in found.gaps}  # not read is not "0 checked"
     checked = ", ".join(
         f"{found.checked[key]} {name}{'' if found.checked[key] == 1 else 's'}"
         for key, name in _CHECKED
-        if key in found.checked
+        if key in found.checked and key not in missed
     )
     facts = [
         Fact(label="Cluster", value=cluster),
@@ -235,7 +236,8 @@ def _summary(
     single: bool,
 ) -> str:
     if not issues:
-        return f"No issues found on {cluster} ({scope}). Checked {checked or 'the cluster'}."
+        what = f"Checked {checked}." if checked else "Not everything could be read."
+        return f"No issues found on {cluster} ({scope}). {what}"
     first = issues[0]
     cause = f"{first.root_cause.rstrip('.')}."
     if single:

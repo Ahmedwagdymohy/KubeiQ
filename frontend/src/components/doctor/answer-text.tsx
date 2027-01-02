@@ -57,12 +57,26 @@ const LINK = "font-medium text-accent underline-offset-2 hover:underline";
 const INLINE = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]\n]+\]\([^)\s]+\))/g;
 const MARKDOWN_LINK = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/;
 
+const HERE = "http://kubeiq.invalid"; // any origin: only whether a path leaves it matters
+
 /**
  * Model text is untrusted: only a path inside the app or an http(s) address becomes a link.
  * Anything else (`javascript:`, `data:`, protocol-relative) stays plain text.
  */
 function safeHref(href: string): { href: string; external: boolean } | null {
-  if (/^\/(?![/\\])/.test(href)) return { href, external: false };
+  // Browsers drop tabs and line breaks from an address and read "\" as "/", so "/\t/evil.example"
+  // and "/\evil.example" would leave the app. Neither belongs in a link: such text is not one.
+  if (/[\u0000-\u0020\u007f\\]/.test(href)) return null;
+  if (href.startsWith("/")) {
+    if (href.startsWith("//")) return null;
+    try {
+      // Read it as the browser will: it must stay on the origin it is read against.
+      if (new URL(href, HERE).origin !== HERE) return null;
+    } catch {
+      return null;
+    }
+    return { href, external: false };
+  }
   try {
     const url = new URL(href);
     if (url.protocol === "https:" || url.protocol === "http:") return { href: url.toString(), external: true };

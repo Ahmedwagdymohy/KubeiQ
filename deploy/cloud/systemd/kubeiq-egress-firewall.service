@@ -1,0 +1,21 @@
+# Installed by deploy/cloud/egress-firewall install (the __NAMES__ are filled in there).
+# Customers' KubeiQ may call the public internet and nothing inside (ADR 0085).
+# The rules are in place before Docker starts a single container, and Docker does not start
+# without them: after a reboot no customer runs in the open, not even for a second.
+[Unit]
+Description=KubeiQ Cloud egress rules (customers reach the public internet only)
+Before=docker.service
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=KUBEIQ_CLOUD_HOME=__HOME__
+ExecStart=__DIR__/egress-firewall apply
+ExecReload=__DIR__/egress-firewall apply
+ExecStop=__DIR__/egress-firewall remove
+
+[Install]
+WantedBy=multi-user.target
+RequiredBy=docker.service

@@ -3,14 +3,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 
+import { useConfirm } from "@/components/dialog";
 import { Choice, control, dangerAction, Field, input, primaryButton, QueryState, secondaryButton, Section, Switch, textAction } from "@/components/settings/fields";
+import { PlanNote } from "@/components/settings/plan-usage";
 import { useToast } from "@/components/toast";
 import { CodeBlock, Dot } from "@/components/ui";
 import { useRoles } from "@/hooks/use-roles";
-import { api, type Project, type SsoKind, type SsoProvider, type SsoRule, type SsoSettings } from "@/lib/api";
+import { api, type OidcSettings, type Project, type SsoKind, type SsoProvider, type SsoRule, type SsoSettings, type SsoTest } from "@/lib/api";
 import { SSO_NAMES } from "@/lib/sso";
 
 const KEY = ["settings", "sso"];
+const OIDC_KEY = ["settings", "oidc"];
 const KINDS: SsoKind[] = ["oidc", "saml", "ldap"];
 
 type FieldSpec = {
@@ -138,36 +141,106 @@ const SPECS: Record<SsoKind, KindSpec> = {
   },
 };
 
-/** Settings › Sign-In: the company's identity provider (ADR 0031). A licensed feature. */
+/**
+ * Settings › Sign-In: the company's identity provider. One OpenID Connect provider, with people
+ * allowed by email, is in every plan (ADR 0039). SAML, LDAP and groups that decide roles need a
+ * license (ADR 0031).
+ */
 export function SsoSection() {
   const plan = useQuery({ queryKey: ["plan"], queryFn: api.plan });
-  // Only an installation that takes license keys has these settings at all.
+  const licensed = !!plan.data?.features.includes("sso");
+  // Only an installation that takes license keys has the paid kinds at all.
   const sso = useQuery({ queryKey: KEY, queryFn: api.ssoSettings, enabled: !!plan.data?.accepts_keys });
-  const query = plan.data && !plan.data.accepts_keys ? plan : plan.data ? sso : plan;
-  const on = KINDS.filter((kind) => sso.data?.providers[kind].enabled);
+  const oidc = useQuery({ queryKey: OIDC_KEY, queryFn: api.oidcSettings, enabled: !!plan.data && !licensed });
+  const query = !plan.data ? plan : licensed ? sso : oidc;
+  // Turned on while there was a license: SAML, LDAP, or OpenID Connect with groups.
+  const ended = KINDS.filter((kind) => sso.data?.providers[kind].enabled && (kind !== "oidc" || oidc.data?.by_groups));
 
   return (
     <Section
       id="sso"
       title="Company Sign-In"
-      description="People sign in with your identity provider, and their groups there decide what they can do here"
+      preview="with a real Entra ID, Okta, Keycloak or directory"
+      description={
+        licensed
+          ? "People sign in with your identity provider, and their groups there decide what they can do here"
+          : "People sign in with your identity provider. You allow them by email under Users"
+      }
     >
       <QueryState query={query} rows={4} title="The company sign-in settings did not load" />
-      {plan.data && query.data !== undefined && (
-        sso.data?.licensed ? (
-          <Providers data={sso.data} />
-        ) : on.length ? (
-          <Ended data={sso.data!} on={on} />
+      {plan.data &&
+        (licensed ? (
+          sso.data && <Providers data={sso.data} />
         ) : (
-          <p className="text-sm text-muted">
-            OpenID Connect, SAML and LDAP are not part of the {plan.data.plan} plan.{" "}
-            <a href="#license" className="font-medium text-accent hover:underline">
-              Open License
-            </a>
-          </p>
-        )
-      )}
+          oidc.data && (
+            <div className="flex flex-col gap-6">
+              {ended.length > 0 && sso.data && <Ended data={sso.data} on={ended} />}
+              {oidc.data.by_groups ? <ByGroups /> : <FreeOidc saved={oidc.data.provider} />}
+              <PlanNote flag="sso" className="border-t border-border pt-5 text-sm text-muted">
+                SAML, LDAP, and groups at your provider that decide roles are
+              </PlanNote>
+            </div>
+          )
+        ))}
     </Section>
+  );
+}
+
+/** Groups are not set in the free form, and an empty list would remove saved ones. */
+const withoutRules = (body: Record<string, unknown>) => Object.fromEntries(Object.entries(body).filter(([name]) => name !== "rules"));
+
+/** The OpenID Connect provider every plan has: the same form without groups. */
+function FreeOidc({ saved }: { saved: SsoProvider }) {
+  const queryClient = useQueryClient();
+  const save = async (body: Record<string, unknown>) => {
+    const data = await api.saveOidc(withoutRules(body));
+    queryClient.setQueryData(OIDC_KEY, data);
+    for (const key of [["auth", "providers"], ["users"], KEY]) queryClient.invalidateQueries({ queryKey: key });
+    return data.provider;
+  };
+  const test = async (body: Record<string, unknown>) => ({ ...(await api.testOidc(withoutRules(body))), member_of: [] });
+  return <ProviderForm kind="oidc" saved={saved} save={save} test={test} groups={false} />;
+}
+
+/** Groups were set while there was a license. They can be removed, which goes back to allowing people by email. */
+function ByGroups() {
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const clear = useMutation({
+    mutationFn: async () => {
+      const now = queryClient.getQueryData<OidcSettings>(OIDC_KEY);
+      return api.saveOidc({ ...now?.provider, client_secret: null, rules: [] });
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(OIDC_KEY, data);
+      for (const key of [["auth", "providers"], ["users"], KEY]) queryClient.invalidateQueries({ queryKey: key });
+    },
+  });
+  return (
+    <div className="flex flex-col items-start gap-3 text-sm">
+      <p className="text-muted">
+        Groups decide who signs in with OpenID Connect. Without them you allow people by email under Users, which is in
+        every plan.
+      </p>
+      <button
+        type="button"
+        className={secondaryButton}
+        disabled={clear.isPending}
+        onClick={async () => {
+          if (
+            await confirm({
+              title: "Remove the groups?",
+              text: "People who signed in before keep their account and the access they have now. Their groups no longer change it. New people need their email allowed under Users.",
+              action: "Remove Groups",
+            })
+          )
+            clear.mutate();
+        }}
+      >
+        Allow People by Email Instead
+      </button>
+      {clear.error && <p role="alert" className="text-danger">{clear.error.message}</p>}
+    </div>
   );
 }
 
@@ -222,15 +295,34 @@ function Providers({ data }: { data: SsoSettings }) {
           </Choice>
         ))}
       </div>
-      <ProviderForm key={kind} kind={kind} saved={data.providers[kind]} />
+      <LicensedForm key={kind} kind={kind} saved={data.providers[kind]} />
     </div>
   );
 }
 
-function ProviderForm({ kind, saved }: { kind: SsoKind; saved: SsoProvider }) {
-  const spec = SPECS[kind];
-  const all = [...spec.fields, ...spec.more];
+function LicensedForm({ kind, saved }: { kind: SsoKind; saved: SsoProvider }) {
   const onSaved = useSaved();
+  const save = async (body: Record<string, unknown>) => {
+    const data = await api.saveSso(kind, body);
+    onSaved(data);
+    return data.providers[kind];
+  };
+  return <ProviderForm kind={kind} saved={saved} save={save} test={(body, username) => api.testSso(kind, body, username)} groups />;
+}
+
+type FormProps = {
+  kind: SsoKind;
+  saved: SsoProvider;
+  save: (body: Record<string, unknown>) => Promise<SsoProvider>;
+  test: (body: Record<string, unknown>, username: string) => Promise<SsoTest>;
+  /** Whether groups at the provider can be given roles here. */
+  groups: boolean;
+};
+
+function ProviderForm({ kind, saved, save: send, test: tryOut, groups }: FormProps) {
+  const spec = SPECS[kind];
+  const more = groups ? spec.more : spec.more.filter((f) => f.name !== "groups_claim");
+  const all = [...spec.fields, ...more];
   const toast = useToast();
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const [enabled, setEnabled] = useState(saved.enabled);
@@ -239,10 +331,14 @@ function ProviderForm({ kind, saved }: { kind: SsoKind; saved: SsoProvider }) {
     Object.fromEntries(all.map((f) => [f.name, f.as === "secret" ? "" : String(saved[f.name] ?? "")])),
   );
   const [username, setUsername] = useState("");
+  // Which addresses open an invitation (OpenID Connect, people allowed by email).
+  const [unstated, setUnstated] = useState(saved.email_unstated === true);
+  const [fromName, setFromName] = useState(saved.email_from_username === true);
 
   const body = () => ({
     enabled,
     rules: rules.filter((r) => r.group.trim()),
+    ...(kind === "oidc" ? { email_unstated: unstated, email_from_username: fromName } : {}),
     ...Object.fromEntries(
       all.map((f) => {
         const value = values[f.name];
@@ -253,15 +349,14 @@ function ProviderForm({ kind, saved }: { kind: SsoKind; saved: SsoProvider }) {
     ),
   });
   const save = useMutation({
-    mutationFn: () => api.saveSso(kind, body()),
-    onSuccess: (data) => {
-      onSaved(data);
-      setRules(data.providers[kind].rules);
+    mutationFn: () => send(body()),
+    onSuccess: (provider) => {
+      setRules(provider.rules);
       setValues((v) => ({ ...v, ...Object.fromEntries(all.filter((f) => f.as === "secret").map((f) => [f.name, ""])) }));
       toast("Company sign-in saved");
     },
   });
-  const test = useMutation({ mutationFn: () => api.testSso(kind, body(), username.trim()) });
+  const test = useMutation({ mutationFn: () => tryOut(body(), username.trim()) });
   const field = (f: FieldSpec) => (
     <SpecField
       key={f.name}
@@ -291,17 +386,51 @@ function ProviderForm({ kind, saved }: { kind: SsoKind; saved: SsoProvider }) {
         {spec.give.map(([label, path]) => (
           <div key={label} className="flex flex-col gap-2">
             <span className="text-sm font-medium">{label}</span>
-            <CodeBlock text={`${values.address.trim().replace(/\/+$/, "")}${path}`} />
+            <CodeBlock text={`${values.address.trim().replace(/\/+$/, "")}${path}`} className="whitespace-pre-wrap break-all" />
           </div>
         ))}
       </div>
       <div className={`grid items-start gap-5 ${kind === "ldap" ? "sm:grid-cols-2" : ""}`}>{spec.fields.map(field)}</div>
 
-      <Rules rules={rules} onChange={setRules} projects={projects.data ?? []} placeholder={spec.groupPlaceholder} />
+      {groups && (
+        <Rules rules={rules} onChange={setRules} projects={projects.data ?? []} placeholder={spec.groupPlaceholder} optional={kind === "oidc"} />
+      )}
 
       <details className="group">
         <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">More Options</summary>
-        <div className="mt-4 grid items-start gap-5 sm:grid-cols-2">{spec.more.map(field)}</div>
+        <div className="mt-4 grid items-start gap-5 sm:grid-cols-2">{more.map(field)}</div>
+        {kind === "oidc" && (
+          <div className="mt-6 flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-medium">Whose Invitation Is Whose</span>
+              <p className="text-[13px] text-muted">
+                Someone you allowed by email gets the account at their first sign-in, when your provider says it verified that
+                email for them. Turn these on only if your provider needs it, and only if people cannot change the value for
+                themselves there: whoever can set it to an allowed email takes that invitation.
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Switch checked={fromName} onChange={setFromName} label="Use the sign-in name as the email" />
+              <p className="text-[13px] text-muted">
+                For Microsoft Entra ID, which sends the sign-in name and no verified email. Safe when only your directory
+                admins can change sign-in names, and the application takes accounts of your organization only.
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Switch checked={unstated} onChange={setUnstated} label="Accept an email the provider does not call verified" />
+              <p className="text-[13px] text-muted">
+                For providers that send an email without saying whether it was verified. An email the provider calls
+                unverified is never used.
+              </p>
+            </div>
+            {(fromName || unstated) && (
+              <p role="status" className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-sm">
+                Check at your provider that people cannot edit this value themselves. An invitation to be an admin still waits
+                for an admin to confirm it under Users.
+              </p>
+            )}
+          </div>
+        )}
       </details>
 
       <div className="flex flex-col gap-3 border-t border-border pt-5">
@@ -400,7 +529,20 @@ function SpecField({ spec, value, secretSet, onChange }: { spec: FieldSpec; valu
 }
 
 /** Which group gets which role. Admin counts everywhere, the others in one project. */
-function Rules({ rules, onChange, projects, placeholder }: { rules: SsoRule[]; onChange: (rules: SsoRule[]) => void; projects: Project[]; placeholder: string }) {
+function Rules({
+  rules,
+  onChange,
+  projects,
+  placeholder,
+  optional,
+}: {
+  rules: SsoRule[];
+  onChange: (rules: SsoRule[]) => void;
+  projects: Project[];
+  placeholder: string;
+  /** OpenID Connect also works with no groups: people are then allowed by email. */
+  optional: boolean;
+}) {
   const set = (index: number, patch: Partial<SsoRule>) => onChange(rules.map((r, i) => (i === index ? { ...r, ...patch } : r)));
   const first = projects[0]?.id ?? null;
   const roles = useRoles();
@@ -410,6 +552,7 @@ function Rules({ rules, onChange, projects, placeholder }: { rules: SsoRule[]; o
       <p className="text-[13px] text-muted">
         Only people in one of these groups can sign in. Someone in several gets all of it. What you set by hand under
         Users and Projects is kept
+        {optional && ". With no groups here, you allow people by email under Users instead"}
       </p>
       {rules.map((rule, index) => (
         <div

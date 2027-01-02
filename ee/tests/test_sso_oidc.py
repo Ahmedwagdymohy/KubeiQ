@@ -13,13 +13,13 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from tests.fake_oidc import CLIENT_SECRET, FakeOidc
 
-from fake_oidc import CLIENT_SECRET, FakeOidc
+from kubeiq.api.v1.oidc import FLOW_COOKIE
 from kubeiq.auth import oauth
 from kubeiq.auth.oauth import SignInError
-from kubeiq.core import addresses
-from kubeiq_ee.sso import outbound
-from kubeiq_ee.sso.public_api import FLOW_COOKIE
+from kubeiq.auth.oidc import outbound
+from kubeiq.core import addresses, config
 from office import CALLBACK, START, Office, access, error, me, oidc_settings, reason, sign_in
 
 
@@ -242,6 +242,34 @@ def test_private_providers_are_fine_and_metadata_services_are_not(
     else:
         with pytest.raises(SignInError):
             outbound.check_url("https://idp.corp.internal")
+
+
+def test_on_kubeiq_cloud_a_provider_must_be_on_the_public_internet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The private network around a hosted KubeiQ is not the customer's (ADR 0085)."""
+    monkeypatch.setenv("KUBEIQ_HOSTED", "true")
+    monkeypatch.setenv("KUBEIQ_SECRET_KEY", "a-test-encryption-key")
+    config.get_settings.cache_clear()
+    try:
+        for address, allowed in (
+            ("10.0.0.5", False),
+            ("127.0.0.1", False),
+            ("93.184.216.34", True),
+        ):
+            found = [(2, 1, 6, "", (address, 443))]
+            monkeypatch.setattr(addresses.socket, "getaddrinfo", lambda *_, _f=found, **__: _f)
+            if allowed:
+                outbound.check_url("https://idp.example.com")
+                outbound.check_host("ldaps://idp.example.com:636")
+            else:
+                with pytest.raises(SignInError, match="public internet"):
+                    outbound.check_url("https://idp.example.com")
+                with pytest.raises(SignInError, match="public internet"):
+                    outbound.check_host("ldaps://idp.example.com:636")
+    finally:
+        monkeypatch.delenv("KUBEIQ_HOSTED")
+        config.get_settings.cache_clear()
 
 
 def test_no_unsafe_way_on_after_sign_in(on: Office, idp: FakeOidc) -> None:

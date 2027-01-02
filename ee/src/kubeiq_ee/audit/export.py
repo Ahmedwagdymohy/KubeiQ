@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from typing import Literal
@@ -10,9 +11,10 @@ from sqlalchemy import ColumnElement, and_, or_, select
 
 from kubeiq.db.models import AuditEvent
 from kubeiq.db.session import get_sessionmaker
+from kubeiq_ee.audit import otlp
 from kubeiq_ee.audit.events import Event, prepare
 
-Format = Literal["csv", "jsonl"]
+Format = Literal["csv", "jsonl", "otlp"]
 
 BATCH = 500
 COLUMNS = list(Event.model_fields)
@@ -72,7 +74,12 @@ async def lines(conditions: list[ColumnElement[bool]], kind: Format) -> AsyncIte
             rows = list(await session.scalars(query))
             if not rows:
                 return
-            chunk = await prepare(session, rows, _csv if kind == "csv" else _jsonl)
+            if kind == "otlp":
+                # One request per line, as OpenTelemetry's file format has it.
+                records = await prepare(session, rows, otlp.record)
+                chunk = [json.dumps(otlp.envelope(records), separators=(",", ":")) + "\n"]
+            else:
+                chunk = await prepare(session, rows, _csv if kind == "csv" else _jsonl)
         yield "".join(chunk)
         last = rows[-1]
         after = [

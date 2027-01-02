@@ -7,16 +7,22 @@ import { GoogleMark } from "@/components/auth/google-mark";
 import { Field, input, primaryButton, QueryState, Section, Switch } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
 import { CodeBlock } from "@/components/ui";
+import { useMe } from "@/hooks/use-me";
 import { api, type GoogleSettings } from "@/lib/api";
 
 /** Sign in with Google: the OAuth client and the domains whose people may join (ADR 0013). */
 export function SignInSection() {
   const saved = useQuery({ queryKey: ["settings", "google"], queryFn: api.googleSettings });
+  const hosted = useMe().data?.hosted;
   return (
     <Section
       id="signin"
       title="Sign-In"
-      description="How people sign in. Passwords and the master key always work. Add Google so your team signs in with their Google accounts"
+      description={
+        hosted
+          ? "How people sign in. Passwords always work. Add Google so your team signs in with their Google accounts"
+          : "How people sign in. Passwords and the master key always work. Add Google so your team signs in with their Google accounts"
+      }
     >
       <QueryState query={saved} rows={5} title="The sign-in settings did not load" />
       {saved.data && <GoogleForm data={saved.data} />}
@@ -55,7 +61,7 @@ function GoogleForm({ data }: { data: GoogleSettings }) {
         <div className="flex items-center gap-3">
           <GoogleMark size={20} />
           <span className="flex-1 text-sm font-medium">Sign in with Google</span>
-          <Switch checked={enabled} onChange={setEnabled} label="On" />
+          <Switch checked={enabled} onChange={setEnabled} label={enabled ? "Google is on" : "Google is off"} />
         </div>
 
         <div className="flex flex-col gap-2">
@@ -65,7 +71,7 @@ function GoogleForm({ data }: { data: GoogleSettings }) {
             Web application and add this as an authorized redirect URI. Google needs a domain, or
             localhost; an IP address is refused
           </p>
-          <CodeBlock text={data.redirect_uri} />
+          <CodeBlock text={data.redirect_uri} className="whitespace-pre-wrap break-all" />
         </div>
 
         <Field label="Client ID">

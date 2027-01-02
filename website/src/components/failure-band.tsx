@@ -58,7 +58,7 @@ export function FailureBand({ walker = true }: { walker?: boolean }) {
           Known on Sight
         </h2>
         <p data-rise style={rise(1)} className="max-w-[56ch] text-lg leading-relaxed md:col-span-6 md:col-start-7">
-          The failures Cluster Doctor recognizes in seconds, with no AI model: {FAILURES.join(", ")}.
+          The failures Cluster Doctor recognizes by rule, with no AI model: {FAILURES.join(", ")}.
           With a model set, anything else goes to the AI agent
         </p>
       </div>

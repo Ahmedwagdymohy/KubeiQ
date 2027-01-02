@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from kubeiq.agent import prices, service
+from kubeiq.agent import agent, prices, service
 from kubeiq.agent.agent import AgentFailedError, investigate, parse_answer
 from kubeiq.agent.connection import Connection, Task
 from kubeiq.agent.diagnosis import AgentAnswer, score_confidence
@@ -162,6 +162,18 @@ async def test_agent_forces_answer_at_step_limit() -> None:
     assert "Stop investigating" in llm.calls[-1][-1]["content"]
 
 
+async def test_one_reply_cannot_ask_for_reads_without_end() -> None:
+    bundle = unclear_bundle()
+    many = [ToolCall(str(i), "list_pods", {"namespace": "shop"}) for i in range(40)]
+    llm = FakeLLM([LLMReply(content=None, tool_calls=many), LLMReply(content=json.dumps(ANSWER))])
+    tools = FakeTools()
+    _, steps = await investigate(incident_of(bundle), bundle, llm, tools, max_steps=4)  # type: ignore[arg-type]
+    assert len(tools.calls) == len(steps) == agent.MAX_CALLS_PER_REPLY
+    # Each call still got its answer, which the API of every provider insists on.
+    answered = [m for m in llm.calls[-1] if m.get("role") == "tool"]
+    assert len(answered) == 40 and answered[-1]["content"] == agent.TOO_MANY_CALLS
+
+
 @pytest.fixture
 def patched_collect(monkeypatch: pytest.MonkeyPatch) -> EvidenceBundle:
     bundle = unclear_bundle()
@@ -180,6 +192,25 @@ async def test_service_without_llm_falls_back_to_rules(patched_collect: Evidence
     assert diagnosis.source == "rules"
     assert diagnosis.note == service.NO_LLM_NOTE
     assert not report.healthy
+
+
+@pytest.mark.parametrize(
+    ("unread", "healthy"), [("pods", False), ("workloads", False), ("nodes", True)]
+)
+async def test_service_calls_nothing_healthy_that_it_could_not_read(
+    monkeypatch: pytest.MonkeyPatch, unread: str, healthy: bool
+) -> None:
+    bundle = unclear_bundle([Gap(collector=unread, error="Cluster unreachable")])
+    bundle.pods, bundle.events, bundle.logs = [], [], []
+
+    async def fake_collect(*args: Any, **kwargs: Any) -> EvidenceBundle:
+        return bundle
+
+    monkeypatch.setattr(service, "collect_evidence", fake_collect)
+    monkeypatch.setattr(service, "AgentTools", lambda api: FakeTools())
+    report = await service.diagnose(None, bundle.scope, Settings(), llm=None)  # type: ignore[arg-type]
+    assert not report.diagnoses
+    assert report.healthy is healthy
 
 
 async def test_service_uses_agent_for_unclear_incident(patched_collect: EvidenceBundle) -> None:

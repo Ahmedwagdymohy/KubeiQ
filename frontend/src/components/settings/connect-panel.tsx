@@ -6,53 +6,58 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Step } from "@/components/settings/cluster-parts";
 import { Field, input, primaryButton, secondaryButton } from "@/components/settings/fields";
 import { useToast } from "@/components/toast";
+import { Skeleton } from "@/components/states";
 import { Dot, Spinner, Terminal } from "@/components/ui";
+import { useMe } from "@/hooks/use-me";
 import { api, apiOrigin, type ConnectStatus } from "@/lib/api";
 
+type Place = {
+  id: "gke" | "eks" | "aks" | "minikube" | "kind" | "other";
+  label: string;
+  /** Gives kubectl access. Each `<value>` in it is a field the user fills in. */
+  login?: string;
+  /** Clusters on this machine: the name they get by default, and the kubectl context that makes. */
+  local?: { name: string; list: string; context: (name: string) => string };
+  hint?: string;
+};
+
 /** Where the cluster runs: clouds first give kubectl access the usual way. */
-const WHERE = [
+const WHERE: Place[] = [
   {
     id: "gke",
     label: "GKE",
     login: "gcloud container clusters get-credentials <cluster> --location <location> --project <project>",
-    values: "your GKE cluster's name, its region or zone, and the Google Cloud project ID",
-    context: "",
-    hint: null,
   },
-  {
-    id: "eks",
-    label: "EKS",
-    login: "aws eks update-kubeconfig --name <cluster> --region <region>",
-    values: "your EKS cluster's name and its AWS region",
-    context: "",
-    hint: null,
-  },
+  { id: "eks", label: "EKS", login: "aws eks update-kubeconfig --name <cluster> --region <region>" },
   {
     id: "aks",
     label: "AKS",
     login: "az aks get-credentials --resource-group <resource-group> --name <cluster>",
-    values: "the Azure resource group and your AKS cluster's name",
-    context: "",
-    hint: null,
   },
   {
     id: "minikube",
     label: "minikube",
-    login: null,
-    values: null,
-    context: "minikube",
+    local: { name: "minikube", list: "minikube profile list", context: (name) => name },
     hint: "Run it on the machine where minikube runs. If KubeiQ runs there too, the command links the two",
   },
   {
     id: "kind",
     label: "kind",
-    login: null,
-    values: null,
-    context: "",
-    hint: "Run it on the machine where kind runs. Its contexts are named kind-<cluster>",
+    local: { name: "kind", list: "kind get clusters", context: (name) => `kind-${name}` },
+    hint: "Run it on the machine where kind runs",
   },
-  { id: "other", label: "Other", login: null, values: null, context: "", hint: null },
-] as const;
+  { id: "other", label: "Other" },
+];
+
+/** The fields of the login commands. */
+const LOGIN_FIELDS: Record<string, { label: string; example: string }> = {
+  cluster: { label: "Cluster name", example: "production" },
+  location: { label: "Region or zone", example: "europe-west1" },
+  project: { label: "Google Cloud project ID", example: "my-project" },
+  region: { label: "AWS region", example: "eu-west-1" },
+  "resource-group": { label: "Resource group", example: "my-group" },
+};
+const loginFields = (login: string) => [...login.matchAll(/<([a-z-]+)>/g)].map((m) => m[1]);
 
 /** A kubectl context or cluster name, as typed: no spaces or shell characters. */
 const cleanContext = (value: string) => value.trim().replace(/[^A-Za-z0-9_.:@/-]/g, "");
@@ -104,15 +109,15 @@ export function shortName(context: string): string {
  */
 export function FixPanel({ clusterId, context, onDone }: { clusterId: string; context: string; onDone: () => void }) {
   const { code, status } = useConnectCode(null, clusterId);
-  const command = `curl -fsSL ${apiOrigin()}/api/v1/connect.sh | sh -s -- --code ${
-    code.data?.code ?? "<code>"
+  const command = code.data && `curl -fsSL ${apiOrigin()}/api/v1/connect.sh | sh -s -- --code ${
+    code.data.code
   } --context ${cleanContext(context)} --name ${shortName(context)}`;
   return (
     <div className="flex flex-col gap-3 rounded-lg bg-surface p-3">
       {code.error ? (
         <p className="text-sm text-danger">{(code.error as Error).message}</p>
       ) : (
-        <Terminal commands={[command]} />
+        <Command text={command} />
       )}
       <p className="text-[13px] text-subtle">
         Run it where you are signed in and kubectl reaches this cluster (for this server&apos;s own
@@ -135,27 +140,33 @@ export function ConnectPanel({
   onConnected: (kubeconfig?: string) => void;
   onClose: () => void;
 }) {
-  const [where, setWhere] = useState<(typeof WHERE)[number]["id"]>("gke");
+  const [where, setWhere] = useState<Place["id"]>("gke");
   const [options, setOptions] = useState(false);
   const [name, setName] = useState("");
   const [context, setContext] = useState("");
+  const [localNames, setLocalNames] = useState<Record<string, string>>({});
+  const [login, setLogin] = useState<Record<string, string>>({});
   const [changes, setChanges] = useState(false);
   const [paste, setPaste] = useState(false);
+  const hosted = useMe().data?.hosted;
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const [projectId, setProjectId] = useState<string | null>(null);
   const project = projectId ?? projects.data?.[0]?.id ?? null;
-  const chosen = WHERE.find((w) => w.id === where) ?? WHERE[0];
+  // A cluster on someone's own machine has no address KubeiQ Cloud could call.
+  const places = hosted ? WHERE.filter((w) => w.id !== "minikube" && w.id !== "kind") : WHERE;
+  const chosen = places.find((w) => w.id === where) ?? places[0];
 
   const { code, status, connected } = useConnectCode(project, undefined, projects.isFetched);
 
-  const ctx = cleanContext(context) || chosen.context;
+  const { local } = chosen;
+  const ctx = local ? local.context(cleanContext(localNames[chosen.id] ?? "") || local.name) : cleanContext(context);
   const args = [
-    `--code ${code.data?.code ?? "<code>"}`,
+    `--code ${code.data?.code}`,
     ...(cleanName(name) ? [`--name ${cleanName(name)}`] : []),
     ...(ctx ? [`--context ${ctx}`] : []),
     ...(changes ? ["--changes"] : []),
   ].join(" ");
-  const command = `curl -fsSL ${apiOrigin()}/api/v1/connect.sh | sh -s -- ${args}`;
+  const command = code.data && `curl -fsSL ${apiOrigin()}/api/v1/connect.sh | sh -s -- ${args}`;
 
   if (paste) return <PasteKubeconfig onAdded={onConnected} onBack={() => setPaste(false)} />;
 
@@ -163,7 +174,7 @@ export function ConnectPanel({
     <div className="flex flex-col gap-6 rounded-lg border border-border bg-bg p-4">
       <Step n={1} title="Where Does It Run?">
         <div role="tablist" aria-label="Where the cluster runs" className="flex flex-wrap gap-1.5">
-          {WHERE.map((w) => (
+          {places.map((w) => (
             <button
               key={w.id}
               type="button"
@@ -180,12 +191,50 @@ export function ConnectPanel({
         </div>
         {chosen.login && (
           <>
-            <Terminal commands={[chosen.login]} />
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {loginFields(chosen.login).map((id) => (
+                <Field key={id} label={LOGIN_FIELDS[id].label}>
+                  <input
+                    className={input}
+                    value={login[id] ?? ""}
+                    onChange={(e) => setLogin({ ...login, [id]: e.target.value })}
+                    placeholder={LOGIN_FIELDS[id].example}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    maxLength={120}
+                  />
+                </Field>
+              ))}
+            </div>
+            <Terminal
+              commands={[chosen.login.replace(/<([a-z-]+)>/g, (value, id) => cleanContext(login[id] ?? "") || value)]}
+            />
             <p className="text-[13px] text-subtle">
-              This gives kubectl access to the cluster. Replace the{" "}
-              <span className="text-warning">highlighted</span> values with {chosen.values}
+              This gives kubectl access to the cluster. Skip it if <Code>kubectl get nodes</Code> already works
             </p>
           </>
+        )}
+        {local && (
+          <div className="sm:max-w-sm">
+            <Field
+              label="Cluster name"
+              hint={
+                <>
+                  <Code>{local.name}</Code> is the default. Run <Code>{local.list}</Code> to see yours
+                </>
+              }
+            >
+              <input
+                className={input}
+                value={localNames[chosen.id] ?? local.name}
+                onChange={(e) => setLocalNames({ ...localNames, [chosen.id]: e.target.value })}
+                placeholder={local.name}
+                spellCheck={false}
+                autoCapitalize="off"
+                maxLength={120}
+              />
+            </Field>
+          </div>
         )}
       </Step>
 
@@ -193,11 +242,13 @@ export function ConnectPanel({
         {code.error ? (
           <p className="text-sm text-danger">{(code.error as Error).message}</p>
         ) : (
-          <Terminal commands={[command]} />
+          <Command text={command} />
         )}
         <p className="text-[13px] text-subtle">
           {chosen.hint ??
-            "Run it anywhere kubectl reaches the cluster: your laptop, Cloud Shell or this server"}
+            (hosted
+              ? "Run it anywhere kubectl reaches the cluster: your laptop or Cloud Shell"
+              : "Run it anywhere kubectl reaches the cluster: your laptop, Cloud Shell or this server")}
           . It gives KubeiQ read-only access (no Secrets) and connects the cluster
           {code.data?.project ? ` to project ${code.data.project}` : ""}.
         </p>
@@ -221,24 +272,26 @@ export function ConnectPanel({
                 maxLength={40}
               />
             </Field>
-            <Field
-              label="kubectl context"
-              hint={
-                <>
-                  Defaults to the current one. List them with <Code>kubectl config get-contexts</Code>
-                </>
-              }
-            >
-              <input
-                className={`${input} font-mono placeholder:font-sans`}
-                value={context}
-                onChange={(e) => setContext(e.target.value)}
-                placeholder={chosen.context || "current context"}
-                spellCheck={false}
-                autoCapitalize="off"
-                maxLength={120}
-              />
-            </Field>
+            {!local && (
+              <Field
+                label="kubectl context"
+                hint={
+                  <>
+                    Defaults to the current one. List them with <Code>kubectl config get-contexts</Code>
+                  </>
+                }
+              >
+                <input
+                  className={`${input} font-mono placeholder:font-sans`}
+                  value={context}
+                  onChange={(e) => setContext(e.target.value)}
+                  placeholder="current context"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  maxLength={120}
+                />
+              </Field>
+            )}
             {(projects.data?.length ?? 0) > 1 && (
               <Field label="Project">
                 <select
@@ -278,12 +331,28 @@ export function ConnectPanel({
         />
       </Step>
 
-      <p className="text-[13px] text-subtle">
-        Is this machine unable to reach KubeiQ?{" "}
-        <button type="button" onClick={() => setPaste(true)} className="font-medium text-accent hover:underline">
-          Add a kubeconfig file instead
-        </button>
-      </p>
+      {hosted ? (
+        <p className="text-[13px] text-subtle">
+          This works when the cluster&apos;s API server has a public address. For a private cluster, use the Agent.
+        </p>
+      ) : (
+        <p className="text-[13px] text-subtle">
+          Is this machine unable to reach KubeiQ?{" "}
+          <button type="button" onClick={() => setPaste(true)} className="font-medium text-accent hover:underline">
+            Add a kubeconfig file instead
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The command to run, or its place while the one-time code is on its way: never a placeholder. */
+function Command({ text }: { text: string | undefined }) {
+  if (text) return <Terminal commands={[text]} />;
+  return (
+    <div role="status" aria-label="Preparing the command">
+      <Skeleton className="h-16 w-full" />
     </div>
   );
 }

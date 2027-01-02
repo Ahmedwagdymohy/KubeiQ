@@ -33,20 +33,26 @@ def users(client: TestClient, *names: str) -> list[int]:
     return [client.post("/api/v1/users", json={"username": n}).status_code for n in names]
 
 
+def projects(client: TestClient, *names: str) -> list[int]:
+    return [client.post("/api/v1/projects", json={"name": n}).status_code for n in names]
+
+
 def test_a_license_raises_the_limits_and_removing_it_brings_them_back(
     start: Start, vendor: Vendor
 ) -> None:
     kubeiq = start()
     assert usage(kubeiq)["plan"] == "Free" and usage(kubeiq)["accepts_keys"] is True
-    assert users(kubeiq, "u1", "u2", "u3") == [201, 201, 402]
+    assert users(kubeiq, "u1", "u2", "u3", "u4") == [201] * 4  # Free has no user limit
+    assert projects(kubeiq, "One", "Two") == [201, 402]
 
     key = vendor.license()
     add(kubeiq, key)
     now = usage(kubeiq)
-    assert now["plan"] == "Pro" and now["features"] == ["custom-roles"]
-    assert now["users"] == {"used": 3, "max": 5}
+    assert now["plan"] == "Pro" and now["features"] == ["custom-roles", "sso"]
+    assert now["users"] == {"used": 5, "max": None}  # never less than Free, whatever the key says
+    assert now["projects"] == {"used": 1, "max": 2}
     assert now["clusters"] == {"used": 0, "max": None}
-    assert now["waitlist_url"] == ""
+    assert now["pricing_url"] == ""
     assert now["license"] == {
         "state": "active",
         "source": "settings",
@@ -59,7 +65,7 @@ def test_a_license_raises_the_limits_and_removing_it_brings_them_back(
         "key_hint": key[-4:],
         "notice": None,
     }
-    assert users(kubeiq, "u3", "u4", "u5") == [201, 201, 402]
+    assert projects(kubeiq, "Two", "Three") == [201, 402]
 
     kubeiq = start()  # it is still there after a restart
     assert usage(kubeiq)["plan"] == "Pro"
@@ -67,7 +73,7 @@ def test_a_license_raises_the_limits_and_removing_it_brings_them_back(
     assert kubeiq.delete(LICENSE).status_code == 204
     now = usage(kubeiq)
     assert (now["plan"], now["license"]) == ("Free", None)
-    assert now["users"] == {"used": 5, "max": 3}  # nobody was removed
+    assert now["projects"] == {"used": 2, "max": 1}  # nothing was removed
     assert kubeiq.delete(LICENSE).status_code == 404
 
 
@@ -141,7 +147,7 @@ def test_after_the_end_date_and_the_grace_period_only_adding_stops(
     add(kubeiq, vendor.license(expires=date(2027, 6, 30)))
     kubeiq.post("/api/v1/users", json={"username": "last", "password": "dev-password"})
     assert users(kubeiq, "u2", "u3") == [201, 201]
-    clusters = [{"cluster_id": c, "namespaces": []} for c in "abcd"]
+    clusters = [{"cluster_id": c, "namespaces": []} for c in "abcdef"]
     member = next(u for u in kubeiq.get("/api/v1/users").json()["users"] if u["username"] == "last")
     body = {
         "name": "One",
@@ -149,6 +155,7 @@ def test_after_the_end_date_and_the_grace_period_only_adding_stops(
         "members": [{"user_id": member["id"], "role": "viewer"}],
     }
     project = kubeiq.post("/api/v1/projects", json=body).json()
+    assert projects(kubeiq, "Two") == [201]
 
     clock.today = date(2027, 6, 30)  # the last day counts
     assert usage(kubeiq)["license"]["state"] == "active"
@@ -165,20 +172,21 @@ def test_after_the_end_date_and_the_grace_period_only_adding_stops(
         kubeiq = start() if restarted else kubeiq
         now = usage(kubeiq)
         assert now["plan"] == "Free" and now["features"] == []
-        assert now["users"] == {"used": 5, "max": 3}
-        assert now["clusters"] == {"used": 4, "max": 3}
+        assert now["users"] == {"used": 5, "max": None}
+        assert now["projects"] == {"used": 2, "max": 1}
+        assert now["clusters"] == {"used": 6, "max": 5}
         assert now["license"]["state"] == "expired"
         assert "clock says 15 July 2027" in now["license"]["notice"]
         # Everyone still signs in and reaches the same clusters.
         me = _sign_in(kubeiq, "last", "dev-password").get("/api/v1/auth/me").json()
-        assert [a["cluster_id"] for a in me["access"]] == list("abcd")
+        assert [a["cluster_id"] for a in me["access"]] == list("abcdef")
         assert kubeiq.put(f"/api/v1/projects/{project['id']}", json=body).status_code == 200
-        more = kubeiq.post("/api/v1/users", json={"username": "u5"})
+        more = kubeiq.post("/api/v1/projects", json={"name": "Three"})
         assert more.status_code == 402
         assert "The Pro license ended on 30 June 2027" in more.json()["detail"]
 
     add(kubeiq, vendor.license(expires=date(2028, 6, 30)))  # renewed
-    assert usage(kubeiq)["users"] == {"used": 5, "max": 5}
+    assert usage(kubeiq)["projects"] == {"used": 2, "max": 2}
 
 
 def test_a_wrong_clock_is_named_and_fixes_itself(
@@ -201,11 +209,28 @@ def test_a_wrong_clock_is_named_and_fixes_itself(
     assert usage(kubeiq)["license"]["notice"] is None
 
 
+def test_admins_hear_about_the_end_two_weeks_before(
+    start: Start, vendor: Vendor, clock: Clock
+) -> None:
+    kubeiq = start()
+    add(kubeiq, vendor.license())  # a year, until 31 December 2027
+    clock.today = date(2027, 12, 16)
+    assert usage(kubeiq)["license"]["notice"] is None
+    clock.today = date(2027, 12, 17)
+    info = usage(kubeiq)["license"]
+    assert info["state"] == "active"
+    assert "ends on 31 December 2027" in info["notice"] and "14 January 2028" in info["notice"]
+
+    monthly = vendor.license(issued=date(2027, 12, 1), expires=date(2027, 12, 31))
+    add(kubeiq, monthly)  # a short one would say so most of the time
+    assert usage(kubeiq)["license"]["notice"] is None
+
+
 def test_a_license_never_gives_less_than_free(start: Start, vendor: Vendor) -> None:
     kubeiq = start()
     add(kubeiq, vendor.license(limits={"users": 1, "projects": 1, "clusters": 1}))
     now = usage(kubeiq)
-    assert [now[k]["max"] for k in ("users", "projects", "clusters")] == [3, 1, 3]
+    assert [now[k]["max"] for k in ("users", "projects", "clusters")] == [None, 1, 5]
 
 
 def test_the_environment_holds_a_license_and_settings_wins(
@@ -222,6 +247,24 @@ def test_the_environment_holds_a_license_and_settings_wins(
     assert usage(kubeiq)["license"]["customer"] == "Acme GmbH"
     kubeiq.delete(LICENSE)
     assert usage(kubeiq)["license"]["customer"] == "From Env"
+
+
+def test_on_kubeiq_cloud_the_plan_comes_from_us_alone(
+    start: Start, vendor: Vendor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hosted (ADR 0085): the environment's license applies, and nobody changes it in Settings."""
+    monkeypatch.setenv("KUBEIQ_HOSTED", "true")
+    monkeypatch.setenv("KUBEIQ_SECRET_KEY", "a-test-encryption-key")
+    monkeypatch.setenv("KUBEIQ_LICENSE_KEY", vendor.license(customer="Cloud Customer"))
+    config.get_settings.cache_clear()
+    crypto._fernet.cache_clear()
+    kubeiq = start()
+    now = usage(kubeiq)
+    assert now["plan"] == "Pro"
+    assert now["license"]["customer"] == "Cloud Customer"
+    assert kubeiq.put(LICENSE, json={"key": vendor.license()}).status_code == 403
+    assert kubeiq.delete(LICENSE).status_code == 403
+    assert usage(kubeiq)["license"]["customer"] == "Cloud Customer"
 
 
 def test_an_unusable_saved_key_does_not_stop_kubeiq(

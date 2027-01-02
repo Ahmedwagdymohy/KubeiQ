@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "kubeiq.serviceAccount" . }}
+  labels:
+    {{- include "kubeiq.labels" . | nindent 4 }}
+  {{- with .Values.serviceAccount.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+# The token is mounted into the API container only (statefulset.yaml).
+automountServiceAccountToken: false
+{{- $roles := dict }}
+{{- if .Values.cluster.enabled }}
+{{- $_ := set $roles "readonly" "kubeiq-readonly.yaml" }}
+{{- end }}
+{{- if .Values.cluster.changes }}
+{{- $_ := set $roles "changes" "kubeiq-changes.yaml" }}
+{{- end }}
+{{- range $role, $file := $roles }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubeiq.clusterName" $ }}-{{ $role }}
+  labels:
+    {{- include "kubeiq.labels" $ | nindent 4 }}
+rules:
+  {{- include "kubeiq.rules" (dict "root" $ "file" $file) | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kubeiq.clusterName" $ }}-{{ $role }}
+  labels:
+    {{- include "kubeiq.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kubeiq.clusterName" $ }}-{{ $role }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kubeiq.serviceAccount" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}

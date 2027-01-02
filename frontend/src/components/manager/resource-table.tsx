@@ -201,7 +201,7 @@ export function ResourceTable({
         ) : (
           list.isFetching && <Spinner />
         )}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex min-w-0 max-w-full items-center gap-2">
           <ColumnMenu
             columns={ordered}
             visible={visibleColumns.map((c) => c.id)}
@@ -216,7 +216,7 @@ export function ResourceTable({
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter by name"
             aria-label="Filter by name"
-            className={`${control} w-44 sm:w-56`}
+            className={`${control} w-44 min-w-0 shrink sm:w-56`}
           />
         </div>
       </div>
@@ -253,7 +253,7 @@ export function ResourceTable({
         )}
         {list.data && rows.length > 0 && (
           <table className="w-full text-left text-sm" style={widthVariables(columnIds, widths)}>
-            <thead className="group/head sticky top-0 z-10 border-b border-border bg-bg text-xs text-subtle">
+            <thead className="group/head sticky top-0 z-10 border-b border-border bg-bg text-xs text-muted">
               <tr>
                 {header("Name", list.data.columns[0]?.name ?? "Name", list.data.columns[0]?.description)}
                 {visibleColumns.map((c) => header(c.id, c.label, c.title, c.numeric))}
@@ -378,7 +378,7 @@ function TableRow({
       className={`group cursor-pointer scroll-mt-9 transition-colors focus-visible:bg-surface-2 focus-visible:[outline-offset:-2px] ${active ? "bg-surface-2" : "hover:bg-surface"}`}
     >
       <td className={`truncate px-4 ${pad} font-medium sm:px-5`} style={cellWidth(0, 360)} title={row.name}>
-        {row.name}
+        <span className="text-accent group-hover:underline">{row.name}</span>
       </td>
       {columns.map((c, i) => (
         <td key={c.id} className={`truncate px-4 ${pad} tabular-nums ${c.numeric ? "text-right" : ""}`} style={cellWidth(i + 1, 280)}>

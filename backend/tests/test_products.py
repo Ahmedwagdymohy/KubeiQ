@@ -93,7 +93,7 @@ def routes(app: Any) -> set[tuple[str, str]]:
         (" , ", ALL),
         ("manager", ["manager"]),
         ("security, Doctor,", ["doctor", "security"]),
-        ("doctor,map,manager,security", ALL),
+        ("doctor,map,manager,security,cost,upgrades", ALL),
     ],
 )
 def test_the_list_from_the_environment(
@@ -117,16 +117,18 @@ def test_an_unknown_product_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> 
     config.get_settings.cache_clear()
     said = str(stopped.value)
     assert "KUBEIQ_PRODUCTS has unknown products: mapp" in said
-    assert "Valid ones are doctor, map, manager, security" in said
+    assert "Valid ones are doctor, map, manager, security, cost, upgrades" in said
 
 
 # --- Routes ------------------------------------------------------------------------------------
 
 PATHS = {
-    "doctor": r"/api/v1/(investigations|diagnose|evidence|fixes)(/.*)?",
+    "doctor": r"/api/v1/(investigations|diagnose|evidence|fixes|proposals)(/.*)?",
     "map": r"/api/v1/map(/.*)?",
     "manager": r"/api/v1/manager/.*",
     "security": r"/api/v1/security/.*",
+    "cost": r"/api/v1/cost/.*",
+    "upgrades": r"/api/v1/upgrades(/.*)?",
 }
 
 
@@ -266,11 +268,13 @@ def test_mcp_offers_and_runs_only_what_is_there(only: str, cluster: TestClient) 
     token = dev_token(cluster)
     (instructions, _), listed, *answers = session(cluster, token, calls)
     names = {tool["name"] for tool in listed}
-    assert _tools(ALL) == {name for name, _ in calls[:4]} and not names & _tools(ALL)
+    off = _tools(["doctor", "manager"])
+    assert {name for name, _ in calls[:4]} <= off and not names & off
+    assert _tools(["security"]) == {"list_security_findings"} <= names  # it is on
     assert {"list_clusters", "list_incidents", "get_diagnosis", "get_pod_logs"} <= names
     # Nothing tells a client to use a tool that is not there.
     words = json.dumps(listed) + instructions
-    assert not [name for name in _tools(ALL) if re.search(rf"\b{name}\b", words)]
+    assert not [name for name in off if re.search(rf"\b{name}\b", words)]
     assert all(answer == ("Unknown tool", True) for answer in answers[:4])
     assert answers[4][1] and "Cluster Doctor is not turned on" in answers[4][0]
     text, failed = ask(cluster, token, "list_incidents")
@@ -408,7 +412,18 @@ def test_only_rules_that_can_fire_are_offered(client: TestClient) -> None:
     saved = client.get("/api/v1/settings/notifications").json()["rules"]
     products.use(["map"])
     gone = everything - offered()
-    assert gone == {"investigation.critical", "alert.diagnosed", "security.new"}
+    assert gone == {
+        "investigation.critical",
+        "alert.diagnosed",
+        "security.new",
+        "security.digest",
+        "cost.budget",
+        "cost.anomaly",
+        "cost.digest",
+        "cost.revert",
+        "cost.sleep",
+        "cost.stuck",
+    }
     # Off is not forgotten: they are as they were when the product is back.
     assert client.get("/api/v1/settings/notifications").json()["rules"] == saved
 

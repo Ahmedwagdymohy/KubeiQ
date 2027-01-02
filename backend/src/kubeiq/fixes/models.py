@@ -64,3 +64,37 @@ class Offer(BaseModel):
     ask: Ask | None = None
     confirm_name: str | None = None
     fixes: list[FixOut]  # newest first, reviews that were never applied left out
+
+
+class PullIn(ReviewIn):
+    """Open the pull request that was previewed: ``digest`` comes from the preview."""
+
+    digest: str = Field(min_length=64, max_length=64)
+
+
+class PulledOut(BaseModel):
+    """A pull request KubeiQ opened for an incident."""
+
+    id: str
+    incident_id: str | None
+    provider: str
+    repo: str
+    number: int
+    url: str
+    title: str
+    summary: str
+    username: str
+    state: str  # open | merged | closed
+    created_at: datetime
+    merged_at: datetime | None
+
+
+class PullOffer(BaseModel):
+    """Whether an incident's fix can be proposed in Git, and what was proposed already."""
+
+    available: bool
+    reason: str | None = None  # why not, when someone could change that
+    repo: str | None = None
+    provider: str | None = None
+    ask: Ask | None = None
+    pulls: list[PulledOut]

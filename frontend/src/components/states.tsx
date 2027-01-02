@@ -43,7 +43,7 @@ export function ErrorState({ title = "This did not load", error, onRetry, classN
         {message && <p className="break-words text-sm text-muted">{message}</p>}
       </div>
       {onRetry && (
-        <button type="button" onClick={onRetry} className="h-9 rounded-lg border border-control px-3.5 text-sm font-medium hover:bg-surface">
+        <button type="button" onClick={onRetry} className="h-9 rounded-lg border border-control bg-bg px-3.5 text-sm font-medium transition-colors hover:border-subtle hover:bg-surface">
           Try Again
         </button>
       )}

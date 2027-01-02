@@ -19,9 +19,11 @@ Only admins can add clusters.
 ## The Connect Command
 
 1. In **Add a Cluster**, choose **Command**.
-2. Under **Where Does It Run?** pick the provider. For GKE, EKS and AKS the panel first shows the
-   provider's own command that gives kubectl access (for example
-   `aws eks update-kubeconfig --name <cluster> --region <region>`).
+2. Under **Where Does It Run?** pick the provider.
+   - **GKE, EKS, AKS:** fill in the cluster's name and place, and the panel shows the provider's own
+     command that gives kubectl access. Skip it if `kubectl get nodes` already works.
+   - **minikube, kind:** check the **Cluster name**. It is filled with the default (`minikube` or
+     `kind`); `minikube profile list` and `kind get clusters` show yours.
 3. Under **Run This Command**, copy the command. It looks like this:
 
    ```bash
@@ -36,6 +38,17 @@ Only admins can add clusters.
 
 The code is valid for 15 minutes and connects one cluster. If the command fails, fix the cause
 and run the same command again while the code is valid; after that choose **Get a New Command**.
+
+### When the Command Stops
+
+The command changes nothing until kubectl reaches the cluster, and the code stays valid.
+
+| Message | What to do |
+|---------|------------|
+| `kubectl has no context named ...` | Copy the command it prints. It is the same one with a name kubectl knows; check that it is the cluster you want |
+| `No kubectl context is selected` | The same: the printed command names one |
+| `kubectl knows no cluster in this terminal` | Run it where `kubectl get nodes` works, for example another terminal or machine |
+| `The cluster of context ... does not answer` | Read kubectl's reason below it, and start the cluster or the VPN |
 
 ### What the Command Does in the Cluster
 
@@ -65,7 +78,7 @@ read. When the test fails, nothing is saved and the command prints why.
 ### Update the Role
 
 A new version of KubeiQ may read more kinds of objects. The page that needs them names what is
-missing, such as Istio or Gatekeeper, and everything else keeps working. Run the connect command again
+missing, such as Istio, Gatekeeper or Trivy Operator's reports, and everything else keeps working. Run the connect command again
 to update the role; the token and the cluster in KubeiQ stay as they are.
 
 ### Remove Access
@@ -384,11 +397,11 @@ See [Users and Projects](users-and-projects.md).
 
 ## Plan Limits
 
-The free plan includes 3 clusters, counted as distinct clusters across all projects. A fourth
+The free plan includes 5 clusters, counted as distinct clusters across all projects. A sixth
 cluster still connects, but stays outside the project, and the command says so:
-`The Free plan includes 3 clusters, so it is not in project <name> yet`. Removing or hiding a
-cluster frees its place. **Settings › License** shows the usage and the link to
-**Join the Waitlist** for a larger plan.
+`The Free plan includes 5 clusters, so it is not in project <name> yet`. Removing or hiding a
+cluster frees its place. **Settings › License** shows the usage and what a larger plan
+adds.
 
 ## What Can Go Wrong
 

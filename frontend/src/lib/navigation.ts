@@ -11,7 +11,13 @@ export type ResourceItem = {
   namespaced: boolean;
 };
 
-export type ResourceGroup = { name: string; icon: string; items: ResourceItem[] };
+export type ResourceGroup = {
+  name: string;
+  icon: string;
+  items: ResourceItem[];
+  /** A page of its own in the menu, with the kinds as tabs, opening on `home`. The other groups are in All Resources. */
+  tabs?: { title: string; home: string; subline: string };
+};
 
 const item = (kind: string, label: string, namespaced = true): ResourceItem => ({
   kind,
@@ -23,6 +29,7 @@ const item = (kind: string, label: string, namespaced = true): ResourceItem => (
 export const RESOURCE_GROUPS: ResourceGroup[] = [
   {
     name: "Workloads",
+    tabs: { title: "Workloads", home: "apps/v1/deployments", subline: "What runs in this cluster" },
     icon: "pods",
     items: [
       item("core/v1/pods", "Pods"),
@@ -37,6 +44,7 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
   },
   {
     name: "Network",
+    tabs: { title: "Services", home: "core/v1/services", subline: "How traffic reaches your apps" },
     icon: "services",
     items: [
       item("core/v1/services", "Services"),
@@ -60,6 +68,7 @@ export const RESOURCE_GROUPS: ResourceGroup[] = [
   },
   {
     name: "Storage",
+    tabs: { title: "Storage", home: "core/v1/persistentvolumeclaims", subline: "Volumes and what uses them" },
     icon: "persistentvolumeclaims",
     items: [
       item("core/v1/persistentvolumeclaims", "Volume Claims"),
@@ -95,6 +104,11 @@ export const NAMESPACE_OVERVIEW = "overview";
 
 /** Cluster Manager's Helm releases: also a page of its own, because a release is not one object. */
 export const HELM_RELEASES = "helm";
+
+/** Cluster Manager's GitOps page: what Argo CD and Flux deliver to the cluster. */
+export const GITOPS_APPS = "gitops";
+/** Cluster Manager's Rollouts page: each rollout and whether the workload stayed healthy. */
+export const ROLLOUTS = "rollouts";
 
 export const resourceHref = (kind: string) => `/manager?kind=${kind}`;
 

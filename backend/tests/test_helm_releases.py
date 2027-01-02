@@ -406,9 +406,6 @@ def test_many_objects_and_revisions_are_capped(
     assert "1 of 2 namespaces" in listed(["bank", "shop"]).cut[0]
 
 
-JUST_NOW = datetime.now(UTC) - timedelta(seconds=30)
-
-
 @pytest.mark.parametrize(
     ("history", "title", "command"),
     [
@@ -442,7 +439,8 @@ def test_failed_and_stuck_releases_come_first_with_the_way_out(
 @pytest.mark.parametrize("status", ["pending-install", "pending-upgrade", "uninstalling"])
 def test_a_change_that_just_started_is_not_called_stuck(cluster: FakeApi, status: str) -> None:
     # Helm 4 carries modifiedAt over from the last revision; that must not make it look old.
-    cluster.objects["secrets"] = [record("web", 1, status, at=JUST_NOW)]
+    just_now = datetime.now(UTC) - timedelta(seconds=30)  # at run time: the suite is long
+    cluster.objects["secrets"] = [record("web", 1, status, at=just_now)]
     web = one()
     assert web.advice and web.advice.tone == "info" and web.advice.commands == []
 

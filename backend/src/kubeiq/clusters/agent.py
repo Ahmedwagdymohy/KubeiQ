@@ -10,6 +10,7 @@ from typing import Any
 
 from kubernetes.client import ApiClient, Configuration
 
+from kubeiq.clusters import public_only
 from kubeiq.clusters.base import ClusterInfo, ClusterNotFoundError, ClusterSource, ConnectionMethod
 from kubeiq.tunnel.hub import AgentHub
 
@@ -48,5 +49,6 @@ class AgentSource(ClusterSource):
                 configuration.host = self._hub.url
                 configuration.api_key = {"authorization": self._hub.secret(name)}
                 configuration.api_key_prefix = {"authorization": "Bearer"}
-                self._clients[name] = ApiClient(configuration)
+                # The agent writes the replies: a redirect in one is never followed.
+                self._clients[name] = public_only.no_redirects(configuration)
             return self._clients[name]

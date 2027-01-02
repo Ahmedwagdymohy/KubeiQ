@@ -4,6 +4,12 @@
 cluster, newest first. Only admins see it. Viewing, filtering and searching are in every plan, and
 KubeiQ keeps every event until an admin clears the log in the Danger Zone.
 
+It also lists everything an AI model read: one entry, "The AI model read", for each of its tool
+calls, with the cluster, the namespace and the investigation or question it was for. The user is
+the person who asked, or "AI model" for a scan, Watch or an alert. Filter on the action `ai.tool`
+to see only these. See [Text From the Cluster Is Never an
+Instruction](ai-model.md#text-from-the-cluster-is-never-an-instruction).
+
 With an Enterprise license you can also export the log, limit how long it is kept, and send each
 event to your own collector.
 
@@ -82,3 +88,29 @@ standard output, for collectors that read container logs. It works with or witho
 | `The receiver took longer than 10 seconds` | It must answer before it does its own work |
 | `The address redirects elsewhere. Use the final address` | KubeiQ follows no redirects |
 | `... is an internal address` | For a receiver in your own network set `KUBEIQ_ALLOW_PRIVATE_WEBHOOKS=true`. Addresses of this machine and of cloud metadata are always refused |
+
+## Agent Tool Calls and OpenTelemetry
+
+*Enterprise license.*
+
+With the agent audit feature, every tool call an agent makes is an activity event named
+`tool.<agent>.<tool>`:
+
+| Field | Holds |
+|-------|-------|
+| User | The person, or `kubeiq` when KubeiQ investigates by itself |
+| Action | `tool.doctor.…` for investigations, `tool.chat.…` for questions about an incident, `tool.mcp.…` for outside agents |
+| Target, cluster, namespace | What was read |
+| Detail | `agent`, `session` (the investigation), `token` (the API token's name), `ms`, and `refused=access` when the caller's access did not cover it |
+
+What a tool returned is not recorded: the log says a pod's logs were read and by whom, not
+what they said. Filter the log on `tool.` to see only these.
+
+To send activity to an OpenTelemetry collector:
+
+- **Export**: choose **OpenTelemetry logs**. Each line of the file is one OTLP JSON request.
+- **Live stream**: turn on **Send events as OpenTelemetry logs**. Each event is posted as an
+  OTLP JSON log request to the address you saved.
+
+Tool calls carry `gen_ai.operation.name`, `gen_ai.tool.name`, `gen_ai.agent.name` and
+`session.id`, so they sit beside the traces of your other agents.

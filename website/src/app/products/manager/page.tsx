@@ -1,6 +1,7 @@
 import { FeatureRows, Screen, Split } from "@/components/blocks";
 import { FieldHero } from "@/components/field-hero";
 import { InstallBand } from "@/components/install-band";
+import { ProductLd } from "@/components/product-ld";
 import { rise } from "@/components/ui";
 import { pageMeta } from "@/lib/meta";
 
@@ -9,12 +10,13 @@ export const metadata = pageMeta({
   description:
     "Browse every Kubernetes resource, custom resources included. Read and edit YAML with a diff, follow logs, open a terminal. Read-only by default.",
   path: "/products/manager",
+  share: "manager",
 });
 
 const FEATURES = [
   {
     title: "Every Resource",
-    text: "Workloads, networking, config, storage, access and your custom resources, found on the cluster itself",
+    text: "Workloads, networking, config, storage, access and your custom resources, found on the cluster itself. Cert-manager, KEDA, Karpenter, Gateway API and Argo Rollouts have views that say what matters",
   },
   {
     title: "Live Tables",
@@ -31,6 +33,14 @@ const FEATURES = [
   {
     title: "Helm Releases",
     text: "Status, revisions and the health of every object in a release, with the commands to get out of a failed or stuck one. Values are never read",
+  },
+  {
+    title: "What Argo CD and Flux Deliver",
+    text: "Every app with its sync state, its health and the revision in the cluster. An object's own page says which app delivered it",
+  },
+  {
+    title: "Usage Over Time",
+    text: "Connect a cluster's Prometheus, and pods and workloads get a history of CPU, memory, throttling and restarts, from an hour to 30 days",
   },
   {
     title: "Namespace Overview",
@@ -53,9 +63,17 @@ const ACTIVITY = [
   { time: "09:31", who: "maya", what: "Cordoned", target: "kind-worker", ok: true },
 ];
 
+/** Fleet: the same questions, asked of every cluster (docs/user/fleet.md). */
+const FLEET = [
+  { title: "Inventory", text: "Kubernetes version, nodes, failing workloads and add-ons, one row per cluster. A row says when the clusters do not agree" },
+  { title: "Search", text: "Type a name and see where it lives, in every cluster of your projects" },
+  { title: "Compare", text: "Put a namespace from two clusters side by side and see what differs, for example before a release" },
+];
+
 export default function ManagerProductPage() {
   return (
     <>
+      <ProductLd slug="manager" />
       <FieldHero
         lines={["Cluster", "Manager"]}
         size="title"
@@ -63,8 +81,8 @@ export default function ManagerProductPage() {
         sentence="Everything in your cluster in one place. Find any resource, read or edit its YAML, follow its logs, open a terminal, and jump to the map or an investigation"
         figure={
           <Screen
-            dark="/screens/manager-dark.jpg"
-            light="/screens/manager-light.jpg"
+            dark="/screens/manager-dark.webp"
+            light="/screens/manager-light.webp"
             alt="Cluster Manager listing deployments with one deployment open"
             priority
           />
@@ -79,7 +97,7 @@ export default function ManagerProductPage() {
 
       <Split
         title="Logs That Keep Up"
-        picture={<Screen dark="/screens/manager-logs-dark.jpg" alt="Live logs of a pod in Cluster Manager" />}
+        picture={<Screen dark="/screens/manager-logs-dark.webp" alt="Live logs of a pod in Cluster Manager" />}
       >
         <p>
           Follow a pod&apos;s logs live: new lines are added at the end and the view never reloads. Pause,
@@ -90,6 +108,28 @@ export default function ManagerProductPage() {
           set, one click summarizes the log and points at the lines that matter
         </p>
       </Split>
+
+      <section data-reveal className="mt-[clamp(96px,12vw,200px)] bg-surface">
+        <div className="frame flex flex-col gap-14 py-[clamp(56px,8vw,120px)]">
+          <div className="grid gap-5 md:grid-cols-12">
+            <h2 data-rise className="text-[clamp(34px,4vw,60px)] font-extrabold leading-[0.98] tracking-[-0.035em] md:col-span-6">
+              And Across All of Them
+            </h2>
+            <p data-rise style={rise(1)} className="max-w-[46ch] text-lg leading-relaxed md:col-span-5 md:col-start-8 md:self-end">
+              Fleet, in the same menu, asks every cluster at once. It reads them when you ask, so the answer is
+              as current as they are
+            </p>
+          </div>
+          <ul className="grid gap-x-6 gap-y-10 md:grid-cols-3">
+            {FLEET.map((view, i) => (
+              <li key={view.title} data-rise style={rise(i + 2)} className="flex flex-col gap-3">
+                <h3 className="text-[clamp(26px,2.4vw,38px)] font-extrabold leading-[1.05] tracking-[-0.03em]">{view.title}</h3>
+                <p className="max-w-[40ch] text-lg leading-relaxed">{view.text}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
 
       <section data-reveal className="frame grid gap-10 pt-[clamp(96px,12vw,200px)] md:grid-cols-12 md:gap-6">
         <div className="flex flex-col gap-6 md:col-span-5">
@@ -102,7 +142,7 @@ export default function ManagerProductPage() {
             with who, what and when. Search it by action, user, cluster or text
           </p>
           <figure data-rise style={rise(2)} className="flex flex-col gap-3">
-            <Screen dark="/screens/activity.jpg" alt="Settings, Activity: sign-ins and every cluster change with who and when" />
+            <Screen dark="/screens/activity.webp" alt="Settings, Activity: sign-ins and every cluster change with who and when" />
             <figcaption className="text-base text-muted">Activity in Settings, from a demo install</figcaption>
           </figure>
         </div>
@@ -148,7 +188,7 @@ export default function ManagerProductPage() {
         </div>
       </section>
 
-      <InstallBand sentence="Install KubeiQ once and Cluster Manager is in the sidebar" />
+      <InstallBand sentence="Install KubeiQ once and Cluster Manager is in the menu" />
     </>
   );
 }

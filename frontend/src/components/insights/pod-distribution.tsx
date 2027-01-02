@@ -9,6 +9,7 @@ import { NamespacePicker } from "@/components/manager/namespace-picker";
 import { ProductLink } from "@/components/shared/product-link";
 import { useScopedClusters } from "@/components/shell/status-bar";
 import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
+import { PageHeader } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { useMe } from "@/hooks/use-me";
 import { useProducts } from "@/hooks/use-products";
@@ -87,8 +88,8 @@ export function PodDistribution() {
 
   return (
     <div className="flex flex-col gap-6 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-2xl font-semibold tracking-tight">Pod Distribution</h1>
+      <PageHeader title="Pod Distribution" subline="How pods spread over the nodes of this cluster" />
+      <div className="-mx-4 flex flex-wrap items-center gap-2 border-y border-border px-4 py-1.5 sm:-mx-6 sm:px-6">
         <NamespacePicker value={namespace} namespaces={namespaces.data ?? []} allowAll disabled={!cluster} onChange={setNamespace} />
         <input
           type="search"
@@ -113,7 +114,7 @@ export function PodDistribution() {
           <ErrorState title="The clusters did not load" error={clusters.error} onRetry={() => clusters.refetch()} />
         ) : (
           <EmptyState
-            title="No cluster to show"
+            title="No Cluster to Show"
             text={admin ? "Connect a cluster to see how its pods spread over its nodes" : "Ask an admin to add a cluster to one of your projects"}
             action={
               admin && (
@@ -181,9 +182,9 @@ export function PodDistribution() {
           </div>
 
           <section className="flex flex-col rounded-lg border border-border">
-            <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
               <h2 className="font-semibold">Pods per Node</h2>
-              <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-subtle">
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle">
                 {LEGEND.map(([tone, label]) => (
                   <span key={tone} className="flex items-center gap-1.5">
                     <span aria-hidden className={`h-2.5 w-2.5 ${DOT[tone]}`} />

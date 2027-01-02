@@ -1,0 +1,28 @@
+# Artifact Hub metadata for Headlamp's Plugin Catalog. Not published yet: the archive address and
+# checksum are filled in at release time (see "Publish" in README.md).
+version: 0.1.0
+name: kubeiq
+displayName: KubeiQ
+createdAt: "2026-12-31T00:00:00Z"
+description: >-
+  KubeiQ's diagnosis beside a failing workload: the root cause, the fix command, when it started,
+  and a link to the full diagnosis. Read-only: it calls KubeiQ's API with a personal token and
+  makes no request to the cluster.
+license: Apache-2.0
+homeURL: https://github.com/Ahmedwagdymohy/KubeiQ/tree/main/integrations/headlamp-plugin
+logoURL: https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/frontend/src/app/icon.png
+keywords:
+  - kubeiq
+  - troubleshooting
+  - diagnosis
+  - incidents
+links:
+  - name: Source
+    url: https://github.com/Ahmedwagdymohy/KubeiQ/tree/main/integrations/headlamp-plugin
+  - name: User guide
+    url: https://github.com/Ahmedwagdymohy/KubeiQ/blob/main/docs/user/headlamp-plugin.md
+annotations:
+  headlamp/plugin/archive-url: "https://github.com/Ahmedwagdymohy/KubeiQ/releases/download/headlamp-plugin-0.1.0/kubeiq-0.1.0.tar.gz"
+  headlamp/plugin/archive-checksum: "SHA256:REPLACE_WITH_THE_CHECKSUM_PRINTED_BY_THE_PACKAGE_COMMAND"
+  headlamp/plugin/version-compat: ">=0.46.0"
+  headlamp/plugin/distro-compat: "in-cluster,web"

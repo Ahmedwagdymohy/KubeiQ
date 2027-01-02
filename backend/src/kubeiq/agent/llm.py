@@ -16,8 +16,8 @@ from loguru import logger
 
 from kubeiq.agent import budget, prices
 from kubeiq.agent.connection import Connection, Task
-from kubeiq.core import addresses
-from kubeiq.core.config import Settings
+from kubeiq.core import addresses, public_https
+from kubeiq.core.config import Settings, get_settings
 from kubeiq.security.redaction import MASK, redact, redact_messages
 
 
@@ -273,12 +273,20 @@ async def check_endpoint(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise LLMError("The endpoint must start with https:// or http://")
+    if get_settings().hosted and parts.scheme != "https":
+        # The prompt and the key would cross the internet in the open.
+        raise LLMError("On KubeiQ Cloud the endpoint must start with https://")
     try:
         found = await asyncio.to_thread(addresses.resolve, url)
     except (OSError, ValueError):
         raise LLMError(f"Could not find {parts.hostname}", elsewhere=True) from None
     if any(addresses.is_metadata(a) or a.is_multicast for a in found):
         raise LLMError(f"{parts.hostname} is not an address an AI model can be at")
+    if get_settings().hosted and not all(public_https.is_public(a) for a in found):
+        raise LLMError(
+            f"{parts.hostname} is not on the public internet, so KubeiQ Cloud cannot reach it. "
+            "Use a model with a public endpoint"
+        )
 
 
 def _no_redirects() -> Any:
@@ -329,6 +337,10 @@ def _key(connection: Connection) -> str | None:
     must not go to an endpoint typed in Settings: say there is none instead."""
     if connection.api_key:
         return connection.api_key.get_secret_value()
+    if get_settings().hosted:
+        # KubeiQ Cloud: whatever provider key the server's environment may hold is ours. A
+        # connection without a key of its own never borrows it, endpoint or not.
+        return "none"
     if not connection.saved or not connection.api_base:
         return None
     if connection.model.startswith("bedrock/") or _own_azure(connection):

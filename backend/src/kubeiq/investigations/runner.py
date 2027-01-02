@@ -24,6 +24,7 @@ from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.collectors.models import ProgressEvent, Scope
+from kubeiq.core import toolcalls
 from kubeiq.core.config import Settings, get_settings
 from kubeiq.db.models import Investigation
 from kubeiq.db.session import get_sessionmaker
@@ -31,10 +32,13 @@ from kubeiq.intake import service as intake
 from kubeiq.investigations import repository
 from kubeiq.investigations.broker import EventBroker
 from kubeiq.investigations.models import EventOut
+from kubeiq.mcp_sources import agent as outside
+from kubeiq.metrics import service as metric_service
+from kubeiq.runbooks.service import for_incidents
 from kubeiq.settings.ai import effective_settings
 
 NOT_FOR_ALERTS = (
-    "Rules could not pin down the cause, and this alert source does not use the AI model. "
+    "KubeiQ could not pin down the cause, and this alert source does not use the AI model. "
     "Investigate again for a deeper look"
 )
 
@@ -47,15 +51,22 @@ class InvestigationRunner:
         self._slots = asyncio.Semaphore(settings.max_concurrent_investigations)
         self._tasks: set[asyncio.Task[None]] = set()
         self._sequences: dict[str, itertools.count[int]] = {}
+        # The person who started each running investigation, for the activity log. Not kept
+        # across a restart: an investigation picked up again then runs as nobody's.
+        self._started_by: dict[str, str] = {}
         # Told the id of every investigation that ended (Alert Intake waits for its own).
         self.on_finish: Callable[[str], None] | None = None
 
-    def start(self, investigation: Investigation) -> None:
+    def start(self, investigation: Investigation, started_by: str | None = None) -> None:
+        investigation_id = investigation.id
+        if started_by:
+            self._started_by[investigation_id] = started_by
         task = asyncio.create_task(
-            self._run(investigation.id), name=f"investigation-{investigation.id}"
+            self._run(investigation_id), name=f"investigation-{investigation_id}"
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(lambda _: self._started_by.pop(investigation_id, None))
 
     async def shutdown(self) -> None:
         for task in self._tasks:
@@ -93,20 +104,43 @@ class InvestigationRunner:
             await repository.mark_running(session, investigation, llm.model if llm else None)
             try:
                 api = self.registry.api_client(investigation.cluster_id)
+                alerted = investigation_id if investigation.origin else None
                 scope = Scope(
                     cluster_id=investigation.cluster_id, namespace=investigation.namespace
                 )
-                report = await diagnose(
-                    api,
-                    scope,
-                    settings,
-                    llm,
-                    progress,
-                    no_llm_note=note,
-                    changes=ChangeFinder(investigation.cluster_id),
-                    brief=brief,
-                    memory=True,
+                # Read-only tools of other systems an admin allowed: only with a model.
+                external = (
+                    await outside.load_quietly(
+                        session,
+                        f"investigation {investigation.id}",
+                        self._started_by.get(investigation_id),
+                    )
+                    if llm is not None
+                    else None
                 )
+                with toolcalls.acting(
+                    "doctor",
+                    actor=investigation.started_by or "kubeiq",
+                    session=investigation.id,
+                    cluster_id=investigation.cluster_id,
+                ):
+                    report = await diagnose(
+                        api,
+                        scope,
+                        settings,
+                        llm,
+                        progress,
+                        no_llm_note=note,
+                        changes=ChangeFinder(investigation.cluster_id),
+                        brief=brief,
+                        memory=True,
+                        external=external,
+                        runbooks=lambda problems: for_incidents(problems, alerted),
+                        about=f"investigation {investigation.id}",
+                        metrics=await metric_service.source_for(
+                            session, self.registry, investigation.cluster_id
+                        ),
+                    )
             except asyncio.CancelledError:
                 _count(investigation, llm)
                 await repository.mark_failed(session, investigation, "Cancelled during shutdown")
@@ -120,11 +154,12 @@ class InvestigationRunner:
                 await self._fail(session, investigation, describe_error(exc))
             else:
                 count = len(report.diagnoses)
-                detail = (
-                    "No problems found. The cluster looks healthy"
-                    if report.healthy
-                    else f"{count} issue{'' if count == 1 else 's'} diagnosed"
-                )
+                if report.healthy:
+                    detail = "No problems found. The cluster looks healthy"
+                elif not count:
+                    detail = "No problems found, but not everything could be read"
+                else:
+                    detail = f"{count} issue{'' if count == 1 else 's'} diagnosed"
                 # Final event first, then status: anyone who sees a finished status
                 # is guaranteed to find the complete timeline.
                 await progress(ProgressEvent(step="done", status="completed", detail=detail))
@@ -133,7 +168,7 @@ class InvestigationRunner:
                 await repository.mark_completed(session, investigation, report)
                 await _keep_conclusions(session, investigation, report)
                 # Alert Intake says what it found itself, once, tied to the alert.
-                if not report.healthy and not investigation.origin:
+                if report.diagnoses and not investigation.origin:
                     from kubeiq.notifications.engine import investigation_finished
 
                     task = asyncio.create_task(

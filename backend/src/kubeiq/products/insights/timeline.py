@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kubeiq.core import products
 from kubeiq.core.k8s import REQUEST_TIMEOUT
-from kubeiq.db.models import DEFAULT_ORG, AuditEvent, Investigation
+from kubeiq.db.models import DEFAULT_ORG, AuditEvent, Investigation, InvestigationStatus
 
 EVENT_LIMIT = 300
 
@@ -99,6 +99,18 @@ _ACTIONS = {
 }
 
 
+def _outcome(inv: Investigation) -> str:
+    """Nothing is called well unless it was looked at: a failed or partial run says so."""
+    where = f"namespace {inv.namespace}" if inv.namespace else "the cluster"
+    if inv.finished_at is None:
+        return f"Cluster Doctor is checking {where}"
+    if inv.status == InvestigationStatus.FAILED:
+        return f"Cluster Doctor could not check {where}"
+    if inv.incident_count:
+        return inv.summary or f"Found {inv.incident_count} issues in {where}"
+    return f"{'Nothing wrong' if inv.healthy else 'Not everything could be read'} in {where}"
+
+
 async def kubeiq_entries(
     session: AsyncSession,
     cluster_id: str,
@@ -147,22 +159,14 @@ async def kubeiq_entries(
             continue
         if not may_investigate(inv.namespace):
             continue
-        where = f"namespace {inv.namespace}" if inv.namespace else "the cluster"
         finished = inv.finished_at is not None
-        problems = inv.incident_count
         out.append(
             TimelineItem(
                 id=f"inv:{inv.id}",
                 source="kubeiq",
-                type="Warning" if finished and problems else "Normal",
+                type="Warning" if finished and not inv.healthy else "Normal",
                 reason="Investigation" if finished else "Investigation started",
-                message=(inv.summary or f"Found {problems} issues in {where}")
-                if finished and problems
-                else (
-                    f"Nothing wrong in {where}"
-                    if finished
-                    else f"Cluster Doctor is checking {where}"
-                ),
+                message=_outcome(inv),
                 namespace=inv.namespace,
                 first_seen=_utc(inv.created_at),
                 last_seen=_utc(inv.finished_at) or _utc(inv.created_at),

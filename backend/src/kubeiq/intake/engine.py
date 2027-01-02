@@ -49,6 +49,44 @@ from kubeiq.watch import service as watch
 MAX_RUNNING = 2  # of the runner's slots; the others stay free for people
 MAX_PER_HOUR = 20  # investigations one source may start
 REUSE = timedelta(minutes=10)  # a scan this recent answers for the same namespace
+# A storm: for this long, another alert about a workload whose diagnosed alert still fires takes
+# that answer. After it, KubeiQ looks again.
+SAME_PROBLEM = service.LOOK_AGAIN
+JOINED = (
+    "The same alert about a workload KubeiQ diagnosed within the last hour, and not more "
+    "severe: it shows that diagnosis. No new scan was started"
+)
+# How bad a sender says it is, across their vocabularies ("P1 - Critical", "sev-2", "crit").
+# A word KubeiQ does not know ranks above them all: such an alert is never joined quietly to an
+# earlier scan as "the same, and no worse". No word at all ranks lowest, as before.
+_RANKS = {
+    4: {
+        "critical", "crit", "emergency", "emerg", "alert", "fatal", "page", "urgent", "severe",
+        "blocker", "disaster", "panic", "p0", "p1", "sev0", "sev1", "s0", "s1",
+    },
+    3: {"error", "err", "high", "major", "p2", "sev2", "s2"},
+    2: {"warning", "warn", "medium", "moderate", "average", "p3", "sev3", "s3"},
+    1: {
+        "info", "informational", "information", "low", "notice", "minor", "trivial", "debug",
+        "none", "ok", "p4", "p5", "sev4", "sev5", "s4", "s5",
+    },
+}  # fmt: skip
+_RANK_OF = {word: rank for rank, words in _RANKS.items() for word in words}
+UNKNOWN_RANK = 5
+_FILLER = {"severity", "sev", "priority", "level", "prio"}
+
+
+def severity_rank(severity: str | None) -> int:
+    text = (severity or "").strip().lower()
+    if not text:
+        return 0
+    # "sev-2", "SEV 2" and "p_1" are one word; "P1 - Critical" is two, and the worse counts.
+    joined = re.sub(r"\b(sev|p|s)[\s_-]+(\d)\b", r"\1\2", text)
+    words = [w for w in re.findall(r"[a-z0-9]+", joined) if w not in _FILLER]
+    ranks = [_RANK_OF[w] for w in words if w in _RANK_OF]
+    return max(ranks) if ranks else UNKNOWN_RANK
+
+
 OWN_WINDOW = timedelta(days=2)
 BATCH = 200
 LOOK_BACK = timedelta(hours=1)  # runtime alerts older than this are only shown
@@ -350,6 +388,7 @@ class Intake:
             groups[(alert.cluster_id or "", alert.namespace or "")].append(alert)
         problems: dict[str, str | None] = {}  # cluster -> why it cannot be read, asked once
         for (cluster_id, namespace), alerts in groups.items():
+            alerts = await self._same_problem(session, cluster_id, namespace, alerts)
             alerts = await self._reuse(session, cluster_id, namespace, alerts)
             if not alerts:
                 continue
@@ -379,6 +418,80 @@ class Intake:
                 investigated_at=datetime.now(UTC),
             )
             self.runner.start(investigation)
+
+    async def _same_problem(
+        self, session: AsyncSession, cluster_id: str, namespace: str, alerts: list[IntakeAlert]
+    ) -> list[IntakeAlert]:
+        """Group a storm: fifty alerts about one broken workload are one investigation, however
+        long they keep coming. A new alert that names a workload KubeiQ diagnosed lately, while
+        the alert that led there still fires, joins it: same answer, no scan, no second message.
+        Returns the alerts that still need a look.
+
+        It joins only when it says nothing new: the same title as an alert already in that
+        investigation, and no higher severity than those. A second kind of failure on the
+        workload, or the same one getting worse, is looked at.
+
+        Only alerts KubeiQ has not looked at yet: one that went away and came back gets a look of
+        its own, because something changed. And only alerts that name a workload: "something in
+        this namespace" is not known to be the same problem."""
+        fresh = [a for a in alerts if a.investigated_at is None and a.target]
+        if not fresh:
+            return alerts
+        found = await session.scalars(
+            select(IntakeAlert)
+            .where(
+                IntakeAlert.org_id == DEFAULT_ORG,
+                IntakeAlert.cluster_id == cluster_id,
+                IntakeAlert.namespace == namespace,
+                IntakeAlert.state == "diagnosed",
+                IntakeAlert.status == "firing",
+                IntakeAlert.workload.is_not(None),
+                IntakeAlert.investigation_id.is_not(None),
+                IntakeAlert.investigated_at >= datetime.now(UTC) - SAME_PROBLEM,
+            )
+            .order_by(IntakeAlert.investigated_at.desc())
+            .limit(50)
+            .execution_options(populate_existing=True)
+        )
+        # Plain values: the rows are not to be read again after a commit.
+        rows = found.all()
+        known: list[tuple[str, dict[str, object]]] = [
+            (
+                k.workload or "",
+                {
+                    "workload": k.workload,
+                    "root_cause": k.root_cause,
+                    "investigation_id": k.investigation_id,
+                    "incident_id": k.incident_id,
+                    # The first one's, so the hour does not start again with every alert.
+                    "investigated_at": k.investigated_at,
+                },
+            )
+            for k in rows
+        ]
+        # What each workload of each investigation has been told so far: which alerts, and how
+        # bad at most. Per workload: an alert another workload of the same scan got says nothing
+        # about this one.
+        heard: dict[tuple[str, str], tuple[set[str], int]] = {}
+        for k in rows:
+            key = (k.investigation_id or "", k.workload or "")
+            titles, worst = heard.setdefault(key, (set(), 0))
+            titles.add(k.title)
+            heard[key] = (titles, max(worst, severity_rank(k.severity)))
+        targets = [(a, service.target_of(a), a.title, severity_rank(a.severity)) for a in fresh]
+        left = [a for a in alerts if a not in fresh]
+        for alert, target, title, rank in targets:
+            first = next((v for w, v in known if target and about(target, w)), None)
+            titles, worst = (
+                heard.get((str(first["investigation_id"]), str(first["workload"])), (set(), 0))
+                if first
+                else (set(), 0)
+            )
+            if first is None or title not in titles or rank > worst:
+                left.append(alert)
+            else:
+                await _set(session, [alert], state="diagnosed", reason=JOINED, **first)
+        return left
 
     async def _reuse(
         self, session: AsyncSession, cluster_id: str, namespace: str, alerts: list[IntakeAlert]

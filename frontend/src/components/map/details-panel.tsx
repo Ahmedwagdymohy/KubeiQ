@@ -3,6 +3,7 @@
 
 import { CloseIcon } from "@/components/icons";
 import { KubeIcon, kindLabel } from "@/components/map/kube-icon";
+import { ManagedByLine, useGitOpsOwner } from "@/components/shared/managed-by";
 import { ProductLink } from "@/components/shared/product-link";
 import { Dot } from "@/components/ui";
 import { CoverageFacts } from "@/components/shared/coverage";
@@ -57,6 +58,7 @@ export function DetailsPanel({
       `&focus=${encodeURIComponent(node.investigate)}`;
 
   const manager = has("manager") && managerLink(map.cluster_id, node);
+  const owner = useGitOpsOwner(map.cluster_id, node.kind, node.namespace ?? null, node.name);
   const logs = has("manager") && can("logs", map.cluster_id, node.namespace) && logsLink(map.cluster_id, node);
 
   return (
@@ -123,6 +125,13 @@ export function DetailsPanel({
             </div>
           )}
         </div>
+
+        {owner.data && (
+          <div className="flex flex-col gap-2 text-sm">
+            <p className="font-medium text-muted">Delivered by</p>
+            <ManagedByLine cluster={map.cluster_id} owner={owner.data} />
+          </div>
+        )}
 
         {coverage && (
           <div className="flex flex-col gap-3">

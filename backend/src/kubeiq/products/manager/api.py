@@ -14,14 +14,14 @@ from sse_starlette.sse import EventSourceResponse
 from kubeiq.auth import repository as audit
 from kubeiq.auth.access import Permission
 from kubeiq.auth.changes import allow_change
-from kubeiq.auth.deps import CurrentUser, LoginThrottle, Principal, check
+from kubeiq.auth.deps import CurrentUser, LoginThrottle, Principal, check, current_principal
 from kubeiq.clusters.base import ClusterNotFoundError
 from kubeiq.clusters.errors import describe_error
 from kubeiq.clusters.kube import InvalidPathError, resource_path
 from kubeiq.clusters.registry import ClusterRegistry, get_registry
 from kubeiq.core import manifest_checks
-from kubeiq.db.session import get_session
-from kubeiq.products.manager import actions, edit, helm, impact, resources, shell, watch
+from kubeiq.db.session import get_session, get_sessionmaker
+from kubeiq.products.manager import actions, edit, helm, impact, resources, shell, tail, watch
 from kubeiq.products.manager import namespace as namespaces
 from kubeiq.products.manager.discovery import discover
 from kubeiq.products.manager.models import (
@@ -54,6 +54,13 @@ def _client(registry: ClusterRegistry, cluster_id: str) -> ApiClient:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+# A cluster connected by an older KubeiQ has a role without the kinds added since.
+NEEDS_ROLE = (
+    "KubeiQ's access to this cluster does not include this. If the cluster was connected "
+    "with an older KubeiQ, apply the read-only access again from Settings, Clusters"
+)
+
+
 async def _call[T](fn: Callable[..., T], *args: Any) -> T:
     try:
         return await asyncio.to_thread(fn, *args)
@@ -62,6 +69,8 @@ async def _call[T](fn: Callable[..., T], *args: Any) -> T:
     except ApiException as exc:
         if exc.status == 404:
             raise HTTPException(status_code=404, detail="Not found in the cluster") from exc
+        if exc.status == 403:
+            raise HTTPException(status_code=502, detail=NEEDS_ROLE) from exc
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
@@ -133,8 +142,19 @@ async def watch_objects(
         resource_path(group, version, resource, namespace or None)
     except InvalidPathError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    async def allowed() -> bool:
+        return await _may_still(request, "read", cluster_id, namespace or None)
+
     stream = watch.changes(
-        api, group, version, resource, namespace or None, request.is_disconnected
+        api,
+        group,
+        version,
+        resource,
+        namespace or None,
+        request.is_disconnected,
+        user.user_id,
+        allowed,
     )
     return EventSourceResponse(stream, ping=15)
 
@@ -259,6 +279,64 @@ async def logs(
     return await _call(resources.pod_logs, api, namespace, pod, container, tail, previous, since)
 
 
+@router.get("/logs/follow")
+async def follow_logs(
+    request: Request,
+    registry: Registry,
+    user: CurrentUser,
+    cluster_id: ClusterId,
+    namespace: Annotated[str, Query(min_length=1)],
+    version: str = "v1",
+    resource: str = "",
+    name: str = "",
+    group: str = "",
+    selector: Annotated[str | None, Query(pattern=tail.SELECTOR)] = None,
+    container: Annotated[str | None, Query(max_length=253)] = None,
+    lines: Annotated[int, Query(ge=0, le=tail.MAX_TAIL)] = 50,
+) -> EventSourceResponse:
+    """Server-sent events: the logs of every pod of a workload, or of a label selector, as one
+    stream in time order. Name a workload (group, version, resource, name) or give `selector`."""
+    check(user, "logs", cluster_id, namespace)
+    api = _client(registry, cluster_id)
+    target = tail.Target(
+        namespace=namespace,
+        group=group,
+        version=version,
+        resource=resource,
+        name=name,
+        selector=(selector or "").strip(),
+        container=container or None,
+    )
+    try:
+        resource_path("", "v1", "pods", namespace)
+        if not target.selector:
+            if (group, resource) not in resources.SELECTS_PODS or not name:
+                raise InvalidPathError("Name a workload that runs pods, or give a label selector")
+            resource_path(group, version, resource, namespace, name)
+    except InvalidPathError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    async def allowed() -> bool:
+        return await _may_still(request, "logs", cluster_id, namespace)
+
+    stream = tail.follow(api, target, lines, user.user_id, request.is_disconnected, allowed)
+    return EventSourceResponse(stream, ping=15)
+
+
+async def _may_still(
+    request: Request, permission: Permission, cluster_id: str, namespace: str | None
+) -> bool:
+    """Whether the caller of a stream that stays open would be let in now. The session or
+    token is looked up again, so a sign-out, a removed user, a revoked token and a changed
+    role or project all count."""
+    try:
+        async with get_sessionmaker()() as session:
+            user = await current_principal(request, session)
+    except HTTPException:
+        return False
+    return user.access.can(permission, cluster_id, namespace)
+
+
 @router.get("/pods", response_model=list[WorkloadPod])
 async def pods_of(
     registry: Registry,
@@ -344,6 +422,7 @@ async def apply_yaml(
             "k8s.edit" if body.existing else "k8s.create",
             f"{str(obj.get('kind', 'object')).lower()}/{name}",
             permission=permission,
+            applied=obj,
         )
 
     await allow("edit", namespace)
@@ -359,6 +438,10 @@ async def apply_yaml(
         # The YAML names a namespace the object does not live in: it needs the whole cluster.
         namespace = None
         await allow("edit", None)
+    if kind.namespaced and not namespace:
+        # Where it will really go (edit.apply): the rules are asked about that namespace.
+        namespace = edit.FALLBACK_NAMESPACE
+        await allow("edit", namespace)
     if (kind.group, kind.resource) == ("", "nodes"):
         await allow("drain", None)  # a taint or "unschedulable" in YAML does what these do
     target = f"{kind.resource}/{obj['metadata']['name']}"

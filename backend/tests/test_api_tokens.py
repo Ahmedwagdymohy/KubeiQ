@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 from kubeiq.auth import tokens
+from kubeiq.core.config import get_settings
 from kubeiq.db.models import ApiToken
 from kubeiq.db.session import get_sessionmaker
 from kubeiq.security.redaction import MASK, redact
@@ -19,6 +20,9 @@ from tests.test_settings import KUBECONFIG
 CLUSTER = "upload:staging/staging"
 # POST routes a token may call: they read the cluster and change nothing in it.
 OPEN_TO_TOKENS = {"/api/v1/investigations", "/api/v1/mcp"}
+# OAuth for the MCP endpoint (ADR 0054). A personal token gets nothing from them: registering
+# gives nothing without a person's consent, and the others need a code or the token to end.
+OAUTH_DOORS = {"/api/v1/oauth/register", "/api/v1/oauth/token", "/api/v1/oauth/revoke"}
 
 
 @pytest.fixture(autouse=True)
@@ -137,9 +141,12 @@ def test_tokens_stop_working(client: TestClient) -> None:
     assert not works({"token": "kiqpat_" + "x" * 43})
 
 
-def test_no_write_route_is_open_to_tokens(client: TestClient) -> None:
+def test_no_write_route_is_open_to_tokens(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The rule lives in one place, so a route added tomorrow is closed too: this walks them all,
     with an admin's token."""
+    monkeypatch.setattr(get_settings(), "mcp_oauth", True)  # off by default: its doors too
     admin = with_token(client, new_token(client, "admin-token")["token"])
     schema = client.get("/openapi.json").json()["paths"]
     public = (
@@ -158,8 +165,15 @@ def test_no_write_route_is_open_to_tokens(client: TestClient) -> None:
             if path == "/api/v1/alerts/{source_id}":  # takes an alert source's secret, no token
                 assert admin.post("/api/v1/alerts/x", json={}).status_code == 401
                 continue
+            if path.startswith(("/api/v1/chat/slack/", "/api/v1/chat/teams/")):
+                # Take Slack's or Teams' own signature, no token (ADR 0047).
+                assert admin.post(path, json={}).status_code == 401
+                continue
             if path == "/api/v1/agent/register":  # takes an agent's install code, no token
                 assert admin.post(path, json={}).status_code == 401
+                continue
+            if path in OAUTH_DOORS:  # take a one-time code or the token itself, whoever asks
+                assert admin.post(path, data={}).status_code in (400, 422, 200), path
                 continue
             if path == "/api/v1/shared-report":  # takes a link's token, whoever asks
                 assert admin.post(path, json={"token": "x"}).status_code == 404

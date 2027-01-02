@@ -6,6 +6,7 @@ writes, no Secrets. Its JSON report is parsed into the common models.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -19,6 +20,7 @@ import yaml
 from kubernetes.client import ApiClient
 
 from kubeiq.core.config import get_settings
+from kubeiq.core.egress_gate import EgressGate
 from kubeiq.products.security import kubescape, registry_access, tools, trivy
 from kubeiq.products.security.models import ScanResult, ToolRun
 from kubeiq.products.security.proxy import ScanProxy
@@ -167,7 +169,9 @@ async def scan(
     with (
         tempfile.TemporaryDirectory(prefix="kubeiq-scan-") as folder,
         ScanProxy(api, cluster_name) as proxy,
+        contextlib.ExitStack() as stack,
     ):
+        gate = stack.enter_context(EgressGate()) if get_settings().hosted else None
         work = Path(folder)
         kubeconfig = work / "kubeconfig"
         kubeconfig.write_text(yaml.safe_dump(proxy.kubeconfig()))
@@ -180,6 +184,8 @@ async def scan(
             "TMPDIR": str(work),
         }
         registry_env = registry_access.prepare(logins, work)
+        if gate is not None:  # KubeiQ Cloud: the scanners reach public addresses, through us
+            env |= gate.environment()
         for name in which:
             tool = tools.REGISTRY[name]
             started = time.monotonic()
@@ -231,4 +237,11 @@ async def scan(
                 runs.append(ToolRun(tool=name, version=tool.version, ok=False, error=str(exc)))
             runs[-1].seconds = round(time.monotonic() - started, 1)
         refused = dict(proxy.refused)
+        if gate is not None and gate.refused:
+            names = ", ".join(sorted(gate.refused)[:5])
+            more = len(gate.refused) - 5
+            await progress(
+                "Not scanned, because KubeiQ Cloud reaches public registries only: "
+                f"{names}{f' and {more} more' if more > 0 else ''}"
+            )
     return results, runs, refused

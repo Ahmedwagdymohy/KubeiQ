@@ -3,6 +3,7 @@ import Image from "next/image";
 import { FeatureRows, Screen, Split } from "@/components/blocks";
 import { FieldHero } from "@/components/field-hero";
 import { InstallBand } from "@/components/install-band";
+import { ProductLd } from "@/components/product-ld";
 import { rise } from "@/components/ui";
 import { pageMeta } from "@/lib/meta";
 
@@ -11,6 +12,7 @@ export const metadata = pageMeta({
   description:
     "A picture of your Kubernetes namespace: every resource, how it connects and what is broken, refreshed every 10 seconds.",
   path: "/products/map",
+  share: "map",
 });
 
 const FEATURES = [
@@ -47,6 +49,7 @@ const FEATURES = [
 export default function MapProductPage() {
   return (
     <>
+      <ProductLd slug="map" />
       <FieldHero
         lines={["Cluster", "Map"]}
         size="title"
@@ -54,8 +57,8 @@ export default function MapProductPage() {
         sentence="A chart of your namespace. Every app and the resources behind it, how they connect and which ones are broken, with the reason"
         figure={
           <Screen
-            dark="/screens/map-overview-dark.jpg"
-            light="/screens/map-expanded-light.jpg"
+            dark="/screens/map-overview-dark.webp"
+            light="/screens/map-expanded-light.webp"
             alt="Cluster Map with each app and its resources, broken ones in red"
             priority
           />
@@ -76,7 +79,7 @@ export default function MapProductPage() {
           <figure data-rise style={rise(2)} className="flex flex-col gap-3">
             <div className="relative aspect-[4/3] overflow-hidden bg-surface">
               <Image
-                src="/screens/map-overview-dark.jpg"
+                src="/screens/map-overview-dark.webp"
                 alt="Cluster Map of kubeiq-demo: each app as a card, broken ones in red"
                 fill
                 sizes="(min-width: 768px) 50vw, 100vw"
@@ -88,7 +91,7 @@ export default function MapProductPage() {
           <figure data-rise style={rise(3)} className="flex flex-col gap-3">
             <div className="relative aspect-[4/3] overflow-hidden bg-surface">
               <Image
-                src="/screens/doctor-incident-dark.jpg"
+                src="/screens/doctor-incident-dark.webp"
                 alt="Cluster Doctor opened from a broken node, with the root cause and the fix"
                 fill
                 sizes="(min-width: 768px) 50vw, 100vw"
@@ -110,8 +113,8 @@ export default function MapProductPage() {
         title="From Red Node to Fix"
         picture={
           <Screen
-            dark="/screens/map-expanded-light.jpg"
-            alt="A broken pod selected on the map, showing the missing environment variable and the Investigate button"
+            dark="/screens/map-expanded-light.webp"
+            alt="Cluster Map in the light theme: sixteen of eighteen workloads failing, each with a count of its problems"
           />
         }
       >
@@ -129,7 +132,7 @@ export default function MapProductPage() {
         </p>
       </Split>
 
-      <InstallBand sentence="Install KubeiQ once and Cluster Map is in the sidebar" />
+      <InstallBand sentence="Install KubeiQ once and Cluster Map is in the menu" />
     </>
   );
 }

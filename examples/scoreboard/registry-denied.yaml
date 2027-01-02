@@ -1,0 +1,19 @@
+# The image is in a private repository and the pod has no pull secret.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing
+  namespace: kubeiq-eval-registry-denied
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pricing
+  template:
+    metadata:
+      labels:
+        app: pricing
+    spec:
+      containers:
+      - name: app
+        image: ghcr.io/kubeiq-eval/private-pricing:2.4.1

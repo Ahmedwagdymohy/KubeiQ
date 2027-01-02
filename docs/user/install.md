@@ -4,6 +4,8 @@ KubeiQ is one install: the app, the API, a Postgres database and a proxy, starte
 Compose. Every product (Cluster Doctor, Cluster Map, Cluster Manager, Insights, the assistant) is
 included.
 
+To run it inside a Kubernetes cluster instead, see [Install on Kubernetes](helm.md).
+
 ## Requirements
 
 - Docker with Compose v2 (`docker compose version` works), and Docker running
@@ -62,7 +64,7 @@ The port and the domain are saved in `~/kubeiq/.env`, so later runs keep them.
 3. The first sign-in opens the welcome setup: create a project, then add its clusters.
 4. Open **Cluster Doctor**, pick a cluster and a namespace, and run an investigation.
 
-The free plan includes 3 users, 1 project and 3 clusters. See
+The free plan has no limit on users and includes 1 project and 5 clusters. See
 [Users and Projects](users-and-projects.md).
 
 ## Where the Master Key Is
@@ -72,6 +74,7 @@ The free plan includes 3 users, 1 project and 3 clusters. See
 | The installer | `KUBEIQ_MASTER_KEY` in `~/kubeiq/backend/.env` |
 | Docker Compose by hand, no `KUBEIQ_MASTER_KEY` set | `/data/.kubeiq-master-key` inside the `backend` container (the `kubeiq-data` volume), generated on first start |
 | Development, outside Docker | `backend/.kubeiq-master-key` |
+| Helm | `kubectl -n kubeiq-system exec kubeiq-0 -c backend -- cat /data/.kubeiq-master-key` |
 
 The master key signs in the built-in admin and is also accepted as an API key
 (`Authorization: Bearer <master-key>`). Treat it like a root password. To change it, set
@@ -100,12 +103,12 @@ inside the stack, so it finishes before the certificate is ready.
 ## Pinning a Version
 
 ```bash
-export KUBEIQ_REF=v0.6.0
+export KUBEIQ_REF=v0.7.0
 curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/install.sh | sh
 ```
 
 `KUBEIQ_REF` is a git tag or branch. The installer checks out that ref and pulls the images with
-the matching tag (`v0.6.0` pulls images tagged `0.6.0`). Without it you get `main`, the latest
+the matching tag (`v0.7.0` pulls images tagged `0.7.0`). Without it you get `main`, the latest
 release.
 
 ## Docker Compose by Hand
@@ -142,7 +145,7 @@ docker compose up --build
 ```
 
 To pull published images instead of building, set `KUBEIQ_VERSION` in `.env` (for example
-`0.6.0`) and run `docker compose pull && docker compose up -d`.
+`0.7.0`) and run `docker compose pull && docker compose up -d`.
 
 Other settings Compose reads from `.env`: `KUBEIQ_DOMAIN`, `KUBEIQ_HTTPS_PORT`,
 `KUBEIQ_DATABASE_URL` (your own Postgres instead of the bundled one) and `KUBECONFIG_DIR` (a
@@ -228,6 +231,6 @@ curl -fsSL https://raw.githubusercontent.com/Ahmedwagdymohy/KubeiQ/main/deploy/c
 | `Docker Compose v2 is required` | Install the Compose plugin; the old `docker-compose` binary is not enough |
 | `... exists and is not a KubeiQ install` | The install directory holds something else. Set `KUBEIQ_DIR` to another path |
 | `KubeiQ did not start` | The API did not answer within two minutes. Read `cd ~/kubeiq && docker compose logs backend` |
-| `KUBEIQ_PRODUCTS has unknown products: ...` in the backend log | A name in `KUBEIQ_PRODUCTS` is misspelled. Use `doctor`, `map`, `manager` or `security`, or leave it empty |
+| `KUBEIQ_PRODUCTS has unknown products: ...` in the backend log | A name in `KUBEIQ_PRODUCTS` is misspelled. Use `doctor`, `map`, `manager`, `security` or `upgrades`, or leave it empty |
 | Docker reports that the port is already allocated | Something else uses the port. Set `KUBEIQ_PORT` to a free one and run the installer again |
 | The page does not load over HTTPS | DNS must point at the server and ports 80 and 443 must be open for the certificate. `docker compose logs proxy` shows why it was refused |

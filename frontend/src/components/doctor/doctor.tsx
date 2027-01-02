@@ -11,7 +11,8 @@ import {
   type CSSProperties,
 } from "react";
 
-import { NoCluster, ScanPanel, SuggestedScopes } from "@/components/doctor/cluster-panel";
+import { AutofixRequests } from "@/components/doctor/autofix-requests";
+import { NoCluster, ScanBar, SuggestedScopes } from "@/components/doctor/cluster-panel";
 import { HistoryList } from "@/components/doctor/history-list";
 import { AskKubeiQ } from "@/components/doctor/incident-chat";
 import { IncidentList, initialIncident } from "@/components/doctor/incident-list";
@@ -20,7 +21,7 @@ import { PrintableReport, ShareReport } from "@/components/doctor/report";
 import { RefreshIcon } from "@/components/icons";
 import { secondaryButton } from "@/components/settings/fields";
 import { EmptyState, ErrorState, Skeleton, SkeletonRows } from "@/components/states";
-import { Dot, TimeAgo } from "@/components/ui";
+import { Dot, PageHeader, TimeAgo } from "@/components/ui";
 import { useAccess } from "@/hooks/use-access";
 import { useClusterName } from "@/hooks/use-cluster-name";
 import { useInvestigation, type ScanScope } from "@/hooks/use-investigation";
@@ -31,6 +32,7 @@ import {
   type InvestigationStatus,
   type ProgressEvent,
   type Recall,
+  type RunbookShown,
   type Report,
 } from "@/lib/api";
 import { resolveCluster, setClusterScope, useClusterPicked, useClusterScope } from "@/lib/scope";
@@ -212,23 +214,25 @@ function DoctorView() {
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
+      <div className="px-4 pb-4 pt-4 sm:px-6 sm:pt-6">
+        <PageHeader title="Cluster Doctor" subline="Finds what is broken, why, and the command that fixes it" />
+      </div>
+      <ScanBar
+        clusters={clusters}
+        cluster={cluster}
+        namespace={namespace}
+        running={investigation.running}
+        onNamespace={setNamespace}
+        onInvestigate={(ns) => cluster && scan(cluster.id, ns || null)}
+      />
+      <AutofixRequests />
       <div
         style={{ "--sidebar": `${width}px` } as CSSProperties}
-        className="grid w-full flex-1 grid-cols-[minmax(0,1fr)] gap-px bg-border max-lg:grid-rows-[auto_auto_1fr] lg:grid-cols-[var(--sidebar)_minmax(0,1fr)]"
+        className="grid w-full flex-1 grid-cols-[minmax(0,1fr)] gap-px bg-border max-lg:grid-rows-[auto_1fr] lg:grid-cols-[var(--sidebar)_minmax(0,1fr)]"
       >
-        {/* Below lg this wrapper dissolves, so the results sit right under Investigate and above History. */}
-        <div className="relative flex min-w-0 flex-col gap-px max-lg:contents">
-          <div className="order-1 min-w-0">
-            <ScanPanel
-              clusters={clusters}
-              cluster={cluster}
-              namespace={namespace}
-              running={investigation.running}
-              onNamespace={setNamespace}
-              onInvestigate={(ns) => cluster && scan(cluster.id, ns || null)}
-            />
-          </div>
-          <div className="order-3 min-w-0 flex-1 bg-bg">
+        {/* Below lg the results sit right under Investigate, above the history. */}
+        <div className="relative flex min-w-0 flex-col max-lg:order-2">
+          <div className="min-w-0 flex-1 bg-bg">
             <HistoryList
               activeId={investigation.id}
               loadingId={investigation.loadingId}
@@ -248,7 +252,7 @@ function DoctorView() {
         <div
           ref={results}
           aria-busy={investigation.loading || investigation.running}
-          className={`order-2 flex min-w-0 scroll-mt-4 flex-col gap-px transition-opacity ${
+          className={`flex min-w-0 scroll-mt-4 flex-col gap-px transition-opacity ${
             investigation.loading ? "opacity-60" : ""
           }`}
         >
@@ -442,7 +446,7 @@ function Welcome({
 }) {
   if (!loading && !cluster) return <NoCluster className="flex-1 bg-bg" />;
   return (
-    <div className="flex flex-1 flex-col items-start justify-center gap-8 bg-bg px-6 py-16 sm:px-12">
+    <div className="flex flex-1 flex-col items-start gap-8 bg-bg px-6 py-8 sm:px-8">
       <div className="flex flex-col gap-2">
         <h2 className="text-xl font-semibold tracking-tight">No Investigation Open</h2>
         <p className="max-w-lg text-muted">
@@ -469,8 +473,9 @@ const CHECKED_LABELS: [key: string, singular: string, plural: string][] = [
   ["events", "warning event", "warning events"],
 ];
 
-function checkedSummary(checked: Record<string, number>): string[] {
-  return CHECKED_LABELS.filter(([key]) => key in checked).map(
+/** What was looked at. A kind that could not be read is left out: "0 pods" would say there are none. */
+function checkedSummary({ checked, gaps }: Report): string[] {
+  return CHECKED_LABELS.filter(([key]) => key in (checked ?? {}) && !gaps.some((g) => g.collector === key)).map(
     ([key, one, many]) => `${checked[key]} ${checked[key] === 1 ? one : many}`,
   );
 }
@@ -487,19 +492,27 @@ function Results({ investigation, focus }: { investigation: Investigation; focus
   if (!report) return null;
 
   const scope = report.namespace ? `namespace ${report.namespace}` : "all namespaces";
-  const checked = checkedSummary(report.checked ?? {});
+  const checked = checkedSummary(report);
+  const unread = report.gaps.filter((g) => g.collector === "logs" || CHECKED_LABELS.some(([key]) => key === g.collector));
+  const missing = unread.length > 0 && (
+    <p role="status" className="rounded-lg bg-warning-soft px-4 py-3 text-left text-sm text-fg">
+      Could not read {unread.map((g) => g.collector).join(", ")}, so problems may be missing here. {unread[0].error}
+    </p>
+  );
 
-  if (report.healthy) {
+  if (report.diagnoses.length === 0) {
+    const well = report.healthy;
     return (
       <div className="flex flex-col items-center bg-bg px-6 py-16 text-center">
         <span className="flex items-center gap-2 text-sm text-muted">
-          <Dot tone="healthy" /> Healthy
+          <Dot tone={well ? "healthy" : "warning"} /> {well ? "Healthy" : "Not Fully Checked"}
         </span>
         <h2 className="mt-4 text-2xl font-semibold">No Issues Found</h2>
         <p className="mt-2 max-w-lg text-muted">
-          Checked {checked.join(", ") || "the cluster"} in {scope}. Everything is running as
-          expected
+          {checked.length > 0 && `Checked ${checked.join(", ")} in ${scope}. `}
+          {well ? "Everything is running as expected" : "This does not mean that all is well"}
         </p>
+        {missing && <div className="mt-6 max-w-lg">{missing}</div>}
       </div>
     );
   }
@@ -511,15 +524,19 @@ function Results({ investigation, focus }: { investigation: Investigation; focus
         <h2 className="text-lg font-semibold">
           {count} issue{count === 1 ? "" : "s"} found
         </h2>
-        <span className="text-sm text-subtle">
-          Checked {checked.slice(0, 3).join(", ")} in {scope}
-        </span>
+        {checked.length > 0 && (
+          <span className="text-sm text-subtle">
+            Checked {checked.slice(0, 3).join(", ")} in {scope}
+          </span>
+        )}
       </div>
+      {missing && <div className="bg-bg px-6 pb-5 sm:px-8">{missing}</div>}
       <Issues
         key={investigation.id}
         investigationId={investigation.id}
         report={report}
         memory={investigation.memory}
+        runbooks={investigation.runbooks}
         focus={focus}
       />
     </>
@@ -531,11 +548,13 @@ function Issues({
   investigationId,
   report,
   memory,
+  runbooks,
   focus,
 }: {
   investigationId: string;
   report: Report;
   memory: Record<string, Recall>;
+  runbooks?: Record<string, RunbookShown[]>;
   focus: string | null;
 }) {
   const [asking, setAsking] = useState(() => initialIncident(report.diagnoses, focus));
@@ -546,6 +565,7 @@ function Issues({
         investigationId={investigationId}
         diagnoses={report.diagnoses}
         memory={memory}
+        runbooks={runbooks}
         clusterId={report.cluster_id}
         focus={focus}
         onOpen={setAsking}

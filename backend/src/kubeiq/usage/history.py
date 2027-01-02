@@ -1,7 +1,8 @@
 """Usage history (ADR 0015): a sample per cluster per minute, so trend lines show measured data.
 
-Raw samples are kept for a day, then averaged into 10-minute samples kept for 7 days. Only
-clusters in a project are sampled, and only when their metrics are on.
+Raw samples are kept for a day, then averaged into 10-minute samples kept for 30 days (7 until
+ADR 0042): a cluster without Prometheus still has a month of its own history. Only clusters in a
+project are sampled, and only when their metrics are on.
 """
 
 import asyncio
@@ -24,7 +25,8 @@ from kubeiq.usage.summary import ClusterSummary, summarize
 RAW_SECONDS = 60
 BUCKET_SECONDS = 600
 RAW_KEEP = timedelta(days=1)
-KEEP = timedelta(days=7)
+KEEP = timedelta(days=30)
+MAX_POINTS = 720  # per answer: a month is drawn from hourly averages
 SAMPLE_TIMEOUT = 20.0
 
 
@@ -118,7 +120,7 @@ async def points(session: AsyncSession, cluster_id: str, hours: int) -> list[Usa
             .order_by(UsageSample.at)
         )
     ).scalars()
-    return [
+    found = [
         UsagePoint(
             at=_utc(r.at),
             cpu=_percent(r.cpu_used, r.cpu_capacity),
@@ -127,6 +129,28 @@ async def points(session: AsyncSession, cluster_id: str, hours: int) -> list[Usa
         )
         for r in rows
     ]
+    return thin(found, MAX_POINTS)
+
+
+def thin(found: list[UsagePoint], limit: int) -> list[UsagePoint]:
+    """At most ``limit`` points: neighbours are averaged, so a long range keeps its shape."""
+    if len(found) <= limit:
+        return found
+    size = -(-len(found) // limit)
+    out = []
+    for i in range(0, len(found), size):
+        group = found[i : i + size]
+        pods = _mean([p.pods_running for p in group])
+        cpu, memory = _mean([p.cpu for p in group]), _mean([p.memory for p in group])
+        out.append(
+            UsagePoint(
+                at=group[-1].at,
+                cpu=round(cpu, 1) if cpu is not None else None,
+                memory=round(memory, 1) if memory is not None else None,
+                pods_running=round(pods) if pods is not None else None,
+            )
+        )
+    return out
 
 
 async def sample_once(registry: ClusterRegistry) -> int:
